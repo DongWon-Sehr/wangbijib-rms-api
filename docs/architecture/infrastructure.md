@@ -2,54 +2,64 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.11.30 15:44:00  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.11.30 15:54:20  
 **상위 문서:** [README.md](../../README.md)
 
 ---
 
 ## 1. 인프라 구성 개요
 
-기존 Squarespace 홈페이지(`https://www.wangbijib-restaurant.com/`)와 Squarespace Domains DNS를 그대로 유지하면서, 신규 예약 시스템은 **프론트엔드(Cloudflare Pages) + 백엔드/DB(Oracle Cloud 단일 VM)** 분리 구조로 구축한다.
+기존 Squarespace 홈페이지(`https://www.wangbijib-restaurant.com/`)와 Squarespace Domains DNS를 그대로 유지하면서, 신규 예약 시스템은 **프론트엔드(Cloudflare Pages `main`/`dev`) + 백엔드/DB(Oracle Cloud `prod`/`dev` 2대 VM)** 완전 격리 구조로 구축한다.
 
 ```mermaid
 flowchart LR
     subgraph DNS["Squarespace Domains DNS (wangbijib-restaurant.com)"]
         D_Root["www / @ (기존 유지)"]
-        D_Book["booking. (CNAME)"]
-        D_Admin["admin. (CNAME)"]
-        D_Api["api. (A Record)"]
+        D_Prod["booking. / admin. / api."]
+        D_Dev["dev-booking. / dev-admin. / dev-api."]
         D_Mail["TXT (SPF / DKIM / DMARC)"]
     end
 
     subgraph CF["Cloudflare Pages"]
-        BookWeb["wangbijib-rms-booking (고객 예약)"]
-        AdminWeb["wangbijib-rms-console (관리자)"]
+        ProdWeb["Prod: booking / console (main)"]
+        DevWeb["Dev: dev-booking / dev-console (dev)"]
     end
 
-    subgraph OCI["Oracle Cloud VM (Ubuntu LTS)"]
-        Caddy["Caddy (HTTPS / Reverse Proxy)"]
-        Api["Node.js API (localhost:3000)"]
-        PG[("PostgreSQL (127.0.0.1:5432)")]
+    subgraph OCI_PROD["OCI Prod VM (2 OCPU / 12GB / Reserved IP)"]
+        CaddyP["Caddy (HTTPS)"]
+        ApiP["Node.js API (:3000)"]
+        PGP[("PostgreSQL (:5432)")]
+    end
+
+    subgraph OCI_DEV["OCI Dev VM (2 OCPU / 12GB / Ephemeral IP)"]
+        CaddyD["Caddy (HTTPS)"]
+        ApiD["Node.js API (:3000)"]
+        PGD[("PostgreSQL (:5432)")]
     end
 
     ExtEmail["트랜잭션 이메일 API (Brevo / Resend)"]
-    PayPal["PayPal Business API (가승인 홀드 / Webhook)"]
-    R2[("외부 백업 스토리지 (Cloudflare R2)")]
+    PayPalLive["PayPal Live API / Webhook"]
+    PayPalSand["PayPal Sandbox API"]
+    R2[("Cloudflare R2 (Prod 일일 백업)")]
 
-    D_Book --> BookWeb
-    D_Admin --> AdminWeb
-    D_Api --> Caddy
+    D_Prod --> ProdWeb
+    D_Prod --> CaddyP
+    D_Dev --> DevWeb
+    D_Dev --> CaddyD
 
-    BookWeb -->|"HTTPS API"| Caddy
-    BookWeb -.->|"JS SDK 인라인 카드 폼"| PayPal
-    AdminWeb -->|"HTTPS API"| Caddy
-    Caddy --> Api
-    Api --> PG
-    Api --> ExtEmail
-    Api -->|"Authorize / Void / Capture"| PayPal
-    PayPal -.->|"Webhook"| Caddy
-    PG -.->|"일일 pg_dump"| R2
+    ProdWeb -->|"HTTPS API"| CaddyP
+    ProdWeb -.->|"JS SDK"| PayPalLive
+    CaddyP --> ApiP --> PGP
+    ApiP --> ExtEmail
+    ApiP --> PayPalLive
+    PayPalLive -.->|"Webhook"| CaddyP
+    PGP -.->|"일일 pg_dump"| R2
+
+    DevWeb -->|"HTTPS API"| CaddyD
+    DevWeb -.->|"JS SDK"| PayPalSand
+    CaddyD --> ApiD --> PGD
+    ApiD --> PayPalSand
 ```
 
 ---

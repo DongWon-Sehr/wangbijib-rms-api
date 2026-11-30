@@ -2,8 +2,8 @@
 
 **프로젝트명:** wangbijib-rms  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.5  
-**최근작성일:** 2026.11.30 15:44:20  
+**버전:** Draft 0.6  
+**최근작성일:** 2026.11.30 15:54:20  
 **상위 문서:** [README.md](../../README.md)
 
 ---
@@ -37,6 +37,8 @@ erDiagram
     duplicate_groups ||--o{ duplicate_group_members : "포함 예약"
     mail_templates ||--o{ email_logs : "사용 템플릿"
     admin_users ||--o{ user_branch_permissions : "접근 지점"
+    admin_users ||--o{ user_oauth_accounts : "Google·Kakao 연동"
+    admin_users ||--o{ admin_sessions : "HttpOnly 세션"
 ```
 
 > `public_holidays`는 지점별 `time_rules` 평가 시 참조하는 기준 테이블이며, `activity_logs`는 다형적 감사 대상(`target_type`, `target_id`)을 기록하므로 FK를 걸지 않는다.
