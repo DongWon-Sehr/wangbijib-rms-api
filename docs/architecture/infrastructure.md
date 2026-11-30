@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.11.30 15:23:10  
+**버전:** Draft 0.11  
+**최근작성일:** 2026.11.30 15:44:00  
 **상위 문서:** [README.md](../../README.md)
 
 ---
@@ -64,9 +64,12 @@ flowchart LR
 
 | 호스트(Host) | 타입 | 대상(Value) | 용도 |
 |---|---|---|---|
-| `booking` | `CNAME` | `<booking-project>.pages.dev` | 고객용 예약 웹사이트 |
-| `admin` | `CNAME` | `<admin-project>.pages.dev` | 관리자 대시보드 |
-| `api` | `A` | `<Oracle VM 공인 IPv4>` | 백엔드 REST API |
+| `booking` | `CNAME` | `<booking-project>.pages.dev` | 고객용 예약 웹사이트 (운영) |
+| `admin` | `CNAME` | `<admin-project>.pages.dev` | 관리자 대시보드 (운영) |
+| `api` | `A` | `<OCI prod VM Reserved IPv4>` | 백엔드 REST API (운영) |
+| `dev-booking` | `CNAME` | `dev.<booking-project>.pages.dev` | 고객용 예약 웹사이트 (개발) |
+| `dev-admin` | `CNAME` | `dev.<admin-project>.pages.dev` | 관리자 대시보드 (개발) |
+| `dev-api` | `A` | `<OCI dev VM Public IPv4>` | 백엔드 REST API (개발) |
 | `@` | `TXT` | 이메일 서비스 제공 SPF 값 | 발신 도메인 인증 (기존 SPF 없음, 바로 등록 가능) |
 | `<selector>._domainkey` | `TXT` / `CNAME` | 이메일 서비스 제공 DKIM 값 | 이메일 위변조 방지 |
 | `_dmarc` | `TXT` | `v=DMARC1; p=none; rua=mailto:...` (안정화 후 `quarantine` 전환) | DMARC 정책 |
@@ -87,12 +90,12 @@ flowchart LR
 |---|---|---|
 | GitHub Repository | `DongWon-Sehr/wangbijib-rms-booking` | `DongWon-Sehr/wangbijib-rms-console` |
 | Cloudflare Pages 프로젝트명 | `wangbijib-rms-booking` | `wangbijib-rms-console` |
-| Custom Domain | `booking.wangbijib-restaurant.com` | `admin.wangbijib-restaurant.com` |
+| Custom Domain (Prod / Dev) | `booking.wangbijib-restaurant.com` / `dev-booking.wangbijib-restaurant.com` | `admin.wangbijib-restaurant.com` / `dev-admin.wangbijib-restaurant.com` |
 | Root Directory | `/` (레포 루트) | `/` (레포 루트) |
 | Build Command | `pnpm build` (또는 `npm run build`) | `pnpm build` (또는 `npm run build`) |
 | Build Output Directory | `dist` | `dist` |
-| 주요 환경변수 | `VITE_API_BASE_URL=https://api.wangbijib-restaurant.com`, `VITE_PAYPAL_CLIENT_ID` | `VITE_API_BASE_URL=https://api.wangbijib-restaurant.com` |
-| 배포 트리거 | `main` 브랜치 푸시 시 자동 배포 (PR Preview 활성화) | `main` 브랜치 푸시 시 자동 배포 |
+| 주요 환경변수 (Prod / Dev 분리) | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_PAYPAL_CLIENT_ID` (Live / Sandbox) | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_GOOGLE_CLIENT_ID`, `VITE_KAKAO_CLIENT_ID` |
+| 배포 트리거 | `main` → Prod 자동 배포, `dev` → Dev 자동 배포 (PR Preview 활성화) | `main` → Prod 자동 배포, `dev` → Dev 자동 배포 (PR Preview 활성화) |
 
 - SPA 라우팅(`/r/:token` 등) 지원을 위해 빌드 출력에 `_redirects` (`/* /index.html 200`)를 포함한다.
 
@@ -100,13 +103,18 @@ flowchart LR
 
 ## 4. 백엔드 및 DB 서버 (Oracle Cloud Infrastructure)
 
-### 4.1 서버 스펙 및 기본 환경
+### 4.1 서버 스펙 및 환경 분리 (`prod` / `dev` VM 2대)
 
-- **인스턴스:** Oracle Cloud Always Free `VM.Standard.A1.Flex` (ARM, 예: 2 OCPU / 12GB RAM 기준 여유 구성) 우선 검토
-  - 리전 가용성 문제로 ARM 생성이 지연될 경우 리전/가용성 도메인(AD) 확인 또는 유료 Pay-As-You-Go 전환(Always Free 범위 내 과금 없음) 검토
-- **OS:** Ubuntu 24.04 LTS
-- **리전:** `ap-tokyo-1` (도쿄, 홈 리전 확정 — 서울 기준 약 30~35ms, 해외 고객 접속 안정적)
-- **고정 IP:** OCI Reserved Public IP 할당 (재부팅 시 IP 변경 방지)
+OCI Always Free `VM.Standard.A1.Flex` 총 한도(**4 OCPU / 24GB RAM / 200GB Block Volume**)를 운영(`prod`)과 개발(`dev`) 2대 VM으로 분할해 OS·DB·결제(Live/Sandbox)·배포 실수를 완전 격리한다.
+
+| 구분 | `prod` VM (`api.wangbijib-restaurant.com`) | `dev` VM (`dev-api.wangbijib-restaurant.com`) |
+|---|---|---|
+| 인스턴스 스펙 | `VM.Standard.A1.Flex` — **2 OCPU / 12GB RAM / 100GB** | `VM.Standard.A1.Flex` — **2 OCPU / 12GB RAM / 50GB** |
+| OS / 리전 | Ubuntu 24.04 LTS / `ap-tokyo-1` | Ubuntu 24.04 LTS / `ap-tokyo-1` |
+| 공인 IP | OCI **Reserved Public IP** (고정) | Ephemeral Public IP (인스턴스 유지 중 고정, 추가 비용 없음) |
+| 외부 연동 | PayPal Live, 실 발송 이메일 API, R2 일일 백업 | PayPal Sandbox, 테스트 이메일(또는 샌드박스), 백업 제외 |
+
+- **Pay-As-You-Go(PAYG) 계정 전환 권장:** Always Free 범위 내 과금은 그대로 `$0`이면서, 도쿄 리전 ARM 용량 확보(`Out of host capacity` 완화) 및 유휴 `dev` VM 자동 회수 방지 효과를 얻는다.
 
 ### 4.2 네트워크 및 방화벽 정책
 
@@ -145,7 +153,7 @@ api.wangbijib-restaurant.com {
 ### 4.4 API 프로세스 운영 (`systemd`)
 
 - Node.js API는 `systemd` 서비스(`wangbijib-api.service`)로 등록해 장애 시 자동 재시작(`Restart=always`)되도록 한다.
-- 환경변수(`.env`)는 서버 내 전용 권한(`chmod 600`) 파일로 관리하며 Git 저장소에 커밋하지 않는다. (DB 접속 정보, 이메일 API 키, `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` / `PAYPAL_WEBHOOK_ID` 포함)
+- 환경변수(`.env`)는 서버 내 전용 권한(`chmod 600`) 파일로 관리하며 Git 저장소에 커밋하지 않는다. (DB 접속 정보, 이메일 API 키, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`/`KAKAO_CLIENT_SECRET`, `BOOTSTRAP_ADMIN_EMAIL`, `PAYPAL_CLIENT_ID`/`PAYPAL_CLIENT_SECRET`/`PAYPAL_WEBHOOK_ID` 포함)
 - PayPal Webhook 엔드포인트(`POST https://api.wangbijib-restaurant.com/webhooks/paypal`)는 PayPal 서명 검증을 필수로 수행한다.
 - 로그는 `journald`로 수집하고 보관 용량 상한(`SystemMaxUse`)을 설정해 디스크 고갈을 방지한다.
 
@@ -196,12 +204,21 @@ api.wangbijib-restaurant.com {
 
 ---
 
-## 7. 배포 파이프라인 및 모니터링
+## 7. CI/CD 파이프라인 및 모니터링
 
-### 7.1 배포 방식
+### 7.1 브랜치 전략 및 자동 배포 (`dev` / `main`)
 
-- **프론트엔드 (`wangbijib-rms-booking`, `wangbijib-rms-console`):** 각 Repository에 연결된 Cloudflare Pages에서 `main` 머지 시 자동 배포
-- **백엔드 (`wangbijib-rms-api`):** GitHub Actions 워크플로우에서 `main` 머지 시 테스트/빌드 후 SSH로 Oracle VM 배포 → DB 마이그레이션 실행 → `systemctl restart wangbijib-api` → `/health` 응답 검증
+3개 Repository 모두 **`feature/*` → `dev` → `main`** 브랜치 흐름과 GitHub Actions / Cloudflare Pages 자동 배포를 사용한다.
+
+| 단계 / 이벤트 | `wangbijib-rms-api` (GitHub Actions) | `wangbijib-rms-booking` / `wangbijib-rms-console` |
+|---|---|---|
+| **PR 생성 / 업데이트** | `lint` → `typecheck` → `unit/integration test` → OpenAPI 스펙 생성 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
+| **`dev` 브랜치 머지** | 테스트 통과 후 GitHub Environment(`dev`) 시크릿으로 `dev` VM SSH 배포 → 릴리스 디렉터리 교체 → DB 마이그레이션 → `systemctl restart wangbijib-api` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
+| **`main` 브랜치 머지** | 테스트 통과 후 GitHub Environment(`prod`) 시크릿으로 `prod` VM SSH 배포 → 릴리스 디렉터리 심볼릭 링크(`/opt/wangbijib-api/current`) 전환 → DB 마이그레이션 → `systemctl restart wangbijib-api` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
+
+- **롤백 정책 (`wangbijib-rms-api`):** 배포 시 `/opt/wangbijib-api/releases/<sha>`에 아티팩트를 풀고 `current` 심볼릭 링크를 교체한다. `/health` 검증 실패 시 직전 릴리스 링크로 즉시 복구 후 `systemd`를 재시작한다.
+- **시크릿 관리:** GitHub Environments(`dev`, `prod`)로 SSH 호스트·키를 완전 분리해 `dev` 워크플로우가 `prod` VM에 접근하지 못하도록 차단한다.
+- **OpenAPI 계약 검증:** API PR에서 스펙 변경 시 `openapi.json` 스냅샷 diff를 검토하고, 프론트엔드 레포는 `pnpm generate:api`로 타입을 갱신한다.
 
 ### 7.2 모니터링 및 알림
 

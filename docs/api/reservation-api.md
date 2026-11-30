@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.4  
-**최근작성일:** 2026.11.30 15:23:10  
+**버전:** Draft 0.5  
+**최근작성일:** 2026.11.30 15:44:20  
 **상위 문서:** [README.md](../../README.md)
 
 ---
@@ -343,16 +343,26 @@ URL의 불투명 관리 토큰을 SHA-256 해싱해 `reservations.manage_token_h
 
 ## 5. 관리자 인증 및 권한 (`/api/v1/admin/auth/...`)
 
-### 5.1 인증 방식
+### 5.1 Google · Kakao 간편가입 → 관리자 승인 워크플로우
 
-- **Google OAuth 로그인:** 프론트엔드(`admin.wangbijib-restaurant.com`)가 Google OAuth `code`(또는 ID Token)를 `POST /admin/auth/google`로 전달하면, 백엔드가 Google 토큰을 검증하고 `users` 테이블에 등록된 활성 계정인지 확인한 뒤 세션을 발급한다.
-- **토큰 전달:** 기본은 `HttpOnly; Secure; SameSite=Lax` 쿠키 세션(또는 필요 시 `Authorization: Bearer <JWT>`)을 사용한다.
+1. **간편 로그인 / 가입 신청:** 직원이 `admin.wangbijib-restaurant.com/login`에서 **Google** 또는 **Kakao** OAuth 인증을 완료하고 인가 코드(`code`, `redirectUri`)를 `POST /admin/auth/google` 또는 `POST /admin/auth/kakao`로 전달한다.
+2. **계정 조회 / 자동 가입 신청:**
+   - `user_oauth_accounts(provider, provider_user_id)` 또는 동일 `email`로 기존 `admin_users`를 찾는다.
+   - 미등록 신규 사용자라면 `admin_users`에 `approval_status = 'PENDING'`, `role = 'VIEWER'`로 자동 생성하고 OAuth 계정을 연결한다. (단, 환경변수 `BOOTSTRAP_ADMIN_EMAIL`과 일치하는 최초 슈퍼 관리자는 즉시 `APPROVED` + `ADMIN`으로 자동 승인)
+3. **승인 상태별 응답:**
+   - `APPROVED`: `admin_sessions` 레코드 생성 및 `HttpOnly` 세션 쿠키 발급 → 콘솔 정상 진입
+   - `PENDING`: 세션 미발급, `403 ACCOUNT_PENDING_APPROVAL` 반환 → 프론트엔드는 `/pending`(승인 대기 안내) 표시, `ADMIN` 상단 알림(Bell)에 승인 대기 건수 노출
+   - `REJECTED` / `DISABLED`: 세션 미발급, `403 ACCOUNT_REJECTED` 또는 `403 ACCOUNT_DISABLED` 반환 → `/denied` 표시
+4. **세션 보안:**
+   - 쿠키 속성: `HttpOnly; Secure; SameSite=Lax; Path=/; Domain=.wangbijib-restaurant.com` (쿠키명: 운영 `wbj_sid`, 개발 `wbj_dev_sid`로 분리)
+   - DB `admin_sessions` 테이블에 세션 토큰 해시(`token_hash`)를 보관하며, `ADMIN`이 계정을 `DISABLED` 처리하거나 권한을 변경하면 해당 사용자의 활성 세션을 즉시 `revoked_at = NOW()`로 무효화한다.
+   - 상태 변경 요청(`POST`/`PATCH`/`PUT`/`DELETE`)은 `Origin`/`Referer` 화이트리스트 검증으로 CSRF를 차단한다.
 
 ### 5.2 RBAC (역할 및 지점 권한)
 
 | 역할 (`role`) | 허용 범위 |
 |---|---|
-| `ADMIN` | 전 지점 조회·수정, 지점 생성, 사용자·권한 관리, 감사 로그 조회 등 모든 기능 |
+| `ADMIN` | 전 지점 조회·수정, 지점 생성, 가입 승인·거절 및 사용자·권한 관리, 감사 로그 조회 등 모든 기능 |
 | `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약·보증금·슬롯·중복·메일 템플릿 조회 및 수정 |
 | `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **조회(GET) 전용** (모든 변경 요청 `403 FORBIDDEN`) |
 
@@ -362,9 +372,10 @@ URL의 불투명 관리 토큰을 SHA-256 해싱해 `reservations.manage_token_h
 
 | Method | Path | 인증 | 설명 |
 |---|---|---|---|
-| `POST` | `/admin/auth/google` | 없음 | Google OAuth 코드/토큰 검증 및 세션 쿠키 발급 |
-| `POST` | `/admin/auth/logout` | Admin 세션 | 현재 세션 무효화 및 쿠키 제거 |
-| `GET` | `/admin/auth/me` | Admin 세션 | 로그인 사용자 정보, `role`, 허용 `branchIds` 조회 |
+| `POST` | `/admin/auth/google` | 없음 | Google OAuth `code` 검증 → 기존 승인 계정은 세션 쿠키 발급, 신규 계정은 `PENDING` 가입 신청 생성 |
+| `POST` | `/admin/auth/kakao` | 없음 | Kakao OAuth `code` 검증 → 기존 승인 계정은 세션 쿠키 발급, 신규 계정은 `PENDING` 가입 신청 생성 |
+| `POST` | `/admin/auth/logout` | Admin 세션 | 현재 `admin_sessions` 레코드 무효화(`revoked_at`) 및 쿠키 제거 |
+| `GET` | `/admin/auth/me` | Admin 세션 | 로그인 사용자 정보, `role`, `approvalStatus`, 허용 `branchIds` 조회 |
 
 **`GET /admin/auth/me` Response `200 OK`**
 ```json
@@ -374,6 +385,8 @@ URL의 불투명 관리 토큰을 SHA-256 해싱해 `reservations.manage_token_h
     "email": "manager@wangbijib.com",
     "name": "김매니저",
     "role": "MANAGER",
+    "approvalStatus": "APPROVED",
+    "providers": ["google"],
     "branchIds": ["br_myeongdong_1", "br_myeongdong_2"]
   }
 }
@@ -583,19 +596,19 @@ URL의 불투명 관리 토큰을 SHA-256 해싱해 `reservations.manage_token_h
 |---|---|---|---|
 | `GET` | `/admin/emails/bounced` | `VIEWER` | 반송(Bounce)·발송 실패 예약 목록 및 오타 교정 추천 도메인 조회 (`?branchId=&resolved=false`) |
 
-### 8.4 사용자 및 지점 권한 관리 (`/api/v1/admin/users/...`)
+### 8.4 사용자 및 가입 승인·지점 권한 관리 (`/api/v1/admin/users/...`)
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
-| `GET` | `/admin/users` | `ADMIN` | 관리자 계정 및 지점 권한 목록 조회 |
-| `POST` | `/admin/users` | `ADMIN` | 신규 관리자 계정 생성 (`email`, `name`, `role`, `branchIds`) |
-| `PATCH` | `/admin/users/:id` | `ADMIN` | 역할·지점 권한·활성 상태(`isActive` 비활성화 포함) 수정 |
+| `GET` | `/admin/users` | `ADMIN` | 관리자 계정 및 지점 권한 목록 조회 (`?approvalStatus=PENDING\|APPROVED\|REJECTED\|DISABLED`) |
+| `POST` | `/admin/users` | `ADMIN` | 사전 등록 관리자 계정 생성 (`email`, `name`, `role`, `branchIds` — 즉시 `APPROVED`) |
+| `POST` | `/admin/users/:id/approve` | `ADMIN` | `PENDING` 가입 신청 승인 (`role`, `branchIds` 지정 → `APPROVED`) |
+| `POST` | `/admin/users/:id/reject` | `ADMIN` | `PENDING` 가입 신청 거절 (`REJECTED`) |
+| `PATCH` | `/admin/users/:id` | `ADMIN` | 역할·지점 권한·상태(`DISABLED` 전환 시 활성 세션 즉시 무효화) 수정 |
 
-**`POST /admin/users` Request**
+**`POST /admin/users/:id/approve` Request**
 ```json
 {
-  "email": "staff@wangbijib.com",
-  "name": "이직원",
   "role": "MANAGER",
   "branchIds": ["br_myeongdong_1"]
 }
@@ -693,6 +706,9 @@ Brevo 또는 Resend의 `delivered`, `hard_bounce`, `soft_bounce`, `blocked` 이�
 | `UNAUTHORIZED` | `401` | 관리자 미로그인, 세션 만료, Webhook 서명 검증 실패 |
 | `FORBIDDEN` | `403` | 역할 권한 부족 (예: `VIEWER`의 수정 요청, 비 `ADMIN`의 사용자 관리) |
 | `FORBIDDEN_BRANCH` | `403` | 할당되지 않은 지점의 예약/슬롯 접근 시도 |
+| `ACCOUNT_PENDING_APPROVAL` | `403` | 간편가입 신청 완료 후 본사 관리자 승인 대기 중 (`PENDING`) |
+| `ACCOUNT_REJECTED` | `403` | 가입 신청이 거절된 계정 (`REJECTED`) |
+| `ACCOUNT_DISABLED` | `403` | 관리자에 의해 비활성화된 계정 (`DISABLED`) |
 | `NOT_FOUND` | `404` | 존재하지 않는 지점·예약·템플릿·중복 그룹 |
 | `INVALID_MANAGE_TOKEN` | `404` | 유효하지 않거나 폐기된 고객 관리 토큰 |
 | `SLOT_FULL` | `409` | 해당 시간대 잔여 예약 가능 팀 수 소진 |

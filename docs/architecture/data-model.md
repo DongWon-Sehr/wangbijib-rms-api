@@ -2,8 +2,8 @@
 
 **프로젝트명:** wangbijib-rms  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.4  
-**최근작성일:** 2026.11.30 15:23:10  
+**버전:** Draft 0.5  
+**최근작성일:** 2026.11.30 15:44:20  
 **상위 문서:** [README.md](../../README.md)
 
 ---
@@ -221,19 +221,45 @@ erDiagram
 
 ### 3.4 관리자·권한 및 감사/이메일 로그
 
-#### `admin_users` — 관리자 계정
+#### `admin_users` — 관리자 계정 (간편가입 및 승인 상태 포함)
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 관리자 ID |
-| `email` | `TEXT` | `NOT NULL UNIQUE` | 로그인 이메일 (소문자 정규화) |
-| `name` | `TEXT` | `NOT NULL` | 관리자 이름 |
-| `role` | `TEXT` | `NOT NULL CHECK (role IN ('ADMIN','MANAGER','VIEWER'))` | 권한 등급 (`ADMIN`: 전체, `MANAGER`: 담당 지점 관리, `VIEWER`: 조회 전용) |
-| `google_sub` | `TEXT` | `NULL UNIQUE` | Google OAuth Subject ID (Google 로그인 연동 시) |
-| `password_hash` | `TEXT` | `NULL` | 자체 비밀번호 해시 (Argon2id/bcrypt, 이메일 로그인 지원 시) |
-| `enabled` | `BOOLEAN` | `NOT NULL DEFAULT true` | 계정 활성 여부 |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
+| `email` | `TEXT` | `NULL UNIQUE` | 로그인 이메일 (소문자 정규화, Kakao 이메일 미제공 시 `NULL` 허용) |
+| `name` | `TEXT` | `NOT NULL` | 관리자 이름 (OAuth 프로필명 초기 반영) |
+| `role` | `TEXT` | `NOT NULL DEFAULT 'VIEWER' CHECK (role IN ('ADMIN','MANAGER','VIEWER'))` | 권한 등급 (`ADMIN`: 전체, `MANAGER`: 담당 지점 관리, `VIEWER`: 조회 전용) |
+| `approval_status` | `TEXT` | `NOT NULL DEFAULT 'PENDING' CHECK (approval_status IN ('PENDING','APPROVED','REJECTED','DISABLED'))` | 가입 승인 상태 (`PENDING`: 승인 대기, `APPROVED`: 정상 활성, `REJECTED`: 거절, `DISABLED`: 비활성화) |
+| `approved_by` | `UUID` | `NULL FK -> admin_users(id) ON DELETE SET NULL` | 승인·거절 처리한 `ADMIN` ID |
+| `approved_at` | `TIMESTAMPTZ` | `NULL` | 승인 처리 시각 |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 가입 신청(생성) 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
+
+#### `user_oauth_accounts` — Google · Kakao 간편가입 연동
+
+| 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
+|---|---|---|---|
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | OAuth 연동 ID |
+| `user_id` | `UUID` | `NOT NULL FK -> admin_users(id) ON DELETE CASCADE` | 관리자 ID |
+| `provider` | `TEXT` | `NOT NULL CHECK (provider IN ('google','kakao'))` | OAuth 제공자 |
+| `provider_user_id` | `TEXT` | `NOT NULL` | 제공자 고유 식별자 (`Google sub` / `Kakao id`) |
+| `provider_email` | `TEXT` | `NULL` | 제공자 반환 이메일 |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 연동 시각 |
+
+- **유니크 제약:** `UNIQUE (provider, provider_user_id)`
+
+#### `admin_sessions` — 관리자 HttpOnly 쿠키 세션
+
+| 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
+|---|---|---|---|
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 세션 ID |
+| `user_id` | `UUID` | `NOT NULL FK -> admin_users(id) ON DELETE CASCADE` | 관리자 ID |
+| `token_hash` | `TEXT` | `NOT NULL UNIQUE` | 세션 쿠키 토큰의 SHA-256 해시 |
+| `ip` | `TEXT` | `NULL` | 로그인 클라이언트 IP |
+| `user_agent` | `TEXT` | `NULL` | 브라우저 User-Agent |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 세션 만료 시각 (기본 7일 슬라이딩 연장) |
+| `revoked_at` | `TIMESTAMPTZ` | `NULL` | 로그아웃·권한 회수 시 즉시 무효화 시각 |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 
 #### `user_branch_permissions` — 관리자-지점 접근 권한
 
@@ -334,6 +360,12 @@ CREATE INDEX idx_email_logs_reservation
 CREATE INDEX idx_email_logs_provider_msg
   ON email_logs (provider_message_id)
   WHERE provider_message_id IS NOT NULL;
+CREATE INDEX idx_admin_sessions_active
+  ON admin_sessions (user_id, expires_at)
+  WHERE revoked_at IS NULL;
+CREATE INDEX idx_admin_users_pending
+  ON admin_users (created_at DESC)
+  WHERE approval_status = 'PENDING';
 ```
 
 ---
