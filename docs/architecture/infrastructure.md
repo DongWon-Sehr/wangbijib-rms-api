@@ -2,15 +2,15 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.11.30 15:54:20  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.11.30 16:58:40  
 **상위 문서:** [README.md](../../README.md)
 
 ---
 
 ## 1. 인프라 구성 개요
 
-기존 Squarespace 홈페이지(`https://www.wangbijib-restaurant.com/`)와 Squarespace Domains DNS를 그대로 유지하면서, 신규 예약 시스템은 **프론트엔드(Cloudflare Pages `main`/`dev`) + 백엔드/DB(Oracle Cloud `prod`/`dev` 2대 VM)** 완전 격리 구조로 구축한다.
+기존 Squarespace 홈페이지(`https://www.wangbijib-restaurant.com/`)와 Squarespace Domains DNS를 그대로 유지하면서, 신규 예약 시스템은 **프론트엔드(Cloudflare Pages `main`/`dev`) + 백엔드/DB(단일 Oracle Cloud Always Free VM 내 Docker Compose `prod`/`dev` 컨테이너·DB·네트워크 분리)** 구조로 구축한다.
 
 ```mermaid
 flowchart LR
@@ -26,16 +26,16 @@ flowchart LR
         DevWeb["Dev: dev-booking / dev-console (dev)"]
     end
 
-    subgraph OCI_PROD["OCI Prod VM (2 OCPU / 12GB / Reserved IP)"]
-        CaddyP["Caddy (HTTPS)"]
-        ApiP["Node.js API (:3000)"]
-        PGP[("PostgreSQL (:5432)")]
-    end
-
-    subgraph OCI_DEV["OCI Dev VM (2 OCPU / 12GB / Ephemeral IP)"]
-        CaddyD["Caddy (HTTPS)"]
-        ApiD["Node.js API (:3000)"]
-        PGD[("PostgreSQL (:5432)")]
+    subgraph OCI["OCI 단일 Always Free VM (Reserved IP 1개 · Full Docker Compose)"]
+        Caddy["Caddy (공용 1대 · vhost 2개)"]
+        subgraph PROD_NET["prod_network"]
+            ApiP["api-prod (:3000)"]
+            PGP[("postgres-prod (:5432)")]
+        end
+        subgraph DEV_NET["dev_network"]
+            ApiD["api-dev (:3000)"]
+            PGD[("postgres-dev (:5432)")]
+        end
     end
 
     ExtEmail["트랜잭션 이메일 API (Brevo / Resend)"]
@@ -44,21 +44,21 @@ flowchart LR
     R2[("Cloudflare R2 (Prod 일일 백업)")]
 
     D_Prod --> ProdWeb
-    D_Prod --> CaddyP
+    D_Prod --> Caddy
     D_Dev --> DevWeb
-    D_Dev --> CaddyD
+    D_Dev --> Caddy
 
-    ProdWeb -->|"HTTPS API"| CaddyP
+    ProdWeb -->|"HTTPS API"| Caddy
     ProdWeb -.->|"JS SDK"| PayPalLive
-    CaddyP --> ApiP --> PGP
+    Caddy -->|"api."| ApiP --> PGP
     ApiP --> ExtEmail
     ApiP --> PayPalLive
-    PayPalLive -.->|"Webhook"| CaddyP
+    PayPalLive -.->|"Webhook"| Caddy
     PGP -.->|"일일 pg_dump"| R2
 
-    DevWeb -->|"HTTPS API"| CaddyD
+    DevWeb -->|"HTTPS API"| Caddy
     DevWeb -.->|"JS SDK"| PayPalSand
-    CaddyD --> ApiD --> PGD
+    Caddy -->|"dev-api."| ApiD --> PGD
     ApiD --> PayPalSand
 ```
 
@@ -76,10 +76,10 @@ flowchart LR
 |---|---|---|---|
 | `booking` | `CNAME` | `<booking-project>.pages.dev` | 고객용 예약 웹사이트 (운영) |
 | `admin` | `CNAME` | `<admin-project>.pages.dev` | 관리자 대시보드 (운영) |
-| `api` | `A` | `<OCI prod VM Reserved IPv4>` | 백엔드 REST API (운영) |
+| `api` | `A` | `<OCI VM Reserved IPv4>` | 백엔드 REST API (운영 · Caddy vhost) |
 | `dev-booking` | `CNAME` | `dev.<booking-project>.pages.dev` | 고객용 예약 웹사이트 (개발) |
 | `dev-admin` | `CNAME` | `dev.<admin-project>.pages.dev` | 관리자 대시보드 (개발) |
-| `dev-api` | `A` | `<OCI dev VM Public IPv4>` | 백엔드 REST API (개발) |
+| `dev-api` | `A` | `<OCI VM Reserved IPv4>` | 백엔드 REST API (개발 · 동일 VM Caddy vhost) |
 | `@` | `TXT` | 이메일 서비스 제공 SPF 값 | 발신 도메인 인증 (기존 SPF 없음, 바로 등록 가능) |
 | `<selector>._domainkey` | `TXT` / `CNAME` | 이메일 서비스 제공 DKIM 값 | 이메일 위변조 방지 |
 | `_dmarc` | `TXT` | `v=DMARC1; p=none; rua=mailto:...` (안정화 후 `quarantine` 전환) | DMARC 정책 |
@@ -113,18 +113,14 @@ flowchart LR
 
 ## 4. 백엔드 및 DB 서버 (Oracle Cloud Infrastructure)
 
-### 4.1 서버 스펙 및 환경 분리 (`prod` / `dev` VM 2대)
+### 4.1 서버 스펙 및 환경 분리 (단일 OCI VM 내 컨테이너 격리)
 
-OCI Always Free `VM.Standard.A1.Flex` 총 한도(**4 OCPU / 24GB RAM / 200GB Block Volume**)를 운영(`prod`)과 개발(`dev`) 2대 VM으로 분할해 OS·DB·결제(Live/Sandbox)·배포 실수를 완전 격리한다.
+순수 Free Tier 과금 `0원`을 100% 보장하고 유휴 VM 회수 및 운영 복잡도를 없애기 위해 **OCI Always Free VM 1대**에 Docker Compose로 `prod`와 `dev` 스택(컨테이너·DB·볼륨·네트워크)을 완전 분리한다.
 
-| 구분 | `prod` VM (`api.wangbijib-restaurant.com`) | `dev` VM (`dev-api.wangbijib-restaurant.com`) |
-|---|---|---|
-| 인스턴스 스펙 | `VM.Standard.A1.Flex` — **2 OCPU / 12GB RAM / 100GB** | `VM.Standard.A1.Flex` — **2 OCPU / 12GB RAM / 50GB** |
-| OS / 리전 | Ubuntu 24.04 LTS / `ap-tokyo-1` | Ubuntu 24.04 LTS / `ap-tokyo-1` |
-| 공인 IP | OCI **Reserved Public IP** (고정) | Ephemeral Public IP (인스턴스 유지 중 고정, 추가 비용 없음) |
-| 외부 연동 | PayPal Live, 실 발송 이메일 API, R2 일일 백업 | PayPal Sandbox, 테스트 이메일(또는 샌드박스), 백업 제외 |
-
-- **Pay-As-You-Go(PAYG) 계정 전환 권장:** Always Free 범위 내 과금은 그대로 `$0`이면서, 도쿄 리전 ARM 용량 확보(`Out of host capacity` 완화) 및 유휴 `dev` VM 자동 회수 방지 효과를 얻는다.
+- **인스턴스:** `VM.Standard.A1.Flex` — **2~4 OCPU / 12~24GB RAM / 100~150GB Block Volume** (Always Free 한도 내)
+- **OS / 리전:** Ubuntu 24.04 LTS / `ap-tokyo-1` (도쿄)
+- **공인 IP:** OCI **Reserved Public IP 1개** (`api.`와 `dev-api.` 모두 동일 IP로 연결하고 Caddy vhost로 분기)
+- **격리 원칙:** `prod_network`와 `dev_network`를 분리해 `api-dev` 컨테이너가 `postgres-prod`에 접근할 수 없도록 원천 차단하고, 각 컨테이너에 `mem_limit`을 지정해 `dev` 장애가 `prod` 리소스를 잠식하지 않도록 보호한다.
 
 ### 4.2 네트워크 및 방화벽 정책
 
@@ -132,40 +128,62 @@ OCI Security List(또는 NSG)와 서버 내부 `ufw` 양쪽에서 최소 포트�
 
 | 포트 | 프로토콜 | 허용 대상 | 용도 |
 |---|---|---|---|
-| `80` | TCP | `0.0.0.0/0` | HTTP → HTTPS 리다이렉트 및 ACME 인증 |
-| `443` | TCP | `0.0.0.0/0` | HTTPS (`api.wangbijib-restaurant.com`) |
+| `80` | TCP | `0.0.0.0/0` | HTTP → HTTPS 리다이렉트 및 ACME 인증 (`caddy` 컨테이너 바인딩) |
+| `443` | TCP | `0.0.0.0/0` | HTTPS (`api.` / `dev-api.`, `caddy` 컨테이너 바인딩) |
 | `22` | TCP | 관리자 고정 IP (또는 Tailscale/VPN) | SSH 접속 (패스워드 로그인 비활성화, 키 인증만 허용) |
-| `3000` | TCP | `127.0.0.1` 전용 (외부 차단) | Node.js API 프로세스 |
-| `5432` | TCP | `127.0.0.1` 전용 (외부 차단) | PostgreSQL |
+| `3000` | TCP | Docker 내부 네트워크 전용 (호스트 포트 미개방) | Node.js API 컨테이너 (`api:3000`) |
+| `5432` | TCP | Docker 내부 네트워크 전용 (호스트 포트 미개방) | PostgreSQL 컨테이너 (`postgres:5432`) |
 
-### 4.3 리버스 프록시 (Caddy)
+> Docker는 호스트 포트 매핑(`ports:`) 시 `ufw` 규칙을 우회하므로, `prod`/`dev` 서버에서는 `caddy`(`80`, `443`) 외에 `api`·`postgres`의 호스트 포트를 열지 않는다. (로컬 개발용 `docker-compose.override.yml`에서만 필요 시 `127.0.0.1:5432:5432` 바인딩)
 
-Nginx 대비 Let's Encrypt HTTPS 인증서 자동 발급·갱신이 단순한 **Caddy**를 사용한다.
+### 4.3 리버스 프록시 (Caddy 컨테이너)
+
+Nginx 대비 Let's Encrypt HTTPS 인증서 자동 발급·갱신이 단순한 **Caddy**를 Docker 컨테이너(`caddy:2-alpine`)로 운영한다.
 
 ```caddyfile
 api.wangbijib-restaurant.com {
     encode gzip zstd
-
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         -Server
     }
+    reverse_proxy api-prod:3000
+}
 
-    reverse_proxy 127.0.0.1:3000
+dev-api.wangbijib-restaurant.com {
+    encode gzip zstd
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        -Server
+    }
+    reverse_proxy api-dev:3000
 }
 ```
 
-- CORS 허용 Origin은 Node.js API에서 `https://booking.wangbijib-restaurant.com`과 `https://admin.wangbijib-restaurant.com`만 명시적으로 허용한다.
-- Rate Limiting은 API 애플리케이션 레벨(IP/엔드포인트별 제한)과 필요 시 Cloudflare Turnstile(예약 생성·관리 링크 재발송 폼)을 조합한다.
+- CORS 허용 Origin은 Node.js API에서 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발은 `dev-booking.`·`dev-admin.`)만 명시적으로 허용한다.
+- Rate Limiting은 API 애플리케이션 레벨(IP/엔드포인트별 제한)과 Cloudflare Turnstile(예약 생성·관리 링크 재발송 폼)을 조합한다.
 
-### 4.4 API 프로세스 운영 (`systemd`)
+### 4.4 풀 Docker Compose 구성 (`ae-seoul-bike-analytics-api` 컨벤션 준용)
 
-- Node.js API는 `systemd` 서비스(`wangbijib-api.service`)로 등록해 장애 시 자동 재시작(`Restart=always`)되도록 한다.
-- 환경변수(`.env`)는 서버 내 전용 권한(`chmod 600`) 파일로 관리하며 Git 저장소에 커밋하지 않는다. (DB 접속 정보, 이메일 API 키, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`/`KAKAO_CLIENT_SECRET`, `BOOTSTRAP_ADMIN_EMAIL`, `PAYPAL_CLIENT_ID`/`PAYPAL_CLIENT_SECRET`/`PAYPAL_WEBHOOK_ID` 포함)
-- PayPal Webhook 엔드포인트(`POST https://api.wangbijib-restaurant.com/webhooks/paypal`)는 PayPal 서명 검증을 필수로 수행한다.
-- 로그는 `journald`로 수집하고 보관 용량 상한(`SystemMaxUse`)을 설정해 디스크 고갈을 방지한다.
+단일 VM 내에서 `caddy`(공용 1대)와 `prod`/`dev` 스택을 분리 운영한다. (`caddy`만 `prod_network`와 `dev_network` 양쪽에 참여하고, 각 API/DB 컨테이너는 자신의 네트워크에만 연결한다.)
+
+| 서비스 | 이미지 / 빌드 | 네트워크 | `mem_limit` (12GB VM 기준) | 헬스체크 / 비고 |
+|---|---|---|---|---|
+| `caddy` | `caddy:2-alpine` | `prod_network`, `dev_network` | `512m` | `80`/`443` 바인딩, `Caddyfile:ro`, `caddy_data` 볼륨 |
+| `postgres-prod` | `postgres:16-alpine` | `prod_network` | `4096m` | `pg_isready`, Named Volume(`pg_prod_data`), R2 일일 백업 |
+| `api-prod` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:<prod-tag>` | `prod_network` | `2048m` | `/health`, `env_file: .env.prod`, PayPal Live |
+| `postgres-dev` | `postgres:16-alpine` | `dev_network` | `1536m` | `pg_isready`, Named Volume(`pg_dev_data`) |
+| `api-dev` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:<dev-tag>` | `dev_network` | `1024m` | `/health`, `env_file: .env.dev`, PayPal Sandbox |
+| `migration` | `api-prod` 동일 이미지 (`profiles: ["migration"]`) | `prod_network` | `1024m` | 초기 1회 Google Sheets → PostgreSQL 이관 전용 |
+
+- **공통 운영 규칙:**
+  - 모든 상시 컨테이너에 `restart: unless-stopped`, `TZ: Asia/Seoul` 적용.
+  - YAML 앵커(`x-logging: &logging-default`)로 전 컨테이너 로그 로테이션(`json-file`, `max-size: "10m"`, `max-file: "5"`)을 강제해 디스크 고갈 방지.
+  - 환경변수는 Git에 `.env.example`만 추적하고, VM 내 `.env.prod` / `.env.dev`(`chmod 600`)에 DB·이메일·OAuth(`GOOGLE_*`, `KAKAO_*`, `BOOTSTRAP_ADMIN_EMAIL`)·PayPal(`PAYPAL_*`) 시크릿을 완전 분리 보관.
+  - PayPal Webhook 엔드포인트(`POST https://api.wangbijib-restaurant.com/webhooks/paypal`)는 PayPal 서명 검증을 필수로 수행한다.
 
 ---
 
@@ -173,18 +191,17 @@ api.wangbijib-restaurant.com {
 
 ### 5.1 기본 설정
 
-- Oracle VM 로컬에 PostgreSQL 16+ 설치, `listen_addresses = 'localhost'`로 외부 접속 차단
-- 애플리케이션 전용 DB 계정 생성 (슈퍼유저 사용 금지)
-- DB 타임존은 UTC(`TIMESTAMPTZ`) 기준 저장, 예약 날짜·슬롯 시간은 `Asia/Seoul (KST)` 비즈니스 기준으로 처리
+- `postgres:16-alpine` 컨테이너(`postgres-prod` / `postgres-dev`) + 영속 Named Volume(`pg_prod_data` / `pg_dev_data`)으로 운영하며, 호스트 포트를 열지 않고 각 전용 네트워크(`prod_network` / `dev_network`) 내부 통신만 허용한다.
+- 애플리케이션 전용 DB 계정 사용(슈퍼유저 분리) 및 `TIMESTAMPTZ`(UTC) 저장 / `Asia/Seoul (KST)` 비즈니스 기준 유지.
 
-### 5.2 자동 백업 및 복구
+### 5.2 자동 백업 및 복구 (`postgres-prod`)
 
-단일 VM 장애 시 데이터 유실을 막기 위해 외부 오브젝트 스토리지(Cloudflare R2 무료 티어 등)로 일일 백업을 전송한다.
+단일 VM 장애 시 데이터 유실을 막기 위해 운영 DB(`postgres-prod`)의 일일 백업을 외부 오브젝트 스토리지(Cloudflare R2 무료 티어 등)로 전송한다.
 
-- **백업 주기:** 매일 새벽 `04:00 KST` (`cron` 또는 `systemd timer`)
-- **백업 방식:** `pg_dump --format=custom` → 압축 → 외부 스토리지 업로드 (`s3` 호환 CLI / `rclone`)
+- **백업 주기:** 매일 새벽 `04:00 KST` (호스트 `cron` 또는 `systemd timer`)
+- **백업 방식:** `docker compose exec -T postgres-prod pg_dump -U $DB_USERNAME -d $DB_DATABASE --format=custom` → 압축 → 외부 스토리지 업로드 (`rclone` / `s3` CLI)
 - **보관 정책:** 최근 30일 보관 후 자동 삭제 (Lifecycle Rule)
-- **복구 검증:** 분기 1회(최초 전환 전 1회 필수) 임시 DB에 덤프를 복원해 무결성 확인
+- **복구 검증:** 분기 1회(최초 전환 전 1회 필수) 임시 컨테이너 DB에 덤프를 복원해 무결성 확인
 
 ---
 
@@ -220,14 +237,15 @@ api.wangbijib-restaurant.com {
 
 3개 Repository 모두 **`feature/*` → `dev` → `main`** 브랜치 흐름과 GitHub Actions / Cloudflare Pages 자동 배포를 사용한다.
 
-| 단계 / 이벤트 | `wangbijib-rms-api` (GitHub Actions) | `wangbijib-rms-booking` / `wangbijib-rms-console` |
+| 단계 / 이벤트 | `wangbijib-rms-api` (GitHub Actions · `ubuntu-24.04-arm`) | `wangbijib-rms-booking` / `wangbijib-rms-console` |
 |---|---|---|
-| **PR 생성 / 업데이트** | `lint` → `typecheck` → `unit/integration test` → OpenAPI 스펙 생성 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
-| **`dev` 브랜치 머지** | 테스트 통과 후 GitHub Environment(`dev`) 시크릿으로 `dev` VM SSH 배포 → 릴리스 디렉터리 교체 → DB 마이그레이션 → `systemctl restart wangbijib-api` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
-| **`main` 브랜치 머지** | 테스트 통과 후 GitHub Environment(`prod`) 시크릿으로 `prod` VM SSH 배포 → 릴리스 디렉터리 심볼릭 링크(`/opt/wangbijib-api/current`) 전환 → DB 마이그레이션 → `systemctl restart wangbijib-api` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
+| **PR 생성 / 업데이트** | `lint` → `typecheck` → `unit/integration test` → OpenAPI 스펙 검증 → Docker 빌드 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
+| **`dev` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:dev-<sha>`, `:dev`) → OCI VM SSH 접속 → `docker compose pull api-dev` → DB 마이그레이션(`docker compose run --rm api-dev pnpm db:migrate`) → `docker compose up -d api-dev` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
+| **`main` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → OCI VM SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm api-prod pnpm db:migrate`) → `docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
 
-- **롤백 정책 (`wangbijib-rms-api`):** 배포 시 `/opt/wangbijib-api/releases/<sha>`에 아티팩트를 풀고 `current` 심볼릭 링크를 교체한다. `/health` 검증 실패 시 직전 릴리스 링크로 즉시 복구 후 `systemd`를 재시작한다.
-- **시크릿 관리:** GitHub Environments(`dev`, `prod`)로 SSH 호스트·키를 완전 분리해 `dev` 워크플로우가 `prod` VM에 접근하지 못하도록 차단한다.
+- **롤백 정책 (`wangbijib-rms-api`):** 배포 전 현재 실행 중인 이미지 태그를 기록하고, `/health` 검증 실패 시 `API_PROD_TAG=<이전 태그> docker compose up -d api-prod`로 즉시 롤백한다. (`api-dev`와 `api-prod`는 독립 컨테이너이므로 상호 영향 없이 개별 배포·롤백 가능)
+- **ARM 네이티브 빌드:** Public 레포지토리이므로 GitHub Actions 무료 `ubuntu-24.04-arm` 러너를 사용해 QEMU 에뮬레이션 없이 `linux/arm64` 이미지를 빠르게 빌드한다.
+- **시크릿 및 배포 권한 분리:** GitHub Environments(`dev`, `prod`)에서 배포 대상 서비스(`api-dev` vs `api-prod`)·환경파일(`.env.dev` vs `.env.prod`)·SSH 배포 키를 분리해 `dev` 워크플로우가 `prod` 컨테이너나 환경설정을 건드리지 않도록 제한한다.
 - **OpenAPI 계약 검증:** API PR에서 스펙 변경 시 `openapi.json` 스냅샷 diff를 검토하고, 프론트엔드 레포는 `pnpm generate:api`로 타입을 갱신한다.
 
 ### 7.2 모니터링 및 알림

@@ -2,8 +2,8 @@
 
 **프로젝트명:** wangbijib-rms  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.6  
-**최근작성일:** 2026.11.30 15:54:20  
+**버전:** Draft 0.7  
+**최근작성일:** 2026.11.30 16:58:40  
 **상위 문서:** [README.md](../../README.md)
 
 ---
@@ -506,10 +506,10 @@ WHERE branch_id = $1
 | 2 | `slot_master` | `slot_masters` | `id`→`id`, `time`→`slot_time`, `slot`→`default_capacity`, `enabled` | - |
 | 3 | `slot_default` | `slot_defaults` | `id`→`id`, `branch_id`, `slot_master_id`, `slot`→`capacity`, `enabled` | - |
 | 4 | `slot_override` | `slot_overrides` | `id`→`id`, `branch_id`, `slot_master_id`, `date`→`override_date`, `slot`→`capacity`, `reason`, `enabled` | - |
-| 5 | `user` | `admin_users` | `id`→`id`, `LOWER(user_email)`→`email`, `user_name`→`name`, `UPPER(role)`→`role`, `enabled` | - |
+| 5 | `user` | `admin_users` | `id`→`id`, `LOWER(user_email)`→`email`, `user_name`→`name`, `UPPER(role)`→`role`, `enabled=true`→`approval_status='APPROVED'` / `enabled=false`→`'DISABLED'` | - |
 | 6 | `user_branch_permission` | `user_branch_permissions` | `id`→`id`, `user_id`, `branch_id`, `enabled` | - |
 | 7 | `mail_template` | `mail_templates` | `id`→`id`, `template_name`, `body_html`, `enabled`. 기존 `DEPOSIT_PENDING` ID(`3ed5cdb9-...`)는 `code = 'DEPOSIT_PENDING'` 부여 | - |
-| 8 | `reservation` | `reservations` (+ `reservation_payments`) | `id`→`id`, `response_id`→`legacy_response_id`, `booking_request_date`→`booking_requested_at`, `reservation_date`→`reserved_date` + `slot_time` + `reserved_at`(KST), `customer_name`→`guest_name`, `phone_number`→`guest_phone`(선행 `'` 제거), `email`→`LOWER(guest_email)`, `notes`(선행 `'` 제거), `internal_notes`, `private_notes`, `is_read`, `message_sent_at`, `deposit_amount`. `reservation_code`는 `WBJ-YYYYMMDD-<id 앞 4자리 대문자>`로 결정적 생성 | `email_thread_id`, `calendar_id`, `event_id` |
+| 8 | `reservation` | `reservations` (+ `reservation_payments`) | `id`→`id`, `response_id`→`legacy_response_id`, `booking_request_date`→`booking_requested_at`, `reservation_date`→`reserved_date` + `slot_time` + `reserved_at`(KST), `customer_name`→`guest_name`, `phone_number`→`guest_phone`(선행 `'` 제거) + `guest_country_code`(`libphonenumber-js` 파생, 식별 불가 시 `'UNKNOWN'`), `email`→`LOWER(guest_email)`, `notes`(선행 `'` 제거), `internal_notes`, `private_notes`, `is_read`, `message_sent_at`, `deposit_amount`. `reservation_code`는 `WBJ-YYYYMMDD-<id 앞 4자리 대문자>`로 결정적 생성 | `email_thread_id`, `calendar_id`, `event_id` |
 | 9 | `duplicate_group` | `duplicate_groups`, `duplicate_group_members` | 평면 행(`group_id`, `reservation_id`)을 `group_id` 기준으로 그룹화하여 `duplicate_groups`(`group_code`, `UPPER(group_type)`, `UPPER(status)`, `mail_sent_at`)와 `duplicate_group_members`(`group_id`, `reservation_id`)로 정규화 분리 | 시트 행 단위 `id` |
 | 10 | `activity_log` | `activity_logs` | `id`→`id`, `timestamp`→`created_at`, `actor_type = 'ADMIN'`(이메일 부재 시 `'SYSTEM'`), `actor_email`, `actor_name`, `ip`, `action`, `target_type`, `target_id`, `target`→`target_summary`, `details`, `UPPER(status)`→`status` | - |
 
