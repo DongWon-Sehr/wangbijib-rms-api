@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.11.30 16:58:40  
+**버전:** Draft 0.19  
+**최근작성일:** 2026.12.02 17:32:30  
 **상위 문서:** [README.md](../../README.md)
 
 ---
@@ -104,7 +104,7 @@ flowchart LR
 | Root Directory | `/` (레포 루트) | `/` (레포 루트) |
 | Build Command | `pnpm build` (또는 `npm run build`) | `pnpm build` (또는 `npm run build`) |
 | Build Output Directory | `dist` | `dist` |
-| 주요 환경변수 (Prod / Dev 분리) | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_PAYPAL_CLIENT_ID` (Live / Sandbox) | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_GOOGLE_CLIENT_ID`, `VITE_KAKAO_CLIENT_ID` |
+| 주요 환경변수 (Prod / Dev 분리) | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_PAYPAL_CLIENT_ID` (Live / Sandbox), `VITE_TURNSTILE_SITE_KEY`, `VITE_OFFICIAL_SITE_URL` | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_GOOGLE_CLIENT_ID`, `VITE_KAKAO_CLIENT_ID` |
 | 배포 트리거 | `main` → Prod 자동 배포, `dev` → Dev 자동 배포 (PR Preview 활성화) | `main` → Prod 자동 배포, `dev` → Dev 자동 배포 (PR Preview 활성화) |
 
 - SPA 라우팅(`/r/:token` 등) 지원을 위해 빌드 출력에 `_redirects` (`/* /index.html 200`)를 포함한다.
@@ -182,7 +182,7 @@ dev-api.wangbijib-restaurant.com {
 - **공통 운영 규칙:**
   - 모든 상시 컨테이너에 `restart: unless-stopped`, `TZ: Asia/Seoul` 적용.
   - YAML 앵커(`x-logging: &logging-default`)로 전 컨테이너 로그 로테이션(`json-file`, `max-size: "10m"`, `max-file: "5"`)을 강제해 디스크 고갈 방지.
-  - 환경변수는 Git에 `.env.example`만 추적하고, VM 내 `.env.prod` / `.env.dev`(`chmod 600`)에 DB·이메일·OAuth(`GOOGLE_*`, `KAKAO_*`, `BOOTSTRAP_ADMIN_EMAIL`)·PayPal(`PAYPAL_*`) 시크릿을 완전 분리 보관.
+  - 환경변수는 Git에 `.env.example`만 추적하고, VM 내 `.env.prod` / `.env.dev`(`chmod 600`)에 DB·이메일·OAuth(`GOOGLE_*`, `KAKAO_*`, `BOOTSTRAP_ADMIN_EMAIL`)·PayPal(`PAYPAL_*`)·Telegram(`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_HQ`) 시크릿을 완전 분리 보관.
   - PayPal Webhook 엔드포인트(`POST https://api.wangbijib-restaurant.com/webhooks/paypal`)는 PayPal 서명 검증을 필수로 수행한다.
 
 ---
@@ -222,7 +222,7 @@ dev-api.wangbijib-restaurant.com {
 ### 6.2 결제 연동 (PayPal Business) 및 PG 추상화
 
 - **1순위 연동:** PayPal Business REST API + JS SDK(`Debit or Credit Card` 인라인 카드 폼, `intent: "AUTHORIZE"`) — 게스트 Visa/Master 카드결제 지원(`PayPal Account Optional` 활성화 필수, 사업자 KYC 완료 필요).
-- **제약사항:** Authorization 홀드는 최대 29일(자금 보증 3일) 유지되며, 한국 PayPal Business 계정은 USD·해외 발급 카드 기준으로 동작한다(30일 이상 장기 예약 재승인/안내 및 국내 고객 단체예약 계좌이체 분기 필요).
+- **정책 연계:** Authorization 홀드는 최대 29일 유지되며, 한국 PayPal Business 계정은 USD·해외 발급 카드 전용으로 동작한다. 본 서비스는 외국인 타겟(국내 고객은 캐치테이블·네이버예약 별도 운영)이며 최대 예약 가능 기간을 **21일(3주)**로 제한하므로 장기 재승인 및 국내 카드 분기가 불필요하다.
 - **확장성:** 백엔드에 `PaymentProvider` 인터페이스를 추상화해 향후 한국 해외PG(Eximbay / PortOne 등) 기반 WeChat Pay·Alipay·Line Pay·카드 빌링키로 확장·교체 가능하도록 설계한다.
 
 ### 6.3 3-Repo 계약 관리 (OpenAPI 3.1)

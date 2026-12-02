@@ -2,8 +2,8 @@
 
 **프로젝트명:** wangbijib-rms  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.7  
-**최근작성일:** 2026.11.30 16:58:40  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.02 17:35:00  
 **상위 문서:** [README.md](../../README.md)
 
 ---
@@ -60,10 +60,15 @@ erDiagram
 | `name_i18n` | `JSONB` | `NOT NULL DEFAULT '{}'` | 다국어 지점명 (`{"ja": "...", "zh": "..."}`) |
 | `address` | `TEXT` | `NOT NULL DEFAULT ''` | 지점 주소 |
 | `google_map_link` | `TEXT` | `NULL` | Google Maps 링크 |
+| `description_i18n` | `JSONB` | `NOT NULL DEFAULT '{}'` | 다국어 지점 소개 문구 (`{"en": "...", "ko": "..."}`) |
 | `promo_text` | `TEXT` | `NULL` | 지점 프로모션 배너 문구 |
+| `is_new` | `BOOLEAN` | `NOT NULL DEFAULT false` | 신규 오픈 배지(`✨ Newly Opened`) 표시 여부 |
+| `display_order` | `SMALLINT` | `NOT NULL DEFAULT 0` | 예약 화면 지점 목록 노출 순서 (오름차순) |
 | `max_pax` | `SMALLINT` | `NOT NULL DEFAULT 20 CHECK (max_pax >= 0 AND max_pax <= 79)` | 지점별 1팀 최대 예약 인원 (비활성 지점은 `0`) |
-| `cutoff_minutes` | `INT` | `NOT NULL DEFAULT 60 CHECK (cutoff_minutes >= 0)` | 예약 생성·변경·취소 마감 기준 (방문 시각 N분 전) |
+| `cutoff_hours` | `SMALLINT` | `NOT NULL DEFAULT 6 CHECK (cutoff_hours >= 0)` | 예약 생성·변경·취소 마감 기준 (방문 시각 N시간 전, 기본 6시간 전) |
+| `max_advance_days` | `SMALLINT` | `NOT NULL DEFAULT 21 CHECK (max_advance_days >= 1 AND max_advance_days <= 27)` | 최대 사전 예약 가능 일수 (KST 오늘 기준 기본 21일=3주, PayPal 29일 만료 대비 8일 여유 확보) |
 | `time_rules` | `JSONB` | `NOT NULL DEFAULT '[]'` | 요일·공휴일별 브레이크타임(`disable`) / 미노출(`hide`) 규칙 배열 |
+| `telegram_chat_id` | `TEXT` | `NULL` | 지점 직원용 텔레그램 채널/그룹 Chat ID (예약 이벤트 발생 시 본사 통합 채널 `TELEGRAM_CHAT_ID_HQ`와 함께 2곳 동시 발송, 미설정 시 본사 채널만 발송) |
 | `enabled` | `BOOLEAN` | `NOT NULL DEFAULT true` | 온라인 예약 활성화 여부 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
@@ -149,8 +154,9 @@ erDiagram
 | `manage_token_hash` | `TEXT` | `NULL UNIQUE` | 비회원 예약 관리 링크 토큰의 SHA-256 해시 |
 | `pending_expires_at` | `TIMESTAMPTZ` | `NULL` | `PENDING_PAYMENT` 상태 슬롯 점유 만료 시각 (생성 후 15분) |
 | `is_read` | `BOOLEAN` | `NOT NULL DEFAULT false` | 관리자 확인 여부 |
-| `message_sent_at` | `TIMESTAMPTZ` | `NULL` | 알림톡/메시지 최종 발송 시각 |
+| `message_sent_at` | `TIMESTAMPTZ` | `NULL` | 텔레그램 직원 자동 알림 최종 발송 시각 (레거시 카톡 공유 시각 승계) |
 | `email_bounce_status` | `TEXT` | `NOT NULL DEFAULT 'NONE' CHECK (email_bounce_status IN ('NONE','BOUNCED','CORRECTED'))` | 이메일 반송(오류) 추적 상태 |
+| `duplicate_excluded` | `BOOLEAN` | `NOT NULL DEFAULT false` | 관리자가 개별 중복 제외 처리한 예약 여부 (향후 자동 중복 묶임 방지) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 
@@ -164,17 +170,18 @@ erDiagram
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 결제 이력 ID |
 | `reservation_id` | `UUID` | `NOT NULL FK -> reservations(id) ON DELETE CASCADE` | 대상 예약 ID |
-| `provider` | `TEXT` | `NOT NULL CHECK (provider IN ('paypal','legacy_squarespace','bank_transfer'))` | 결제 수단/제공사 |
+| `provider` | `TEXT` | `NOT NULL CHECK (provider IN ('paypal','legacy_squarespace'))` | 결제 수단/제공사 (해외 고객 전용, 국내 고객은 캐치테이블·네이버예약 별도 운영) |
 | `order_id` | `TEXT` | `NULL UNIQUE` | PG 주문 ID (PayPal Order ID 등) |
 | `authorization_id` | `TEXT` | `NULL UNIQUE` | 가승인 ID (PayPal Authorization ID) |
 | `capture_id` | `TEXT` | `NULL UNIQUE` | 매입 ID (PayPal Capture ID) |
 | `amount` | `NUMERIC(10,2)` | `NOT NULL CHECK (amount >= 0)` | 결제/가승인 금액 |
 | `currency` | `CHAR(3)` | `NOT NULL DEFAULT 'USD'` | 통화 코드 |
-| `status` | `TEXT` | `NOT NULL CHECK (status IN ('CREATED','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','FAILED'))` | 결제 트랜잭션 상태 |
+| `status` | `TEXT` | `NOT NULL CHECK (status IN ('CREATED','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','REFUNDED','FAILED'))` | 결제 트랜잭션 상태 |
 | `authorized_at` | `TIMESTAMPTZ` | `NULL` | 가승인 완료 시각 |
 | `expires_at` | `TIMESTAMPTZ` | `NULL` | 가승인 홀드 만료 시각 (PayPal 기준 `authorized_at + 29 days`) |
 | `captured_at` | `TIMESTAMPTZ` | `NULL` | 노쇼 매입 완료 시각 |
 | `voided_at` | `TIMESTAMPTZ` | `NULL` | 방문 완료/취소 홀드 해제 시각 |
+| `refunded_at` | `TIMESTAMPTZ` | `NULL` | 매입 후 환불 완료 시각 (레거시 Squarespace 환불 등) |
 | `raw_payload` | `JSONB` | `NULL` | PG API 응답 및 Webhook 원본 페이로드 (감사·디버깅용) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
@@ -204,6 +211,10 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 연결 시각 |
 
 - **기본키:** `PRIMARY KEY (group_id, reservation_id)`
+- **중복 자동 감지 및 정리 규칙 (레거시 `DuplicateGroupService` 계승):**
+  - **대상:** 오늘(KST) 이후 방문 예정인 `PENDING_PAYMENT` / `CONFIRMED` 예약 중 `duplicate_excluded = false`이고 `CLEARED` 그룹에 속하지 않은 예약.
+  - **판별 조건 (OR):** ① `LOWER(TRIM(guest_email))` 일치 또는 `EMAIL_TYPO_MAP` 정규화 이메일 일치, ② `LOWER(TRIM(guest_name))` 일치(길이 2자 이상), ③ 숫자만 추출한 `guest_phone` 일치(8자리 이상).
+  - **자동 정리:** 예약이 `CANCELLED`되면 소속 `duplicate_group_members`에서 제거하며, 잔여 멤버가 1건 이하가 된 그룹은 고아 방지를 위해 자동 삭제한다. 관리자가 개별 제외한 예약은 `reservations.duplicate_excluded = true`로 표시해 재묶임을 방지한다.
 
 #### `mail_templates` — 이메일 템플릿
 
@@ -365,6 +376,8 @@ CREATE INDEX idx_email_logs_provider_msg
 CREATE INDEX idx_admin_sessions_active
   ON admin_sessions (user_id, expires_at)
   WHERE revoked_at IS NULL;
+CREATE INDEX idx_admin_sessions_expires
+  ON admin_sessions (expires_at);
 CREATE INDEX idx_admin_users_pending
   ON admin_users (created_at DESC)
   WHERE approval_status = 'PENDING';
@@ -384,7 +397,7 @@ CREATE INDEX idx_admin_users_pending
    - `branches.time_rules` 중 `days`에 해당 요일이 포함되고 `start <= slot_time <= end`인 규칙이 있으면:
      - `action = 'hide'` → 슬롯 목록에서 제외(예약 불가)
      - `action = 'disable'` → 슬롯은 노출하되 비활성 라벨(예: `(Break Time)`) 표시 및 예약 불가
-3. **마감 시간(`cutoff_minutes`) 확인:** 현재 시각(KST) 기준 `reserved_at - cutoff_minutes`가 이미 경과한 슬롯은 예약 불가.
+3. **마감 시간(`cutoff_hours`) 확인:** 현재 시각(KST) 기준 `reserved_at - make_interval(hours => cutoff_hours)`가 이미 경과한 슬롯은 예약 불가.
 4. **정원 우선순위 적용:**
    - **1순위 (`slot_overrides`):** `(branch_id, slot_master_id, override_date)` 일치 행 중 `enabled = true`가 존재하면 `slot_overrides.capacity` 반환.
    - **2순위 (`slot_defaults`):** `(branch_id, slot_master_id)` 일치 행이 존재하면 `enabled = true ? capacity : 0` 반환 (비활성 행도 명시 설정으로 취급).
@@ -417,6 +430,8 @@ WHERE branch_id = $1
   1. 잠금 내에서 잔여 슬롯 확인 후 `status = 'PENDING_PAYMENT'`, `deposit_status = 'PENDING'`, `pending_expires_at = NOW() + INTERVAL '15 minutes'`로 선점 INSERT 및 커밋한다.
   2. 고객이 15분 내에 PayPal 가승인을 완료하고 백엔드 검증을 통과하면 `status = 'CONFIRMED'`, `deposit_status = 'AUTHORIZED'`, `pending_expires_at = NULL`로 갱신한다.
   3. **TTL 만료 처리:** 집계 쿼리 자체가 `pending_expires_at > NOW()`를 조건으로 하므로 15분이 지나면 즉시 슬롯이 풀리며, 별도 주기 배치(1~5분 간격)가 만료된 `PENDING_PAYMENT` 건을 `status = 'CANCELLED'`, `deposit_status = 'EXPIRED'`로 정리한다.
+  4. **TTL 만료 직후 지연 가승인 방어:** 15분 만료 이후 `authorize` 요청이나 PayPal Webhook이 뒤늦게 도착하면, 카드 홀드가 방치되지 않도록 백엔드가 즉시 PayPal `Void` API를 호출해 가승인을 자동 해제하고 `reservation_payments`(`VOIDED`) 및 `activity_logs`에 기록한다.
+- **일시·지점 변경 시 원자적 잠금:** 예약의 지점·날짜·시간을 변경할 때는 단일 트랜잭션 내에서 변경 전/후 슬롯 키를 정렬된 순서로 `pg_advisory_xact_lock` 획득(데드락 방지)한 뒤 신규 슬롯 정원을 검증하므로, 신규 슬롯 마감 시 롤백되어 기존 슬롯이 유실되지 않는다.
 
 ---
 
@@ -426,17 +441,17 @@ WHERE branch_id = $1
 
 ### 6.1 지점별 초기 설정 (`branches`)
 
-| 지점명 (`name_en`) | `slug` | `max_pax` | `enabled` | `promo_text` | `time_rules` 요약 |
-|---|---|---:|---|---|---|
-| Wangbijib Jongno Branch | `jongno` | `64` | `true` | `NULL` | 평일(1~5) `14:00~16:59` `disable` `(Break Time)` / 주말·공휴일(0,6) `00:00~16:59` `hide` |
-| Wangbijib City Hall Branch | `city-hall` | `75` | `true` | `NULL` | 전요일(0~6) `14:00~16:59` `disable` `(Break Time)` |
-| Hansik Wangbijib Euljiro Branch | `hansik-euljiro` | `60` | `true` | `NULL` | `[]` |
-| Wangbijib Myeongdong Yukho Branch | `myeongdong-yukho` | `50` | `true` | `NULL` | `[]` |
-| Wangbijib Myeongdong 2nd Branch | `myeongdong-2nd` | `40` | `true` | `NULL` | `[]` |
-| Wangbijib Myeongdong Central Branch | `myeongdong-central` | `38` | `true` | `🧀 Free Grilling Cheese on BBQ meat orders` | `[]` |
-| Hansik Wangbijib Myeongdong Branch | `hansik-myeongdong` | `20` | `true` | `NULL` | `[]` |
-| Hansik Wangbijib Central Branch | `hansik-central` | `46` | `true` | `🧀 Free Grilling Cheese on BBQ meat orders` | `[]` |
-| Wangbijib Myeongdong Main Store Branch | `myeongdong-main` | `0` | `false` | `NULL` | `[]` (온라인 예약 비활성) |
+| 순서 (`display_order`) | 지점명 (`name_en`) | `slug` | `max_pax` | `enabled` | `is_new` | `promo_text` | `time_rules` 요약 |
+|---:|---|---|---:|---|---|---|---|
+| 1 | Wangbijib Myeongdong Central Branch | `myeongdong-central` | `38` | `true` | `false` | `🧀 Free Grilling Cheese on BBQ meat orders` | `[]` |
+| 2 | Hansik Wangbijib Central Branch | `hansik-central` | `46` | `true` | `true` | `🧀 Free Grilling Cheese on BBQ meat orders` | `[]` |
+| 3 | Wangbijib Myeongdong Yukho Branch | `myeongdong-yukho` | `50` | `true` | `false` | `NULL` | `[]` |
+| 4 | Hansik Wangbijib Euljiro Branch | `hansik-euljiro` | `60` | `true` | `false` | `NULL` | `[]` |
+| 5 | Wangbijib Jongno Branch | `jongno` | `64` | `true` | `false` | `NULL` | 평일(1~5) `14:00~16:59` `disable` `(Break Time)` / 주말·공휴일(0,6) `00:00~16:59` `hide` |
+| 6 | Wangbijib City Hall Branch | `city-hall` | `75` | `true` | `false` | `NULL` | 전요일(0~6) `14:00~16:59` `disable` `(Break Time)` |
+| 7 | Wangbijib Myeongdong 2nd Branch | `myeongdong-2nd` | `40` | `true` | `false` | `NULL` | `[]` |
+| 8 | Hansik Wangbijib Myeongdong Branch | `hansik-myeongdong` | `20` | `true` | `false` | `NULL` | `[]` |
+| 9 | Wangbijib Myeongdong Main Store Branch | `myeongdong-main` | `0` | `false` | `false` | `NULL` | `[]` (온라인 예약 비활성) |
 
 #### `time_rules` JSONB 구조 예시 (종로점)
 
@@ -490,7 +505,7 @@ WHERE branch_id = $1
 | 70 ~ 79명 | `$700.00` | 최대 온라인 단체 인원 |
 | 80명 이상 | 예약 불가 | `CHECK (pax BETWEEN 1 AND 79)` + 지점 `max_pax` 초과 차단 |
 
-> PayPal Authorization 홀드는 `authorized_at`으로부터 최대 29일간 유효(`expires_at`)하다. 방문일이 30일 이상 남은 단체 예약의 재승인/별도 안내 정책은 예약 API 설계에서 정의한다.
+> PayPal Authorization 홀드는 `authorized_at`으로부터 최대 29일간 유효(`expires_at`)하다. 전 지점 최대 예약 가능 기간을 `max_advance_days = 21`(3주)로 제한하므로 방문 종료 후 노쇼 정산(`Capture`)까지 최소 8일의 여유가 보장되어 별도 재승인 워크플로우가 불필요하다.
 
 ---
 
@@ -502,16 +517,16 @@ WHERE branch_id = $1
 
 | 순서 | 레거시 시트 | 대상 테이블 | 주요 컬럼 매핑 및 변환 규칙 | 제외 컬럼 |
 |---:|---|---|---|---|
-| 1 | `branch` | `branches` | `id`→`id`, `branch_name_en`→`name_en`, `branch_name_ko`→`name_ko`, `address`, `google_map_link`, `enabled`. `slug`·`max_pax`·`promo_text`·`time_rules`는 6장 시드 규칙 병합 | `calendar_id` |
-| 2 | `slot_master` | `slot_masters` | `id`→`id`, `time`→`slot_time`, `slot`→`default_capacity`, `enabled` | - |
+| 1 | `branch` | `branches` | `id`→`id`, `branch_name_en`→`name_en`, `branch_name_ko`→`name_ko`, `address`, `google_map_link`, `enabled`. `slug`·`display_order`·`is_new`·`max_pax`·`promo_text`·`time_rules`는 6장 시드 규칙 병합 | `calendar_id` |
+| 2 | `slot_master` | `slot_masters` | `id`→`id`, `time`→`slot_time`(Google Sheets 1899년 Date LMT +08:27:52 드리프트 방지를 위해 KST 벽시계 `HH:mm` 문자열/표시값으로 추출), `slot`→`default_capacity`, `enabled` | - |
 | 3 | `slot_default` | `slot_defaults` | `id`→`id`, `branch_id`, `slot_master_id`, `slot`→`capacity`, `enabled` | - |
 | 4 | `slot_override` | `slot_overrides` | `id`→`id`, `branch_id`, `slot_master_id`, `date`→`override_date`, `slot`→`capacity`, `reason`, `enabled` | - |
 | 5 | `user` | `admin_users` | `id`→`id`, `LOWER(user_email)`→`email`, `user_name`→`name`, `UPPER(role)`→`role`, `enabled=true`→`approval_status='APPROVED'` / `enabled=false`→`'DISABLED'` | - |
-| 6 | `user_branch_permission` | `user_branch_permissions` | `id`→`id`, `user_id`, `branch_id`, `enabled` | - |
+| 6 | `user_branch_permission` | `user_branch_permissions` | `id`→`id`, `user_id`, `branch_id`, `enabled` (삭제된 `user_id`/`branch_id` 고아 행은 로그 기록 후 스킵) | - |
 | 7 | `mail_template` | `mail_templates` | `id`→`id`, `template_name`, `body_html`, `enabled`. 기존 `DEPOSIT_PENDING` ID(`3ed5cdb9-...`)는 `code = 'DEPOSIT_PENDING'` 부여 | - |
-| 8 | `reservation` | `reservations` (+ `reservation_payments`) | `id`→`id`, `response_id`→`legacy_response_id`, `booking_request_date`→`booking_requested_at`, `reservation_date`→`reserved_date` + `slot_time` + `reserved_at`(KST), `customer_name`→`guest_name`, `phone_number`→`guest_phone`(선행 `'` 제거) + `guest_country_code`(`libphonenumber-js` 파생, 식별 불가 시 `'UNKNOWN'`), `email`→`LOWER(guest_email)`, `notes`(선행 `'` 제거), `internal_notes`, `private_notes`, `is_read`, `message_sent_at`, `deposit_amount`. `reservation_code`는 `WBJ-YYYYMMDD-<id 앞 4자리 대문자>`로 결정적 생성 | `email_thread_id`, `calendar_id`, `event_id` |
-| 9 | `duplicate_group` | `duplicate_groups`, `duplicate_group_members` | 평면 행(`group_id`, `reservation_id`)을 `group_id` 기준으로 그룹화하여 `duplicate_groups`(`group_code`, `UPPER(group_type)`, `UPPER(status)`, `mail_sent_at`)와 `duplicate_group_members`(`group_id`, `reservation_id`)로 정규화 분리 | 시트 행 단위 `id` |
-| 10 | `activity_log` | `activity_logs` | `id`→`id`, `timestamp`→`created_at`, `actor_type = 'ADMIN'`(이메일 부재 시 `'SYSTEM'`), `actor_email`, `actor_name`, `ip`, `action`, `target_type`, `target_id`, `target`→`target_summary`, `details`, `UPPER(status)`→`status` | - |
+| 8 | `reservation` | `reservations` (+ `reservation_payments`) | `id`→`id`, `response_id`→`legacy_response_id`, `booking_request_date`→`booking_requested_at`, `reservation_date`→`reserved_date` + `slot_time` + `reserved_at`(KST), `customer_name`→`guest_name`, `phone_number`→`guest_phone`(선행 `'` 제거) + `guest_country_code`(`libphonenumber-js` 파생, 식별 불가 시 `'UNKNOWN'`), `email`→`LOWER(guest_email)`, `notes`(선행 `'` 제거), `internal_notes`, `private_notes`, `is_read`, `message_sent_at`, `deposit_amount`(통화 기호/콤마 제거 후 수치 파싱). `reservation_code`는 `WBJ-YYYYMMDD-<id 앞 4자리 대문자>`(동일 일자 충돌 시 6자리 확장)로 결정적 생성 | `email_thread_id`, `calendar_id`, `event_id` |
+| 9 | `duplicate_group` | `duplicate_groups`, `duplicate_group_members` (+ `reservations.duplicate_excluded`) | `group_id`가 `cleared_<reservationId>` 패턴인 개별 제외 행은 해당 예약의 `reservations.duplicate_excluded = true`로 전환. 그 외 평면 행은 `group_id` 기준으로 그룹화하여 `duplicate_groups`(`group_code`, `UPPER(group_type)`, `UPPER(status)`, `mail_sent_at`)와 `duplicate_group_members`로 분리 (존재하지 않는 `reservation_id` 고아 행은 스킵) | 시트 행 단위 `id` |
+| 10 | `activity_log` | `activity_logs` | `id`→`id`, `timestamp`→`created_at`, `actor_type = 'ADMIN'`(이메일 부재 시 `'SYSTEM'`), `actor_email`, `actor_name`, `ip`, `action`, `target_type`, `target_id`, `target`→`target_summary`, `details`, `status`는 `'완료'`/`'SUCCESS'`→`'SUCCESS'`, `'실패'`/`'FAILURE'`→`'FAILURE'`로 매핑 (텍스트 컬럼 선행 `'` 제거) | - |
 
 ### 8.2 상태값 변환 매핑 (`reservation`)
 
@@ -522,6 +537,7 @@ WHERE branch_id = $1
 | `confirm` | 방문일 경과 여부 무관 | `CONFIRMED` | 확정 예약 승계 |
 | `pending` | 9인 미만 또는 보증금 완료 | `CONFIRMED` | 신규 시스템은 1~8인 즉시 확정 기준 |
 | `pending` | 9인 이상 + `deposit_status = 'pending'` + 미래 예약 | `PENDING_PAYMENT` | 레거시 이관 건은 수동 확인 기간 부여(`pending_expires_at` 별도 설정) |
+| `pending` | 9인 이상 + `deposit_status = 'pending'` + 과거 예약 | `CANCELLED` | 과거 미입금 건은 `deposit_status = 'EXPIRED'`로 정리 (`PENDING_PAYMENT` 불변조건 유지) |
 | `cancel` | 전체 | `CANCELLED` | 취소 예약 승계 |
 
 #### 보증금 상태 (`deposit_status`) 및 레거시 결제 레코드 생성
@@ -529,14 +545,14 @@ WHERE branch_id = $1
 | 레거시 `deposit_status` | 신규 `reservations.deposit_status` | `reservation_payments` 이관 |
 |---|---|---|
 | `n/a` (또는 공백) | `NA` | 생성 안 함 |
-| `pending` | `PENDING` | 생성 안 함 |
+| `pending` | `PENDING` (과거 미입금 `pending` 예약은 `EXPIRED`) | 생성 안 함 |
 | `confirm` | `CAPTURED` | `provider = 'legacy_squarespace'`, `status = 'CAPTURED'`, `captured_at = deposit_paid_at` 레코드 1건 생성 |
-| `refund` | `REFUNDED` | `provider = 'legacy_squarespace'`, `status = 'VOIDED'`, `captured_at = deposit_paid_at`, `voided_at = deposit_refund_at` 레코드 1건 생성 |
+| `refund` | `REFUNDED` | `provider = 'legacy_squarespace'`, `status = 'REFUNDED'`, `captured_at = deposit_paid_at`, `refunded_at = deposit_refund_at` 레코드 1건 생성 |
 
 ### 8.3 멱등성 및 검증 원칙
 
 - **재실행 안전성:** 모든 테이블 이관은 기존 UUID를 유지하며 `INSERT ... ON CONFLICT (id) DO NOTHING`(마스터/시드 병합 대상은 `DO UPDATE`)으로 작성해 중복 적재를 원천 차단한다. `reservations`는 `legacy_response_id` 유니크 제약으로 2차 방어한다.
-- **데이터 정제:** 기존 GAS에서 시트 수식 오인식을 막기 위해 `notes`·`phone_number` 앞에 붙였던 선행 작은따옴표(`'`)를 마이그레이션 시 일괄 제거한다.
+- **데이터 정제:** 기존 GAS에서 시트 수식 오인식을 막기 위해 `notes`·`phone_number` 및 `activity_log` 텍스트 컬럼(`safeCell`) 앞에 붙였던 선행 작은따옴표(`'`)를 마이그레이션 시 일괄 제거한다. 레거시 `reservation` 중 `pax <= 0` 또는 `pax > 79` 같은 이상 데이터는 사전 리포트에 출력하고 수동 확인 또는 격리 처리한다.
 - **컷오버 검증:** 이관 직후 ① 테이블별 총 건수 대조, ② 전환 시점 기준 미래 예약(`reserved_date >= CURRENT_DATE`) 전수 비교(지점·일시·인원·상태·보증금), ③ 미래 예약 대상 `manage_token_hash` 발급(필요 시 고객 안내용)을 완료한 뒤 Google Sheets 및 GAS를 아카이브한다.
 
 ---
