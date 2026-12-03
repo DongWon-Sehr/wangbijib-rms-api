@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.03 16:21:32  
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.04 08:34:09  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -248,7 +248,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 
 ### 4.6 환경변수 관리 및 `dev` 오발송 차단 가드레일
 
-Git에는 `.env.example`(앱)과 `ops/.env.backup.example`(호스트 스크립트)만 추적하고, OCI VM의 `.env.prod` / `.env.dev`(`chmod 600`)에 시크릿을 완전 분리 보관한다.
+Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스크립트 공용), OCI VM의 `.env.prod` / `.env.dev`(`chmod 600`)에 시크릿을 완전 분리 보관한다.
 
 #### `dev` / `local` 오발송 차단 가드레일
 
@@ -267,11 +267,10 @@ Git에는 `.env.example`(앱)과 `ops/.env.backup.example`(호스트 스크립�
 | `API_PROD_TAG` / `API_DEV_TAG` | 호스트 Compose `.env` | 배포 이미지 태그 고정 및 즉시 롤백용 (`<sha>`, `dev-<sha>`) |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID_TEST` | `.env.prod` / `.env.dev` / `.env.local` | 텔레그램 봇 토큰(`prod` 필수 시크릿)·비운영 테스트 채널(`DevGuardTelegramAdapter` 리다이렉트 대상, DB에 의존하지 않음). **본사 예약(`HQ`)·알림(`ALERT`)·지점별 Chat ID는 환경변수로 두지 않으며** DB(`telegram_channels`·`branches.telegram_chat_id`)에만 저장한다(초기값은 아래 시드 파일, 이후 `ADMIN` 전용 콘솔 설정 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
 | `EMAIL_DRY_RUN` / `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS` | `.env.dev` / `.env.local` | 비운영 환경 Brevo 오발송 차단 화이트리스트·Dry-Run 제어 |
-| `DATA_GO_KR_SERVICE_KEY` | `.env.prod` / `.env.dev` / `.env.local` | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 서비스키 — `sync-public-holidays` 배치·콘솔 "지금 동기화" 공휴일 조회용 (읽기 전용 공공 API라 `dev`에서도 실제 키 사용 가능) |
-| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | 호스트 스크립트 `/opt/wangbijib/.env.backup` (`chmod 600`, 템플릿 `ops/.env.backup.example`) | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명 (앱 `.env.example`에는 두지 않음, 5.3절) |
-| `TELEGRAM_BOT_TOKEN` (호스트 사본) | 호스트 스크립트 `/opt/wangbijib/.env.backup` | 호스트 경보 발송용 봇 토큰 **사본**. 앱의 `TELEGRAM_BOT_TOKEN`과 같은 값이며 교체 시 함께 갱신한다 |
-| `ALERT_TELEGRAM_CHAT_ID` | 호스트 스크립트 `/opt/wangbijib/.env.backup` (`chmod 600`) | 백업 실패·디스크·컨테이너 재시작 경보를 보낼 본사 알림 채널 Chat ID의 **호스트 전용 사본**(앱 환경변수 아님). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
-| `BACKUP_AGE_PUBLIC_KEY` | 호스트 스크립트 `/opt/wangbijib/.env.backup` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
+| `DATA_GO_KR_SERVICE_KEY` | `.env.prod` / `.env.dev` / `.env.local` | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 서비스키 — `sync-public-holidays` 배치·콘솔 "지금 동기화" 공휴일 조회용 (읽기 전용 공공 API라 `dev`에서도 실제 키 사용 가능). 포털 마이페이지의 **Decoding 키** 를 넣는다(HTTP 클라이언트가 쿼리 파라미터를 인코딩하므로 Encoding 키는 이중 인코딩으로 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`). 승인 직후 약 1시간은 같은 오류가 날 수 있다 |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `.env.prod` | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명. 호스트 스크립트(`ops/backup-db.sh`)만 읽고 앱 코드는 읽지 않는다. `dev` VM은 백업하지 않으므로 비운다 (5.3절) |
+| `TELEGRAM_CHAT_ID_ALERT` | `.env.prod` / `.env.dev` | 백업 실패·디스크·컨테이너 재시작 경보를 보낼 본사 알림 채널 Chat ID의 **호스트 스크립트용 사본**(앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
+| `BACKUP_AGE_PUBLIC_KEY` | `.env.prod` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
 | `LEGACY_SPREADSHEET_ID` / `GOOGLE_SERVICE_ACCOUNT_JSON_PATH` | 1회성 이관 컨테이너 | Google Sheets → PostgreSQL 과거 데이터 1회 이관 시 사용 |
 
 #### 텔레그램 채널 시드 파일 (`seed/telegram-channels.local.json`)
@@ -302,12 +301,12 @@ Git에는 `.env.example`(앱)과 `ops/.env.backup.example`(호스트 스크립�
   3. 로컬 임시 파일 즉시 삭제 (`shred` / `rm -f`)
 - **DR 설정 백업 대상:** DB 덤프 외에 VM 재구축 시 즉시 복구할 수 있도록 **`.env.prod`(암호화), `Caddyfile`, `compose.prod.yml`** 변경 시점 스냅샷을 동일하게 `age` 암호화해 R2 `dr-config/` 경로에 버전 보관한다.
 - **보관 정책:** Cloudflare R2 Lifecycle Rule로 최근 **30일** 보관 후 자동 삭제.
-- **백업 실패 텔레그램 즉시 알림:** 백업 스크립트(`ops/backup-db.sh`, `set -euo pipefail` + `trap` 에러 핸들러)에서 `pg_dump`, 암호화, R2 업로드 중 어느 단계라도 실패하면 **텔레그램 봇 API로 본사 알림 채널(호스트 전용 `.env.backup`의 `ALERT_TELEGRAM_CHAT_ID`, 4.6절)에 `[시스템]` 태그와 실패 원인·시각을 즉시 발송** 한다.
+- **백업 실패 텔레그램 즉시 알림:** 백업 스크립트(`ops/backup-db.sh`, `set -euo pipefail` + `trap` 에러 핸들러)에서 `pg_dump`, 암호화, R2 업로드 중 어느 단계라도 실패하면 **텔레그램 봇 API로 본사 알림 채널(`.env.prod`의 `TELEGRAM_CHAT_ID_ALERT`, 4.6절)에 `[시스템]` 태그와 실패 원인·시각을 즉시 발송** 한다.
 - **복구 검증:** 분기 1회(최초 오픈 전 1회 필수) 임시 PostgreSQL 컨테이너에 R2 암호화 덤프를 복호화·복원(`pg_restore`)해 무결성과 RTO를 검증한다.
 
 ### 5.3 호스트 스크립트 (`ops/`, Git 커밋)
 
-백업·호스트 점검 스크립트와 systemd 유닛은 `wangbijib-rms-api` 저장소의 `ops/` 디렉터리에 커밋해 변경 이력을 관리한다. **현재 저장소에는 `ops/setup-host.sh`(서버 초기 설정)와 `ops/.env.backup.example`이 존재하며**, 나머지 스크립트·유닛(`ops/backup-db.sh`, `ops/check-host.sh`, `ops/systemd/*`)은 구현 단계에서 작성·커밋 예정이다.
+백업·호스트 점검 스크립트와 systemd 유닛은 `wangbijib-rms-api` 저장소의 `ops/` 디렉터리에 커밋해 변경 이력을 관리한다. **현재 저장소에는 `ops/setup-host.sh`(서버 초기 설정)만 존재하며**, 나머지 스크립트·유닛(`ops/backup-db.sh`, `ops/check-host.sh`, `ops/systemd/*`)은 구현 단계에서 작성·커밋 예정이다.
 
 | 경로 | 역할 |
 |---|---|
@@ -315,11 +314,10 @@ Git에는 `.env.example`(앱)과 `ops/.env.backup.example`(호스트 스크립�
 | `ops/backup-db.sh` *(구현 단계 작성 예정)* | `pg_dump`(`postgres-prod`, `--format=custom`) → `age` 공개키 암호화 → Cloudflare R2 업로드 → 로컬 임시 파일 삭제. 어느 단계든 실패하면 알림 채널에 `[시스템]` 텔레그램 경보 |
 | `ops/check-host.sh` *(구현 단계 작성 예정)* | 디스크 사용률 **80% 이상**, 컨테이너 비정상 재시작(재시작 횟수 증가) 감지 시 알림 채널에 `[시스템]` 텔레그램 경보 |
 | `ops/systemd/*.service`, `ops/systemd/*.timer` *(구현 단계 작성 예정)* | 백업 매일 `04:00 KST`(`prod` VM만 활성화), 호스트 점검 **5분** 간격(`prod`·`dev` VM 모두) 실행 유닛 |
-| `ops/.env.backup.example` *(현재 존재)* | 서버 전용 `.env.backup` 템플릿 (placeholder 값만) |
 
-- **시크릿 분리:** 스크립트에는 시크릿이 없으며 서버 전용 `/opt/wangbijib/.env.backup`(`chmod 600`, Git 미추적 — `.gitignore`의 `ops/.env.backup`)에서 `R2_*` 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`(호스트 경보용 사본), `ALERT_TELEGRAM_CHAT_ID`를 읽는다. 운영자가 VM에서 `ops/.env.backup.example`을 복사해 직접 작성한다. `dev` VM은 백업을 하지 않으므로 호스트 점검 경보용 `TELEGRAM_BOT_TOKEN`·`ALERT_TELEGRAM_CHAT_ID`만 채운다(`R2_*`·`BACKUP_AGE_PUBLIC_KEY` 비움).
-- **배포:** CI 배포 잡이 `ops/`를 VM의 `/opt/wangbijib/ops/`로 복사하고, 변경된 유닛이 있으면 `systemctl daemon-reload` 후 해당 타이머를 재시작(`enable --now`)한다. `.env.backup`은 배포 대상이 아니다.
-- **공개 저장소 보안 규칙:** 저장소가 Public이므로 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 버킷명·키 등 환경 고유 값은 `.env.backup`에만 둔다.
+- **시크릿 분리:** 스크립트에는 시크릿이 없으며 앱과 같은 VM 환경 파일(`/opt/wangbijib/.env.prod` / `.env.dev`, `chmod 600`, Git 미추적)에서 `R2_*` 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`를 읽는다(템플릿은 `.env.example` 하나). `dev` VM은 백업을 하지 않으므로 `R2_*`·`BACKUP_AGE_PUBLIC_KEY`를 비운다.
+- **배포:** CI 배포 잡이 `ops/`를 VM의 `/opt/wangbijib/ops/`로 복사하고, 변경된 유닛이 있으면 `systemctl daemon-reload` 후 해당 타이머를 재시작(`enable --now`)한다. `.env.prod`/`.env.dev`는 배포 대상이 아니다.
+- **공개 저장소 보안 규칙:** 저장소가 Public이므로 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 버킷명·키 등 환경 고유 값은 VM의 `.env.prod`/`.env.dev`에만 둔다.
 
 ---
 
@@ -363,7 +361,7 @@ Git에는 `.env.example`(앱)과 `ops/.env.backup.example`(호스트 스크립�
 | **`dev` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:dev-<sha>`, `:dev`) → **Tailscale Ephemeral Auth Key** 로 사설망 합류 → **`dev` VM** SSH 접속 → `docker compose pull api-dev` → DB 마이그레이션(`docker compose run --rm api-dev pnpm db:migrate`) → `API_DEV_TAG=dev-<sha> docker compose up -d api-dev` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
 | **`main` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → **Tailscale Ephemeral Auth Key** 로 사설망 합류 → **`prod` VM** SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm api-prod pnpm db:migrate`) → `API_PROD_TAG=<sha> docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
 
-- **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `/opt/wangbijib/ops/`로 복사하고 변경된 systemd 유닛이 있으면 `systemctl daemon-reload` 및 타이머 재시작을 수행한다(5.3절). 서버 전용 `/opt/wangbijib/.env.backup`은 덮어쓰지 않는다.
+- **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `/opt/wangbijib/ops/`로 복사하고 변경된 systemd 유닛이 있으면 `systemctl daemon-reload` 및 타이머 재시작을 수행한다(5.3절). 서버 전용 `/opt/wangbijib/.env.prod`/`.env.dev`는 덮어쓰지 않는다.
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.
   - 구버전 컨테이너 교체 완료 및 안정화 확인 후 후속 배포에서 **Contract(구 컬럼 제거, `NOT NULL` 제약 강화)** 를 수행한다. 이로써 배포 실패 시 이전 이미지 태그로 즉시 롤백해도 스키마 호환성이 유지된다.
@@ -375,7 +373,7 @@ Git에는 `.env.example`(앱)과 `ops/.env.backup.example`(호스트 스크립�
 
 - **헬스체크 엔드포인트:** `GET https://api.wangbijib-restaurant.com/health` (API 프로세스 + PostgreSQL 연결 확인)
 - **외부 업타임 체크:** UptimeRobot 등 무료 모니터링으로 5분 간격 `/health` 점검 및 장애 시 이메일/텔레그램 알림 채널 `[시스템]` 알림
-- **서버 자원 및 백업 점검:** 호스트 스크립트(`ops/check-host.sh`·`ops/backup-db.sh`, 5.3절)로 디스크 사용률(80% 이상 경고), 컨테이너 비정상 재시작, 일일 R2 암호화 백업 실패 시 알림 채널(`.env.backup`의 `ALERT_TELEGRAM_CHAT_ID`)에 `[시스템]` 태그로 즉시 알림 발송
+- **서버 자원 및 백업 점검:** 호스트 스크립트(`ops/check-host.sh`·`ops/backup-db.sh`, 5.3절)로 디스크 사용률(80% 이상 경고), 컨테이너 비정상 재시작, 일일 R2 암호화 백업 실패 시 알림 채널(`.env.prod`/`.env.dev`의 `TELEGRAM_CHAT_ID_ALERT`)에 `[시스템]` 태그로 즉시 알림 발송
 - **구조화 로그 점검:** Pino JSON 로그(PII 레닥션 적용)를 `docker compose logs`로 조회하며 `requestId` 기준으로 요청·결제·Webhook·배치 흐름을 추적한다.
 
 ---
@@ -396,7 +394,7 @@ Git에는 `.env.example`(앱)과 `ops/.env.backup.example`(호스트 스크립�
 - [ ] Cloudflare R2 버킷 생성, 30일 Lifecycle Rule 설정 및 `age` 암호화 키 발급(비밀키 오프라인 보관)
 - [ ] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화 및 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)
 - [ ] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
-- [ ] `prod` VM에 `ops/.env.backup.example`을 복사해 `/opt/wangbijib/.env.backup` 작성(`chmod 600`) — `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`(사본), `ALERT_TELEGRAM_CHAT_ID`(DB `ALERT` 값과 동일) — 후 `ops/systemd` 타이머 활성화 확인
+- [ ] `prod` VM `/opt/wangbijib/.env.prod`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM `.env.dev`는 `TELEGRAM_CHAT_ID_ALERT`만) 후 `ops/systemd` 타이머 활성화 확인
 - [ ] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
 - [ ] Brevo 도메인 SPF/DKIM/DMARC DNS 등록 및 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/brevo`) 등록
 - [ ] `admin.wangbijib-restaurant.com` 추가 보호 필요 여부 검토 (기본 로그인 외 IP 제한 또는 Cloudflare Access 적용 여부)

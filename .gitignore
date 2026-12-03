@@ -5,5 +5,3 @@
 docs/operations/*.local.md
 seed/*.local.json
 graphify-out/
-ops/.env.backup
-!ops/.env.backup.example
