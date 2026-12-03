@@ -8,10 +8,16 @@
 ## 문서 관리
 - 설계(아키텍처, 데이터 모델, 인프라, 기능 명세 등)가 수정되면 관련 문서 파일(예: `README.md`, `docs/` 하위 문서) 및 `.env.example`을 함께 업데이트한다.
 - 문서를 수정할 때는 상단의 **버전** 과 **최근작성일** 을 반드시 갱신한다.
-  - **버전:** 기존 표기 형식 유지 (예: `Draft 0.1` → `Draft 0.2`)
+  - **버전:** 기존 표기 형식 유지 (예: `Draft 0.1` → `Draft 0.2`). **커밋 1회당 1번만** 올린다(같은 커밋에 포함될 수정을 여러 번 해도 버전은 한 번만 증가, 최근작성일은 수정 시마다 갱신).
   - **최근작성일:** `YYYY.MM.DD HH:mm:ss` (현재 로컬 시각 기준)
 - 마크다운 볼드(`**...**`) 문법을 사용할 때는 시작 `**` 앞과 끝 `**` 뒤에 문자가 바로 붙지 않도록 반드시 공백(스페이스바)을 넣는다. (행 시작·행 끝·문장 끝 마침표/쉼표 제외. 예: `**예약(9인+)** 은`, `상단의 **버전** 과 **최근작성일** 을`, `( **참고** )`)
 
 ## GitHub CLI (`gh`)
 - 이 프로젝트에서 `gh`를 사용할 때는 항상 `DongWon-Sehr` 계정을 사용한다.
 - `gh` 명령 실행 전 `gh auth status`로 활성 계정을 확인하고, 다른 계정으로 설정되어 있으면 `gh auth switch -u DongWon-Sehr`로 전환한 뒤 작업한다.
+
+## graphify (지식 그래프)
+- `graphify-out/graph.json`이 있으면 코드·구조 질문에서 첫 grep·검색·파일 읽기 전에 `graphify query "<질문>"`을 먼저 실행한다. 관계는 `graphify path "<A>" "<B>"`, 개념은 `graphify explain "<개념>"`을 쓴다.
+- 코드를 수정한 뒤에는 `graphify update .`로 그래프를 갱신한다(AST 기반, API 비용 없음). 문서만 바뀐 경우는 필요 시 `/graphify --update`.
+- `graphify-out/`은 로컬 산출물이므로 커밋하지 않는다(`.gitignore` 대상). git 훅(post-commit/post-checkout/post-merge)이 자동 갱신한다.
+- 도구별 설정: Claude Code는 `CLAUDE.md` + `.claude/settings.json`(PreToolUse 훅), Antigravity(agy)는 `.agents/rules/graphify.md`·`.agents/workflows/graphify.md`.

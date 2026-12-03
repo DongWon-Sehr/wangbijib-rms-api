@@ -1,0 +1,15 @@
+{
+  "HQ": "-1000000000000",
+  "ALERT": "-1000000000000",
+  "branches": {
+    "myeongdong-central": "-1000000000000",
+    "hansik-central": "-1000000000000",
+    "myeongdong-yukho": "-1000000000000",
+    "hansik-euljiro": "-1000000000000",
+    "jongno": "-1000000000000",
+    "city-hall": "-1000000000000",
+    "myeongdong-2nd": "-1000000000000",
+    "hansik-myeongdong": "-1000000000000",
+    "myeongdong-main": "-1000000000000"
+  }
+}

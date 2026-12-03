@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.12.02 22:42:00  
+**버전:** Draft 0.11  
+**최근작성일:** 2026.12.03 14:03:16  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -41,6 +41,7 @@
 | 80명 이상 | 예약 불가 | 온라인 차단 (`wangbijib@gmail.com` 직접 문의 안내) |
 
 > 지점별 `branches.max_pax`가 79명보다 작은 경우 해당 지점 상한을 초과하는 인원은 보증금 구간과 무관하게 `400 MAX_PAX_EXCEEDED`로 차단한다.
+> 관리자 수동 생성 예약(`POST /admin/reservations`)은 위 구간과 무관하게 보증금을 적용하지 않고(`deposit_status = 'NA'`) 즉시 `CONFIRMED`로 생성한다([reservation-and-slot-policy.md](./reservation-and-slot-policy.md) 5.3.1절).
 
 ---
 
@@ -67,7 +68,7 @@ sequenceDiagram
     Note over API,PP: TX 종료 후 외부 PG 호출
     API->>PP: POST /v2/checkout/orders (intent=AUTHORIZE)
     alt Create Order 실패
-        API->>DB: 보상 트랜잭션 (선점 레코드 삭제 / 해제)
+        API->>DB: 보상 트랜잭션 (예약 EXPIRED 전환 + 감사 로그, 행 삭제 금지)
         API-->>Guest: 502 PAYMENT_PROVIDER_ERROR
     else Create Order 성공
         API->>DB: INSERT reservation_payments (payment_kind=INITIAL, status=CREATED, order_id)
@@ -81,26 +82,27 @@ sequenceDiagram
 ```
 
 1. **Step 3 (짧은 DB TX — 슬롯 선점):** 64-bit Advisory Lock 내에서 잔여 정원을 확인하고 `reservations`에 `status = 'PENDING_PAYMENT'`, `deposit_status = 'PENDING'`, `pending_expires_at = NOW() + INTERVAL '15 minutes'`를 INSERT 후 즉시 커밋한다.
-2. **Step 3.5 (TX 외부 — PayPal Order 생성 및 보상 삭제):** 커밋 직후 PayPal `Create Order` (`intent: "AUTHORIZE"`)를 호출한다. 성공 시 `reservation_payments`에 `payment_kind = 'INITIAL'`, `status = 'CREATED'`, `order_id`, `authorized_amount = deposit_amount`를 저장한다. **PayPal 호출이 실패하면 즉시 보상 트랜잭션으로 선점한 `reservations` 레코드를 삭제** 하여 유령 슬롯 점유를 막고 `502 PAYMENT_PROVIDER_ERROR`를 반환한다.
+2. **Step 3.5 (TX 외부 — PayPal Order 생성 및 보상 만료 처리):** 커밋 직후 PayPal `Create Order` (`intent: "AUTHORIZE"`)를 호출한다. 성공 시 `reservation_payments`에 `payment_kind = 'INITIAL'`, `status = 'CREATED'`, `order_id`, `authorized_amount = deposit_amount`를 저장한다. **PayPal 호출이 실패하면 즉시 보상 트랜잭션으로 선점한 `reservations` 레코드를 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`로 전환** 하고 감사 로그(`RESERVATION_EXPIRE`)를 남겨 유령 슬롯 점유를 막은 뒤 `502 PAYMENT_PROVIDER_ERROR`를 반환한다. 예약 행은 삭제하지 않는다.
 3. **Step 4 (고객 승인 완료 — `authorize`):** 고객이 15분 내에 PayPal JS SDK 승인을 마치면 `POST /public/reservations/:code/paypal/authorize`를 호출한다. 백엔드는 PayPal `Authorize Order`를 실행해 반환된 `authorizationId`, 승인 금액(`authorized_amount`), 통화(`USD`), 만료 시각(`expires_at = authorized_at + 29 days`)을 서버 측 산정 금액과 대조 검증한 뒤 `status = 'CONFIRMED'`, `deposit_status = 'AUTHORIZED'`, `pending_expires_at = NULL`로 확정한다.
+4. **Step 4' (서버 측 완결 — `CHECKOUT.ORDER.APPROVED` Webhook):** 고객이 PayPal 승인 직후 탭을 닫거나 네트워크가 끊겨 Step 4 호출이 도착하지 않으면, 고객은 결제를 마쳤다고 인식하는데 예약은 15분 뒤 `EXPIRED`가 되는 사고가 생긴다. 이를 막기 위해 백엔드는 `CHECKOUT.ORDER.APPROVED` Webhook 수신 시 해당 주문이 아직 확정 전(`PENDING_PAYMENT` 예약 또는 `CREATED` 상태 `INCREMENTAL` 주문)이고 TTL 이내이면 **Step 4와 동일한 authorize·검증·확정을 서버가 직접 수행** 하고 확정 메일을 발송한다. 클라이언트 경로와 Webhook 경로는 같은 `PayPal-Request-Id`(`auth:{paymentId}`)와 결제 행 상태 검사로 멱등하게 수렴하며, 늦게 도착한 쪽은 이미 확정된 결과(`200 OK`)를 그대로 반환한다.
 
 ### 3.2 15분 TTL 만료 및 지연 승인(Late Authorization) 자동 `Void`
 
 - **신규 예약 (`PENDING_PAYMENT`):** 15분(`reservations.pending_expires_at`)이 경과하면 슬롯 점유는 즉시 해제되며, 정리 배치에 의해 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`로 확정된다.
-- **인원 증가 차액 추가 가승인 (`INCREMENTAL`):** 15분(`reservation_payments.pending_expires_at`)이 경과하거나 고객이 결제 중 이탈하면 해당 추가 주문 행만 `status = 'EXPIRED'`로 전환되며, **기존 확정 예약(원래 인원·일시·원래 가승인)은 전혀 훼손되지 않고 그대로 유지** 된다.
-- **지연 승인 방어:** 15분 만료 직후 고객의 `authorize` / `authorize-additional` 요청이 도착하거나 PayPal `PAYMENT.AUTHORIZATION.CREATED` Webhook이 지연 수신된 경우, 이미 예약 또는 추가 주문이 `EXPIRED` 상태(또는 `pending_expires_at <= NOW()`)라면:
-  1. 백엔드는 카드 홀드가 방치되지 않도록 **즉시 PayPal `Void` API를 호출** 해 해당 `authorizationId`를 자동 해제한다.
-  2. 해당 `reservation_payments` 행을 `VOIDED`로 기록하고 감사 로그(`PAYMENT_LATE_AUTH_VOIDED`)를 남긴다. (추가 가승인 지연 승인인 경우에도 기존 확정 예약의 원래 가승인에는 영향을 주지 않는다.)
+- **증원 재가승인(교체) (`INCREMENTAL`):** 15분(`reservation_payments.pending_expires_at`)이 경과하거나 고객이 결제 중 이탈하면 해당 교체 주문 행만 `status = 'EXPIRED'`로 전환되며, **기존 확정 예약(원래 인원·일시·원래 가승인)은 전혀 훼손되지 않고 그대로 유지** 된다.
+- **지연 승인 방어:** 15분 만료 직후 고객의 `authorize` / `authorize-additional` 요청이 도착하거나 PayPal `PAYMENT.AUTHORIZATION.CREATED` Webhook이 지연 수신된 경우, 이미 예약 또는 교체 주문이 `EXPIRED` 상태(또는 `pending_expires_at <= NOW()`)라면:
+  1. 백엔드는 카드 홀드가 방치되지 않도록 **`PAYPAL_VOID` outbox 작업을 기록하고 즉시 실행** 해 해당 `authorizationId`를 자동 해제한다(실패 시 `process-outbox`가 재시도).
+  2. 해당 `reservation_payments` 행을 `VOIDED`로 기록하고 감사 로그(`PAYMENT_LATE_AUTH_VOIDED`)를 남긴다. (증원 재가승인(교체)의 지연 승인인 경우에도 기존 확정 예약의 기존 가승인에는 영향을 주지 않는다.)
   3. 고객에게 **`409 PAYMENT_TTL_EXPIRED`** 에러와 함께 *"결제 대기 시간(15분)이 초과되어 결제 요청이 만료되었으며, 카드 가승인은 자동 해제(청구 없음)되었습니다."* 안내를 반환한다. (Webhook 경로로 뒤늦게 해제된 경우 `PAYMENT_EXPIRED_VOIDED` 안내 메일 발송)
 
 ### 3.3 `authorized_amount`, `captured_amount` 및 위약금 메타데이터 분리 관리
 
-다중(`1:N`) 가승인 및 부분 매입(`Partial Capture` — D-2 50% 위약금 취소 등)의 정합성과 정산 감사 추적을 보장하기 위해 결제 금액·구분·위약금 컬럼을 역할별로 엄격히 분리한다.
+증원 재가승인(교체) 및 부분 매입(`Partial Capture` — D-2 50% 위약금 취소 등)의 정합성과 정산 감사 추적을 보장하기 위해 결제 금액·구분·위약금 컬럼을 역할별로 엄격히 분리한다.
 
 | 테이블.컬럼 | 의미 | 갱신 시점 |
 |---|---|---|
-| `reservations.deposit_amount` | 현재 예약에 연결된 **활성 `AUTHORIZED` 결제 건들의 `authorized_amount` 총합** (USD 기준, API 응답 필드 `totalAuthorizedAmountUsd`로 단일화) | 최초 가승인 확정 시 기록, 인원 증가 차액 추가 가승인(`INCREMENTAL`) 확정 시 합산 증액( **인원 축소 시 감액하지 않고 원액 유지** ) |
-| `reservation_payments.payment_kind` | 결제 건 구분 (`'INITIAL'` \| `'INCREMENTAL'`) | 최초 예약 주문 생성 시 `'INITIAL'`, 인원 증가 차액 주문 생성 시 `'INCREMENTAL'` |
+| `reservations.deposit_amount` | 현재 예약의 **단일 활성 `AUTHORIZED` 결제 건의 `authorized_amount`** (USD 기준, API 응답 필드 `totalAuthorizedAmountUsd`로 단일화) | 최초 가승인 확정 시 기록, 증원 재가승인(교체, `INCREMENTAL`) 확정 시 새 결제 건 금액(`calcDeposit(newPax)`)으로 교체( **인원 축소 시 감액하지 않고 원액 유지** ) |
+| `reservation_payments.payment_kind` | 결제 건 구분 (`'INITIAL'` \| `'INCREMENTAL'`) | 최초 예약 주문 생성 시 `'INITIAL'`, 증원 재가승인(교체) 주문 생성 시 `'INCREMENTAL'` (인원 증가로 보증금 구간이 오를 때 새 인원 기준 보증금 전액을 가승인하는 교체 건) |
 | `reservation_payments.authorized_amount` | 해당 결제 건으로 PayPal에 실제 가승인(홀드)된 원금 | `authorize` / `authorize-additional` 확정 시 기록 ( **불변** ) |
 | `reservation_payments.captured_amount` | 위약금 구간 취소(D-2 50% / D-1·당일 100%) 또는 노쇼 확정 시 해당 건에서 실제 매입 완료된 금액 (`NULL` 또는 `> 0`) | `capture` 확정 시 기록 (`0 < captured_amount <= authorized_amount`) |
 | `reservation_payments.refunded_amount` | 매입 완료 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액 (`NUMERIC(10,2) NULL`, USD 기준) | `refund` 확정 시 기록 (`0 < refunded_amount <= captured_amount`; 전액 환불 시 `REFUNDED`, 50% 부분 환불 시 `PARTIALLY_REFUNDED`) |
@@ -108,27 +110,43 @@ sequenceDiagram
 | `reservation_payments.net_amount` | 본사 PayPal 계정 순수령액이자 지점 정산 기준액 (`net_amount = captured_amount - paypal_fee`, `NUMERIC(10,2) NULL`, USD 기준) | `Capture` 확정 시 `seller_receivable_breakdown`에서 추출·기록 (`Void` 시 `NULL`) |
 | `reservation_payments.penalty_rate` | 적용된 위약금 비율 (`0` / `50` / `100`, `%`) | `Void`(`0`) 또는 `Capture`(`50` / `100`) 확정 시 기록 |
 | `reservation_payments.capture_reason` | 보증금 매입 사유 (`NO_SHOW`, `LATE_CANCEL_50`, `LATE_CANCEL_100`, `ADMIN_MANUAL`) | `Capture` 확정 시 기록 |
-| `reservation_payments.pending_changes_json` | `INCREMENTAL` 추가 가승인 대기 중 기존 확정 예약을 덮어쓰지 않고 임시 보관하는 변경 예정 값 (`pax`, `reservedDate`, `slotTime`, `notes`) | 추가 주문 생성 시 저장, 추가 가승인 확정 시 예약에 원자적 반영 |
-| `reservation_payments.pending_expires_at` | `INCREMENTAL` 추가 가승인 주문(`status = 'CREATED'`)의 결제 대기 만료 시각 (`NOW() + 15분`) | 추가 주문 생성 시 설정, 확정 또는 만료 시 정리 |
+| `reservation_payments.pending_changes_json` | `INCREMENTAL` 재가승인(교체) 대기 중 기존 확정 예약을 덮어쓰지 않고 임시 보관하는 변경 예정 값 (`pax`, `reservedDate`, `slotTime`, `notes`) | 교체 주문 생성 시 저장, 재가승인 확정 시 예약에 원자적 반영 |
+| `reservation_payments.pending_expires_at` | `INCREMENTAL` 재가승인(교체) 주문(`status = 'CREATED'`)의 결제 대기 만료 시각 (`NOW() + 15분`) | 교체 주문 생성 시 설정, 확정 또는 만료 시 정리 |
 
-### 3.4 인원 증가 시 셀프 차액 추가 가승인 (`1:N`) 및 다중 가승인 관리
+### 3.4 인원 증가 시 셀프 증원 재가승인(교체) 및 단일 활성 가승인 원칙
 
-고객은 비회원 관리 페이지(`/r/:token`)에서 변경 마감(`modify_cutoff_minutes`, 기본 30분 전)까지 **차액만 추가 PayPal 가승인** 하여 기존 예약을 취소하지 않고 셀프 증원할 수 있다.
+고객은 비회원 관리 페이지(`/r/:token`)에서 변경 마감(`modify_cutoff_minutes`, 기본 30분 전)까지 **새 인원 기준 보증금 전액을 새 PayPal 주문으로 가승인** 하여 기존 예약을 취소하지 않고 셀프 증원할 수 있다(증원 재가승인(교체)). 새 가승인이 확정되면 기존 가승인은 해제되어 예약에는 항상 활성 가승인 1건만 남는다.
 
-1. **차액 산정 공식 (`8인 이하 → 9인+` 및 `9인+ → 상위 구간` 공통):**
-   - `additionalAmountUsd = calcDeposit(newPax) - totalAuthorizedAmountUsd` (단, `newPax <= MIN(79, branch.max_pax)`).
-   - `additionalAmountUsd > 0`이면 차액 추가 가승인 절차를 개시하고, `additionalAmountUsd <= 0`(동일 구간 변경 또는 과거 축소 후 원래 가승인 한도 내 재증원)이면 추가 결제 없이 즉시 변경을 반영한다.
+1. **재가승인 금액 및 필요 여부 (`8인 이하 → 9인+` 및 `9인+ → 상위 구간` 공통):**
+   - `newDepositAmountUsd = calcDeposit(newPax)` (단, `newPax <= MIN(79, branch.max_pax)`). 차액이 아니라 **새 인원 기준 보증금 전액** 이다.
+   - `newDepositAmountUsd > totalAuthorizedAmountUsd`이면 증원 재가승인(교체) 절차를 개시하고, `newDepositAmountUsd <= totalAuthorizedAmountUsd`(동일 구간 변경 또는 과거 축소 후 기존 가승인 한도 내 재증원)이면 추가 결제 없이 즉시 변경을 반영한다.
+   - **날짜 연기로 인한 재가승인:** 인원 증가가 없더라도 새 방문일이 활성 가승인 만료 범위를 벗어나면(`new reserved_date + 3일 > expires_at`, 5절) 같은 교체 절차로 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`을 재가승인한다(인원 축소 시 감액 없음 원칙 유지 — 증원 재가승인은 정의상 `calcDeposit(newPax)`가 더 크므로 재가승인 금액은 사유와 무관하게 이 식으로 통일된다). 인원 증가와 동시 발생 시 1회로 처리하며 응답의 `reauthorizationReason`(`"PAX_INCREASE"` \| `"DATE_EXPIRY"` \| `"BOTH"`)으로 사유를 구분한다.
 2. **기존 확정 예약 보호 (2단계 커밋):**
-   - `PATCH /public/manage/:token`에서 추가 가승인이 필요할 때 기존 `reservations` 레코드를 즉시 덮어쓰지 않는다.
-   - `reservation_payments`에 `payment_kind = 'INCREMENTAL'`, `status = 'CREATED'`, `authorized_amount = additionalAmountUsd`, `pending_changes_json`(변경 예정 `pax`/`reservedDate`/`slotTime`/`notes`), `pending_expires_at = NOW() + INTERVAL '15 minutes'`로 추가 PayPal Order를 생성하고 `requiresAdditionalDeposit: true`, `additionalAmountUsd`, `paypal.orderId`, `paymentExpiresAt`를 반환한다.
-   - 고객이 PayPal JS SDK 승인을 완료한 뒤 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key` 필수)를 호출하면, PayPal `Authorize Order` 검증 후 단일 DB 트랜잭션(일시 변경 포함 시 Advisory Lock으로 새 슬롯 정원 재검증)에서 해당 결제 건을 `AUTHORIZED`로 확정하고 `reservations.pax`, `reservations.deposit_amount`(활성 가승인 총합), `reservations.deposit_status = 'AUTHORIZED'` 및 `pending_changes_json`의 변경사항을 원자적으로 반영한다.
-   - 고객이 추가 결제 중 이탈하거나 15분 TTL이 경과하면 추가 주문만 `EXPIRED` 처리되며 **기존 확정 예약(원래 인원·원래 가승인)은 전혀 훼손되지 않고 유지** 된다. (대기 중 대상 슬롯이 마감되었거나 TTL 경과 직후 지연 승인이 도착한 경우, 방금 승인된 추가 `authorizationId`를 즉시 자동 `Void`하고 기존 확정 예약을 유지한 채 `409 SLOT_FULL` 또는 `409 PAYMENT_TTL_EXPIRED`를 반환한다.)
-3. **다중(`1:N`) 활성 가승인 관리 규칙:**
-   - 1개 예약은 `reservation_payments`에 복수의 활성 `AUTHORIZED` 건(`INITIAL` 1건 + `INCREMENTAL` 0..N건, 또는 8인 이하에서 증원된 경우 `INCREMENTAL` 1..N건)을 가질 수 있다.
-   - **총 보증금 (`reservations.deposit_amount` / API `totalAuthorizedAmountUsd`):** 해당 예약의 활성 `AUTHORIZED` 결제 건들의 `authorized_amount` 합계(`SUM(authorized_amount)`).
-   - **유효 만료일 (`earliestExpiresAt`):** 활성 `AUTHORIZED` 결제 건들 중 **가장 빠른 만료일(`MIN(expires_at)`)** 을 기준으로 D-3 만료 임박 알림 및 날짜 연기 안전선(`MIN(expires_at) - 24h`)을 검증한다.
-   - **일괄 순회 실행:** `Void` / `Partial Capture(50%)` / `Full Capture(100%)` / `Refund`는 해당 예약의 **모든 대상 활성 건을 순회** 하여 각각 PayPal API를 실행한다. (예: D-2 50% 취소 시 `$100` + `$100` 2건을 보유한 예약은 각 건에 대해 `$50` + `final_capture: true`를 각각 호출해 총 `$100` 매입 · `$100` 자동 해제)
-   - **부분 실패 복구 (Reconciliation):** 다중 건 순회 중 일부만 성공하고 일부가 실패한 경우, 성공한 건은 DB에 즉시 반영하고 미처리 건은 `AUTHORIZED`(환불 시 `CAPTURED`)로 남긴 채 건별 결과를 포함한 `502 PAYMENT_PROVIDER_ERROR`를 반환한다. 이후 콘솔에서 동일 작업을 재실행하면 미처리 건만 선택적으로 재처리해 정합성을 완결한다.
+   - `PATCH /public/manage/:token`에서 재가승인이 필요할 때 기존 `reservations` 레코드를 즉시 덮어쓰지 않는다.
+   - `reservation_payments`에 `payment_kind = 'INCREMENTAL'`, `status = 'CREATED'`, `authorized_amount = newDepositAmountUsd`, `pending_changes_json`(변경 예정 `pax`/`reservedDate`/`slotTime`/`notes`), `pending_expires_at = NOW() + INTERVAL '15 minutes'`로 새 PayPal Order(전액)를 생성하고 `requiresAdditionalDeposit: true`, `newDepositAmountUsd`, `paypal.orderId`, `paymentExpiresAt`를 반환한다.
+   - 고객이 PayPal JS SDK 승인을 완료한 뒤 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key` 필수)를 호출하면, PayPal `Authorize Order` 검증 후 단일 DB 트랜잭션(일시 변경 포함 시 Advisory Lock으로 새 슬롯 정원 재검증)에서 새 결제 건을 `AUTHORIZED`로 확정하고 `reservations.pax`, `reservations.deposit_amount`(새 결제 건 금액), `reservations.deposit_status = 'AUTHORIZED'` 및 `pending_changes_json`의 변경사항을 원자적으로 반영한다. **같은 트랜잭션에서 기존 활성 가승인 건은 `VOID_PENDING`(해제 대기)으로 전환하고 `PAYPAL_VOID` outbox 작업을 기록** 하며, 해제 완료 시 `VOIDED`로 전환한다(실패 시 `process-outbox` 재시도, `DEAD` 시 알림 채널 `[시스템]` 경보 후 `VOID_PENDING` 유지).
+   - **고객 안내:** 기존 홀드 해제가 카드사에 반영되기까지 3~7영업일이 걸릴 수 있어 고객 카드에 일시적으로 홀드 2건(기존 + 신규)이 보일 수 있다. 관리 화면 결과 안내와 `BOOKING_MODIFIED` 메일에 이를 명시한다.
+   - 고객이 재가승인 결제 중 이탈하거나 15분 TTL이 경과하거나 승인이 실패하면 교체 주문만 `EXPIRED` 처리되며 **기존 확정 예약(원래 인원)과 기존 가승인은 전혀 훼손되지 않고 유지** 된다. (대기 중 대상 슬롯이 마감되었거나 TTL 경과 직후 지연 승인이 도착한 경우, 방금 승인된 새 `authorizationId`를 즉시 자동 `Void`하고 기존 확정 예약·기존 가승인을 유지한 채 `409 SLOT_FULL` 또는 `409 PAYMENT_TTL_EXPIRED`를 반환한다.)
+   - **대기 주문 1건 원칙 및 버전 고정 (경합 방지):**
+     - 예약당 결제 대기(`CREATED`) `INCREMENTAL` 주문은 최대 1건이다(부분 유니크 인덱스 `uq_reservation_payments_one_pending_incremental`). 대기 중 새 `PATCH`가 오면 기존 대기 주문을 `EXPIRED`로 대체한 뒤 처리한다(미승인 주문이므로 카드 홀드 없음).
+     - 교체 주문 생성 시 현재 `reservations.version`을 `base_version`에 저장한다. 대기 중 고객·관리자의 다른 변경으로 `version`이 바뀌면 그 대기 주문은 즉시 `EXPIRED` 처리된다.
+     - `authorize-additional` 처리 시 같은 `orderId`의 결제 행이 `CHECKOUT.ORDER.APPROVED` Webhook(3.1절 Step 4')으로 이미 `AUTHORIZED` 확정·반영되었으면 PayPal을 재호출하지 않고 확정 결과를 `200 OK`로 그대로 반환한다. 요청 주문이 현재 대기 주문과 다르거나(대체되어 `EXPIRED`된 주문 등) `base_version`이 현재 `version`과 다르면 PayPal `Authorize`를 호출하지 않고 `409 VERSION_CONFLICT`를 반환한다. `Authorize` 호출 후 확정 트랜잭션에서 버전 불일치가 발견되면 방금 승인된 새 가승인을 `PAYPAL_VOID` outbox 작업으로 해제하고(기존 가승인은 유지) 동일하게 `409 VERSION_CONFLICT`를 반환한다. 이로써 오래된 `pending_changes_json`이 이후 변경(예: `notes` 수정)을 덮어쓰지 않는다.
+3. **단일 활성 가승인 원칙:**
+   - 1개 예약은 `reservation_payments`에 **활성 `AUTHORIZED` 건을 최대 1건** 만 가진다(최초 `INITIAL` 또는 마지막으로 확정된 `INCREMENTAL` 교체 건).
+   - **총 보증금 (`reservations.deposit_amount` / API `totalAuthorizedAmountUsd`):** 활성 결제 건의 `authorized_amount`.
+   - **유효 만료일 (API `depositExpiresAt`):** 활성 결제 건의 `expires_at`. 날짜 연기 시 재가승인 필요 여부(`new reserved_date + 3일 <= expires_at`, 5절)를 이 값으로 판정한다. 재가승인(교체)이 확정되면 새 건의 29일 만료 기간이 새로 시작되는 이점이 있다.
+   - **실행 대상:** `Void` / `Partial Capture(50%)` / `Full Capture(100%)`는 활성 `AUTHORIZED` 건 1건에, `Refund`는 매입 완료(`CAPTURED`) 건에 대해 PayPal API를 실행한다.
+   - **실패 복구 (Outbox 자동 재시도):** 예약 상태 변경(취소·노쇼 등)과 결제 `outbox_jobs`를 한 트랜잭션에 커밋한 뒤 실행하므로, PayPal 호출이 실패해도 예약 상태 변경은 이미 확정되어 있다. 실패한 결제 건은 `AUTHORIZED`(환불 시 `CAPTURED`)로 남아 `process-outbox`(매 1분, 최대 1시간 간격 백오프, 최대 8회)가 자동 재시도한다. API는 `200 OK`와 함께 `depositProcessing`(성공 시 `"COMPLETED"`, 재시도 대기 시 `"RETRYING"`)을 반환하며, 최대 시도 초과(`DEAD`) 건만 알림 채널 `[시스템]` 경보 후 콘솔 `[재시도]`(`POST /admin/reservations/:id/deposit/retry`)로 다시 대기열에 넣는다.
+
+### 3.5 관리자 지점 이동 시 가승인 이전 (`TRANSFERRED`)
+
+관리자 지점 이동(`POST /admin/reservations/:id/transfer`, [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) 5.3.2절)은 원래 예약 취소 + 대상 지점 새 예약 생성이지만, **보증금은 해제·재승인 없이 그대로 새 예약으로 옮긴다.**
+
+- **가승인 재연결:** 원래 예약에 활성 `AUTHORIZED` 결제 건이 있으면 같은 DB 트랜잭션에서 그 `reservation_payments` 행의 `reservation_id`만 새 예약으로 갱신한다. PayPal 호출(`Void`·신규 `Authorize`)은 없으며 `authorization_id`·`authorized_amount`·`expires_at`은 그대로 유지된다(단일 활성 가승인 원칙 유지).
+- **예약 보증금 필드:** 새 예약 `deposit_status = 'AUTHORIZED'`, `deposit_amount` = 원래 값 복사. 원래 예약 `deposit_status = 'TRANSFERRED'`(가승인을 다른 예약으로 이전함 — 위약금·매입·환불 대상 아님).
+- **이력 행:** 이미 종결된 과거 결제 행(`VOIDED`·`EXPIRED` 등)은 원래 예약에 남긴다. 결제 대기(`CREATED`) `INCREMENTAL` 주문이 있으면 `version` 변경 규칙(3.4절)에 따라 `EXPIRED` 처리된다.
+- **만료 범위:** 새 방문일이 `new reserved_date + 3일 > expires_at`이면 관리자는 카드를 새로 승인받을 수 없으므로 이동을 **`409 REAUTHORIZATION_REQUIRED`** 로 거절한다(5절 2항과 동일). 이 경우 고객이 관리 링크에서 먼저 날짜를 변경(재가승인)한 뒤 이동하거나, 원래 날짜로 이동한다.
+- **정산·통계:** `TRANSFERRED`는 매입·정산·보증금 통계(`depositCapturedUsd`·`depositNetSettlementUsd`) 집계 대상이 아니다. 이후 위약금·노쇼 매입·자동 `Void`는 새 예약의 활성 결제 건 기준으로 처리된다.
 
 ---
 
@@ -136,81 +154,96 @@ sequenceDiagram
 
 ### 4.1 보증금(`AUTHORIZED`) 예약 취소·노쇼 4단계 정책 (KST D-Day 기준)
 
-기존 레거시 단체 예약 환불 정책을 승계하여, 활성 보증금(`deposit_status = 'AUTHORIZED'`)을 보유한 예약(추후 인원을 8인 이하로 축소한 예약 포함)의 취소 및 노쇼에 아래 **4단계 위약금 정책** 을 적용한다. 다중(`1:N`) 활성 가승인 건이 존재하는 경우 **모든 활성 `AUTHORIZED` 건을 순회** 하여 원래 총 가승인액 기준으로 실행한다.
+기존 레거시 단체 예약 환불 정책을 승계하여, 활성 보증금(`deposit_status = 'AUTHORIZED'`)을 보유한 예약(추후 인원을 8인 이하로 축소한 예약 포함)의 취소 및 노쇼에 아래 **4단계 위약금 정책** 을 활성 가승인 건의 `authorized_amount` 기준으로 적용한다. 취소·노쇼의 보증금 처리는 고객 셀프 취소 또는 관리자 상태 변경(`PATCH /admin/reservations/:id/status`의 `depositAction`)으로만 실행하며, 별도 매입 엔드포인트는 두지 않는다.
 
 - **D-Day 계산 기준:** 매장 현지 시각 **`Asia/Seoul (KST)` 달력 일수** 기준 — `daysUntilVisit = reserved_date_kst - today_kst` (시간 단위가 아닌 KST 자정 기준 달력 일수 차이).
 
-| 구분 (KST 달력 일수 기준) | 적용 시점 | 위약금 / 해제 | PayPal REST API v2 처리 (활성 건 전체 순회) | `penalty_rate` / `capture_reason` | 수수료 및 비고 |
+| 구분 (KST 달력 일수 기준) | 적용 시점 | 위약금 / 해제 | PayPal REST API v2 처리 (활성 가승인 건) | `penalty_rate` / `capture_reason` | 수수료 및 비고 |
 |---|---|:---:|---|---|---|
-| **방문 3일 전 이전** (`daysUntilVisit >= 3`) | D-3 23:59 KST까지 | 위약금 **0%** (100% 해제) | **`Void`** (각 활성 건 전액 해제) | `0` / `NULL` | 청구 `$0`, PayPal 수수료 `$0` |
-| **방문 2일 전** (`daysUntilVisit === 2`) | D-2 00:00~23:59 KST | 위약금 **50%** (50% 해제) | **`Partial Capture`** (각 활성 건 `authorized_amount × 50%` + `final_capture: true`) | `50` / `LATE_CANCEL_50` | 잔여 50% 홀드 자동 해제, 매입된 50%에만 PayPal 수수료 부과 |
-| **방문 1일 전** (`daysUntilVisit === 1`) | D-1 00:00~23:59 KST | 위약금 **100%** (환불 불가) | **`Full Capture`** (각 활성 건 `authorized_amount × 100%` + `final_capture: true`) | `100` / `LATE_CANCEL_100` | 원래 총 가승인액 전액 매입 |
-| **방문 당일 취소 또는 노쇼 (`NO_SHOW`)** (`daysUntilVisit <= 0`) | D-Day 00:00~방문 1분 전 취소, 또는 노쇼 확정 | 위약금 **100%** (환불 불가) | **`Full Capture`** (각 활성 건 `authorized_amount × 100%` + `final_capture: true`) | `100` / `LATE_CANCEL_100` 또는 `NO_SHOW` | 원래 총 가승인액 전액 매입 |
-| **정상 방문 완료** | 방문 완료 (방문 당일 D+0 ~ D+2 내 노쇼 미마킹) | 위약금 **0%** (100% 해제) | 방문일 +3일 **자동 `Void` 배치** (`04:00 KST`) 또는 현장 요청 시 콘솔 **`[보증금 해제(Void)]`** (활성 건 전체 해제) | `0` / `NULL` | `CONFIRMED` 유지, 수수료 `$0`, 카드사 실제 해제 반영 3~7영업일 소요 가능 (8인 이하로 축소한 `AUTHORIZED` 예약도 동일 대상) |
+| **방문 3일 전 이전** (`daysUntilVisit >= 3`) | D-3 23:59 KST까지 | 위약금 **0%** (100% 해제) | **`Void`** (전액 해제) | `0` / `NULL` | 청구 `$0`, PayPal 수수료 `$0` |
+| **방문 2일 전** (`daysUntilVisit === 2`) | D-2 00:00~23:59 KST | 위약금 **50%** (50% 해제) | **`Partial Capture`** (`authorized_amount × 50%` + `final_capture: true`) | `50` / `LATE_CANCEL_50` | 잔여 50% 홀드 자동 해제, 매입된 50%에만 PayPal 수수료 부과 |
+| **방문 1일 전** (`daysUntilVisit === 1`) | D-1 00:00~23:59 KST | 위약금 **100%** (환불 불가) | **`Full Capture`** (`authorized_amount × 100%` + `final_capture: true`) | `100` / `LATE_CANCEL_100` | 원래 총 가승인액 전액 매입 |
+| **방문 당일 취소 또는 노쇼 (`NO_SHOW`)** (`daysUntilVisit <= 0`) | D-Day 00:00~방문 1분 전 취소, 또는 노쇼 확정 | 위약금 **100%** (환불 불가) | **`Full Capture`** (`authorized_amount × 100%` + `final_capture: true`) | `100` / `LATE_CANCEL_100` 또는 `NO_SHOW` | 원래 총 가승인액 전액 매입 |
+| **정상 방문 완료** | 방문 완료 (방문 당일 D+0 ~ D+2 내 노쇼 미마킹) | 위약금 **0%** (100% 해제) | 방문일 +3일 **자동 `Void` 배치** (`04:00 KST`) 또는 현장 요청 시 콘솔 **`[보증금 해제(Void)]`** (`POST .../deposit/void`) | `0` / `NULL` | `CONFIRMED` 유지, 수수료 `$0`, 카드사 실제 해제 반영 3~7영업일 소요 가능 (8인 이하로 축소한 `AUTHORIZED` 예약도 동일 대상) |
 
 > **PayPal `Partial Capture` (`final_capture: true`) 채택 사유:**
 > - **Full Capture 후 50% Refund 방식의 한계:** PayPal은 부분·전액 환불 시 최초 매입(100%)에 부과된 결제 수수료를 매장에 돌려주지 않아 매장이 불필요한 수수료 손실을 부담한다.
 > - **Void 후 50% 재결제 방식의 한계:** 기존 가승인을 해제한 뒤 고객에게 재결제를 요청하면 결제 이탈(먹튀) 위험이 크다.
-> - **최적 해법 (`Partial Capture` + `final_capture: true`):** 각 활성 가승인 건에 단일 API 호출로 `authorized_amount × 50%`만 매입하고 잔여 50% 홀드를 자동 해제하므로 이탈 위험이 없고, 매입된 50% 금액에만 PayPal 수수료가 부과된다.
+> - **최적 해법 (`Partial Capture` + `final_capture: true`):** 활성 가승인 건에 단일 API 호출로 `authorized_amount × 50%`만 매입하고 잔여 50% 홀드를 자동 해제하므로 이탈 위험이 없고, 매입된 50% 금액에만 PayPal 수수료가 부과된다.
 
 ### 4.2 인원 축소 원보증금 유지, 위약금 구간 날짜 연기 차단 및 관리자 취소 예외
 
 1. **인원 축소 시 보증금 원액 유지 (9인+ 구간 내 축소 및 9인+ → 8인 이하 축소 모두 공통):**
    - 인원을 축소하더라도 **보증금 감액이나 자동 `Void`를 수행하지 않고 원래 가승인 총액과 `deposit_status = 'AUTHORIZED'`를 그대로 유지** 한다.
    - 인원 축소로는 보증금이나 위약금을 우회할 수 없으므로, **D-2 이후에도 변경 마감(기존 방문 30분 전)까지 고객 셀프 인원 축소를 허용** 한다.
-   - 정상 방문 시 방문일 +3일 자동 `Void` 배치(또는 현장 요청 시 콘솔 `[보증금 해제(Void)]`)로 원래 가승인 건(들) 전체를 해제하며(8인 이하로 줄어든 예약도 `deposit_status = 'AUTHORIZED'`이면 동일하게 해제 대상), 늦은 취소(D-2 50% / D-1·당일 100%) 및 노쇼(100%) 시에도 **원래 총 가승인액 기준** 으로 50% / 100%를 매입한다.
+   - 정상 방문 시 방문일 +3일 자동 `Void` 배치(또는 현장 요청 시 콘솔 `[보증금 해제(Void)]`)로 원래 가승인을 해제하며(8인 이하로 줄어든 예약도 `deposit_status = 'AUTHORIZED'`이면 동일하게 해제 대상), 늦은 취소(D-2 50% / D-1·당일 100%) 및 노쇼(100%) 시에도 **원래 총 가승인액 기준** 으로 50% / 100%를 매입한다.
 2. **위약금 구간 진입 후 고객 셀프 날짜 변경(연기) 차단 (`daysUntilVisit <= 2`, D-2 00:00 KST 이후):**
    - 고객이 D-2 이후 예약을 미래 날짜(D+4 이상)로 연기한 뒤 위약금 0%로 취소하는 어뷰징을 원천 차단한다.
    - 보증금(`AUTHORIZED`) 보유 예약이 `daysUntilVisit <= 2` 구간에 진입하면 **고객 셀프 날짜 변경(연기)을 차단** 한다 (`409 MODIFY_RESTRICTED_PENALTY_WINDOW`).
-   - D-2 이후에도 **동일 날짜 내 시간 변경** (가능 시·새 슬롯 6시간 전 마감 충족), **요청사항(`notes`) 수정**, **인원 축소** (원래 가승인 유지), **인원 증가** (보증금 구간 상승 시 차액 추가 가승인)는 변경 마감(30분 전)까지 허용하며, 날짜 연기가 필요한 고객에게는 매장 직접 문의(`wangbijib@gmail.com`)를 안내한다.
+   - D-2 이후에도 **동일 날짜 내 시간 변경** (가능 시·새 슬롯 6시간 전 마감 충족), **요청사항(`notes`) 수정**, **인원 축소** (원래 가승인 유지), **인원 증가** (보증금 구간 상승 시 증원 재가승인(교체))는 변경 마감(30분 전)까지 허용하며, 날짜 연기가 필요한 고객에게는 매장 직접 문의(`wangbijib@gmail.com`)를 안내한다.
 3. **관리자 수동 취소 시 예외 처리 (`PATCH /admin/reservations/:id/status` → `CANCELLED`):**
    - 가승인(`AUTHORIZED`) 상태에서 관리자가 수동 취소할 때 기본 선택값은 현재 KST D-Day 4단계 정책대로 자동 제안된다 (`D-3+`: `VOID`, `D-2`: `CAPTURE_50`, `D-1`·당일: `CAPTURE_100`).
+   - 관리자 취소·노쇼의 보증금 처리는 이 상태 변경 요청의 **`depositAction`** (`VOID` \| `CAPTURE_50` \| `CAPTURE_100`, 생략 시 위 D-Day 기본값)으로만 지정한다. `NO_SHOW` 전환은 항상 `CAPTURE_100`이다.
    - **`MANAGER` 이상 (`ADMIN` 및 할당 지점 `MANAGER`)** 은 0~2일 전(`daysUntilVisit <= 2`) 구간에서도 매장 귀책(임시 휴무·설비 장애 등)·불가항력·현장 예외 상황 시 사유(`reason`) 입력 후 선택사항에 따라 **전체 해제(`VOID`, 100% 환불)**, **50% 해제(`CAPTURE_50`, 50% 환불)**, 또는 **환불 불가(`CAPTURE_100`)** 를 선택할 수 있으며 모든 예외 처리는 감사 로그에 기록된다.
 
 ### 4.3 시나리오별 처리 매트릭스
 
 | 시나리오 | 허용 여부 | PayPal API 호출 | `reservations.status` | `deposit_status` | 금액 / 비고 |
 |---|:---:|---|---|---|---|
-| **8인 이하 → 9인+ 증가** | **허용** (변경 마감 30분 전까지) | 차액 추가 `Order` → `Authorize` (`INCREMENTAL`) | 승인 전 기존 유지 → 승인 시 `CONFIRMED` | `AUTHORIZED` | 차액(`calcDeposit(newPax)`) 추가 가승인. 추가 결제 이탈·15분 TTL 만료 시 기존 확정 예약(원래 인원) 원형 유지 |
-| **9인+ 구간 상승** (예: 12인 `$100` → 22인 `$200`) | **허용** (변경 마감 30분 전까지) | 차액(`$100`) 추가 `Order` → `Authorize` (`1:N`, `INCREMENTAL`) | `CONFIRMED` | `AUTHORIZED` | `additionalAmountUsd = calcDeposit(newPax) - totalAuthorizedAmountUsd`. 기존 `$100` + 추가 `$100` = 총 `$200` 보유. 이탈·만료 시 기존 예약·가승인 유지 |
-| **9인+ 동일 구간 변경 / 기가승인 한도 내 증원** (예: 10인→15인, 25인 `$200`→12인 후 22인 재증원) | 허용 | 없음 (`additionalAmountUsd <= 0`) | `CONFIRMED` | `AUTHORIZED` 유지 | 추가 가승인 없이 즉시 반영 |
+| **8인 이하 → 9인+ 증가** | **허용** (변경 마감 30분 전까지) | 새 인원 기준 전액 `Order` → `Authorize` (`INCREMENTAL`, 증원 재가승인) | 승인 전 기존 유지 → 승인 시 `CONFIRMED` | `AUTHORIZED` | `newDepositAmountUsd = calcDeposit(newPax)` 가승인(기존 가승인 없음). 결제 이탈·15분 TTL 만료 시 기존 확정 예약(원래 인원) 원형 유지 |
+| **9인+ 구간 상승** (예: 12인 `$100` → 22인 `$200`) | **허용** (변경 마감 30분 전까지) | 새 인원 기준 전액(`$200`) `Order` → `Authorize` (`INCREMENTAL`, 증원 재가승인(교체)) → 기존 `$100` 가승인 `PAYPAL_VOID` | `CONFIRMED` | `AUTHORIZED` | `newDepositAmountUsd = calcDeposit(newPax)`. 확정 후 활성 가승인은 새 `$200` 1건, 기존 `$100`은 해제(카드사 반영 3~7영업일 — 일시적 홀드 2건 안내). 이탈·만료·실패 시 기존 예약·기존 가승인 유지 |
+| **9인+ 동일 구간 변경 / 기가승인 한도 내 증원** (예: 10인→15인, 25인 `$200`→12인 후 22인 재증원) | 허용 | 없음 (`newDepositAmountUsd <= totalAuthorizedAmountUsd`) | `CONFIRMED` | `AUTHORIZED` 유지 | 추가 가승인 없이 즉시 반영 |
 | **9인+ 구간 내 인원 축소** (예: 25인 `$200` → 12인, D-3 이전·D-2 이후 공통) | **허용** (변경 마감 30분 전까지) | **없음** | `CONFIRMED` | `AUTHORIZED` 유지 | **보증금 감액 없음, 자동 `Void` 없음.** 원래 가승인 총액(`$200`) 그대로 유지. 정상 방문·D-3 이전 취소 시 `$200` 전액 `Void`, 늦은 취소·노쇼 시 `$200` 기준 50%/100% 매입 |
-| **9인+ → 8인 이하 인원 축소** (예: 12인 `$100` → 6인, D-3 이전·D-2 이후 공통) | **허용** (변경 마감 30분 전까지) | **없음** *(자동 `Void` 없음)* | `CONFIRMED` | **`AUTHORIZED` 유지** | **보증금 감액·자동 `Void` 없음.** 원래 가승인(`$100`) 그대로 유지. 정상 방문 시 콘솔에서 `[보증금 해제(Void)]` 실행, 늦은 취소·노쇼 시 원래 총액 기준 50%/100% 매입 |
+| **9인+ → 8인 이하 인원 축소** (예: 12인 `$100` → 6인, D-3 이전·D-2 이후 공통) | **허용** (변경 마감 30분 전까지) | **없음** *(자동 `Void` 없음)* | `CONFIRMED` | **`AUTHORIZED` 유지** | **보증금 감액·자동 `Void` 없음.** 원래 가승인(`$100`) 그대로 유지. 정상 방문 시 노쇼 미처리면 방문일 +3일 자동 전액 `Void`(고객 요청 시 직원이 콘솔 `[보증금 해제(Void)]`로 즉시 해제 가능), 늦은 취소·노쇼 시 원래 총액 기준 50%/100% 매입 |
+| **D-3 이전 보증금 예약 날짜 연기 — 만료 범위 내** (`new reserved_date + 3일 <= expires_at`) | 허용 | 없음 | `CONFIRMED` | `AUTHORIZED` 유지 | 결제 절차 없이 일시만 변경 |
+| **D-3 이전 보증금 예약 날짜 연기 — 만료 범위 초과** | 허용 (재가승인 필수) | `MAX(calcDeposit(newPax), 현재 활성 가승인액)` `Order` → `Authorize` (`INCREMENTAL`, 교체) → 기존 가승인 `PAYPAL_VOID` | `CONFIRMED` | `AUTHORIZED` | `reauthorizationReason: "DATE_EXPIRY"`(증원 동반 시 `"BOTH"`). 새 가승인으로 29일 재시작. 이탈·만료·실패 시 기존 예약·기존 가승인 유지. 관리자 콘솔 변경은 `409 REAUTHORIZATION_REQUIRED` |
 | **D-2 이후 보증금 예약(`AUTHORIZED`) 날짜 변경(연기)** | **셀프 불가** (`daysUntilVisit <= 2`) | 없음 | 유지 | 유지 | **`409 MODIFY_RESTRICTED_PENALTY_WINDOW`** (동일 날짜 내 시간 변경·`notes`·인원 변경은 허용, 날짜 연기는 `wangbijib@gmail.com` 문의 안내) |
-| **D-3 이전 고객 셀프 취소** (`daysUntilVisit >= 3`) | 허용 | **자동 `Void`** (활성 건 전체 순회) | `CANCELLED` | `VOIDED` | 위약금 `0%`, 수수료 `$0`. 실패 시 취소 미커밋(`502`, 다중 건 부분 실패 시 건별 결과 반환) |
-| **D-2 고객 셀프 취소** (`daysUntilVisit === 2`) | 허용 | **자동 `Partial Capture` 50%** (활성 건별 50% + `final_capture: true`) | `CANCELLED` | `CAPTURED` | 원래 총 가승인액의 `50%` 매입 + 잔여 `50%` 자동 해제 (`penalty_rate = 50`, `capture_reason = 'LATE_CANCEL_50'`). 실패 시 미커밋(`502`) |
-| **D-1 / 당일 고객 셀프 취소** (`daysUntilVisit <= 1`, 방문 1분 전까지) | 허용 | **자동 `Full Capture` 100%** (활성 건별 100% + `final_capture: true`) | `CANCELLED` | `CAPTURED` | 원래 총 가승인액 `100%` 전액 매입 (`penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'`). 실패 시 미커밋(`502`) |
-| **관리자 취소** (`AUTHORIZED` 보유 시) | **`MANAGER` 이상** | 기본은 KST D-Day 정책 자동 제안(`D-3+`: `VOID`, `D-2`: `CAPTURE_50`, `D-1`·당일: `CAPTURE_100`), 0~2일 전 구간에서도 `VOID`·`CAPTURE_50`·`CAPTURE_100` 명시 선택 (활성 건 전체 순회) | `CANCELLED` | `VOIDED` 또는 `CAPTURED` | `ADMIN` 및 할당 지점 `MANAGER` 허용; 0~2일 전 예외 선택 시 `reason` 사유 입력 및 감사 로그 필수 |
-| **정상 방문 완료** (D+0 ~ D+2 노쇼 미마킹, 8인 이하로 축소한 `AUTHORIZED` 건 포함) | 허용 | 방문일 +3일 자동 `Void` 배치(`04:00 KST`) 또는 현장 요청 시 콘솔 `[보증금 해제(Void)]` (활성 건 전체 순회) | **`CONFIRMED` 유지** | `VOIDED` | 별도 `VISITED` 상태 없음. 수수료 `$0`, 카드사 해제 3~7영업일 소요 가능. 자동 해제 시 `activity_logs`(`DEPOSIT_AUTO_VOID`) 기록 |
-| **노쇼 확정** (10분 지각 등) | 허용 | 콘솔 `[노쇼 확정 + 매입(Capture)]` (활성 건 전체 순회) | `NO_SHOW` | `CAPTURED` | 위약금 `100%` — **원래 총 가승인액 기준 100%** 매입 (`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'NO_SHOW'`, 인원 축소 여부 무관) |
-| **매입 완료 건 사후 수동 환불** (0~2일 전 매입·노쇼·오조작 복구) | **`MANAGER` 이상** (`ADMIN` 및 할당 지점 `MANAGER`) | 콘솔 `[보증금 환불(Refund)]` (`CAPTURED` 건 전체 순회, `refundRate: 100 \| 50` 명시 선택 — 50% 시 `amount.value` 지정) | `NO_SHOW` / `CANCELLED` *(필요 시 `ADMIN`이 `CONFIRMED` 복구)* | `REFUNDED` 또는 `PARTIALLY_REFUNDED` | 이중 확인 + `reason` 사유 필수, `refunded_amount` 기록, 감사 로그 + 본사 텔레그램 경보 |
+| **D-3 이전 고객 셀프 취소** (`daysUntilVisit >= 3`) | 허용 | **자동 `Void`** (활성 가승인 건) | `CANCELLED` | `VOIDED` | 위약금 `0%`, 수수료 `$0`. 취소는 즉시 확정, PayPal 처리 실패 시 outbox 자동 재시도 |
+| **D-2 고객 셀프 취소** (`daysUntilVisit === 2`) | 허용 | **자동 `Partial Capture` 50%** (활성 가승인 50% + `final_capture: true`) | `CANCELLED` | `CAPTURED` | 원래 총 가승인액의 `50%` 매입 + 잔여 `50%` 자동 해제 (`penalty_rate = 50`, `capture_reason = 'LATE_CANCEL_50'`). 취소는 즉시 확정, PayPal 처리 실패 시 outbox 자동 재시도 |
+| **D-1 / 당일 고객 셀프 취소** (`daysUntilVisit <= 1`, 방문 1분 전까지) | 허용 | **자동 `Full Capture` 100%** (활성 가승인 100% + `final_capture: true`) | `CANCELLED` | `CAPTURED` | 원래 총 가승인액 `100%` 전액 매입 (`penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'`). 취소는 즉시 확정, PayPal 처리 실패 시 outbox 자동 재시도 |
+| **관리자 취소** (`AUTHORIZED` 보유 시) | **`MANAGER` 이상** | `PATCH /admin/reservations/:id/status`의 `depositAction` — 기본은 KST D-Day 정책 자동 제안(`D-3+`: `VOID`, `D-2`: `CAPTURE_50`, `D-1`·당일: `CAPTURE_100`), 0~2일 전 구간에서도 `VOID`·`CAPTURE_50`·`CAPTURE_100` 명시 선택 | `CANCELLED` | `VOIDED` 또는 `CAPTURED` | `ADMIN` 및 할당 지점 `MANAGER` 허용; 0~2일 전 예외 선택 시 `reason` 사유 입력 및 감사 로그 필수 |
+| **관리자 지점 이동** (`POST .../transfer`, `AUTHORIZED` 보유 시) | **`MANAGER` 이상** (원래·대상 지점 모두 권한) | **없음** — 활성 결제 행을 새 예약으로 재연결 | 원래 `CANCELLED`(`cancel_reason = 'BRANCH_TRANSFER'`) / 새 예약 `CONFIRMED` | 원래 `TRANSFERRED` / 새 예약 `AUTHORIZED` | 위약금 없음, 가승인 금액·만료일 그대로(3.5절). 새 방문일이 만료 범위 초과 시 `409 REAUTHORIZATION_REQUIRED` |
+| **정상 방문 완료** (D+0 ~ D+2 노쇼 미마킹, 8인 이하로 축소한 `AUTHORIZED` 건 포함) | 허용 | 방문일 +3일 자동 `Void` 배치(`04:00 KST`) 또는 현장 요청 시 콘솔 `[보증금 해제(Void)]` (`POST .../deposit/void`) | **`CONFIRMED` 유지** | `VOIDED` | 별도 `VISITED` 상태 없음. 수수료 `$0`, 카드사 해제 3~7영업일 소요 가능. 자동 해제 시 `activity_logs`(`PAYMENT_AUTO_VOID`) 기록 |
+| **노쇼 확정** (10분 지각 등) | 허용 | 콘솔 `[노쇼 확정 + 매입(Capture)]` (`PATCH .../status`, `depositAction` 항상 `CAPTURE_100`) | `NO_SHOW` | `CAPTURED` | 위약금 `100%` — **원래 총 가승인액 기준 100%** 매입 (`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'NO_SHOW'`, 인원 축소 여부 무관) |
+| **매입 완료 건 사후 수동 환불** (0~2일 전 매입·노쇼·오조작 복구) | **`MANAGER` 이상** (`ADMIN` 및 할당 지점 `MANAGER`) | 콘솔 `[보증금 환불(Refund)]` (`CAPTURED` 건, `refundRate: 100 \| 50` 명시 선택 — 50% 시 `amount.value` 지정) | `NO_SHOW` / `CANCELLED` *(필요 시 `ADMIN`이 `CONFIRMED` 복구)* | `REFUNDED` 또는 `PARTIALLY_REFUNDED` | 이중 확인 + `reason` 사유 필수, `refunded_amount` 기록, 감사 로그 + 알림 채널 `[업무]` 알림 |
 
 ### 4.4 매입(`Capture`) 발생 경로, 금액 검증 및 본사→지점 정산 흐름
 
 #### Capture 발생 경로 3종
-1. **노쇼 확정 (100% Capture):** 매장 직원이 방문일 기준 3일 이내(방문 당일 D+0 ~ D+2)에 콘솔에서 `[노쇼 확정 + 보증금 매입(Capture)]`을 실행한다.
+1. **노쇼 확정 (100% Capture):** 매장 직원이 방문일 기준 3일 이내(방문 당일 D+0 ~ D+2)에 콘솔에서 `[노쇼 확정 + 보증금 매입(Capture)]`을 실행한다(`PATCH /admin/reservations/:id/status` → `NO_SHOW`, `depositAction = CAPTURE_100` 고정).
 2. **늦은 취소 자동 Capture:** 고객 셀프 취소 시 `D-2` 구간은 **50% Partial Capture** (`final_capture: true`), `D-1`·당일 구간은 **100% Full Capture** 를 자동 실행한다.
-3. **관리자 취소 선택 Capture:** 관리자가 위약금 구간(`daysUntilVisit <= 2`)에서 예약을 취소할 때 `CAPTURE_50` 또는 `CAPTURE_100`을 명시 선택해 실행한다.
+3. **관리자 취소 선택 Capture:** 관리자가 위약금 구간(`daysUntilVisit <= 2`)에서 예약을 취소할 때 `PATCH /admin/reservations/:id/status`의 `depositAction`으로 `CAPTURE_50` 또는 `CAPTURE_100`을 선택해 실행한다.
 
 #### 금액 검증 및 저장 규칙
-D-2 취소 50% 자동 부분 매입, 노쇼 100% 매입 및 관리자 `POST /admin/reservations/:id/deposit/capture` 호출 시:
-1. **D-2 취소 50% 매입:** 모든 활성 `AUTHORIZED` 건을 순회하며 각 결제 건에 대해 `authorized_amount × 0.50` (`final_capture: true`, `penalty_rate = 50`, `capture_reason = 'LATE_CANCEL_50'`)을 실행한다. 잔여 50% 홀드는 PayPal이 자동 해제한다.
-2. **D-1·당일 취소 및 노쇼 100% 매입:** 인원 축소 여부와 무관하게 **원래 총 가승인액 기준 100%** 를 모든 활성 `AUTHORIZED` 건에 대해 각각 전액 매입(`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'` 또는 `'NO_SHOW'`)한다.
-3. **관리자 수동 매입 (`amountUsd` 명시 시):** 요청 본문의 `amountUsd`를 생략하면 잔여 활성 `AUTHORIZED` 건 전액(100%)을 매입한다. 명시 지정 시 검증 식은 **`0 < amountUsd <= totalAuthorizedAmountUsd`** (소수점 둘째 자리까지 허용, 위반 시 `400 VALIDATION_ERROR`)이며, 활성 건들을 순차 할당하여 `final_capture: true`로 매입한다.
-4. 각 결제 건 완료 시 PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 결제 수수료(`paypal_fee`)와 순수령액(`net_amount`)을 추출하여 `payment.captured_amount`, `payment.paypal_fee`, `payment.net_amount`, `payment.penalty_rate`, `payment.capture_reason`, `payment.status = 'CAPTURED'`를 기록하고, 모든 활성 건 처리가 완료되면 `reservation.deposit_status = 'CAPTURED'`로 확정한다.
+D-2 취소 50% 자동 부분 매입, 노쇼 100% 매입 및 관리자 상태 변경(`depositAction`) 매입 시:
+1. **D-2 취소 50% 매입:** 활성 `AUTHORIZED` 결제 건에 대해 `authorized_amount × 0.50` (`final_capture: true`, `penalty_rate = 50`, `capture_reason = 'LATE_CANCEL_50'`)을 실행한다. 잔여 50% 홀드는 PayPal이 자동 해제한다.
+2. **D-1·당일 취소 및 노쇼 100% 매입:** 인원 축소 여부와 무관하게 **원래 총 가승인액 기준 100%** 를 활성 `AUTHORIZED` 건에서 전액 매입(`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'` 또는 `'NO_SHOW'`)한다.
+3. **관리자 매입 선택:** 별도 매입 엔드포인트와 임의 금액(`amountUsd`) 매입은 지원하지 않는다. 관리자는 취소·노쇼 상태 변경의 `depositAction`으로 **`CAPTURE_50`** (`authorized_amount × 50%`, `final_capture: true`) 또는 **`CAPTURE_100`** (전액)만 선택하며, `penalty_rate`는 `50` / `100`으로 기록한다. 4.2절 3항의 관리자 취소 예외 선택(KST D-Day 자동 제안과 다른 50%/100% 선택)인 경우 `capture_reason = 'ADMIN_MANUAL'`로 기록한다.
+4. 매입 완료 시 PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 결제 수수료(`paypal_fee`)와 순수령액(`net_amount`)을 추출하여 `payment.captured_amount`, `payment.paypal_fee`, `payment.net_amount`, `payment.penalty_rate`, `payment.capture_reason`, `payment.status = 'CAPTURED'`를 기록하고 `reservation.deposit_status = 'CAPTURED'`로 확정한다.
 
 #### 자금 및 본사→지점 정산 흐름 (수수료 지점 부담)
 - **본사 계정 통합 매입:** 위 3개 경로로 발생하는 모든 `Capture` 금액은 **본사 PayPal 계정으로 매입(입금)** 된다.
 - **지점 순수령액 정산:** 본사는 각 지점에 **PayPal 결제 수수료를 제외한 순수령액(`net_amount = captured_amount - paypal_fee`) 기준으로 지점 정산** 을 수행한다(PayPal 결제 수수료는 지점 부담).
-- **API 및 통계 지원:** 관리자 API의 `payments[]`에 `paypalFeeUsd`, `netAmountUsd`, `refundedAmountUsd`를 노출하고, 통계 API(`GET /admin/analytics/overview`)의 순매입액(`depositCapturedUsd`) 및 수수료 차감 기준 순정산액(`depositNetSettlementUsd`) 계산 시 `refunded_amount`를 차감해 전액 환불(`REFUNDED`)과 50% 부분 환불(`PARTIALLY_REFUNDED`)을 모두 정확히 반영한다.
+- **환불 반영 정산식:** 매입 건별 지점 순정산액은 `net_amount - COALESCE(refunded_amount, 0)` (`net_amount = captured_amount - paypal_fee`)이다. 전액 환불(`REFUNDED`) 건도 정산에 **포함** 되어 `-paypal_fee`(지점 부담 수수료 손실)로 반영되며, 매입 거절(`CAPTURE_DECLINED`) 건은 제외한다.
+- **API 및 통계 지원:** 관리자 API의 `payments[]`에 `paypalFeeUsd`, `netAmountUsd`, `refundedAmountUsd`를 노출하고, 통계 API(`GET /admin/analytics/overview`)는 순매입액 `depositCapturedUsd = SUM(captured_amount - COALESCE(refunded_amount, 0))`, 수수료 차감 순정산액 `depositNetSettlementUsd = SUM(net_amount - COALESCE(refunded_amount, 0))`로 산출해 전액 환불(`REFUNDED`)과 50% 부분 환불(`PARTIALLY_REFUNDED`)을 모두 정확히 반영한다.
 
 ### 4.5 방문예정일 +3일 노쇼 미처리 시 자동 릴리즈 (`Auto-Void`, 정상 방문 판단)
 
 방문 여부(`VISITED`)를 별도 마킹하지 않으므로, 매장 직원은 **방문일 기준 3일 이내(방문 당일 D+0 ~ D+2)** 에만 노쇼를 수동 마킹(`NO_SHOW` + `Capture`)하면 된다.
 
-- **자동 릴리즈 배치 (`auto-void-visited-deposits.job.ts`):** 매일 **`04:00 KST`** (PostgreSQL Advisory Leader Lock)에 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - INTERVAL '3 days'` 조건에 해당하는 예약의 모든 활성 `AUTHORIZED` 결제 건을 **정상 방문으로 판단하여 자동 `Void`(수수료 `$0`)** 실행한다.
+- **자동 릴리즈 배치 (`auto-void-visited-deposits.job.ts`):** 매일 **`04:00 KST`** (PostgreSQL Advisory Leader Lock)에 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - INTERVAL '3 days'` 조건에 해당하는 예약의 활성 `AUTHORIZED` 결제 건을 **정상 방문으로 판단하여 자동 `Void`(수수료 `$0`)** 하도록 `PAYPAL_VOID` outbox 작업을 기록한다. (`today_kst = (NOW() AT TIME ZONE 'Asia/Seoul')::date`)
 - **수동 즉시 해제 병행:** 고객이 매장에서 현장 즉시 해제를 요청하는 경우 직원이 콘솔에서 `[보증금 해제(Void)]`를 수동 실행할 수 있다.
-- **감사 로그 및 장애 복구:** 자동 `Void` 결과는 `activity_logs`에 `actor_type = 'SYSTEM'`, `action = 'DEPOSIT_AUTO_VOID'`로 기록한다. PayPal `Void` 호출이 실패한 건은 `AUTHORIZED` 상태를 유지한 채 **본사 텔레그램 경고 발송** 후 다음 배치 주기에 자동 재시도한다.
+- **감사 로그 및 장애 복구:** 자동 `Void` 결과는 `activity_logs`에 `actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`로 기록한다. PayPal `Void` 호출이 실패한 건은 `AUTHORIZED` 상태를 유지한 채 `process-outbox`가 백오프 재시도하며, 최대 시도 초과(`DEAD`) 시 **알림 채널 `[시스템]` 경보** 를 발송한다.
+
+### 4.6.0 위약금 매입 거절 (`CAPTURE_DECLINED`) — 매장 감수 원칙
+
+PayPal 가승인의 매입 보장(honor period)은 승인 후 3일뿐이므로, 그 이후 발생하는 늦은 취소(D-2·D-1·당일)·노쇼 매입은 고객 카드 한도·잔액, 카드사 위험 판정, 홀드 만료 등에 따라 **거절될 수 있다.** 본 서비스는 별도 재승인·재청구 없이 **거절 손실을 매장이 감수** 하는 것을 원칙으로 한다.
+
+- **판정:** `PAYPAL_CAPTURE` outbox 작업에서 PayPal이 매입을 거절한 경우(4xx 영구 오류 — 예: 가승인 만료·해제, 결제수단 거절, 응답 `status = DECLINED`) 또는 `PAYMENT.CAPTURE.DENIED` Webhook 수신 시, 해당 결제 건을 `reservation_payments.status = 'CAPTURE_DECLINED'`로 기록하고 outbox 작업은 재시도 없이 `DONE`으로 종료한다(일시 오류 5xx·타임아웃은 기존대로 재시도).
+- **예약 상태:** 이미 확정된 `CANCELLED` / `NO_SHOW`는 그대로 유지한다.
+- **보증금 집계:** 활성 건의 매입이 거절되면 `deposit_status = 'CAPTURE_DECLINED'`로 확정한다. 거절 건의 `captured_amount`·`paypal_fee`·`net_amount`는 `NULL`이며 통계 매입액·정산액에 포함되지 않는다.
+- **알림:** 본사 알림 채널(`[업무]`)에 매입 거절 알림(예약번호·금액·거절 사유)을 1회 발송하고 `activity_logs`(`PAYMENT_CAPTURE_DECLINED`, `FAILURE`)에 기록한다. 고객에게 별도 청구 메일·재결제 요청은 보내지 않는다.
+- **재시도·재청구 없음:** 콘솔에 `CAPTURE_DECLINED` 건의 재매입·재청구 버튼은 제공하지 않는다(가승인이 이미 소멸했거나 거절된 상태이며, 게스트 카드는 재결제 수단이 없다).
 
 ### 4.6 매입 완료(`CAPTURED`) 건 사후 수동 환불 (`Refund`) 절차
 
@@ -222,26 +255,31 @@ D-2 취소 50% 자동 부분 매입, 노쇼 100% 매입 및 관리자 `POST /adm
   - `refundRate`: **`100` \| `50`** ( **기본값 없음 — 명시 선택 필수** ; `100` = 전체 환불 100%, `50` = 부분 환불 50%)
   - `reason`: 환불 사유 (최소 5자 이상 필수, 감사 로그 기록)
 - **실행 흐름:**
-  1. 대상 예약에 `status = 'CAPTURED'` 및 `capture_id IS NOT NULL`인 결제 건 존재 검증.
-  2. 해당 `CAPTURED` 결제 건(들)을 순회하며 각각 PayPal `POST /v2/payments/captures/{capture_id}/refund` 호출 (`PayPal-Request-Id: refund:{paymentId}`).
-     - `refundRate === 100`: 해당 건의 `captured_amount` 전액을 환불한다.
-     - `refundRate === 50`: 요청 본문에 `amount: { value: (captured_amount * 0.50).toFixed(2), currency_code: "USD" }`를 지정해 각 매입 건의 50%를 부분 환불한다.
-  3. 성공한 각 건에 `payment.refunded_amount`와 `payment.refunded_at = NOW()`를 기록하고, `refundRate === 100`이면 `payment.status = 'REFUNDED'`, `refundRate === 50`이면 `payment.status = 'PARTIALLY_REFUNDED'`로 갱신한다. 모든 `CAPTURED` 건 환불이 완료되면 `reservation.deposit_status`를 전액 환불 시 `'REFUNDED'`, 50% 부분 환불 시 `'PARTIALLY_REFUNDED'`로 확정한다. (다중 건 중 일부 실패 시 성공 건은 반영하고 미환불 건은 `CAPTURED`로 남겨 `502 PAYMENT_PROVIDER_ERROR` 반환 → 재시도 시 미환불 건만 처리)
-  4. `activity_logs`(`PAYMENT_REFUND`)에 수행자·`refundRate`·`refunded_amount`·`reason`을 기록하고, 고객에게 환불 안내 메일(`DEPOSIT_REFUNDED`) 발송 및 본사 텔레그램 채널에 환불 실행 알림을 발송한다.
+  1. 대상 예약에 `status = 'CAPTURED'` 및 `capture_id IS NOT NULL`인 결제 건(1건) 존재 검증.
+  2. 해당 `CAPTURED` 결제 건에 `PAYPAL_REFUND` outbox 작업을 기록하고 즉시 실행해 PayPal `POST /v2/payments/captures/{capture_id}/refund` 호출 (`PayPal-Request-Id: refund:{paymentId}`).
+     - `refundRate === 100`: `captured_amount` 전액을 환불한다.
+     - `refundRate === 50`: 요청 본문에 `amount: { value: (captured_amount * 0.50).toFixed(2), currency_code: "USD" }`를 지정해 매입액의 50%를 부분 환불한다.
+  3. 성공 시 `payment.refunded_amount`와 `payment.refunded_at = NOW()`를 기록하고, `refundRate === 100`이면 `payment.status = 'REFUNDED'`, `refundRate === 50`이면 `payment.status = 'PARTIALLY_REFUNDED'`로 갱신한다. `reservation.deposit_status`를 전액 환불 시 `'REFUNDED'`, 50% 부분 환불 시 `'PARTIALLY_REFUNDED'`로 확정한다. (실패 시 결제 건은 `CAPTURED`로 남아 `process-outbox`가 자동 재시도하며, 응답은 `200 OK` + `depositProcessing: "RETRYING"`)
+  4. `activity_logs`(`PAYMENT_REFUND`)에 수행자·`refundRate`·`refunded_amount`·`reason`을 기록하고, 고객에게 환불 안내 메일(`DEPOSIT_REFUNDED`) 발송 및 본사 알림 채널(`[업무]`)에 환불 실행 알림을 발송한다.
   5. 오조작으로 `NO_SHOW` 마킹까지 함께 되었던 경우 `ADMIN`이 별도 상태 복구(`NO_SHOW` → `CONFIRMED`)를 수행한다.
 
 ---
 
 ## 5. PayPal 29일 홀드 만료 관리
 
-PayPal `AUTHORIZE` 홀드는 각 결제 건의 `authorized_at`으로부터 최대 **29일** 간 유지되며, 29일이 경과하면 PayPal 측에서 자동 만료(`EXPIRED`)되어 이후 `Capture`가 불가능하다. 다중(`1:N`) 활성 가승인을 보유한 예약의 **유효 만료일은 활성 `AUTHORIZED` 건들 중 가장 빠른 만료일(`MIN(expires_at)`)** 을 기준으로 관리한다.
+PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **29일** 간 유지되며, 29일이 경과하면 PayPal 측에서 자동 만료(`EXPIRED`)되어 이후 `Capture`가 불가능하다. 예약의 **유효 만료일은 단일 활성 `AUTHORIZED` 건의 `expires_at`** (API `depositExpiresAt`)이며, 증원 재가승인(교체)이 확정되면 새 건 기준으로 29일이 다시 시작된다.
 
 1. **사전 예방 (생성):** 전 지점 `max_advance_days = 21`(3주)로 제한하여 방문일 종료 후 노쇼 정산(`Capture`)까지 최소 **8일의 여유** 를 구조적으로 보장한다.
-2. **사전 예방 (변경):** 보증금(`AUTHORIZED`) 보유 예약의 날짜를 연기(변경)할 때(고객 셀프는 D-3 이전 `daysUntilVisit >= 3`에만 허용, D-2 이후 차단) **`new_reserved_at <= MIN(active_payments.expires_at) - INTERVAL '24 hours'`** 조건을 강제 검증한다. 만료 임박 일자로 변경 시도 시 `409 DEPOSIT_EXPIRY_EXCEEDED`를 반환하고 기존 예약 취소 후 재예약을 안내한다.
-3. **만료 D-3 알림:** 일일 배치 및 콘솔 알림 API(`GET /admin/notifications/counts` · `GET /admin/notifications/items`, `expiringDeposits`)가 예약별 활성 `AUTHORIZED` 건의 **`MIN(expires_at) <= NOW() + INTERVAL '3 days'`** 조건을 탐지하여 콘솔 Bell 배지 및 본사 텔레그램에 경보를 노출한다.
-4. **만료(`EXPIRED`) 발생 시 운영 대응:**
-   - PayPal `PAYMENT.AUTHORIZATION.EXPIRED` Webhook 수신 또는 만료 감지 배치 실행 시 해당 `reservation_payments.status = 'EXPIRED'`로 동기화하고, 예약의 활성 `AUTHORIZED` 건이 모두 소진된 경우 `reservations.deposit_status = 'EXPIRED'`로 반영한다.
-   - 본사 텔레그램에 즉시 알림을 발송한다.
+2. **사전 예방 (변경) — 필요 시에만 재가승인:** 보증금(`AUTHORIZED`) 보유 예약의 날짜·시간을 변경할 때(고객 셀프는 D-3 이전 `daysUntilVisit >= 3`에만 허용, D-2 이후 날짜 연기는 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`로 차단) 아래와 같이 판정한다.
+   - **`new reserved_date + 3일 <= active_payment.expires_at`** (노쇼 처리 구간 D+0~D+2와 `D+3` 자동 `Void`가 만료 전에 끝남): 결제 절차 없이 일시만 변경한다. 비교는 KST 기준 `(new reserved_date + 3일) 04:00 KST`(자동 `Void` 배치 시각)를 `expires_at`과 비교한다.
+   - **재가승인 금액:** `MAX(calcDeposit(newPax), 현재 활성 가승인액)`. 인원 축소 시 감액하지 않는 원칙을 유지하며, 8인 이하로 축소하면서 연기하는 경우에도 현재 가승인액으로 재가승인한다.
+   - **그 외:** 재가승인이 필요하다. 3.4절 교체 흐름을 그대로 재사용한다 — `PATCH /public/manage/:token`이 `requiresAdditionalDeposit: true`와 위 재가승인 금액(`MAX(calcDeposit(newPax), 현재 활성 가승인액)`)의 PayPal 주문을 반환하고, 고객이 15분 내 승인 후 `POST /public/manage/:token/paypal/authorize-additional`로 확정하면 단일 트랜잭션에서 새 결제 건 `AUTHORIZED` 확정 + 일시(인원 변경 포함 시 `pax`) 반영 + 기존 건 `VOID_PENDING`·`PAYPAL_VOID` outbox 기록을 수행한다. 이탈·TTL 경과·실패 시 기존 예약과 기존 가승인은 그대로 유지된다.
+   - 인원 증가와 날짜 연기가 동시에 발생하면 재가승인 1회로 둘 다 처리한다. 응답에 사유 `reauthorizationReason: "PAX_INCREASE" | "DATE_EXPIRY" | "BOTH"`를 포함한다.
+   - **이점:** 새 가승인은 29일 만료 기간을 새로 시작하고 가승인 시점을 방문일에 더 가깝게 옮긴다.
+   - **관리자 콘솔 일시 변경(`PATCH /admin/reservations/:id`) 및 지점 이동(`POST /admin/reservations/:id/transfer`):** 관리자는 고객 카드를 새로 승인받을 수 없으므로, 새 일시가 위 조건을 위반하면 **`409 REAUTHORIZATION_REQUIRED`** 로 거절하고 고객이 관리 링크에서 직접 날짜를 변경(카드 재승인)하도록 안내한다.
+3. **만료(`EXPIRED`) 발생 시 운영 대응 (이상 상황):** 위 규칙으로 방문·노쇼 처리 완료 전에 가승인이 만료되는 경우는 구조적으로 발생하지 않으므로 별도 만료 임박(D-3) 알림 배치는 두지 않는다.
+   - PayPal `PAYMENT.AUTHORIZATION.EXPIRED` Webhook 수신 시 해당 `reservation_payments.status = 'EXPIRED'`로 동기화하고, 그 건이 예약의 활성 가승인이면 `reservations.deposit_status = 'EXPIRED'`로 반영한다.
+   - 이상 상황으로 간주해 본사 알림 채널에 `[시스템]` 경보를 즉시 발송한다.
    - **방문일 경과 건(자동 `Void` 재시도 실패 등 이례적 미해제 건):** 이미 홀드가 해제된 상태이므로 추가 청구 없이 정상 종결 확인.
    - **방문일 미도래 건(이례적 상황):** 본사가 고객에게 연락해 예약 유지 의사 확인 또는 재예약을 안내한다.
 
@@ -253,23 +291,24 @@ PayPal `AUTHORIZE` 홀드는 각 결제 건의 `authorized_at`으로부터 최�
 
 네트워크 타임아웃·더블 클릭·클라이언트 재시도로 인한 중복 예약 및 중복 결제를 방지하기 위해 `Idempotency-Key` 요청 헤더(UUID v4 권장, 최대 128자)를 도입한다.
 
-- **적용 대상 엔드포인트 (8종):**
+- **적용 대상 엔드포인트 (9종):**
   1. `POST /public/reservations`
   2. `POST /public/reservations/:code/paypal/authorize`
   3. `POST /public/manage/:token/paypal/authorize-additional`
   4. `POST /public/manage/:token/cancel`
-  5. `POST /public/manage/resend-link`
-  6. `POST /admin/reservations/:id/deposit/void`
-  7. `POST /admin/reservations/:id/deposit/capture`
-  8. `POST /admin/reservations/:id/deposit/refund`
-- **저장 및 TTL:** `idempotency_keys(key, route, actor_scope, payload_hash, state, status_code, response_body, expires_at)` 테이블에 저장하며 **24시간 TTL** 후 일일 배치로 정리한다.
+  5. `POST /admin/reservations/:id/deposit/void`
+  6. `POST /admin/reservations/:id/deposit/refund`
+  7. `POST /admin/reservations/:id/deposit/retry`
+  8. `POST /admin/reservations` (관리자 수동 예약 생성 — 더블클릭 중복 생성 방지)
+  9. `POST /admin/reservations/:id/transfer` (관리자 지점 이동 — 중복 이동·중복 예약 생성 방지)
+- **저장 및 TTL:** `idempotency_keys(key, scope, request_hash, status, response_status, response_body, expires_at, created_at)` 테이블(PK `(key, scope)`, `status`: `IN_PROGRESS` \| `COMPLETED` \| `FAILED`)에 저장하며 **24시간 TTL** 후 일일 배치로 정리한다.
 - **동작 규칙:**
 
 | 상황 | HTTP 상태 / 에러 코드 | 동작 |
 |---|---|---|
 | 최초 요청 | `2xx` / `4xx` / `5xx` | `IN_PROGRESS`로 선점 → 비즈니스 처리 완료 후 최종 응답(5xx 제외 또는 재시도 허용 정책 적용) 저장 및 반환 |
-| 동일 키 + 동일 경로 + 동일 `payload_hash` + `COMPLETED` | **최초와 동일한 상태 코드** | 외부 PG 재호출 없이 저장된 `response_body` 즉시 재반환 |
-| 동일 키 + **상이한 `payload_hash`** (또는 다른 경로) | **`409 IDEMPOTENCY_MISMATCH`** | 키 오용 차단 |
+| 동일 키 + 동일 `scope` + 동일 `request_hash` + `COMPLETED` | **최초와 동일한 상태 코드** (`response_status`) | 외부 PG 재호출 없이 저장된 `response_body` 즉시 재반환 |
+| 동일 키 + 동일 `scope` + **상이한 `request_hash`** | **`409 IDEMPOTENCY_MISMATCH`** | 키 오용 차단 |
 | 동일 키가 현재 **`IN_PROGRESS`** (동시 처리 중) | **`409 IDEMPOTENCY_IN_PROGRESS`** | 동시 중복 실행 차단 (클라이언트는 잠시 후 동일 키로 재조회) |
 
 ### 6.2 `Void` / `Capture` / `Refund` 멱등 응답 규약
@@ -278,29 +317,31 @@ PayPal `AUTHORIZE` 홀드는 각 결제 건의 `authorized_at`으로부터 최�
 
 1. **동일 `Idempotency-Key` 재전송 (네트워크 재시도):** `idempotency_keys` 규약에 따라 저장된 **`200 OK` 응답을 그대로 재반환** 한다 (Strict Idempotency).
 2. **새 요청(다른 키 또는 키 미지정)으로 이미 동일 처리가 완료된 결제 호출:**
-   - 예약의 모든 대상 결제 건이 이미 `VOIDED`된 상태에 `void`, 모두 `CAPTURED`된 상태에 `capture`, 모두 `REFUNDED` 또는 `PARTIALLY_REFUNDED` 처리된 상태에 `refund` 요청 시 **`409 CONFLICT` (`ALREADY_PROCESSED`)** 를 반환한다. (단, 다중(`1:N`) 건 순회 중 부분 실패로 미처리 `AUTHORIZED`/`CAPTURED` 건이 남아 있는 경우 새 요청으로 미처리 건만 재실행할 수 있다.)
+   - 대상 결제 건이 이미 `VOIDED`된 상태에 `void`, 이미 `REFUNDED` 또는 `PARTIALLY_REFUNDED` 처리된 상태에 `refund` 요청 시 **`409 CONFLICT` (`ALREADY_PROCESSED`)** 를 반환한다. 같은 결제 건에 대한 outbox 작업이 이미 대기·재시도 중이면 새 작업을 만들지 않는다(`request_key` 유니크). 재시도 한도를 넘긴 `DEAD` 작업은 `POST /admin/reservations/:id/deposit/retry`로만 다시 대기열에 넣는다.
 3. **허용되지 않는 결제 상태 전이 호출:**
-   - 예: 이미 `CAPTURED`된 건에 `void`, 이미 `VOIDED`/`EXPIRED`된 건에 `capture` 요청 시 **`409 CONFLICT` (`INVALID_DEPOSIT_STATE`)** 를 반환한다.
+   - 예: 이미 `CAPTURED`된 건에 `void`, 이미 `VOIDED`/`EXPIRED`된 건에 매입(`depositAction: CAPTURE_50`/`CAPTURE_100`) 요청 시 **`409 CONFLICT` (`INVALID_DEPOSIT_STATE`)** 를 반환한다.
 4. **PG 레벨 2중 방어:** 백엔드가 PayPal API를 호출할 때 `PayPal-Request-Id` 헤더에 결정적 키(`auth:{paymentId}`, `void:{paymentId}`, `capture:{paymentId}`, `refund:{paymentId}`)를 항상 전송해 네트워크 재시도 시 PG 중복 실행을 원천 차단한다.
 
 ### 6.3 PayPal Webhook 검증 및 멱등성 (`webhook_events`)
 
 - **서명 검증:** `POST /webhooks/paypal`은 PayPal 전송 헤더(`PAYPAL-TRANSMISSION-ID`, `PAYPAL-TRANSMISSION-TIME`, `PAYPAL-CERT-URL`, `PAYPAL-AUTH-ALGO`, `PAYPAL-TRANSMISSION-SIG`)와 환경변수 `PAYPAL_WEBHOOK_ID`를 이용해 PayPal Verify Webhook Signature 검증을 필수로 수행한다. 검증 실패 시 **`401 UNAUTHORIZED`** 를 반환한다.
-- **이벤트 멱등성:** 수신한 `event.id`를 `webhook_events(provider, event_id)` (`UNIQUE (provider, event_id)`)에 먼저 기록한다. 이미 처리된 `event_id`가 재수신되면 비즈니스 로직을 건너뛰고 즉시 **`200 OK`** 를 반환한다.
+- **이벤트 멱등성:** 수신한 `event.id`를 `webhook_events(provider, external_event_id)` (`UNIQUE (provider, external_event_id)`)에 먼저 기록한다. 이미 처리된 `external_event_id`가 재수신되면 비즈니스 로직을 건너뛰고 즉시 **`200 OK`** 를 반환한다.
 - **처리 대상 이벤트:**
-  - `PAYMENT.AUTHORIZATION.CREATED` (신규 `PENDING_PAYMENT` 및 증원 `INCREMENTAL` 주문의 지연 승인 방어 및 자동 `Void`)
+  - `CHECKOUT.ORDER.APPROVED` (고객 승인 후 `authorize` 호출이 유실된 주문을 TTL 내에서 서버가 직접 `authorize`·확정 — 3.1절 Step 4'. TTL 경과 시 승인하지 않고 무시)
+  - `PAYMENT.AUTHORIZATION.CREATED` (신규 `PENDING_PAYMENT` 및 증원 재가승인(교체) `INCREMENTAL` 주문의 지연 승인 방어 및 자동 `Void`)
   - `PAYMENT.AUTHORIZATION.VOIDED` (`VOIDED` 동기화)
+  - `PAYMENT.CAPTURE.DENIED` (`CAPTURE_DECLINED` 반영 — 4.6.0절, 매장 감수)
   - `PAYMENT.CAPTURE.COMPLETED` (`CAPTURED` 및 `seller_receivable_breakdown` 기반 `paypal_fee`·`net_amount` 동기화)
   - `PAYMENT.CAPTURE.REFUNDED` (`refunded_amount` 누적 반영 및 전액 `REFUNDED` / 부분 `PARTIALLY_REFUNDED` 상태 동기화)
-  - `PAYMENT.AUTHORIZATION.EXPIRED` (`EXPIRED` 동기화 및 본사 경보)
+  - `PAYMENT.AUTHORIZATION.EXPIRED` (`EXPIRED` 동기화 및 이상 상황으로 알림 채널 `[시스템]` 경보)
 
 ### 6.4 외부 PG 장애 및 부분 실패 복구 (Reconciliation)
 
 | 장애 유형 | 시스템 대응 및 복구 절차 |
 |---|---|
-| **PayPal API 호출 실패 / 타임아웃 / 5xx** | DB 상태를 임의 변경하지 않고 클라이언트에게 **`502 PAYMENT_PROVIDER_ERROR`** 반환 (예약 생성 Step 3.5인 경우 선점 레코드 즉시 보상 삭제, `INCREMENTAL` 추가 주문 생성 실패 시 기존 확정 예약 영향 없음) |
-| **다중(`1:N`) 가승인 건 순회 중 부분 실패** | 1. 성공한 결제 건은 즉시 DB에 최종 상태(`VOIDED` / `CAPTURED` / `REFUNDED` / `PARTIALLY_REFUNDED`)로 반영하고, 실패·미처리 건은 기존 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 보존한다.<br>2. 건별 처리 결과(`paymentResults`)를 포함한 **`502 PAYMENT_PROVIDER_ERROR`** 를 반환하고 `activity_logs`(`FAILURE`)를 기록한다.<br>3. 콘솔에서 동일 작업을 재실행하면 이미 완료된 건은 건너뛰고 **미처리 건만 선택적으로 재실행(Reconciliation)** 하여 전체를 완결한다. |
-| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 1. 즉시 에러 로그 + `activity_logs`(`FAILURE`) 기록 + **본사 텔레그램 긴급 경보** 발송.<br>2. 비동기 **PayPal Webhook** 수신 시 최종 상태 자동 수렴.<br>3. 관리자 재요청 또는 주기적 **상태 재동기화(Reconciliation)** 배치가 PayPal `GET /v2/payments/authorizations/{id}`로 실제 상태를 조회해 DB 불일치를 보정 |
+| **PayPal API 호출 실패 / 타임아웃 / 5xx (동기 호출: Order 생성·`authorize`)** | DB 상태를 임의 변경하지 않고 클라이언트에게 **`502 PAYMENT_PROVIDER_ERROR`** 반환. `Void`/`Capture`/`Refund`는 outbox 경로이므로 `502` 대신 아래 부분 실패 규칙(`200 OK` + `depositProcessing`)을 따른다 (예약 생성 Step 3.5인 경우 선점 레코드를 즉시 `EXPIRED`로 보상 전환 + 감사 로그(행 삭제 금지), 증원 재가승인(교체) 주문 생성 실패 시 기존 확정 예약·기존 가승인 영향 없음) |
+| **`Void` / `Capture` / `Refund` outbox 실행 실패** (증원 교체 후 기존 가승인 해제 포함) | 1. 예약 상태 변경과 결제 `outbox_jobs`가 이미 한 트랜잭션으로 커밋되어 있으므로 예약 상태(`CANCELLED`/`NO_SHOW` 등) 및 증원 변경은 확정 유지된다.<br>2. 실패한 결제 건은 기존 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 보존한 채 `process-outbox`가 백오프 재시도한다.<br>3. API는 `200 OK` + `depositProcessing: "RETRYING"`을 반환하고, `DEAD` 전환 건만 알림 채널 `[시스템]` 경보 후 콘솔 `[재시도]`로 재대기열화한다. |
+| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 1. 해당 outbox 작업은 `RUNNING` 점유가 만료된 채 남는다.<br>2. `process-outbox`가 재시도 전에 PayPal `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다(동일 `PayPal-Request-Id` 재사용으로 중복 실행도 차단).<br>3. 비동기 **PayPal Webhook** 수신 시에도 같은 결과로 수렴한다. |
 
 ---
 
@@ -308,3 +349,9 @@ PayPal `AUTHORIZE` 홀드는 각 결제 건의 `authorized_at`으로부터 최�
 
 - **전환기 기존 선결제 건:** 신규 시스템 오픈 전 기존 Elfsight/GAS 경로로 접수되어 Squarespace에서 선결제된 9인 이상 예약은 **기존 GAS 어드민 및 Squarespace 관리 화면에서 방문·환불까지 끝까지 처리** 한다.
 - **과거 이관 데이터 자연 구분:** PostgreSQL로 이관된 과거 예약 데이터는 별도의 읽기 전용 레거시 플래그 없이 방문일(`reserved_date`) 기준으로 자연스럽게 과거 이력으로 구분되며, 신규 PayPal `Void` / `Capture` / `Refund` 엔드포인트는 `reservation_payments`의 PayPal 활성 결제 건(`provider = 'paypal'`)을 대상으로 동작한다.
+- **레거시 보증금 이관 (모두 해제로 간주):** 레거시 보증금은 모두 방문 시 환불되었으므로 해제(Released)로 이관한다.
+  - `reservations.deposit_status`: 보증금이 있던 레거시 예약(레거시 `deposit_status` `confirm` 또는 `refund`)은 `'VOIDED'`, `n/a`·공란은 `'NA'`, 레거시 `pending`(결제 이력 없음)도 `'NA'`.
+  - `reservation_payments`: `confirm`/`refund` 건에만 레거시 행 1건(`provider = 'legacy_squarespace'`)을 만든다 — `status = 'VOIDED'`, `authorized_amount` = 파싱한 레거시 `deposit_amount`, `captured_amount`·`refunded_amount`·`paypal_fee`·`net_amount`는 `NULL`, `penalty_rate = 0`.
+  - 레거시 매입·환불 데이터는 이관하지 않는다(레거시 `deposit_paid_at`·`deposit_refund_at`은 채워진 적이 없음). 레거시 노쇼는 직원 메모(`notes`/`internal_notes`)에만 남아 있으므로 위약금 데이터도 이관하지 않는다.
+  - **통계 제외:** 레거시 행은 `CAPTURED`가 아니므로 보증금 매입·정산 합계(4.4절)에 자연히 포함되지 않으며, 통계는 `provider = 'legacy_squarespace'` 행을 제외한다.
+  - **사전 검토:** 이관 dry-run 리포트는 `deposit_amount` 분포를 출력하고, 원화로 보이는 값(예: `>= 1000`)을 수동 검토 대상으로 표시한 뒤 이관한다.
