@@ -3,7 +3,7 @@
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
 **버전:** Draft 0.15  
-**최근작성일:** 2026.12.04 11:39:57  
+**최근작성일:** 2026.12.04 11:45:54  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -108,7 +108,7 @@
   - [x] 서비스키(Decoding)를 로컬 `.env`에 기입 완료(로컬 테스트) *(2026.12.03)* — 서버 `.env`에는 API 첫 배포 시 기입 — 마이페이지에서 **Decoding 키** 사용(HTTP 클라이언트가 쿼리 파라미터를 다시 인코딩하므로 Encoding 키를 쓰면 이중 인코딩으로 인증 오류)
   - [x] 키 호출 확인 *(2026.12.03, 승인 후 약 1시간 뒤 정상 — 직후엔 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`)*: `getRestDeInfo?solYear=2027&_type=json` → 대체공휴일 포함 반환. 구현 메모: `locdate`는 숫자(`20270101`), **결과 1건이면 `items.item`이 배열이 아닌 객체**, `numOfRows=100`으로 `totalCount` 확인
 - [x] **외부 업타임 모니터링 가입 (UptimeRobot)** *(2026.12.04 가입, 왕비집 계정 Free)*
-  - [x] dev `https://dev-api.<도메인>/health` Monitor 등록(5분 간격, 이메일 알림) *(2026.12.04)*
+  - [x] dev `https://dev-api.<도메인>/health` Monitor 등록(5분 간격, 이메일 알림) *(2026.12.04)* — 웹의 New monitor 화면이 열렸다 목록으로 되돌아가는 문제로 API(`POST https://api.uptimerobot.com/v2/newMonitor`, Main API key)로 등록. prod도 같은 방법 사용 가능
   - [ ] *(후속 — 운영 배포 후)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
 
 ---
