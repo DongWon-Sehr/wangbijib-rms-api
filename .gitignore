@@ -4,3 +4,6 @@
 !.env.example
 seed/*.local.json
 graphify-out/
+node_modules/
+dist/
+coverage/

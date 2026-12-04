@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.23  
-**최근작성일:** 2026.12.04 10:00:30  
+**버전:** Draft 0.24  
+**최근작성일:** 2026.12.04 10:19:25  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -153,7 +153,7 @@
   }
 }
 ```
-DB 연결 실패 시 `503 Service Unavailable`을 반환한다.
+DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"status": "error"`, `"db": "disconnected"`)을 반환한다(에러 Envelope가 아님 — 모니터링이 본문 상태값을 그대로 읽도록).
 
 ---
 
