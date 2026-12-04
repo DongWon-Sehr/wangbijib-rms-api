@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.03 14:03:16  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.05 00:25:30  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -61,7 +61,8 @@ erDiagram
 | `slug` | `TEXT` | `NOT NULL UNIQUE` | URL 딥링크 식별자 (예: `jongno`, `myeongdong-central`) |
 | `name_i18n` | `JSONB` | `NOT NULL CHECK (name_i18n ? 'en' AND name_i18n ? 'ko')` | 다국어 지점명 (`{"en": "...", "ko": "...", "ja": "...", "zh": "..."}`; `en`·`ko` 필수) |
 | `address` | `TEXT` | `NOT NULL DEFAULT ''` | 지점 주소 |
-| `google_map_link` | `TEXT` | `NULL` | Google Maps 링크 |
+| `google_map_link` | `TEXT` | `NULL` | Google Maps 외부 링크 (예약 확정·관리 화면 길찾기용) |
+| `google_map_embed_url` | `TEXT` | `NULL` | Google Maps 공식 임베드 URL (`https://www.google.com/maps/embed?pb=...`, 미설정 시 예약 화면에서 `address` 기반 지도로 폴백) |
 | `description_i18n` | `JSONB` | `NOT NULL DEFAULT '{}'` | 다국어 지점 소개 문구 (`{"en": "...", "ko": "..."}`) |
 | `promo_text_i18n` | `JSONB` | `NULL` | 다국어 지점 프로모션 배너 문구 (`{"en": "...", "ko": "..."}`, 미사용 시 `NULL`) |
 | `is_new` | `BOOLEAN` | `NOT NULL DEFAULT false` | 신규 오픈 배지(`✨ Newly Opened`) 표시 여부 |

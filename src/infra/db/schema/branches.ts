@@ -27,6 +27,7 @@ export const branches = pgTable(
     nameI18n: jsonb('name_i18n').$type<I18nText>().notNull(),
     address: text().notNull().default(''),
     googleMapLink: text(),
+    googleMapEmbedUrl: text(),
     descriptionI18n: jsonb('description_i18n').$type<Partial<I18nText>>().notNull().default({}),
     promoTextI18n: jsonb('promo_text_i18n').$type<Partial<I18nText>>(),
     isNew: boolean().notNull().default(false),

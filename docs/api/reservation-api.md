@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.04 10:19:25  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.05 00:25:30  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -190,6 +190,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
       "descriptionI18n": { "en": "...", "ko": "..." },
       "address": "2nd Floor, 45 Myeongdong 8na-gil, Jung District, Seoul",
       "googleMapLink": "https://maps.google.com/?q=...",
+      "googleMapEmbedUrl": "https://www.google.com/maps/embed?pb=...",
       "maxPax": 38,
       "bookingCutoffHours": 6,
       "modifyCutoffMinutes": 30,
@@ -371,6 +372,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
       "nameI18n": { "en": "Wangbijib Myeongdong Central Branch", "ko": "왕비집 명동 센터점" },
       "address": "2nd Floor, 45 Myeongdong 8na-gil, Jung District, Seoul",
       "googleMapLink": "https://maps.google.com/?q=...",
+      "googleMapEmbedUrl": "https://www.google.com/maps/embed?pb=...",
       "maxPax": 38,
       "bookingCutoffHours": 6,
       "modifyCutoffMinutes": 30,
@@ -1359,7 +1361,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 |---|---|---|---|
 | `GET` | `/admin/branches` | `VIEWER` | 지점 목록(`bookingMode`, `nameI18n`, `descriptionI18n`, `promoTextI18n`, `holidayUsesSundayHours`) 및 요일별 영업시간(`operatingHours`) 조회 (권한 범위 내; `telegramChatId`는 `ADMIN` 응답에만 포함) |
 | `POST` | `/admin/branches` | `ADMIN` | 신규 지점 등록 (기본 7일 `branch_operating_hours` 및 영업시간 기준 10분 간격 `slot_defaults`(`capacity = 1`) 자동 생성) |
-| `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, `holidayUsesSundayHours`(공휴일 일요일 영업시간 적용 여부), 주소) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
+| `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `displayOrder`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, `holidayUsesSundayHours`(공휴일 일요일 영업시간 적용 여부), 주소, `googleMapLink`, `googleMapEmbedUrl`) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
 | `PUT` | `/admin/branches/:id/operating-hours` | `MANAGER` | 지점 요일별 영업시간·브레이크타임(`branch_operating_hours`) 7일 전체 원자적 교체 |
 | `GET` | `/admin/slots/defaults` | `VIEWER` | 지점 슬롯 목록 및 기본 정원 조회 (`?branchId=`, 행이 있는 시각만 해당 지점에 존재, `capacity >= 0`, 기본 `1`, `0` = 마감) |
 | `PUT` | `/admin/slots/defaults` | `MANAGER` | 지점 슬롯 목록 전체 교체 (`?branchId=`, 시각 추가·제거 및 `capacity` 변경, **10분 단위** 만 허용, 7.1.1절) |

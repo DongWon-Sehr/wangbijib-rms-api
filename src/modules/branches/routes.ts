@@ -38,6 +38,7 @@ export const publicBranchRoutes: FastifyPluginAsyncZod<PublicBranchRoutesOptions
           descriptionI18n: b.descriptionI18n,
           address: b.address,
           googleMapLink: b.googleMapLink,
+          googleMapEmbedUrl: b.googleMapEmbedUrl,
           maxPax: b.maxPax,
           bookingCutoffHours: b.bookingCutoffHours,
           modifyCutoffMinutes: b.modifyCutoffMinutes,
