@@ -3,7 +3,7 @@
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
 **버전:** Draft 0.5  
-**최근작성일:** 2026.12.04 11:45:54  
+**최근작성일:** 2026.12.04 11:47:08  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -11,7 +11,27 @@
 > - 관리자 콘솔: [console dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/main/docs/checklists/dev-checklist.md)
 > - 외부 계정·인프라 세팅: [setup-checklist.md](setup-checklist.md)
 >
-> 브랜치 규칙: `main` 직접 push 금지. 작업 브랜치 → push → PR → `main` 머지.
+> 브랜치 규칙: `main`·`dev` 직접 push 금지(GitHub ruleset `main-pr-only`·`dev-pr-only`). `dev`에서 작업 브랜치(`feat/*`, `fix/*`, `docs/*`) 생성 → push → PR(base `dev`) → 머지(`--delete-branch`, 로컬 브랜치도 삭제) → `dev` 자동 배포. `dev` → `main` 릴리스 PR → 운영 배포.
+
+---
+
+## 현재 상태 및 인수인계 (2026.12.04 기준)
+
+다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
+
+- **진행 단계:** 0단계 완료. **다음은 1단계(고객 예약, 8인 이하)** — `dev`에서 `feat/1-*` 브랜치로 시작. 1단계 첫 작업은 `APP_ENV`별 Adapter DI 골격(Turnstile·Clock Port)과 예약·멱등성 테이블.
+- **dev 서버:** `https://dev-api.<도메인>` 운영 중(`/health` 200, `/openapi.json` 공개). UptimeRobot 5분 감시. 지점 9·영업시간 63·슬롯 522·텔레그램 채널 시드 완료.
+- **prod 서버:** 아직 배포 안 함. 첫 `main` 릴리스 전에 prod `/opt/wangbijib/.env`·시드 파일 작성, UptimeRobot prod 감시 등록 필요(setup-checklist 2절).
+- **로컬 실행:** Node 22(`nvm use`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DB_HOST=localhost`, `DATABASE_URL=postgresql://…@localhost:5432/…`. 이미지까지 확인: `docker compose -f compose.local.yml --profile app up --build`.
+- **검증 명령:** `pnpm typecheck`, `pnpm test`(Testcontainers라 Docker 필요), `pnpm openapi:check`(API 스키마 변경 시 `pnpm openapi:export` 후 `openapi.json` 커밋), 스키마 변경 시 `pnpm db:generate --name <이름>`.
+- **배포:** `dev` 머지 시 `.github/workflows/deploy.yml`이 자동 배포, 결과는 텔레그램 테스트 채널로 알림. 서버 수동 작업은 Tailscale SSH(`ssh wangbijib-rms-dev-api`)로 `/opt/wangbijib`에서 `docker compose …`(`COMPOSE_FILE` 지정됨).
+- **열린 결정·후속 메모:**
+  - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
+  - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
+  - `ops/setup-host.sh`가 `/opt/wangbijib/seed`(`ubuntu` 소유 `700`)를 미리 만들도록 개선 필요(없으면 첫 배포 때 Docker가 root 소유로 생성).
+  - 이관 전용 compose `migration` 서비스는 6단계(이관 스크립트 작성 시) 추가.
+  - `telegram_channels.updated_by` → `admin_users` FK는 2단계에서 추가.
+  - 레거시 지점 시트 CSV(`seed/legacy-branch.local.csv`, gitignore)는 시드 데이터 작성에 사용 완료 — 삭제해도 됨.
 
 ---
 
