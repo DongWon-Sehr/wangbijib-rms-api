@@ -14,6 +14,7 @@ import type { Db } from './infra/db/client.js';
 import { registerErrorHandlers } from './infra/http/errors.js';
 import { loggerOptions } from './infra/logger/pino.js';
 import { publicBranchRoutes } from './modules/branches/routes.js';
+import { publicReservationRoutes } from './modules/reservations/routes.js';
 import { publicSlotRoutes } from './modules/slots/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
 
@@ -56,6 +57,12 @@ export async function buildApp(deps: AppDeps) {
   await app.register(systemRoutes, { checkDb: deps.checkDb });
   await app.register(publicBranchRoutes, { ...(deps.db ? { db: deps.db } : {}) });
   await app.register(publicSlotRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    appSecret: env.APP_SECRET,
+    clock: adapters.clock,
+    botProtection: adapters.botProtection,
+  });
+  await app.register(publicReservationRoutes, {
     ...(deps.db ? { db: deps.db } : {}),
     appSecret: env.APP_SECRET,
     clock: adapters.clock,

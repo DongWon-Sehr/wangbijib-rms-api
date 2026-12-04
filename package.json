@@ -26,6 +26,7 @@
     "drizzle-orm": "^0.45",
     "fastify": "^5",
     "fastify-type-provider-zod": "^7",
+    "libphonenumber-js": "^1.13.18",
     "pino": "^10",
     "postgres": "^4",
     "zod": "^4"

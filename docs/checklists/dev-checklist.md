@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.7  
-**최근작성일:** 2026.12.04 22:08:00  
+**버전:** Draft 0.8  
+**최근작성일:** 2026.12.04 22:22:30  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -76,7 +76,7 @@
 - [x] `GET /public/branches` (4.1절)
 - [x] `POST /public/booking-session` — Turnstile 검증, `X-Booking-Session` 발급 (4.1.1절)
 - [x] `GET /public/branches/:slug/availability` — 슬롯·정원·마감·공휴일 반영 (4.2절)
-- [ ] `POST /public/reservations` — Advisory Lock 동시성, 영문 이름 검증, 고객당 1건 제한 (4.3절)
+- [x] `POST /public/reservations` — Advisory Lock 동시성, 영문 이름 검증, 고객당 1건 제한 (4.3절)
 - [ ] 관리 링크 HMAC 토큰, `GET /public/manage/:token` (4.5절)
 - [ ] `PATCH /public/manage/:token` — 변경 마감·슬롯 재검증 (4.6절, 보증금 재승인은 4단계)
 - [ ] `POST /public/manage/:token/cancel` — `Idempotency-Key` (4.8절, 1.5절)

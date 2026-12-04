@@ -1,0 +1,71 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { Db } from '../../infra/db/client.js';
+import { assertBookingSession } from '../../infra/http/booking-session.js';
+import { ValidationError } from '../../infra/http/errors.js';
+import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
+import type { ClockPort } from '../../ports/clock.port.js';
+import {
+  createPublicReservationBodySchema,
+  createPublicReservationHeadersSchema,
+  createPublicReservationResponseSchema,
+} from './schemas.js';
+import { createPublicReservation } from './service.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface PublicReservationRoutesOptions {
+  db?: Db;
+  appSecret: string;
+  clock: ClockPort;
+  botProtection: BotProtectionPort;
+}
+
+export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRoutesOptions> = async (
+  app,
+  opts,
+) => {
+  app.post(
+    '/api/v1/public/reservations',
+    {
+      schema: {
+        tags: ['public'],
+        summary: 'Create a public reservation (1-8 guests confirmed immediately)',
+        headers: createPublicReservationHeadersSchema,
+        body: createPublicReservationBodySchema,
+        response: {
+          201: createPublicReservationResponseSchema,
+        },
+      },
+    },
+    async (req, reply) => {
+      const now = opts.clock.now();
+      const rawSession = req.headers['x-booking-session'];
+      const sessionToken = Array.isArray(rawSession) ? rawSession[0] : rawSession;
+      assertBookingSession(opts.appSecret, sessionToken, now);
+
+      const rawIdem = req.headers['idempotency-key'];
+      const idempotencyKey = (Array.isArray(rawIdem) ? rawIdem[0] : rawIdem)?.trim();
+      if (!idempotencyKey || !UUID_RE.test(idempotencyKey)) {
+        throw new ValidationError('Valid UUID Idempotency-Key header is required.', {
+          field: 'idempotency-key',
+        });
+      }
+
+      if (!opts.db) throw new Error('Database not configured');
+      const result = await createPublicReservation(
+        {
+          db: opts.db,
+          clock: opts.clock,
+          botProtection: opts.botProtection,
+        },
+        {
+          idempotencyKey,
+          body: req.body,
+          remoteIp: req.ip,
+        },
+      );
+
+      return reply.status(201).send(result.body);
+    },
+  );
+};
