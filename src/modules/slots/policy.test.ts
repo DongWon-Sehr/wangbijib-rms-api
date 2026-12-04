@@ -89,6 +89,9 @@ describe('booking session token', () => {
     );
     expect(verifyBookingSessionToken(SECRET, `${bookingSessionToken}x`, t0)).toBe(false);
     expect(verifyBookingSessionToken(SECRET, undefined, t0)).toBe(false);
+    expect(verifyBookingSessionToken(SECRET, 'not-a-token', t0)).toBe(false);
+    expect(verifyBookingSessionToken(SECRET, 'a.b.c', t0)).toBe(false);
+    expect(verifyBookingSessionToken(SECRET, '.', t0)).toBe(false);
   });
 });
 
@@ -191,5 +194,47 @@ describe('evaluateAvailability', () => {
       expect(e).toBeInstanceOf(ValidationError);
       expect((e as ValidationError).code).toBe('DATE_OUT_OF_RANGE');
     }
+
+    try {
+      evaluateAvailability(baseInput({ date: '2026-02-30' }));
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ValidationError);
+      expect((e as ValidationError).code).toBe('VALIDATION_ERROR');
+    }
+  });
+
+  it('enforces exact cutoff boundary and default capacity 0 / override reopening', () => {
+    // 2026-12-24 12:00:00 KST === 03:00:00Z; cutoff=6h -> 18:00 KST is exact boundary
+    const atBoundary = evaluateAvailability(
+      baseInput({
+        now: new Date('2026-12-24T03:00:00.000Z'),
+        slotDefaults: [
+          { slotTime: '17:50:00', capacity: 1 },
+          { slotTime: '18:00:00', capacity: 1 },
+          { slotTime: '19:00:00', capacity: 0 }, // default closed
+          { slotTime: '19:10:00', capacity: 0 }, // reopened via override
+        ],
+        slotOverrides: new Map([['19:10:00', 2]]),
+        activeReservationCounts: new Map(),
+      }),
+    );
+    expect(atBoundary.slots).toEqual([
+      { slotTime: '17:50', remainingTeams: 0, status: 'CLOSED' },
+      { slotTime: '18:00', remainingTeams: 1, status: 'AVAILABLE' },
+      { slotTime: '19:00', remainingTeams: 0, status: 'CLOSED' },
+      { slotTime: '19:10', remainingTeams: 2, status: 'AVAILABLE' },
+    ]);
+
+    // 1ms past cutoff -> 18:00 becomes CLOSED
+    const pastBoundary = evaluateAvailability(
+      baseInput({
+        now: new Date('2026-12-24T03:00:00.001Z'),
+        slotDefaults: [{ slotTime: '18:00:00', capacity: 1 }],
+        slotOverrides: new Map(),
+        activeReservationCounts: new Map(),
+      }),
+    );
+    expect(pastBoundary.slots).toEqual([{ slotTime: '18:00', remainingTeams: 0, status: 'CLOSED' }]);
   });
 });

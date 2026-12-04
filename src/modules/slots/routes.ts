@@ -5,7 +5,7 @@ import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { findVisibleBranchBySlug } from '../branches/repo.js';
-import { evaluateAvailability, isValidYmd } from './policy.js';
+import { assertAvailabilityPreconditions, evaluateAvailability } from './policy.js';
 import { loadBranchAvailabilityData } from './repo.js';
 import {
   availabilityHeadersSchema,
@@ -69,15 +69,19 @@ export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = 
       const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
       assertBookingSession(opts.appSecret, token, now);
 
-      if (!isValidYmd(req.query.date)) {
-        throw new ValidationError('Invalid date.', { field: 'date', date: req.query.date });
-      }
-
       if (!opts.db) throw new Error('Database not configured');
       const branch = await findVisibleBranchBySlug(opts.db, req.params.slug);
       if (!branch) {
         throw new NotFoundError('Branch not found.');
       }
+
+      assertAvailabilityPreconditions({
+        now,
+        branchSlug: branch.slug,
+        date: req.query.date,
+        pax: req.query.pax,
+        branch,
+      });
 
       const data = await loadBranchAvailabilityData(opts.db, branch.id, req.query.date, now);
       return {

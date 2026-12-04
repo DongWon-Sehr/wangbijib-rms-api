@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { operatingHoursItemSchema } from '../branches/schemas.js';
 
 export const bookingSessionBodySchema = z.object({
-  turnstileToken: z.string().min(1),
+  turnstileToken: z.string().trim().min(1),
 });
 
 export const bookingSessionResponseSchema = z.object({

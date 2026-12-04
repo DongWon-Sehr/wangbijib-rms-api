@@ -67,6 +67,14 @@ describe('Public booking foundation APIs (PostgreSQL integration)', () => {
     expect(fail.statusCode).toBe(400);
     expect(fail.json().error.code).toBe('TURNSTILE_FAILED');
 
+    const blank = await app.inject({
+      method: 'POST',
+      url: '/api/v1/public/booking-session',
+      payload: { turnstileToken: '   ' },
+    });
+    expect(blank.statusCode).toBe(400);
+    expect(blank.json().error.code).toBe('VALIDATION_ERROR');
+
     botProtection.setResult({ ok: true });
     const ok = await app.inject({
       method: 'POST',
@@ -133,6 +141,14 @@ describe('Public booking foundation APIs (PostgreSQL integration)', () => {
     expect(noSession.json().error.code).toBe('BOOKING_SESSION_REQUIRED');
 
     // Issue session token
+    const blank = await app.inject({
+      method: 'POST',
+      url: '/api/v1/public/booking-session',
+      payload: { turnstileToken: '   ' },
+    });
+    expect(blank.statusCode).toBe(400);
+    expect(blank.json().error.code).toBe('VALIDATION_ERROR');
+
     botProtection.setResult({ ok: true });
     const sess = await app.inject({
       method: 'POST',
@@ -234,5 +250,74 @@ describe('Public booking foundation APIs (PostgreSQL integration)', () => {
     expect(byTime.get('18:30')).toEqual({ slotTime: '18:30', remainingTeams: 0, status: 'FULL' }); // active PENDING
     expect(byTime.get('18:40')).toEqual({ slotTime: '18:40', remainingTeams: 1, status: 'AVAILABLE' }); // expired PENDING ignored
     expect(byTime.get('19:00')).toEqual({ slotTime: '19:00', remainingTeams: 0, status: 'CLOSED' }); // override 0
+
+    // HTTP-level MAX_PAX_EXCEEDED and DATE_OUT_OF_RANGE
+    const overPax = await app.inject({
+      method: 'GET',
+      url: '/api/v1/public/branches/jongno/availability?date=2026-12-25&pax=79',
+      headers,
+    });
+    expect(overPax.statusCode).toBe(400);
+    expect(overPax.json().error.code).toBe('MAX_PAX_EXCEEDED');
+
+    const pastDate = await app.inject({
+      method: 'GET',
+      url: '/api/v1/public/branches/jongno/availability?date=2026-12-23&pax=4',
+      headers,
+    });
+    expect(pastDate.statusCode).toBe(400);
+    expect(pastDate.json().error.code).toBe('DATE_OUT_OF_RANGE');
+
+    const tooFarDate = await app.inject({
+      method: 'GET',
+      url: '/api/v1/public/branches/jongno/availability?date=2027-01-15&pax=4',
+      headers,
+    });
+    expect(tooFarDate.statusCode).toBe(400);
+    expect(tooFarDate.json().error.code).toBe('DATE_OUT_OF_RANGE');
+
+    const zeroPax = await app.inject({
+      method: 'GET',
+      url: '/api/v1/public/branches/jongno/availability?date=2026-12-25&pax=0',
+      headers,
+    });
+    expect(zeroPax.statusCode).toBe(400);
+    expect(zeroPax.json().error.code).toBe('VALIDATION_ERROR');
+
+    // HIDDEN branch must be excluded from /public/branches and return 404 on availability
+    await db.insert(branches).values({
+      slug: 'secret-hidden-branch',
+      nameI18n: { en: 'Hidden Branch', ko: '숨김 지점' },
+      bookingMode: 'HIDDEN',
+    });
+    const listAfterHidden = await app.inject({ method: 'GET', url: '/api/v1/public/branches' });
+    expect(
+      listAfterHidden.json().data.some((b: { slug: string }) => b.slug === 'secret-hidden-branch'),
+    ).toBe(false);
+    const hiddenAvail = await app.inject({
+      method: 'GET',
+      url: '/api/v1/public/branches/secret-hidden-branch/availability?date=2026-12-25&pax=2',
+      headers,
+    });
+    expect(hiddenAvail.statusCode).toBe(404);
+    expect(hiddenAvail.json().error.code).toBe('NOT_FOUND');
+
+    // Tampered and expired X-Booking-Session -> 401 BOOKING_SESSION_REQUIRED
+    const tampered = await app.inject({
+      method: 'GET',
+      url: '/api/v1/public/branches/jongno/availability?date=2026-12-25&pax=2',
+      headers: { 'x-booking-session': `${token}tampered` },
+    });
+    expect(tampered.statusCode).toBe(401);
+    expect(tampered.json().error.code).toBe('BOOKING_SESSION_REQUIRED');
+
+    clock.set('2026-12-24T00:30:00.000Z'); // exact expiry
+    const expired = await app.inject({
+      method: 'GET',
+      url: '/api/v1/public/branches/jongno/availability?date=2026-12-25&pax=2',
+      headers,
+    });
+    expect(expired.statusCode).toBe(401);
+    expect(expired.json().error.code).toBe('BOOKING_SESSION_REQUIRED');
   });
 });

@@ -85,9 +85,11 @@ export interface AvailabilityResult {
   slots: EvaluatedSlot[];
 }
 
-// Pure availability evaluation (data-model.md 5.1, reservation-api.md 4.2).
-export function evaluateAvailability(input: AvailabilityPolicyInput): AvailabilityResult {
-  const { now, branchSlug, date, pax, branch, holiday } = input;
+// Fails fast before DB slot/reservation queries (data-model.md 5.1, reservation-api.md 4.2).
+export function assertAvailabilityPreconditions(
+  input: Pick<AvailabilityPolicyInput, 'now' | 'branchSlug' | 'date' | 'pax' | 'branch'>,
+): void {
+  const { now, branchSlug, date, pax, branch } = input;
 
   if (!isValidYmd(date)) {
     throw new ValidationError('Invalid date.', { field: 'date', date });
@@ -116,6 +118,12 @@ export function evaluateAvailability(input: AvailabilityPolicyInput): Availabili
       'DATE_OUT_OF_RANGE',
     );
   }
+}
+
+// Pure availability evaluation (data-model.md 5.1, reservation-api.md 4.2).
+export function evaluateAvailability(input: AvailabilityPolicyInput): AvailabilityResult {
+  const { now, branchSlug, date, pax, branch, holiday } = input;
+  assertAvailabilityPreconditions({ now, branchSlug, date, pax, branch });
 
   const actualDow = getKstDayOfWeek(date);
   const effectiveDow = holiday && branch.holidayUsesSundayHours ? 0 : actualDow;

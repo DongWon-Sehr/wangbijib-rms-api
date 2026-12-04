@@ -14,8 +14,9 @@ export class TurnstileAdapter implements BotProtectionPort {
   ) {}
 
   async verify(token: string, remoteIp?: string): Promise<BotProtectionVerifyResult> {
-    if (!token) return { ok: false, errorCodes: ['missing-input-response'] };
-    const body = new URLSearchParams({ secret: this.secretKey, response: token });
+    const trimmed = token.trim();
+    if (!trimmed) return { ok: false, errorCodes: ['missing-input-response'] };
+    const body = new URLSearchParams({ secret: this.secretKey, response: trimmed });
     if (remoteIp) body.set('remoteip', remoteIp);
 
     try {
@@ -30,8 +31,9 @@ export class TurnstileAdapter implements BotProtectionPort {
       return json.success
         ? { ok: true }
         : { ok: false, errorCodes: json['error-codes'] ?? ['verification-failed'] };
-    } catch {
-      return { ok: false, errorCodes: ['network-error'] };
+    } catch (err) {
+      const code = err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'network-error';
+      return { ok: false, errorCodes: [code] };
     }
   }
 }
