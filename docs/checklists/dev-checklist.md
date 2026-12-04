@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.3  
-**최근작성일:** 2026.12.04 10:40:18  
+**버전:** Draft 0.4  
+**최근작성일:** 2026.12.04 10:44:49  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -43,8 +43,9 @@
 - [x] `@fastify/swagger`로 `openapi.json` 생성, `pnpm openapi:export` / `openapi:check` (backend-architecture 7.1절)
 - [x] 테스트 골격: Vitest (단위·`app.inject()`)
 - [x] Testcontainers PostgreSQL 통합 테스트 — 시드 멱등성·제약 조건·health (7.2절)
-- [ ] `Dockerfile`(linux/arm64), `compose.dev.yml` / `compose.prod.yml`, `Caddyfile`
-- [ ] GitHub Actions: 테스트 → 이미지 빌드·GHCR 푸시 → Tailscale OAuth client로 dev VM 배포 ([infrastructure.md](../architecture/infrastructure.md) 7절)
+- [x] `Dockerfile`(Node 22 alpine, 비루트 실행, HEALTHCHECK), `compose.dev.yml` / `compose.prod.yml`(리소스 제한·로그 로테이션), `deploy/caddy/Caddyfile.{dev,prod}` — 로컬에서 이미지로 migrate·seed·`/health` 확인(`docker compose -f compose.local.yml --profile app up --build`)
+- [x] GitHub Actions 작성: `ci.yml`(PR: typecheck·test·openapi:check·docker build), `deploy.yml`(`dev`/`main` push: arm64 이미지 GHCR 푸시 → Tailscale OAuth client로 VM 접속 → compose·Caddyfile·`ops/` 동기화 → migrate → 롤아웃 → `/health` 실패 시 이전 태그로 롤백) ([infrastructure.md](../architecture/infrastructure.md) 7절)
+- [ ] 배포 사전 준비(사용자 작업, setup-checklist 2절): Tailscale OAuth client, 배포용 SSH 키, GitHub Environments `dev`/`prod` 시크릿·변수, 서버 `.env`·시드 파일, GHCR 패키지 공개 설정
 - [ ] dev 서버 `/opt/wangbijib/.env` 작성, 시드 실행, `https://dev-api.<도메인>/health` 확인
 - [ ] UptimeRobot `/health` Monitor 등록 (setup-checklist)
 
