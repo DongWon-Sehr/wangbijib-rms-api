@@ -1,4 +1,4 @@
-# Local development PostgreSQL (host port bound to 127.0.0.1 only). Usage: docker compose -f compose.local.yml up -d
+# Local development. DB only: pnpm db:up. DB + API image: docker compose -f compose.local.yml --profile app up --build
 services:
   postgres:
     image: postgres:16-alpine
@@ -16,6 +16,20 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  api:
+    profiles: ["app"]
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${DB_USERNAME}:${DB_PASSWORD}@postgres:5432/${DB_DATABASE}
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - ./seed:/app/seed:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   pg_local_data:

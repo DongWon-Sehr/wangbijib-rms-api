@@ -1,0 +1,71 @@
+# prod VM (/opt/wangbijib). Selected by COMPOSE_FILE=compose.prod.yml in /opt/wangbijib/.env (infrastructure.md 4.4).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Seoul
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cpus: 0.25
+    mem_limit: 256m
+    logging: *logging
+    networks: [prod_network]
+
+  postgres-prod:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=512MB"]
+    environment:
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: UTC
+    volumes:
+      - pg_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    cpus: 1.0
+    mem_limit: 2048m
+    logging: *logging
+    networks: [prod_network]
+
+  api-prod:
+    image: ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_PROD_TAG}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: Asia/Seoul
+      DATABASE_URL: postgresql://${DB_USERNAME}:${DB_PASSWORD}@postgres-prod:5432/${DB_DATABASE}
+    volumes:
+      - ./seed:/app/seed:ro
+    depends_on:
+      postgres-prod:
+        condition: service_healthy
+    cpus: 1.0
+    mem_limit: 1024m
+    logging: *logging
+    networks: [prod_network]
+
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_prod_data:
+
+networks:
+  prod_network:
