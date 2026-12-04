@@ -35,6 +35,7 @@ export const publicBranchSchema = z.object({
   descriptionI18n: partialI18nTextSchema,
   address: z.string(),
   googleMapLink: z.string().nullable(),
+  googleMapEmbedUrl: z.string().nullable(),
   maxPax: z.number().int(),
   bookingCutoffHours: z.number().int(),
   modifyCutoffMinutes: z.number().int(),

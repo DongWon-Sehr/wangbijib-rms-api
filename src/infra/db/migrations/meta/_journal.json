@@ -15,6 +15,13 @@
       "when": 1796389423881,
       "tag": "0001_reservations_and_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796397873162,
+      "tag": "0002_branch_google_map_embed_url",
+      "breakpoints": true
     }
   ]
 }

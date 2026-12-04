@@ -201,6 +201,12 @@
                               "null"
                             ]
                           },
+                          "googleMapEmbedUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "maxPax": {
                             "type": "integer",
                             "minimum": -9007199254740991,
@@ -317,6 +323,7 @@
                           "descriptionI18n",
                           "address",
                           "googleMapLink",
+                          "googleMapEmbedUrl",
                           "maxPax",
                           "bookingCutoffHours",
                           "modifyCutoffMinutes",
