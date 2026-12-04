@@ -1,0 +1,82 @@
+import { z } from 'zod';
+
+const bool = z
+  .enum(['true', 'false'])
+  .transform((v) => v === 'true');
+
+const csv = z
+  .string()
+  .default('')
+  .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean));
+
+const optional = z.string().optional().transform((v) => (v ? v : undefined));
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  APP_ENV: z.enum(['local', 'dev', 'prod']),
+  PORT: z.coerce.number().int().positive().default(3000),
+  TZ: z.string().default('Asia/Seoul'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  TRUST_PROXY: bool.default(false),
+  APP_SECRET: z.string().min(32),
+  MANAGE_TOKEN_SECRET: z.string().min(32),
+
+  API_BASE_URL: z.url(),
+  BOOKING_ORIGIN: z.url(),
+  CONSOLE_ORIGIN: z.url(),
+  COOKIE_DOMAIN: z.string().min(1),
+  SESSION_COOKIE_NAME: z.string().min(1),
+
+  DATABASE_URL: z.string().min(1),
+
+  BOOTSTRAP_ADMIN_EMAIL: optional,
+  GOOGLE_CLIENT_ID: optional,
+  GOOGLE_CLIENT_SECRET: optional,
+  GOOGLE_REDIRECT_URI: optional,
+  KAKAO_CLIENT_ID: optional,
+  KAKAO_CLIENT_SECRET: optional,
+  KAKAO_REDIRECT_URI: optional,
+
+  PAYPAL_ENV: z.enum(['sandbox', 'live']).default('sandbox'),
+  PAYPAL_CLIENT_ID: optional,
+  PAYPAL_CLIENT_SECRET: optional,
+  PAYPAL_WEBHOOK_ID: optional,
+
+  EMAIL_PROVIDER: z.enum(['brevo']).default('brevo'),
+  EMAIL_API_KEY: optional,
+  EMAIL_FROM: z.string().min(1),
+  EMAIL_REPLY_TO: z.email(),
+  EMAIL_WEBHOOK_SECRET: optional,
+  EMAIL_DRY_RUN: bool.default(true),
+  EMAIL_ALLOWLIST: csv,
+  EMAIL_WHITELIST_DOMAINS: csv,
+
+  TURNSTILE_SECRET_KEY: optional,
+  TELEGRAM_BOT_TOKEN: optional,
+  TELEGRAM_CHAT_ID_TEST: optional,
+  DATA_GO_KR_SERVICE_KEY: optional,
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+export class EnvError extends Error {}
+
+// Boot-time fail-fast guards (backend-architecture.md 2.3).
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+    throw new EnvError(`Invalid environment:\n  ${fields.join('\n  ')}`);
+  }
+  const env = parsed.data;
+
+  if (env.APP_ENV !== 'prod' && env.PAYPAL_ENV === 'live') {
+    throw new EnvError('PAYPAL_ENV=live is only allowed when APP_ENV=prod');
+  }
+  if (env.APP_ENV === 'prod') {
+    const required = ['PAYPAL_WEBHOOK_ID', 'EMAIL_API_KEY', 'TELEGRAM_BOT_TOKEN'] as const;
+    const missing = required.filter((k) => !env[k]);
+    if (missing.length) throw new EnvError(`Missing required prod secrets: ${missing.join(', ')}`);
+  }
+  return env;
+}

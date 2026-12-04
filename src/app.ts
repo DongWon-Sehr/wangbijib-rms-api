@@ -1,0 +1,53 @@
+import { randomUUID } from 'node:crypto';
+import Fastify, { type FastifyServerOptions } from 'fastify';
+import swagger from '@fastify/swagger';
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from 'fastify-type-provider-zod';
+import type { Env } from './config/env.js';
+import { registerRequestContext } from './infra/context/request-context.js';
+import { registerErrorHandlers } from './infra/http/errors.js';
+import { loggerOptions } from './infra/logger/pino.js';
+import { systemRoutes } from './modules/system/routes.js';
+
+export interface AppDeps {
+  env: Env;
+  checkDb: () => Promise<boolean>;
+  logger?: FastifyServerOptions['logger'];
+}
+
+// App factory + composition root (backend-architecture.md 3.1). Tests build it with fakes.
+export async function buildApp(deps: AppDeps) {
+  const { env } = deps;
+  const base = Fastify({
+    logger: deps.logger ?? loggerOptions(env) ?? false,
+    trustProxy: env.TRUST_PROXY,
+    genReqId: () => `req_${randomUUID()}`,
+  });
+  base.setValidatorCompiler(validatorCompiler);
+  base.setSerializerCompiler(serializerCompiler);
+  registerRequestContext(base);
+  registerErrorHandlers(base);
+  const app = base.withTypeProvider<ZodTypeProvider>();
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: { title: 'Wangbijib RMS API', version: '1.0.0' },
+    },
+    transform: jsonSchemaTransform,
+  });
+  // /openapi.json is exposed only outside prod (backend-architecture.md 7.1).
+  if (env.APP_ENV !== 'prod') {
+    app.get('/openapi.json', { schema: { hide: true } }, () => app.swagger());
+  }
+
+  await app.register(systemRoutes, { checkDb: deps.checkDb });
+
+  return app;
+}
+
+export type App = Awaited<ReturnType<typeof buildApp>>;
