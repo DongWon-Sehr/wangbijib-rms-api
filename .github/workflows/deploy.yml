@@ -87,7 +87,8 @@ jobs:
           docker compose pull "$svc"
           docker compose up -d --wait "postgres-$env_name"
           docker compose up -d caddy
-          docker compose run --rm --no-deps "$svc" node dist/scripts/migrate.js
+          # -T and </dev/null: `compose run` must not consume the rest of this script from stdin
+          docker compose run --rm --no-deps -T "$svc" node dist/scripts/migrate.js </dev/null
           docker compose up -d "$svc"
           REMOTE
 
