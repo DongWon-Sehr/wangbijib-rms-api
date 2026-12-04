@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.04 11:21:53  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.04 11:45:54  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -71,17 +71,17 @@
   - [x] Tailscale SSH 접속 확인 후 **OCI Security List에서 TCP `22` 인바운드 삭제** (80·443 규칙이 없던 것도 이때 추가)
   - [x] `/opt/wangbijib/` 디렉터리 생성(`ubuntu`, `750`), `.env`(`600`)에 `COMPOSE_FILE` 지정 (`compose.prod.yml` / `compose.dev.yml`) *(2026.12.04 완료, prod·dev)*
   - [ ] **인수인계 대비:** 서버 `~/.ssh/authorized_keys`에 등록된 키 목록 관리 — 담당자 교체 시 새 담당자 공개키 추가 후 기존 개인 키 삭제 (Tailscale 멤버 교체와 함께 진행)
-- [ ] **CI 배포 준비 (api 레포 `deploy.yml`)** ([infrastructure.md](../architecture/infrastructure.md) 7.1절)
-  - [ ] Tailscale 관리 콘솔 → Settings → OAuth clients: `Auth Keys` 쓰기 권한, 태그 `tag:ci-dev`·`tag:ci-prod`로 발급
-  - [ ] 배포 전용 SSH 키쌍 생성(`ssh-keygen -t ed25519 -C wangbijib-deploy`) → 공개키를 두 서버 `~ubuntu/.ssh/authorized_keys`에 추가
-  - [ ] GitHub api 레포 → Settings → Environments `dev`·`prod` 생성. 각각 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`(개인키), Variables `DEPLOY_HOST`(Tailscale 호스트명 `wangbijib-rms-dev-api` / `wangbijib-rms-prod-api`)·`PUBLIC_HOST`(`dev-api.<도메인>` / `api.<도메인>`)
-  - [ ] 배포 결과 알림 시크릿: `dev`·`prod` 모두 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEPLOY_CHAT_ID`(`dev`·`prod` 모두 테스트 채널 ID — 추후 개발 알림 채널로 교체)
-  - [ ] 첫 배포 후 GHCR 패키지 `wangbijib-rms-api`를 Public으로 변경(서버가 로그인 없이 pull) — 또는 서버에서 `docker login ghcr.io`
-- [ ] **서버 시크릿 생성 (서버 `/opt/wangbijib/.env`)**
+- [x] **CI 배포 준비 (api 레포 `deploy.yml`)** *(2026.12.04 완료, dev 첫 배포 성공)* ([infrastructure.md](../architecture/infrastructure.md) 7.1절)
+  - [x] Tailscale 콘솔 → Settings → Trust credentials(OAuth): `github-deploy-dev`(태그 `tag:ci-dev`)·`github-deploy-prod`(태그 `tag:ci-prod`) 2개, Custom scopes `Auth Keys: Write`만
+  - [x] 배포 전용 SSH 키 dev·prod 분리 생성 → 공개키를 각 서버 `~ubuntu/.ssh/authorized_keys`에 `from="100.64.0.0/10"`(Tailscale 대역만) 제한으로 추가, 개인키는 GitHub 등록 후 맥에서 삭제
+  - [x] GitHub api 레포 → Settings → Environments `dev`·`prod` 생성. 각각 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`(개인키), Variables `DEPLOY_HOST`(Tailscale 호스트명 `wangbijib-rms-dev-api` / `wangbijib-rms-prod-api`)·`PUBLIC_HOST`(`dev-api.<도메인>` / `api.<도메인>`)
+  - [x] 배포 결과 알림 시크릿: `dev`·`prod` 모두 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEPLOY_CHAT_ID`(`dev`·`prod` 모두 테스트 채널 ID — 추후 개발 알림 채널로 교체)
+  - [x] GHCR 이미지 pull 확인 — dev 서버가 로그인 없이 pull 성공(별도 공개 설정 불필요)
+- [ ] **서버 시크릿 생성 (서버 `/opt/wangbijib/.env`)** *(dev 2026.12.04 완료 — 서버에서 `openssl rand`로 생성, 로컬 API 키 복사, Redirect URI는 dev 주소 / prod는 첫 운영 배포 전)*
   - `APP_SECRET`, `MANAGE_TOKEN_SECRET`(비회원 관리 링크 HMAC 전용, 32바이트 이상, `APP_SECRET`과 분리) 각각 별도 난수로 생성
 - [ ] **서버별 텔레그램 채널 시드 (`prod` / `dev` OCI VM)** ([infrastructure.md](../architecture/infrastructure.md) 4.6절)
   - [ ] `prod`: 운영자가 SSH로 접속해 `seed/telegram-channels.local.json`을 직접 작성(실제 `HQ`·`ALERT`·지점별 chat ID, `chmod 600`, Git·CI에 올리지 않음) → `api-prod` 컨테이너에서 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 값 확인
-  - [ ] `dev`: 같은 절차로 `dev`용 파일 작성 → `api-dev`에서 `scripts/seed.ts` 실행 (`dev`는 어차피 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트)
+  - [x] `dev`: 로컬 시드 파일을 `/opt/wangbijib/seed/`(`ubuntu` 소유 `700`, 파일 `600`)로 복사 → `docker compose run --rm --no-deps -T --user root api-dev node dist/scripts/seed.js` 실행 *(2026.12.04)* — `seed` 폴더가 없으면 첫 배포 때 Docker가 root 소유로 만들므로 미리 만들어 둘 것
 - [ ] **Cloudflare 무료 계정 세팅 (Pages · R2 · Turnstile)** *(Turnstile · R2 2026.12.02 완료)*
   - [x] **Turnstile:** `wangbijib-rms-booking` 위젯 생성 (`booking.`, `dev-booking.`, `localhost`, `Managed`) → 로컬 `.env` `TURNSTILE_SECRET_KEY` 확보
   - [x] **R2:** 백업 버킷 생성 (`APAC`, `Standard`, 전체 객체 30일 자동 삭제 규칙 적용)
@@ -108,7 +108,8 @@
   - [x] 서비스키(Decoding)를 로컬 `.env`에 기입 완료(로컬 테스트) *(2026.12.03)* — 서버 `.env`에는 API 첫 배포 시 기입 — 마이페이지에서 **Decoding 키** 사용(HTTP 클라이언트가 쿼리 파라미터를 다시 인코딩하므로 Encoding 키를 쓰면 이중 인코딩으로 인증 오류)
   - [x] 키 호출 확인 *(2026.12.03, 승인 후 약 1시간 뒤 정상 — 직후엔 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`)*: `getRestDeInfo?solYear=2027&_type=json` → 대체공휴일 포함 반환. 구현 메모: `locdate`는 숫자(`20270101`), **결과 1건이면 `items.item`이 배열이 아닌 객체**, `numOfRows=100`으로 `totalCount` 확인
 - [x] **외부 업타임 모니터링 가입 (UptimeRobot)** *(2026.12.04 가입, 왕비집 계정 Free)*
-  - [ ] *(후속 — API 배포 후)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
+  - [x] dev `https://dev-api.<도메인>/health` Monitor 등록(5분 간격, 이메일 알림) *(2026.12.04)* — 웹의 New monitor 화면이 열렸다 목록으로 되돌아가는 문제로 API(`POST https://api.uptimerobot.com/v2/newMonitor`, Main API key)로 등록. prod도 같은 방법 사용 가능
+  - [ ] *(후속 — 운영 배포 후)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
 
 ---
 
