@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.4  
-**최근작성일:** 2026.12.04 10:44:49  
+**버전:** Draft 0.5  
+**최근작성일:** 2026.12.04 11:39:57  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -45,9 +45,10 @@
 - [x] Testcontainers PostgreSQL 통합 테스트 — 시드 멱등성·제약 조건·health (7.2절)
 - [x] `Dockerfile`(Node 22 alpine, 비루트 실행, HEALTHCHECK), `compose.dev.yml` / `compose.prod.yml`(리소스 제한·로그 로테이션), `deploy/caddy/Caddyfile.{dev,prod}` — 로컬에서 이미지로 migrate·seed·`/health` 확인(`docker compose -f compose.local.yml --profile app up --build`)
 - [x] GitHub Actions 작성: `ci.yml`(PR: typecheck·test·openapi:check·docker build), `deploy.yml`(`dev`/`main` push: arm64 이미지 GHCR 푸시 → Tailscale OAuth client로 VM 접속 → compose·Caddyfile·`ops/` 동기화 → migrate → 롤아웃 → `/health` 실패 시 이전 태그로 롤백) ([infrastructure.md](../architecture/infrastructure.md) 7절)
-- [ ] 배포 사전 준비(사용자 작업, setup-checklist 2절): Tailscale OAuth client, 배포용 SSH 키, GitHub Environments `dev`/`prod` 시크릿·변수, 서버 `.env`·시드 파일, GHCR 패키지 공개 설정
-- [ ] dev 서버 `/opt/wangbijib/.env` 작성, 시드 실행, `https://dev-api.<도메인>/health` 확인
-- [ ] UptimeRobot `/health` Monitor 등록 (setup-checklist)
+- [x] 배포 사전 준비(setup-checklist 2절): Tailscale OAuth client(dev·prod 분리), 배포용 SSH 키(dev·prod 분리), GitHub Environments `dev`/`prod` 시크릿·변수, 배포 결과 텔레그램 알림(dev·prod 모두 테스트 채널) *(2026.12.04)*
+- [x] 첫 dev 배포 수정: Postgres 헬스체크 대기(PR #5), `compose run`이 원격 스크립트 표준입력을 읽는 문제(PR #6)
+- [x] dev 서버 `/opt/wangbijib/.env` 작성(`.env.example` 순서), 시드 실행(지점 9·영업시간 63·슬롯 522·채널 ID), `https://dev-api.<도메인>/health` 200 확인 *(2026.12.04)*
+- [x] UptimeRobot dev `/health` Monitor 등록 (5분 간격, 이메일 알림) *(2026.12.04)* — prod는 첫 운영 배포 후
 
 ## 1. 고객 예약 (보증금 없는 8인 이하)
 
