@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.9  
-**최근작성일:** 2026.12.04 22:36:00  
+**버전:** Draft 0.10  
+**최근작성일:** 2026.12.05 08:34:40  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -86,14 +86,14 @@
 
 ## 2. 관리자 로그인 · 예약 관리
 
-- [ ] Google · Kakao OAuth(`state` 검증), 가입 승인 워크플로우, 세션 (5절)
-- [ ] RBAC: `ADMIN` / `MANAGER` / `VIEWER`, 지점 권한 (5.2절, [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md))
-- [ ] 예약 목록·검색·필터, 월·주·일 캘린더 (6절)
-- [ ] 예약 상세·수정(`PATCH`, `allowOverbooking` + `reason`), 관리자 예약 생성
-- [ ] 상태 변경(취소·노쇼 마킹·복구), 개인 읽음 상태(`reservation_reads`)
-- [ ] 지점 이동(`POST /admin/reservations/:id/transfer`)
-- [ ] 개인정보 마스킹
-- [ ] `openapi.json` 갱신 → console 2단계 착수
+- [x] Google · Kakao OAuth(`state` 검증), 가입 승인 워크플로우, 세션 (5절)
+- [x] RBAC: `ADMIN` / `MANAGER` / `VIEWER`, 지점 권한 (5.2절, [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md))
+- [x] 예약 목록·검색·필터, 월·주·일 캘린더 (6절)
+- [x] 예약 상세·수정(`PATCH`, `allowOverbooking` + `reason`), 관리자 예약 생성
+- [x] 상태 변경(취소·노쇼 마킹·복구), 개인 읽음 상태(`reservation_reads`)
+- [x] 지점 이동(`POST /admin/reservations/:id/transfer`)
+- [x] 개인정보 마스킹
+- [x] `openapi.json` 갱신 → console 2단계 착수
 
 ## 3. 알림 (Brevo 메일 · 텔레그램 · SSE)
 

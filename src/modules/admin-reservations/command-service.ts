@@ -1,0 +1,690 @@
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import type { Db } from '../../infra/db/client.js';
+import {
+  branchOperatingHours,
+  branches,
+  publicHolidays,
+  reservations,
+  slotDefaults,
+  slotOverrides,
+} from '../../infra/db/schema/index.js';
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../infra/http/errors.js';
+import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
+import type { ClockPort } from '../../ports/clock.port.js';
+import { writeActivityLog } from '../audit/activity-log.js';
+import { assertBranchAccess } from '../auth/guard.js';
+import type { AdminPrincipal } from '../auth/session.js';
+import {
+  deriveGuestCountryCode,
+  generateReservationCode,
+  normalizeGuestEmail,
+  validateE164Phone,
+} from '../reservations/policy.js';
+import {
+  addDaysYmd,
+  formatKstDate,
+  getKstDayOfWeek,
+  kstDateTimeToUtc,
+  toHHMM,
+} from '../slots/policy.js';
+import { getAdminReservationDetail } from './query-service.js';
+
+function normalizeAdminGuestName(raw: string): string {
+  const normalized = raw.trim().replace(/\s+/g, ' ');
+  if (normalized.length < 2 || normalized.length > 80) {
+    throw new ValidationError('Guest name must be 2 to 80 characters.', { field: 'guestName' });
+  }
+  return normalized;
+}
+
+function assertOverbookingReason(allowOverbooking: boolean, reason?: string | null): void {
+  if (allowOverbooking && (!reason || reason.trim().length === 0)) {
+    throw new ValidationError('reason is required when allowOverbooking is true.', {
+      field: 'reason',
+    });
+  }
+}
+
+async function assertAdminSlotAllowed(
+  tx: Parameters<Parameters<Db['transaction']>[0]>[0],
+  params: {
+    branch: typeof branches.$inferSelect;
+    reservedDate: string;
+    slotTimeSql: string;
+    pax: number;
+    allowOverbooking: boolean;
+    now: Date;
+    excludeReservationId?: string;
+  },
+): Promise<void> {
+  const { branch, reservedDate, slotTimeSql, pax, allowOverbooking, now, excludeReservationId } =
+    params;
+
+  const slotUtc = kstDateTimeToUtc(reservedDate, slotTimeSql);
+  if (slotUtc.getTime() < now.getTime()) {
+    throw new ValidationError('Cannot book a time slot in the past.', { field: 'reservedDate' });
+  }
+
+  if (pax > 100 || (!allowOverbooking && pax > branch.maxPax)) {
+    throw new ValidationError(
+      `Party size exceeds allowed limit (${allowOverbooking ? 100 : branch.maxPax}).`,
+      { field: 'pax', maxPax: branch.maxPax },
+      'MAX_PAX_EXCEEDED',
+    );
+  }
+
+  if (allowOverbooking) return;
+
+  const [hoursRows, holidayRows, defaultRows, overrideRows, bookedRows] = await Promise.all([
+    tx
+      .select()
+      .from(branchOperatingHours)
+      .where(eq(branchOperatingHours.branchId, branch.id)),
+    tx
+      .select({ date: publicHolidays.holidayDate })
+      .from(publicHolidays)
+      .where(and(eq(publicHolidays.holidayDate, reservedDate), eq(publicHolidays.isActive, true)))
+      .limit(1),
+    tx
+      .select({ capacity: slotDefaults.capacity })
+      .from(slotDefaults)
+      .where(and(eq(slotDefaults.branchId, branch.id), eq(slotDefaults.slotTime, slotTimeSql)))
+      .limit(1),
+    tx
+      .select({ capacity: slotOverrides.capacity })
+      .from(slotOverrides)
+      .where(
+        and(
+          eq(slotOverrides.branchId, branch.id),
+          eq(slotOverrides.overrideDate, reservedDate),
+          eq(slotOverrides.slotTime, slotTimeSql),
+        ),
+      )
+      .limit(1),
+    tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(reservations)
+      .where(
+        and(
+          eq(reservations.branchId, branch.id),
+          eq(reservations.reservedDate, reservedDate),
+          eq(reservations.slotTime, slotTimeSql),
+          inArray(reservations.status, ['CONFIRMED', 'PENDING_PAYMENT']),
+          ...(excludeReservationId ? [ne(reservations.id, excludeReservationId)] : []),
+        ),
+      ),
+  ]);
+
+  const actualDow = getKstDayOfWeek(reservedDate);
+  const effectiveDow = holidayRows.length > 0 && branch.holidayUsesSundayHours ? 0 : actualDow;
+  const hours = hoursRows.find((h) => h.dayOfWeek === effectiveDow);
+  if (!hours || hours.isClosed) {
+    throw new ConflictError('BRANCH_CLOSED', 'The branch is closed on the selected date.');
+  }
+  if (slotTimeSql < hours.openTime || slotTimeSql > hours.closeTime) {
+    throw new ConflictError('SLOT_FULL', 'Selected time slot is outside operating hours.');
+  }
+  if (
+    hours.breakStartTime &&
+    hours.breakEndTime &&
+    slotTimeSql >= hours.breakStartTime &&
+    slotTimeSql < hours.breakEndTime
+  ) {
+    throw new ConflictError('SLOT_FULL', 'Selected time slot is during break time.');
+  }
+
+  const defaultCap = defaultRows[0]?.capacity ?? null;
+  if (defaultCap === null) {
+    throw new ConflictError('SLOT_FULL', 'Selected time slot does not exist for this branch.');
+  }
+  const effectiveCap = overrideRows[0]?.capacity ?? defaultCap;
+  const booked = bookedRows[0]?.count ?? 0;
+  if (effectiveCap <= 0 || booked >= effectiveCap) {
+    throw new ConflictError('SLOT_FULL', 'Selected time slot is fully booked.');
+  }
+}
+
+export async function createAdminReservation(
+  db: Db,
+  clock: ClockPort,
+  principal: AdminPrincipal,
+  body: {
+    branchId: string;
+    reservedDate: string;
+    slotTime: string;
+    pax: number;
+    guestName: string;
+    guestEmail: string;
+    guestPhone: string;
+    locale: 'en' | 'ko' | 'ja' | 'zh';
+    internalNotes?: string | null | undefined;
+    privateNotes?: string | null | undefined;
+    allowOverbooking: boolean;
+    reason?: string | null | undefined;
+  },
+  ip?: string | null,
+) {
+  assertBranchAccess(principal, body.branchId);
+  assertOverbookingReason(body.allowOverbooking, body.reason);
+
+  const guestName = normalizeAdminGuestName(body.guestName);
+  const guestEmail = normalizeGuestEmail(body.guestEmail);
+  const guestPhone = validateE164Phone(body.guestPhone);
+  const guestCountryCode = deriveGuestCountryCode(guestPhone);
+  const slotTimeSql = `${body.slotTime}:00`;
+  const now = clock.now();
+
+  const createdId = await db.transaction(async (tx) => {
+    const [branch] = await tx
+      .select()
+      .from(branches)
+      .where(eq(branches.id, body.branchId))
+      .limit(1);
+    if (!branch) throw new NotFoundError('Branch not found.');
+
+    await acquireAdvisoryLocks(tx, [slotLockKey(branch.id, body.reservedDate, slotTimeSql)]);
+
+    await assertAdminSlotAllowed(tx, {
+      branch,
+      reservedDate: body.reservedDate,
+      slotTimeSql,
+      pax: body.pax,
+      allowOverbooking: body.allowOverbooking,
+      now,
+    });
+
+    let inserted: { id: string; reservationCode: string } | undefined;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = generateReservationCode();
+      const rows = await tx
+        .insert(reservations)
+        .values({
+          reservationCode: code,
+          branchId: branch.id,
+          reservedDate: body.reservedDate,
+          slotTime: slotTimeSql,
+          reservedAt: kstDateTimeToUtc(body.reservedDate, slotTimeSql),
+          pax: body.pax,
+          guestName,
+          guestEmail,
+          guestPhone,
+          guestCountryCode,
+          locale: body.locale,
+          internalNotes: body.internalNotes ?? null,
+          privateNotes: body.privateNotes ?? null,
+          status: 'CONFIRMED',
+          depositStatus: 'NA',
+          depositAmount: '0',
+          createdByAdminId: principal.id,
+        })
+        .onConflictDoNothing({ target: reservations.reservationCode })
+        .returning({ id: reservations.id, reservationCode: reservations.reservationCode });
+      if (rows[0]) {
+        inserted = rows[0];
+        break;
+      }
+    }
+    if (!inserted) throw new Error('Failed to generate unique reservation code.');
+
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      ip: ip ?? null,
+      action: 'RESERVATION_CREATE',
+      targetType: 'RESERVATION',
+      targetId: inserted.id,
+      targetSummary: `${inserted.reservationCode} / ${guestName} (${body.pax})`,
+      changes: {
+        branchId: branch.id,
+        reservedDate: body.reservedDate,
+        slotTime: body.slotTime,
+        pax: body.pax,
+        allowOverbooking: body.allowOverbooking,
+      },
+      details: body.reason ?? null,
+    });
+
+    return inserted.id;
+  });
+
+  return getAdminReservationDetail(db, principal, createdId);
+}
+
+export async function updateAdminReservation(
+  db: Db,
+  clock: ClockPort,
+  principal: AdminPrincipal,
+  reservationId: string,
+  body: {
+    version: number;
+    reservedDate?: string | undefined;
+    slotTime?: string | undefined;
+    pax?: number | undefined;
+    guestName?: string | undefined;
+    guestPhone?: string | undefined;
+    internalNotes?: string | null | undefined;
+    privateNotes?: string | null | undefined;
+    allowOverbooking: boolean;
+    reason?: string | null | undefined;
+    branchId?: unknown;
+    notes?: unknown;
+  },
+  ip?: string | null,
+) {
+  if (body.branchId !== undefined) {
+    throw new ValidationError('Use POST /admin/reservations/:id/transfer to change branch.', {
+      field: 'branchId',
+    });
+  }
+  if (body.notes !== undefined) {
+    throw new ValidationError('Customer notes are read-only; use internalNotes instead.', {
+      field: 'notes',
+    });
+  }
+  assertOverbookingReason(body.allowOverbooking, body.reason);
+
+  const now = clock.now();
+
+  await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(reservations)
+      .where(eq(reservations.id, reservationId))
+      .limit(1);
+    if (!existing) throw new NotFoundError('Reservation not found.');
+    assertBranchAccess(principal, existing.branchId);
+
+    if (existing.version !== body.version) {
+      throw new ConflictError(
+        'VERSION_CONFLICT',
+        'Reservation was modified by another user. Please refresh.',
+        { currentVersion: existing.version },
+      );
+    }
+
+    const nextDate = body.reservedDate ?? existing.reservedDate;
+    const nextSlotSql = body.slotTime ? `${body.slotTime}:00` : existing.slotTime;
+    const nextPax = body.pax ?? existing.pax;
+    const nextGuestName =
+      body.guestName !== undefined ? normalizeAdminGuestName(body.guestName) : existing.guestName;
+    const nextGuestPhone =
+      body.guestPhone !== undefined ? validateE164Phone(body.guestPhone) : existing.guestPhone;
+    const nextCountryCode =
+      body.guestPhone !== undefined
+        ? deriveGuestCountryCode(nextGuestPhone)
+        : existing.guestCountryCode;
+    const nextInternalNotes =
+      body.internalNotes !== undefined ? body.internalNotes : existing.internalNotes;
+    const nextPrivateNotes =
+      body.privateNotes !== undefined ? body.privateNotes : existing.privateNotes;
+
+    const slotOrPaxChanged =
+      nextDate !== existing.reservedDate ||
+      nextSlotSql !== existing.slotTime ||
+      nextPax !== existing.pax;
+
+    if (slotOrPaxChanged) {
+      const [branch] = await tx
+        .select()
+        .from(branches)
+        .where(eq(branches.id, existing.branchId))
+        .limit(1);
+      if (!branch) throw new NotFoundError('Branch not found.');
+
+      await acquireAdvisoryLocks(tx, [
+        slotLockKey(existing.branchId, existing.reservedDate, existing.slotTime),
+        slotLockKey(existing.branchId, nextDate, nextSlotSql),
+      ]);
+
+      await assertAdminSlotAllowed(tx, {
+        branch,
+        reservedDate: nextDate,
+        slotTimeSql: nextSlotSql,
+        pax: nextPax,
+        allowOverbooking: body.allowOverbooking,
+        now,
+        excludeReservationId: existing.id,
+      });
+    }
+
+    const updatedRows = await tx
+      .update(reservations)
+      .set({
+        reservedDate: nextDate,
+        slotTime: nextSlotSql,
+        reservedAt: kstDateTimeToUtc(nextDate, nextSlotSql),
+        pax: nextPax,
+        guestName: nextGuestName,
+        guestPhone: nextGuestPhone,
+        guestCountryCode: nextCountryCode,
+        internalNotes: nextInternalNotes,
+        privateNotes: nextPrivateNotes,
+        version: existing.version + 1,
+        updatedAt: now,
+      })
+      .where(and(eq(reservations.id, existing.id), eq(reservations.version, body.version)))
+      .returning({ id: reservations.id });
+
+    if (!updatedRows.length) {
+      throw new ConflictError('VERSION_CONFLICT', 'Reservation version conflict.');
+    }
+
+    const changes: Record<string, { before: unknown; after: unknown }> = {};
+    if (nextDate !== existing.reservedDate) {
+      changes.reservedDate = { before: existing.reservedDate, after: nextDate };
+    }
+    if (nextSlotSql !== existing.slotTime) {
+      changes.slotTime = { before: toHHMM(existing.slotTime), after: toHHMM(nextSlotSql) };
+    }
+    if (nextPax !== existing.pax) changes.pax = { before: existing.pax, after: nextPax };
+    if (nextGuestName !== existing.guestName) {
+      changes.guestName = { before: existing.guestName, after: nextGuestName };
+    }
+    if (nextGuestPhone !== existing.guestPhone) {
+      changes.guestPhone = { before: existing.guestPhone, after: nextGuestPhone };
+    }
+    if (nextInternalNotes !== existing.internalNotes) {
+      changes.internalNotes = { before: existing.internalNotes, after: nextInternalNotes };
+    }
+    if (nextPrivateNotes !== existing.privateNotes) {
+      changes.privateNotes = { before: existing.privateNotes, after: nextPrivateNotes };
+    }
+
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      ip: ip ?? null,
+      action: 'RESERVATION_UPDATE',
+      targetType: 'RESERVATION',
+      targetId: existing.id,
+      targetSummary: `${existing.reservationCode} / ${nextGuestName} (${nextPax})`,
+      changes,
+      details: body.reason ?? null,
+    });
+  });
+
+  return getAdminReservationDetail(db, principal, reservationId);
+}
+
+export async function changeAdminReservationStatus(
+  db: Db,
+  clock: ClockPort,
+  principal: AdminPrincipal,
+  reservationId: string,
+  body: {
+    version: number;
+    status: 'CONFIRMED' | 'NO_SHOW' | 'CANCELLED';
+    depositAction?: 'VOID' | 'CAPTURE_50' | 'CAPTURE_100' | undefined;
+    reason?: string | null | undefined;
+  },
+  ip?: string | null,
+) {
+  const now = clock.now();
+  const todayKst = formatKstDate(now);
+
+  await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(reservations)
+      .where(eq(reservations.id, reservationId))
+      .limit(1);
+    if (!existing) throw new NotFoundError('Reservation not found.');
+    assertBranchAccess(principal, existing.branchId);
+
+    if (existing.version !== body.version) {
+      throw new ConflictError(
+        'VERSION_CONFLICT',
+        'Reservation was modified by another user. Please refresh.',
+        { currentVersion: existing.version },
+      );
+    }
+
+    if (existing.status === body.status) {
+      throw new ConflictError('CONFLICT', `Reservation is already ${body.status}.`);
+    }
+
+    if (body.status === 'NO_SHOW') {
+      if (existing.status !== 'CONFIRMED') {
+        throw new ConflictError('CONFLICT', 'Only CONFIRMED reservations can be marked NO_SHOW.');
+      }
+      const tenMinAfterVisit = existing.reservedAt.getTime() + 10 * 60 * 1000;
+      const maxNoShowDate = addDaysYmd(existing.reservedDate, 2);
+      if (now.getTime() < tenMinAfterVisit || todayKst > maxNoShowDate) {
+        throw new ConflictError(
+          'NO_SHOW_WINDOW_INVALID',
+          'NO_SHOW can only be marked from 10 minutes after visit time through D+2.',
+        );
+      }
+    } else if (body.status === 'CONFIRMED') {
+      if (existing.status !== 'NO_SHOW') {
+        throw new ConflictError('CONFLICT', 'Only NO_SHOW reservations can be restored to CONFIRMED.');
+      }
+      if (principal.role !== 'ADMIN') {
+        throw new ForbiddenError('Only ADMIN can restore a NO_SHOW reservation.', 'FORBIDDEN');
+      }
+      if (!body.reason || body.reason.trim().length === 0) {
+        throw new ValidationError('reason is required when restoring a NO_SHOW reservation.', {
+          field: 'reason',
+        });
+      }
+    } else if (body.status === 'CANCELLED') {
+      if (existing.status !== 'CONFIRMED' && existing.status !== 'PENDING_PAYMENT') {
+        throw new ConflictError('CONFLICT', 'Reservation cannot be cancelled from current status.');
+      }
+    }
+
+    const updatedRows = await tx
+      .update(reservations)
+      .set({
+        status: body.status,
+        cancelledAt: body.status === 'CANCELLED' ? now : existing.cancelledAt,
+        cancelReason:
+          body.status === 'CANCELLED' ? (body.reason?.trim() || 'ADMIN_CANCELLED') : existing.cancelReason,
+        noShowAt:
+          body.status === 'NO_SHOW' ? now : body.status === 'CONFIRMED' ? null : existing.noShowAt,
+        version: existing.version + 1,
+        updatedAt: now,
+      })
+      .where(and(eq(reservations.id, existing.id), eq(reservations.version, body.version)))
+      .returning({ id: reservations.id });
+
+    if (!updatedRows.length) {
+      throw new ConflictError('VERSION_CONFLICT', 'Reservation version conflict.');
+    }
+
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      ip: ip ?? null,
+      action: body.status === 'CANCELLED' ? 'RESERVATION_CANCEL' : 'RESERVATION_STATUS_CHANGE',
+      targetType: 'RESERVATION',
+      targetId: existing.id,
+      targetSummary: `${existing.reservationCode} / ${existing.guestName} (${existing.pax})`,
+      changes: {
+        status: { before: existing.status, after: body.status },
+        ...(body.depositAction ? { depositAction: body.depositAction } : {}),
+      },
+      details: body.reason ?? null,
+    });
+  });
+
+  return getAdminReservationDetail(db, principal, reservationId);
+}
+
+export async function transferAdminReservation(
+  db: Db,
+  clock: ClockPort,
+  principal: AdminPrincipal,
+  reservationId: string,
+  body: {
+    version: number;
+    targetBranchId: string;
+    reservedDate?: string | undefined;
+    slotTime?: string | undefined;
+    pax?: number | undefined;
+    allowOverbooking: boolean;
+    reason: string;
+  },
+  ip?: string | null,
+) {
+  assertBranchAccess(principal, body.targetBranchId);
+  const now = clock.now();
+
+  const newReservationId = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(reservations)
+      .where(eq(reservations.id, reservationId))
+      .limit(1);
+    if (!existing) throw new NotFoundError('Reservation not found.');
+    assertBranchAccess(principal, existing.branchId);
+
+    if (existing.branchId === body.targetBranchId) {
+      throw new ValidationError('targetBranchId must differ from current branchId.', {
+        field: 'targetBranchId',
+      });
+    }
+    if (existing.status !== 'CONFIRMED') {
+      throw new ConflictError('CONFLICT', 'Only CONFIRMED reservations can be transferred.');
+    }
+    if (existing.version !== body.version) {
+      throw new ConflictError(
+        'VERSION_CONFLICT',
+        'Reservation was modified by another user. Please refresh.',
+        { currentVersion: existing.version },
+      );
+    }
+
+    const [targetBranch] = await tx
+      .select()
+      .from(branches)
+      .where(eq(branches.id, body.targetBranchId))
+      .limit(1);
+    if (!targetBranch) throw new NotFoundError('Target branch not found.');
+
+    const nextDate = body.reservedDate ?? existing.reservedDate;
+    const nextSlotSql = body.slotTime ? `${body.slotTime}:00` : existing.slotTime;
+    const nextPax = body.pax ?? existing.pax;
+
+    await acquireAdvisoryLocks(tx, [
+      slotLockKey(existing.branchId, existing.reservedDate, existing.slotTime),
+      slotLockKey(targetBranch.id, nextDate, nextSlotSql),
+    ]);
+
+    await assertAdminSlotAllowed(tx, {
+      branch: targetBranch,
+      reservedDate: nextDate,
+      slotTimeSql: nextSlotSql,
+      pax: nextPax,
+      allowOverbooking: body.allowOverbooking,
+      now,
+    });
+
+    let created: { id: string; reservationCode: string } | undefined;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = generateReservationCode();
+      const rows = await tx
+        .insert(reservations)
+        .values({
+          reservationCode: code,
+          branchId: targetBranch.id,
+          reservedDate: nextDate,
+          slotTime: nextSlotSql,
+          reservedAt: kstDateTimeToUtc(nextDate, nextSlotSql),
+          pax: nextPax,
+          guestName: existing.guestName,
+          guestEmail: existing.guestEmail,
+          guestPhone: existing.guestPhone,
+          guestCountryCode: existing.guestCountryCode,
+          locale: existing.locale,
+          notes: existing.notes,
+          internalNotes: existing.internalNotes,
+          privateNotes: existing.privateNotes,
+          status: 'CONFIRMED',
+          depositStatus: existing.depositStatus === 'AUTHORIZED' ? 'AUTHORIZED' : 'NA',
+          depositAmount: existing.depositStatus === 'AUTHORIZED' ? existing.depositAmount : '0',
+          createdByAdminId: principal.id,
+          policyVersion: existing.policyVersion,
+          policyAgreedAt: existing.policyAgreedAt,
+          transferredFromReservationId: existing.id,
+        })
+        .onConflictDoNothing({ target: reservations.reservationCode })
+        .returning({ id: reservations.id, reservationCode: reservations.reservationCode });
+      if (rows[0]) {
+        created = rows[0];
+        break;
+      }
+    }
+    if (!created) throw new Error('Failed to generate unique reservation code.');
+
+    const cancelled = await tx
+      .update(reservations)
+      .set({
+        status: 'CANCELLED',
+        cancelReason: 'BRANCH_TRANSFER',
+        cancelledAt: now,
+        depositStatus:
+          existing.depositStatus === 'AUTHORIZED' ? 'TRANSFERRED' : existing.depositStatus,
+        transferredToReservationId: created.id,
+        version: existing.version + 1,
+        updatedAt: now,
+      })
+      .where(and(eq(reservations.id, existing.id), eq(reservations.version, body.version)))
+      .returning({ id: reservations.id });
+
+    if (!cancelled.length) {
+      throw new ConflictError('VERSION_CONFLICT', 'Reservation version conflict.');
+    }
+
+    const diff = {
+      branchId: { before: existing.branchId, after: targetBranch.id },
+      reservedDate: { before: existing.reservedDate, after: nextDate },
+      slotTime: { before: toHHMM(existing.slotTime), after: toHHMM(nextSlotSql) },
+      pax: { before: existing.pax, after: nextPax },
+      fromReservationId: existing.id,
+      toReservationId: created.id,
+    };
+
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      ip: ip ?? null,
+      action: 'RESERVATION_TRANSFER',
+      targetType: 'RESERVATION',
+      targetId: existing.id,
+      targetSummary: `${existing.reservationCode} → ${created.reservationCode}`,
+      changes: diff,
+      details: body.reason,
+    });
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      ip: ip ?? null,
+      action: 'RESERVATION_TRANSFER',
+      targetType: 'RESERVATION',
+      targetId: created.id,
+      targetSummary: `${created.reservationCode} ← ${existing.reservationCode}`,
+      changes: diff,
+      details: body.reason,
+    });
+
+    return created.id;
+  });
+
+  return getAdminReservationDetail(db, principal, newReservationId);
+}
