@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.8  
-**최근작성일:** 2026.12.04 10:00:30  
+**버전:** Draft 0.9  
+**최근작성일:** 2026.12.04 11:51:50  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -36,6 +36,27 @@
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 생략하고 구조화 에러 로그를 남기며, 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
 - **인프라 스크립트 경보:** 백업 실패·디스크·컨테이너 재시작 등 호스트 스크립트 경보는 API를 거치지 않고 Bot API로 알림 채널에 직접 `[시스템]` 태그로 발송한다. 호스트 스크립트는 DB를 읽지 않으므로 서버 환경 파일(`/opt/wangbijib/.env`)의 `TELEGRAM_CHAT_ID_ALERT` 사본을 사용한다(콘솔에서 `ALERT`를 바꾸면 이 값도 수동 갱신 — [infrastructure.md](../architecture/infrastructure.md) 4.6·5.3절).
 - **`local` / `dev`:** 세 채널 모두 `DevGuardTelegramAdapter`가 `TELEGRAM_CHAT_ID_TEST`로 강제 리다이렉트한다(6절).
+
+### 1.3 테스트 채널(개발 알림 채널) 메시지 포맷
+
+`TELEGRAM_CHAT_ID_TEST` 채널은 여러 출처의 알림을 함께 받는 개발자용 채널이다(추후 개발 알림 채널로 교체 예정, 매장·본사 직원 채널과 분리). 출처를 첫 글자에서 바로 구분하도록 모든 메시지를 아래 형식으로 통일한다.
+
+```text
+[출처] 상태이모지 대상 요약
+항목: 값
+항목: 값
+링크(있으면 마지막 줄)
+```
+
+| 출처 태그 | 보내는 곳 | 대상·요약 예시 |
+|---|---|---|
+| `[Github]` | GitHub Actions `deploy.yml`의 `notify` 작업 (dev·prod 배포 결과) | `[Github] ✅ API dev 배포 성공` / `[Github] ❌ API prod 배포 실패 (롤백 확인 필요)` + `커밋:` · `실행자:` · 실행 링크 |
+| `[UptimeRobot]` | UptimeRobot 텔레그램 연동 (`/health` 다운·복구) | 메시지 본문은 UptimeRobot이 정한 형식이라 바꿀 수 없다. 대신 UptimeRobot 봇 이름으로 구분한다(선택 연동, 세팅 체크리스트) |
+| `[API]` | API 앱의 `DevGuardTelegramAdapter`가 `local`·`dev`에서 가로챈 앱 알림 (예약·보증금·`[업무]`·`[시스템]` 경보) | `[API] ℹ️ dev 종로점 예약 생성` 다음 줄에 `원래 대상: BRANCH(종로점)` / `HQ` / `ALERT`, `환경: dev` 또는 `local`, 이어서 원본 메시지 본문 |
+
+- **상태 이모지:** `✅` 성공·복구, `❌` 실패·다운, `⚠️` 경고(조치 필요), `ℹ️` 정보(흐름 알림).
+- **운영 채널과의 관계:** 운영 알림 채널(`ALERT`)의 `[업무]`·`[시스템]` 태그는 그대로 둔다. 테스트 채널에서는 그 태그가 `[API]` 아래 원본 본문 안에 그대로 보인다.
+- **배포 알림:** 운영 채널로 보내지 않고 `dev`·`prod` 모두 테스트 채널로 보낸다(GitHub Environments `TELEGRAM_DEPLOY_CHAT_ID`, [infrastructure.md](../architecture/infrastructure.md) 7.1절).
 
 ---
 
@@ -201,6 +222,6 @@
 | 환경 (`APP_ENV`) | 이메일 (`EmailProviderPort`) | 텔레그램 (`TelegramNotifierPort`) |
 |---|---|---|
 | **`prod`** | `BrevoEmailAdapter`로 실제 수신자 발송 | `branches.telegram_chat_id` + `telegram_channels`의 `HQ` + `ALERT`(미설정 시 `HQ` 폴백) 실제 발송 |
-| **`local` / `dev`** | **`DevGuardEmailAdapter` 강제 검사:** <br>- `EMAIL_DRY_RUN=true`이거나 수신자가 `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS`에 없으면 Brevo API를 호출하지 않고 **발송 차단(Dry-Run)** 후 로그·`email_logs` 기록만 남김<br>- 허용 목록 수신자만 제목에 `[DEV]` 접두어를 붙여 실제 발송 | **`DevGuardTelegramAdapter` 강제 테스트 채널 리다이렉트:** <br>- `branches.telegram_chat_id`, `telegram_channels`(`HQ`·`ALERT`) 값을 **무조건 무시** <br>- 모든 메시지를 **`TELEGRAM_CHAT_ID_TEST`** 로 강제 리다이렉트하고 본문 상단에 `[DEV][원본대상:지점명/HQ/ALERT]` 태그 부착<br>- `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵 + 로그 기록 |
+| **`local` / `dev`** | **`DevGuardEmailAdapter` 강제 검사:** <br>- `EMAIL_DRY_RUN=true`이거나 수신자가 `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS`에 없으면 Brevo API를 호출하지 않고 **발송 차단(Dry-Run)** 후 로그·`email_logs` 기록만 남김<br>- 허용 목록 수신자만 제목에 `[DEV]` 접두어를 붙여 실제 발송 | **`DevGuardTelegramAdapter` 강제 테스트 채널 리다이렉트:** <br>- `branches.telegram_chat_id`, `telegram_channels`(`HQ`·`ALERT`) 값을 **무조건 무시** <br>- 모든 메시지를 **`TELEGRAM_CHAT_ID_TEST`** 로 강제 리다이렉트하고 1.3절 형식(`[API]` 출처 태그, `원래 대상:`·`환경:` 줄)으로 감싸서 발송<br>- `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵 + 로그 기록 |
 
 > **환경 기동 검증:** `APP_ENV === 'prod'`에서 `EMAIL_API_KEY` 또는 `TELEGRAM_BOT_TOKEN`이 누락되면 서버 부팅 단계에서 fail-fast로 기동을 중단한다. 채널 chat ID는 DB 값이므로 기동 검증 대상이 아니다(`HQ` 미설정 시 발송 생략 + 에러 로그 + `ADMIN` 콘솔 배너, `ALERT` 미설정 시 `HQ` 폴백). 반대로 `APP_ENV !== 'prod'`에서는 DB(`telegram_channels`·`branches.telegram_chat_id`)에 운영 chat ID가 들어 있더라도 가드레일이 이를 무시하고 `TELEGRAM_CHAT_ID_TEST`로만 보내므로 운영 채널 오발송이 구조적으로 불가능하다.

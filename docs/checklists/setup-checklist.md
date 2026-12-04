@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.12.04 11:45:54  
+**버전:** Draft 0.16  
+**최근작성일:** 2026.12.04 11:52:05  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -110,6 +110,7 @@
 - [x] **외부 업타임 모니터링 가입 (UptimeRobot)** *(2026.12.04 가입, 왕비집 계정 Free)*
   - [x] dev `https://dev-api.<도메인>/health` Monitor 등록(5분 간격, 이메일 알림) *(2026.12.04)* — 웹의 New monitor 화면이 열렸다 목록으로 되돌아가는 문제로 API(`POST https://api.uptimerobot.com/v2/newMonitor`, Main API key)로 등록. prod도 같은 방법 사용 가능
   - [ ] *(후속 — 운영 배포 후)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
+  - [ ] *(선택)* UptimeRobot 텔레그램 알림 연결: Integrations(Alert contacts) → Telegram → UptimeRobot 봇을 테스트 채널(추후 개발 알림 채널)에 연결 → 각 Monitor 알림 대상으로 선택. 현재는 이메일 알림만 등록. 메시지 형식은 UptimeRobot 고정([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절)
 
 ---
 
