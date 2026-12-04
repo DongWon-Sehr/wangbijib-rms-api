@@ -85,7 +85,8 @@ jobs:
           echo "previous tag: ${prev:-none}" > .last-deploy
           export "$tag_var=$tag"
           docker compose pull "$svc"
-          docker compose up -d "postgres-$env_name" caddy
+          docker compose up -d --wait "postgres-$env_name"
+          docker compose up -d caddy
           docker compose run --rm --no-deps "$svc" node dist/scripts/migrate.js
           docker compose up -d "$svc"
           REMOTE
