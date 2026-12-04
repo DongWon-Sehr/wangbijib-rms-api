@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.8  
-**최근작성일:** 2026.12.03 14:28:10  
+**버전:** Draft 0.9  
+**최근작성일:** 2026.12.04 10:00:30  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -19,7 +19,7 @@
 | 스키마 검증 / API 계약 | **Zod + `fastify-type-provider-zod` + `@fastify/swagger`** | 요청·응답 검증, TypeScript 타입 추론, **OpenAPI 3.1 스펙 자동 생성(SSOT)** 단일화 |
 | ORM / 마이그레이션 | **Drizzle ORM + `drizzle-kit`** | SQL-first 설계로 PostgreSQL `pg_advisory_xact_lock`, Partial Index, CTE/통계 집계 SQL을 투명하게 제어 |
 | 데이터베이스 | **PostgreSQL 16** | ACID 트랜잭션, Advisory Lock, Partial Index, `pg_trgm`, `JSONB` 지원 |
-| 트랜잭션 이메일 | **Brevo** | 일 300통 무료 티어, SPF/DKIM/DMARC 및 바운스 Webhook 지원 (`EmailProviderPort`로 향후 SES/Resend 교체 가능) |
+| 트랜잭션 이메일 | **Brevo** | 일 300통 무료 티어, DKIM/DMARC 도메인 인증 및 바운스 Webhook 지원 (`EmailProviderPort`로 향후 SES/Resend 교체 가능) |
 | 로깅 | **Pino** | Fastify 내장 초고속 JSON 구조화 로깅 및 선언적 PII 레닥션 |
 | 테스트 | **Vitest + Testcontainers (`@testcontainers/postgresql`)** | 빠른 순수 단위 테스트 + 실제 PostgreSQL 16 컨테이너 기반 동시성·트랜잭션 통합 테스트 |
 

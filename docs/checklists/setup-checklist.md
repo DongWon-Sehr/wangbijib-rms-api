@@ -1,0 +1,127 @@
+# Wangbijib RMS — 외부 계정 · 인프라 · 오픈 전 준비 체크리스트
+
+**프로젝트명:** `wangbijib-rms`  
+**문서 유형:** 세팅 · 오픈 준비 체크리스트  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.04 10:01:41  
+**상위 문서:** [README.md](../../README.md)
+
+> 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
+
+---
+
+## 1. 외부 심사 · 인증 연동
+
+- [x] **PayPal Business 계정 확인 및 앱 생성** *(2026.12.02 완료)*
+  - 기존 실운영 비즈니스 계정 확인 (KYC 제한 없음, 기존 연동 앱 유지)
+  - `웹사이트 기본 설정` → `PayPal 계정 선택사항(PayPal account optional)`: **켬(On)** 확인
+  - Sandbox 앱 생성: `wangbijib-rms-dev`
+  - Live 앱 생성: `wangbijib-rms-prod`
+  - Features 설정: `Transaction search`, `JavaScript SDK` 활성화 (나머지 해제)
+  - 구현 방식 확정: 한국 비즈니스 계정 기준 표준 JS SDK `Debit or Credit Card` 게스트 카드 폼 + Orders v2 `intent: "AUTHORIZE"`
+  - [ ] *(후속 — API 배포 후)* Sandbox / Live 각 앱에 Webhook URL 등록 (`https://dev-api.<도메인>/webhooks/paypal`, `https://api.<도메인>/webhooks/paypal`) — 구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`
+- [x] **Kakao Developers 설정 및 비즈앱 연동** *(2026.12.02 완료)*
+  - 기존 비즈앱 전환 완료된 앱 하위에 전용 플랫폼 키(REST API 키) **`wangbijib-rms-console`** 추가
+  - Redirect URI 3개 등록:
+    - `https://admin.<도메인>/auth/kakao/callback`
+    - `https://dev-admin.<도메인>/auth/kakao/callback`
+    - `http://localhost:5173/auth/kakao/callback`
+  - `Client Secret` 활성화 및 `카카오 로그인` ON 확인
+  - 동의항목: `닉네임`(`profile_nickname`), `프로필 사진`(`profile_image`), `카카오계정(이메일)`(`account_email`, 미등록 시 수집 후 제공 ON) — 모두 **필수 동의**
+- [x] **Google Cloud Console OAuth 2.0 설정** *(2026.12.02 완료)*
+  - `wangbijib@gmail.com` / 프로젝트 `wangbijib-rms` / 웹 클라이언트 `wangbijib-rms-console` 생성
+  - Origins & Redirect URIs 등록 (`admin.`, `dev-admin.`, `localhost:5173`), `Branding`(`<도메인>`) 저장 및 **`In production` 게시 완료**
+  - 로컬 `.env`에 Client ID / Secret 기입 준비 완료
+- [x] **텔레그램 봇 생성 및 매장 직원 비공개 채널 개설** *(2026.12.02 완료)*
+  - `@BotFather` 봇 생성 → `TELEGRAM_BOT_TOKEN` 발급 및 로컬 `.env` 기입 완료
+  - 테스트 채널(`TELEGRAM_CHAT_ID_TEST`) · 본사 예약 채널(`HQ`) · 지점별 비공개 채널 개설, 봇 관리자 등록 및 `chat_id` 확보 → 테스트 채널만 로컬 `.env` 기입 (본사·지점 chat ID는 환경변수가 아닌 DB `telegram_channels`·`branches.telegram_chat_id`에 저장)
+  - [x] 로컬: `seed/telegram-channels.local.json` 작성(`HQ`·`ALERT`·지점별 chat ID, `chmod 600`, gitignore) 및 로컬 `.env`의 예전 채널 ID 항목 삭제 *(2026.12.04 완료)*
+  - [ ] 로컬: `scripts/seed.ts` 실행 *(구현 단계 — 스크립트 작성 후)*
+  - [ ] *(오픈 전)* 기존 매장 카톡 단톡방 직원들을 각 지점 텔레그램 채널로 초대
+  - [x] 본사 알림 채널(`ALERT`, `[업무]`/`[시스템]` 경보) 개설, 봇 관리자 등록 및 `chat_id` 확보 → `seed/telegram-channels.local.json`의 `ALERT`에 기입 *(2026.12.04 완료)*
+
+---
+
+## 2. 클라우드 · 도메인 · 이메일 인프라
+
+- [x] **Oracle Cloud (OCI) VM 2대 확보 (`prod` / `dev` 인스턴스 분리)** *(2026.12.03 완료 — PAYG 전환 후 `ap-tokyo-1` A1 용량 부족으로 1 OCPU / 6GB로 생성, [infrastructure.md](../architecture/infrastructure.md) 4.1절)*
+  - 리전/OS: `ap-tokyo-1` / `Canonical Ubuntu 24.04` (ARM `aarch64`)
+  - `prod`: `VM.Standard.A1.Flex` 1 OCPU / 6GB, Boot Volume `100 GB` / `10 VPU`
+  - `dev`: `VM.Standard.A1.Flex` 1 OCPU / 6GB, Boot Volume `50 GB` / `10 VPU` — 처음에 Oracle Linux 이미지로 잘못 생성되어 Ubuntu 24.04로 새로 만든 뒤 기존 인스턴스 Terminate(부트 볼륨 영구 삭제) *(OS 종류가 다르면 Replace boot volume 불가)*
+  - 이미지: `Canonical-Ubuntu-24.04-aarch64-2026.11.05-0` (두 VM 동일), 기본 사용자 `ubuntu`, 인스턴스 생성 시 등록한 SSH 키로 접속
+  - Network: 같은 VCN `wangbijib-rms-vcn` · 퍼블릭 서브넷, VM별 **Reserved Public IP** 연결 완료 (`wangbijib-rms-prod-ip`, `wangbijib-rms-dev-ip` — VNIC → IP administration → Primary IP Edit → No public IP 저장 → 다시 Edit → Reserved public IP)
+  - Security List 정리 (2026.12.03): 인바운드는 웹(`80`·`443`)만 허용, SSH는 Tailscale 경유만 사용. 생성 시도 중 남은 미사용 VCN 2개는 삭제(라우트 규칙 → 인터넷 게이트웨이 → VCN 순)
+  - [x] OCI 콘솔에서 인스턴스 표시 이름 변경: `wangbijib-rms-prod-api`, `wangbijib-rms-dev-api` (VNIC 이름·내부 hostname은 그대로 둬도 무방)
+  - [x] OCI Limits 확인(A1 Usage 2 OCPU / 12GB — PAYG라 한도 표시는 `Dynamic`, 무료는 합계 4 / 24) 및 예산 `wangbijib-rms-budget`(월 $1, Actual Spend 1% = $0.01 초과 시 메일, 수신 주소 확인 완료) 설정 *(2026.12.03)*
+- [ ] **서버 초기 설정 (`prod` / `dev` 각각)** ([infrastructure.md](../architecture/infrastructure.md) 4.1·4.2절)
+  - **재구축·이전 시:** 아래 수동 작업은 `ops/setup-host.sh`로 자동화됨 — 서버에 복사 후 `sudo ./setup-host.sh --env prod|dev` → Tailscale SSH 확인 → `sudo ./setup-host.sh --env prod|dev --close-public-ssh`. 이후 Tailscale 키 만료 비활성화·클라우드 방화벽(80·443만)·DNS·`.env.*`는 수동
+  - [x] 로컬 `~/.ssh/config`에 접속 별칭 등록, 개인키 `chmod 600` *(주의: `chmod`는 반드시 키 파일 경로에만 — 2026.12.03 작업 폴더에서 잘못 실행해 하위 repo 권한이 `drw-------`로 바뀌어 `755`로 복구함)*
+  - [x] OS 호스트명: `sudo hostnamectl set-hostname wangbijib-rms-prod-api` / `wangbijib-rms-dev-api`, `/etc/hosts`에 `127.0.1.1 <호스트명>`, `/etc/cloud/cloud.cfg.d/99-hostname.cfg`에 `preserve_hostname: true`
+  - [x] 스왑 2GB (`/swapfile`, `/etc/fstab` 등록, `vm.swappiness=10`) — `free -h`로 `Swap: 2.0Gi` 확인
+  - [x] `apt update && apt upgrade`, 시간대 `Asia/Seoul`(`timedatectl`), `unattended-upgrades` 동작 확인, 재부팅 불필요 확인
+  - [x] Docker 공식 저장소로 Docker Engine·Compose 플러그인 설치, `ubuntu` 사용자 `docker` 그룹 추가, `hello-world` 확인
+  - [x] **Tailscale** — tailnet 소유자는 **왕비집 계정** (`wangbijib@gmail.com`), 개인 계정은 Admin 멤버로 초대(담당자 교체 시 초대·제거만 하면 됨)
+    - [x] 왕비집 계정으로 Tailscale 가입 → 개인 계정 초대 링크로 join → 왕비집에서 승인 → Mac 앱은 개인 계정 로그인 + **왕비집 tailnet 선택** *(처음 개인 tailnet에 잘못 연결해 `nodekey already exists` 오류 → 앱 Log out 후 재로그인으로 해결)*
+    - [x] 서버 설치 및 승인: `prod` = `wangbijib-rms-prod-api`, `dev` = `wangbijib-rms-dev-api`
+    - [x] 관리 화면에서 두 서버 **Disable key expiry**
+    - [x] Mac `~/.ssh/config`의 `HostName`을 Tailscale IP로 변경, Tailscale 경로 SSH 접속 확인
+    - [x] 태그 4개(`tag:prod-vm` / `tag:dev-vm` / `tag:ci-prod` / `tag:ci-dev`) 생성, ACL(grants: 멤버→전체, `ci-prod`→`prod-vm:22`, `ci-dev`→`dev-vm:22`, tests 포함) 저장, 서버 2대 태그 부착 후 접속 확인 *(2026.12.04 완료)*
+    - [ ] *(CI 작업 시)* GitHub Actions용 Tailscale OAuth client 발급(태그 `tag:ci-prod` / `tag:ci-dev`, 일반 Auth Key는 최대 90일 만료라 비권장)
+  - [x] **호스트 방화벽 (`ufw` 미사용, OCI 기본 iptables 사용)** — 웹 포트만 허용, 공인 IP SSH 차단 확인, 영구 규칙 반영 *(`netfilter-persistent save` 사용 금지 — Tailscale 규칙까지 저장됨)*
+  - [x] Tailscale SSH 접속 확인 후 **OCI Security List에서 TCP `22` 인바운드 삭제** (80·443 규칙이 없던 것도 이때 추가)
+  - [x] `/opt/wangbijib/` 디렉터리 생성(`ubuntu`, `750`), `.env`(`600`)에 `COMPOSE_FILE` 지정 (`compose.prod.yml` / `compose.dev.yml`) *(2026.12.04 완료, prod·dev)*
+  - [ ] **인수인계 대비:** 서버 `~/.ssh/authorized_keys`에 등록된 키 목록 관리 — 담당자 교체 시 새 담당자 공개키 추가 후 기존 개인 키 삭제 (Tailscale 멤버 교체와 함께 진행)
+- [ ] **서버 시크릿 생성 (서버 `/opt/wangbijib/.env`)**
+  - `APP_SECRET`, `MANAGE_TOKEN_SECRET`(비회원 관리 링크 HMAC 전용, 32바이트 이상, `APP_SECRET`과 분리) 각각 별도 난수로 생성
+- [ ] **서버별 텔레그램 채널 시드 (`prod` / `dev` OCI VM)** ([infrastructure.md](../architecture/infrastructure.md) 4.6절)
+  - [ ] `prod`: 운영자가 SSH로 접속해 `seed/telegram-channels.local.json`을 직접 작성(실제 `HQ`·`ALERT`·지점별 chat ID, `chmod 600`, Git·CI에 올리지 않음) → `api-prod` 컨테이너에서 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 값 확인
+  - [ ] `dev`: 같은 절차로 `dev`용 파일 작성 → `api-dev`에서 `scripts/seed.ts` 실행 (`dev`는 어차피 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트)
+- [ ] **Cloudflare 무료 계정 세팅 (Pages · R2 · Turnstile)** *(Turnstile · R2 2026.12.02 완료)*
+  - [x] **Turnstile:** `wangbijib-rms-booking` 위젯 생성 (`booking.`, `dev-booking.`, `localhost`, `Managed`) → 로컬 `.env` `TURNSTILE_SECRET_KEY` 확보
+  - [x] **R2:** 백업 버킷 생성 (`APAC`, `Standard`, 전체 객체 30일 자동 삭제 규칙 적용)
+  - [ ] **Pages:** `wangbijib-rms-booking`, `wangbijib-rms-console` 프로젝트 생성 및 GitHub 연결 *(프론트 스캐폴딩 직후 연결 예정)*
+  - [x] **R2 API 토큰:** Account API token(Object Read & Write, 백업 버킷 한정, TTL Forever) 발급 → `R2_ENDPOINT`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY` 확보 *(2026.12.04 완료)*
+  - [x] **age 키쌍:** 맥 로컬에 비밀키(`600`) 생성, 공개키를 `BACKUP_AGE_PUBLIC_KEY`로 확보 *(2026.12.04 완료)* — 비밀키는 서버에 올리지 않음
+  - [x] age 비밀키 2차 보관 *(2026.12.04 완료)* — 유실 시 기존 백업 복구 불가
+- [ ] **호스트 스크립트용 값 (서버 `.env`에 함께 입력)** ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
+  - [ ] `prod` 서버 `.env`: `R2_ENDPOINT`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일). `dev` 서버 `.env`: `TELEGRAM_CHAT_ID_ALERT`만
+  - [ ] 첫 배포 후 `/opt/wangbijib/ops/`에 스크립트·systemd 유닛이 복사되었는지, 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머가 활성화되었는지 확인(`systemctl list-timers`)
+  - [ ] 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`도 함께 갱신
+- [x] **트랜잭션 이메일 서비스 가입 (Brevo 확정)** *(2026.12.02 완료)*
+  - `wangbijib@gmail.com` Free 플랜 (일 300통 무료)
+  - Squarespace DNS 4개 레코드 등록(Brevo code, DKIM 1/2, DMARC) → `<도메인>` **`Authenticated`** 완료
+  - Sender 등록: `Wangbijib Reservation <noreply@<도메인>>`
+  - Restricted API Key(`wangbijib-rms-api`, `Transactional email: All`, `Webhooks: Read`) 발급 → 로컬 `.env` 기입 완료
+  - [ ] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 및 Gmail·iCloud·Outlook 실계정 수신 테스트
+- [ ] **Squarespace Domains DNS 레코드 추가**
+  - `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME`)
+  - [x] `api.` (`A` → `prod` VM Reserved IP), `dev-api.` (`A` → `dev` VM Reserved IP) *(2026.12.03 등록)*
+  - [x] Brevo 인증 레코드(`@` `brevo-code` TXT, `brevo1`/`brevo2._domainkey` DKIM CNAME, `_dmarc` TXT) *(2026.12.02 등록, 2026.12.04 DNS 조회 확인)* — SPF는 불필요(Brevo 반송 도메인 사용, DMARC는 DKIM으로 정렬)
+- [x] **공공데이터포털 특일정보 API 활용신청·키 발급** *(2026.12.03 승인)*
+  - 공공데이터포털(`data.go.kr`) 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 → 서비스키를 `DATA_GO_KR_SERVICE_KEY`로 로컬·서버 `.env`에 기입 (`sync-public-holidays` 배치·콘솔 "지금 동기화"용)
+  - [x] 서비스키(Decoding)를 로컬 `.env`에 기입 완료(로컬 테스트) *(2026.12.03)* — 서버 `.env`에는 API 첫 배포 시 기입 — 마이페이지에서 **Decoding 키** 사용(HTTP 클라이언트가 쿼리 파라미터를 다시 인코딩하므로 Encoding 키를 쓰면 이중 인코딩으로 인증 오류)
+  - [x] 키 호출 확인 *(2026.12.03, 승인 후 약 1시간 뒤 정상 — 직후엔 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`)*: `getRestDeInfo?solYear=2027&_type=json` → 대체공휴일 포함 반환. 구현 메모: `locdate`는 숫자(`20270101`), **결과 1건이면 `items.item`이 배열이 아닌 객체**, `numOfRows=100`으로 `totalCount` 확인
+- [x] **외부 업타임 모니터링 가입 (UptimeRobot)** *(2026.12.04 가입, 왕비집 계정 Free)*
+  - [ ] *(후속 — API 배포 후)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
+
+---
+
+## 3. 운영 정책 · 법무 · 전환(컷오버) 준비
+
+- [x] **예약 기간 · 마감 · 타겟 고객 정책 확정** *(2026.12.02 완료)*
+  - 외국인(해외 고객) 전용 서비스 확정 (국내 고객은 캐치테이블·네이버예약 별도 운영 → 국내 카드 분기 제외)
+  - 최대 사전 예약 기간 `max_advance_days = 21`(3주) 확정 → PayPal 29일 만료 대비 8일 여유 확보 (보증금 예약 날짜 연기가 만료 범위를 넘을 때만 카드 재승인)
+  - 마감 기준 확정: 신규 예약 `booking_cutoff_hours = 6`(방문 6시간 전) / 고객 셀프 변경 `modify_cutoff_minutes = 30`(30분 전) / 고객 셀프 취소 `cancel_cutoff_minutes = 1`(1분 전)
+  - 슬롯 단위 확정: **10분 단위 슬롯·기본 정원 1팀** (지점별 `slot_defaults`, `capacity` 기본 `1`)
+- [ ] **지점별 운영 규칙 최종 검수**
+  - 지점별 `maxPax`, 브레이크타임, 프로모션 문구 최종 확인
+- [ ] **약관 · 개인정보처리방침 문구 확정 (영문 / 국문)**
+  - 최소 개인정보 수집 고지, 보관·파기 기간(방문 1년 후 비식별화), 지각 자동 취소 없음(매장이 방문 시각 10분 후 ~ D+2(KST) 구간에서만 노쇼 수동 마킹) 및 노쇼 보증금 청구 동의
+- [ ] **전환(컷오버) 및 레거시 종료 (Phase 5)**
+  - 매장 직원 대상 신규 콘솔(`admin.`) 안내 및 Google/Kakao 가입 승인 테스트
+  - [ ] 오픈 전 직원 역할별 권한 브리핑 — 레거시 어드민은 서버에서 권한을 강제하지 않았으므로, 신규 콘솔에서 할 수 있는 일·없는 일을 역할별로 안내 (`VIEWER` 읽기 전용, `MANAGER` 할당 지점만, 보증금 환불 등 금전 처리·사용자 관리 제한)
+  - [ ] 마이그레이션 드라이런 대조 리포트 확인 — Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 이관되지 않은 행(`Group Reservation` 행, 지점명 불일치 행 등) 출력 → 추가 이관 여부 운영자 판단 ([data-model.md](../architecture/data-model.md) 8.3절)
+  - [ ] 마이그레이션 드라이런 `deposit_amount` 분포 확인 — 원화 의심 값(예: `>= 1000`) 수동 검토 후 정제
+  - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
+  - Squarespace `/reservations`에서 Elfsight 제거 → `https://booking.<도메인>` 교체
+  - 전환 안정화 후 **Elfsight 구독 해지** 및 기존 Google Sheets / GAS 아카이브

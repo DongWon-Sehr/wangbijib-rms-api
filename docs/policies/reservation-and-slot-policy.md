@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.12.03 17:12:21  
+**버전:** Draft 0.11  
+**최근작성일:** 2026.12.04 10:00:30  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -212,7 +212,7 @@ SELECT pg_advisory_xact_lock(
 
 ### 5.3.2 관리자 지점 이동 (`POST /admin/reservations/:id/transfer`)
 
-지점 변경은 예약 필드 수정이 아니라 **"이동(transfer)" = 원래 예약 취소 + 대상 지점 새 예약 생성** 으로 처리한다. 관리자 전용이며 고객은 직접 지점을 바꿀 수 없다(이메일 문의 → 직원 처리, [console-operations-policy.md](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/main/docs/policies/console-operations-policy.md)).
+지점 변경은 예약 필드 수정이 아니라 **"이동(transfer)" = 원래 예약 취소 + 대상 지점 새 예약 생성** 으로 처리한다. 관리자 전용이며 고객은 직접 지점을 바꿀 수 없다(기본은 취소 후 재예약, 지금 취소하면 위약금이 발생하는 경우만 이메일 문의 → 직원 이동 처리, [console-operations-policy.md](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/main/docs/policies/console-operations-policy.md)).
 
 - **권한:** `ADMIN`(전 지점), `MANAGER`는 **원래 지점과 대상 지점 모두** 권한 보유 시만(`403 FORBIDDEN_BRANCH`). `VIEWER` 불가.
 - **대상:** `CONFIRMED` 예약만(그 외 `409 CONFLICT`). 요청에 `targetBranchId`(원래 지점과 달라야 함), 선택 `reservedDate`·`slotTime`·`pax`(생략 시 원래 값), `allowOverbooking`, **`reason` 필수(5자 이상)**, `version`, 헤더 `Idempotency-Key` 필수.

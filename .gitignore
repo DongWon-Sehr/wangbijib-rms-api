@@ -2,6 +2,5 @@
 .env
 .env.*
 !.env.example
-docs/operations/*.local.md
 seed/*.local.json
 graphify-out/

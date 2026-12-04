@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.03 14:03:16  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.04 10:00:30  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1150,7 +1150,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - `allowOverbooking` (선택, boolean, 기본 `false`), `reason` (`allowOverbooking: true`일 때 필수)
 
 ### 6.6.1 `POST /admin/reservations/:id/transfer` (관리자 지점 이동)
-지점 변경을 **원래 예약 취소 + 대상 지점 새 예약 생성** 으로 처리한다([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.2절). 고객은 지점을 직접 바꿀 수 없으며 이메일 문의 후 직원이 이 API로 처리한다.
+지점 변경을 **원래 예약 취소 + 대상 지점 새 예약 생성** 으로 처리한다([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.2절). 고객은 지점을 직접 바꿀 수 없다. 기본은 취소 후 재예약이며, 지금 취소하면 위약금이 발생하는 경우에만 이메일 문의를 받아 직원이 이 API로 처리한다.
 - **권한:** `ADMIN`(전 지점), `MANAGER`는 원래 지점과 `targetBranchId` **모두** 권한 보유 시만(`403 FORBIDDEN_BRANCH`). 요청 헤더 `Idempotency-Key`(1.5절) **필수**.
 - **대상·검증:** `CONFIRMED` 예약만(그 외 `409 CONFLICT`), `targetBranchId`는 원래 지점과 달라야 한다(`400 VALIDATION_ERROR`). `reservedDate`·`slotTime`·`pax` 생략 시 원래 값을 사용한다. 고객용 마감(6시간/30분)·21일 제한은 적용하지 않으며 과거 일시는 불가. 대상 슬롯 정원·지점 `maxPax` 초과 시 `409 SLOT_FULL` / `400 MAX_PAX_EXCEEDED`(`allowOverbooking: true` + 사유 시 허용, 최대 100인). 보증금(`AUTHORIZED`) 예약은 `newReservedDate + 3일 > depositExpiresAt`이면 `409 REAUTHORIZATION_REQUIRED`.
 - **처리 (단일 트랜잭션, 원래·새 슬롯 키 정렬 2-락):**

@@ -3,8 +3,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **프로젝트 유형:** 음식점 예약 및 관리 시스템  
-**버전:** Draft 0.33  
-**최근작성일:** 2026.12.04 08:27:22  
+**버전:** Draft 0.34  
+**최근작성일:** 2026.12.04 10:00:30  
 **상태:** 아키텍처 및 상세설계 완료
 
 ---
@@ -73,7 +73,7 @@ Wangbijib RMS는 왕비집(Wangbijib) 및 한식 왕비집(Hansik Wangbijib)을 
 **대상:** 본사 관리자 및 각 지점 직원
 
 - **관리자 수동 예약 생성:** 전화·현장·80인 이상 대형 단체 예약을 콘솔에서 직접 입력 (즉시 확정, 보증금 미적용)
-- **예약 통합 관리 및 실시간 콘솔:** 지점·날짜·상태·보증금·사용자별 개인 미열람(`reservation_reads`) 기준 검색 및 필터, 월간·주간·일간 캘린더, **모바일 반응형 UI**, **Fastify SSE 실시간 푸시(`/api/v1/admin/events`)** 기반 예약·알림·슬롯 즉시 갱신(변경 행 하이라이트, 헤더 "예약 알림" 활동 피드), 예약 상세 확인·수정, **관리자 지점 이동** (원래 예약 취소 + 대상 지점 새 예약 생성, 보증금 가승인은 새 예약으로 이전 — 고객은 이메일 요청), 상태 관리(확정·노쇼·취소 — **별도 방문 마킹 없이 방문 시각 10분 후 ~ D+2(KST) 구간에서만 노쇼 수동 마킹** )
+- **예약 통합 관리 및 실시간 콘솔:** 지점·날짜·상태·보증금·사용자별 개인 미열람(`reservation_reads`) 기준 검색 및 필터, 월간·주간·일간 캘린더, **모바일 반응형 UI**, **Fastify SSE 실시간 푸시(`/api/v1/admin/events`)** 기반 예약·알림·슬롯 즉시 갱신(변경 행 하이라이트, 헤더 "예약 알림" 활동 피드), 예약 상세 확인·수정, **관리자 지점 이동** (원래 예약 취소 + 대상 지점 새 예약 생성, 보증금 가승인은 새 예약으로 이전 — 고객은 취소 후 재예약, 위약금 구간만 이메일 요청 → 직원 이동), 상태 관리(확정·노쇼·취소 — **별도 방문 마킹 없이 방문 시각 10분 후 ~ D+2(KST) 구간에서만 노쇼 수동 마킹** )
 - **단체 보증금 관리:** 가승인 상태 및 만료일(29일) 확인, 정상 방문(D+0 ~ D+2 노쇼 미마킹) 시 방문일 +3일 **자동 `Void` 릴리즈** (현장 요청 시 콘솔 즉시 수동 해제 병행, 수수료 0원, `CONFIRMED` 유지), 위약금 구간 취소(D-2 50% / D-1·당일 100%) 및 노쇼 확정 시 **보증금 전액/부분 청구** (관리자 취소 시 매장 귀책 등 예외 면제 선택 가능, 본사 PayPal 계정 매입 후 **PayPal 수수료 차감 순수령액 기준 지점 정산** ), 매입 건 `MANAGER` 이상(할당 지점) 사후 환불(100%/50%) 지원
 - **지점·슬롯 관리:** 지점별 3단계 노출 모드(`booking_mode`: `ONLINE` / `WALK_IN_ONLY` / `HIDDEN`), 요일별 영업시간·정기 휴무·브레이크타임(`branch_operating_hours`), **10분 단위 슬롯·기본 1팀** 지점별 슬롯 목록·기본 정원(`slot_defaults` — 전역 시간대 마스터 없이 행이 있는 시각만 존재, 영업시간 기준 자동 생성, `0`=마감 / `1`=오픈), **지점별 날짜 지정 슬롯 오버라이드(`slot_overrides`)** 로 임시 휴무·특수일 영업 조정·슬롯 오픈/마감 통합 관리, **한국 공휴일(`public_holidays`)** 공공데이터포털 특일정보 자동 동기화(매년 12월 1일(다음 해 공휴일) + 매월 1일) 및 `ADMIN` 수동 보정, 지점별 "공휴일 일요일 영업시간 적용"(`holiday_uses_sunday_hours`, 종로점 기본 적용)
 - **운영 편의 기능:** 이메일 반송(오타) 확인 및 수정 재발송(관리 토큰 회전), **직원 수동 메일 템플릿 관리** (`MANAGER`+ 생성·수정·삭제; 자동 발송 메일은 API 코드베이스의 버전 관리 템플릿으로 콘솔 편집 없음), **매장·본사 텔레그램 자동 알림 및 발송 이력(`telegram_logs`) 추적·재발송** (지점 채널 + 본사 예약 채널(`HQ`) + 본사 알림 채널(`ALERT`, `[업무]`/`[시스템]` 경보); 모든 Chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`)에 저장하고 초기값은 gitignore 대상 시드 파일 `seed/telegram-channels.local.json`에서 적재, 이후 `ADMIN` 전용 콘솔 설정; 알림·바운스 상태는 로그에서 파생 계산)
@@ -175,7 +175,7 @@ flowchart LR
 
 ### 주요 설계 기준
 
-- **백엔드 기술 스택:** **Fastify (REST + SSE 실시간 푸시) + Zod (`fastify-type-provider-zod` + `@fastify/swagger`) + Drizzle ORM + PostgreSQL 16 + Brevo**, 외부 연동(PayPal·Brevo·Telegram·OAuth·Turnstile)에 한해 **선택적 Ports & Adapters** 구조 채택
+- **백엔드 기술 스택:** **Fastify (REST + SSE 실시간 푸시) + Zod (`fastify-type-provider-zod` + `@fastify/swagger`) + Drizzle ORM + PostgreSQL 16 + Brevo**, 외부 연동 6종(PayPal·Brevo·Telegram·OAuth·Turnstile·Clock)에 한해 **선택적 Ports & Adapters** 구조 채택
 - **외부 위젯 처리:** Elfsight 완전 퇴출, 자체 예약 플랫폼으로 전면 대체
 - **기존 홈페이지:** Squarespace 유지 (`Home`·`Menu`·`Branches`·`Reservations`), 예약 시 전용 페이지(`booking.wangbijib-restaurant.com`)로 이동
 - **예약 정책:** 지점별 3단계 노출 모드(`booking_mode`: `ONLINE` / `WALK_IN_ONLY` / `HIDDEN`), 요일별 영업시간·브레이크타임(`branch_operating_hours`), 전 인원 21일 사전예약, 신규 예약 6시간 전 마감 / 셀프 변경 30분 전 마감 / 셀프 취소 1분 전 마감, 방문 마킹 없이 방문 시각 10분 후 ~ D+2(KST) 구간에서만 노쇼 수동 마킹, 한국 공휴일 전역 관리(`public_holidays`, 공공데이터포털 특일정보 자동 동기화) + 플래그 지점(`holiday_uses_sunday_hours`)만 공휴일에 일요일 영업시간 적용, 그 외 특정 일자 조정은 지점별 `slot_overrides`
@@ -205,5 +205,6 @@ flowchart LR
 | 결제·보증금 정책 | [payment-and-deposit-policy.md](docs/policies/payment-and-deposit-policy.md) | 9인+ 보증금 공식, 인원 증가 증원 재가승인(교체), 인원 축소 시 원보증금 유지, 4단계 취소·노쇼 위약금, 본사→지점 순수령액 정산, 방문일 +3일 자동 `Void`, D-2 날짜 연기 차단, 15분 TTL, 날짜 연기 시 필요 시 재가승인(29일 홀드 보호), 사후 `Refund` 규칙 |
 | 알림·템플릿 정책 | [notification-and-template-policy.md](docs/policies/notification-and-template-policy.md) | Brevo 트랜잭션 메일, 자동 발송 코드 템플릿·직원 수동 템플릿, 바운스 교정·토큰 회전, `telegram_logs` 기반 자동·수동 알림 |
 | 보안·권한·개인정보 | [security-rbac-and-privacy-policy.md](docs/policies/security-rbac-and-privacy-policy.md) | OAuth `state` 검증, 세션 즉시 무효화, RBAC(`VIEWER` 개인 읽음 제외 읽기 전용), 개인정보 마스킹 |
+| 세팅 체크리스트 | [setup-checklist.md](docs/checklists/setup-checklist.md) | 외부 계정(PayPal·Kakao·Google·Brevo·Cloudflare 등)·OCI 서버·DNS 세팅 진행 상황, 오픈·레거시 전환 준비 항목 |
 | 고객 예약 화면 | [booking-spec.md](https://github.com/DongWon-Sehr/wangbijib-rms-booking/blob/main/docs/booking-spec.md) | 고객 예약 단계별 UX, 비회원 관리 링크, 다국어, PayPal 카드 폼 상세 |
 | 관리자 대시보드 | [console-spec.md](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/main/docs/console-spec.md) | 모바일 반응형 관리자 콘솔, SSE 실시간 갱신, 개인 읽음 상태, 월·주·일 캘린더, 권한 매트릭스, 보증금·슬롯·예약 알림·통계·감사 로그 UI 상세 |

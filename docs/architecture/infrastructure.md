@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.28  
-**최근작성일:** 2026.12.04 08:40:18  
+**버전:** Draft 0.29  
+**최근작성일:** 2026.12.04 10:01:41  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -11,7 +11,7 @@
 
 ## 1. 인프라 구성 개요
 
-기존 Squarespace 홈페이지(`https://www.wangbijib-restaurant.com/`)와 Squarespace Domains DNS를 그대로 유지하면서, 신규 예약 시스템은 **프론트엔드(Cloudflare Pages `main`/`dev`) + 백엔드/DB(Oracle Cloud Always Free VM 2대 — `prod` VM과 `dev` VM을 인스턴스 단위로 분리, 각 VM에서 Docker Compose로 Caddy·API·PostgreSQL 운영)** 구조로 구축한다.
+기존 Squarespace 홈페이지(`https://www.wangbijib-restaurant.com/`)와 Squarespace Domains DNS를 그대로 유지하면서, 신규 예약 시스템은 **프론트엔드(Cloudflare Pages `main`/`dev`) + 백엔드/DB(Oracle Cloud A1 VM 2대 — PAYG 계정, Always Free 한도 내, `prod` VM과 `dev` VM을 인스턴스 단위로 분리, 각 VM에서 Docker Compose로 Caddy·API·PostgreSQL 운영)** 구조로 구축한다.
 
 백엔드 API는 **Node.js + TypeScript + Fastify + Zod + Drizzle ORM** 기반으로 구축하며, 트랜잭션 이메일은 **Brevo** 를 사용한다(`EmailProviderPort` 추상화로 향후 교체 가능).
 
@@ -127,20 +127,19 @@ flowchart LR
 
 ### 4.1 서버 스펙 및 환경 분리 (prod / dev VM 인스턴스 분리)
 
-`prod`와 `dev`를 **OCI Always Free VM 2대로 인스턴스 단위 분리** 한다. 각 VM은 자기 환경의 Caddy·API·PostgreSQL만 Docker Compose로 운영하므로 `dev` 테스트·마이그레이션 연습·재부팅이 `prod`의 CPU·메모리·디스크에 영향을 주지 않는다. (`ap-tokyo-1` A1 용량 부족으로 1 OCPU / 6GB로 시작했으며, 용량 확보 시 VM별로 상향한다.)
+`prod`와 `dev`를 **OCI A1 VM 2대(PAYG 계정, Always Free 한도 내)로 인스턴스 단위 분리** 한다. 각 VM은 자기 환경의 Caddy·API·PostgreSQL만 Docker Compose로 운영하므로 `dev` 테스트·마이그레이션 연습·재부팅이 `prod`의 CPU·메모리·디스크에 영향을 주지 않는다.
 
 | 항목 | `prod` VM | `dev` VM |
 |---|---|---|
-| Shape | `VM.Standard.A1.Flex` **1 OCPU / 6GB** (상향 목표 2 OCPU / 12GB) | `VM.Standard.A1.Flex` **1 OCPU / 6GB** |
+| Shape | `VM.Standard.A1.Flex` **1 OCPU / 6GB** | `VM.Standard.A1.Flex` **1 OCPU / 6GB** |
 | Boot Volume | **100GB** / 10 VPU (Balanced) | **50GB** / 10 VPU (Balanced) |
 | 공인 IP | Reserved Public IP (`api.`) | Reserved Public IP (`dev-api.`) |
 | 스왑 | 2GB swapfile | 2GB swapfile |
 | 백업·호스트 경보 | R2 암호화 일일 백업 + 호스트 점검 (5.2·5.3절) | 호스트 점검만 (백업 없음) |
 
 - **OS / 리전 / 네트워크:** Ubuntu 24.04 LTS / `ap-tokyo-1` (도쿄) / 두 VM 모두 같은 VCN(`wangbijib-rms-vcn`)·퍼블릭 서브넷, 동일 Security List(4.2절).
-- **Always Free 한도:** A1 합계 2 OCPU / 12GB, 블록 스토리지 합계 150GB로 무료 한도(A1 4 OCPU / 24GB, 블록 스토리지 200GB) 안이다. VM 상향 시에도 합계가 한도를 넘지 않도록 한다. (계정은 PAYG — 한도 초과분은 과금되므로 OCI 콘솔 Limits에서 확인)
+- **Always Free 한도:** A1 합계 2 OCPU / 12GB, 블록 스토리지 합계 150GB로 무료 한도(A1 4 OCPU / 24GB, 블록 스토리지 200GB) 안이다. (계정은 PAYG — 한도 초과분은 과금되므로 OCI 콘솔 Limits에서 확인)
 - **격리 원칙:** 환경 간 네트워크 경로가 없으므로 `api-dev`가 `postgres-prod`에 접근할 수 없다. Tailscale ACL로 CI `dev` 배포 키는 `dev` VM에만, `prod` 배포 키는 `prod` VM에만 접속하도록 제한한다(7.1절).
-- **상향 절차:** 인스턴스 Stop → Edit shape(OCPU·메모리) → Start. Reserved IP·부트 볼륨은 유지되므로 DNS 변경이 없다. 상향 후 4.4절 `cpus`·`mem_limit`을 함께 조정한다.
 
 ### 4.2 네트워크 및 방화벽 정책
 
@@ -158,9 +157,9 @@ OCI Security List(또는 NSG)와 서버 내부 방화벽 양쪽에서 최소 포
 | `3000` | TCP | Docker 내부 네트워크 전용 (호스트 포트 미개방) | Fastify API 컨테이너 (`api:3000`) |
 | `5432` | TCP | Docker 내부 네트워크 전용 (호스트 포트 미개방) | PostgreSQL 컨테이너 (`postgres:5432`) |
 
-> **CI/CD 무인 배포를 위한 Tailscale SSH 적용:** GitHub Actions 호스티드 러너(`ubuntu-24.04-arm`)는 실행마다 동적 공인 IP를 사용하므로 22번 포트를 고정 IP 허용으로 운영할 수 없다. 이를 위해 **Tailscale Ephemeral Auth Key** (`tailscale/github-action`)를 표준으로 채택한다. GitHub Actions가 배포 Job 동안만 임시 노드로 Tailnet에 합류해 OCI VM의 Tailscale 사설 IP로 SSH 배포를 수행하고 종료 시 자동 제거되므로, 공인 22번 포트를 열지 않고도 안전한 무인 배포가 가능하다. *(대안: 배포 전용 WireGuard VPN 또는 배포 직전/직후 OCI NSG 임시 Allowlist 자동 등록·해제)*
+> **CI/CD 무인 배포를 위한 Tailscale SSH 적용:** GitHub Actions 호스티드 러너(`ubuntu-24.04-arm`)는 실행마다 동적 공인 IP를 사용하므로 22번 포트를 고정 IP 허용으로 운영할 수 없다. 이를 위해 **Tailscale OAuth client** (`tailscale/github-action`, 태그 `tag:ci-prod` / `tag:ci-dev`)를 표준으로 채택한다(일반 Auth Key는 최대 90일 만료라 비권장). GitHub Actions가 배포 Job 동안만 임시(ephemeral) 노드로 Tailnet에 합류해 OCI VM의 Tailscale 사설 IP로 SSH 배포를 수행하고 종료 시 자동 제거되므로, 공인 22번 포트를 열지 않고도 안전한 무인 배포가 가능하다. *(대안: 배포 전용 WireGuard VPN 또는 배포 직전/직후 OCI NSG 임시 Allowlist 자동 등록·해제)*
 
-> Docker는 호스트 포트 매핑(`ports:`) 시 자체 `iptables` 체인(`DOCKER`)으로 `INPUT` 규칙을 우회하므로, `prod`/`dev` 서버에서는 `caddy`(`80`, `443`) 외에 `api`·`postgres`의 호스트 포트를 열지 않는다. (로컬 개발용 `docker-compose.override.yml`에서만 필요 시 `127.0.0.1:5432:5432` 바인딩)
+> Docker는 호스트 포트 매핑(`ports:`) 시 자체 `iptables` 체인(`DOCKER`)으로 `INPUT` 규칙을 우회하므로, `prod`/`dev` 서버에서는 `caddy`(`80`, `443`) 외에 `api`·`postgres`의 호스트 포트를 열지 않는다. (로컬 개발용 `compose.local.yml`에서만 필요 시 `127.0.0.1:5432:5432` 바인딩)
 
 ### 4.3 리버스 프록시 (Caddy 컨테이너) 및 문서 접근 제어
 
@@ -220,13 +219,13 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 |---|---|---|---:|---:|---|
 | `prod` | `caddy` | `caddy:2-alpine` | `0.25` | `256m` | `TZ: Asia/Seoul`, `80`/`443` 바인딩, `Caddyfile:ro`, `caddy_data` 볼륨 |
 | `prod` | `postgres-prod` | `postgres:16-alpine` | `1.0` | `2048m` | **`TZ: UTC` 권장**, `pg_isready`, Named Volume(`pg_prod_data`), `shared_buffers=512MB`, R2 암호화 일일 백업 |
-| `prod` | `api-prod` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_PROD_TAG}` | `1.0` | `1024m` | `TZ: Asia/Seoul`, `/health`, `env_file: .env.prod`, PayPal Live · Brevo Real |
+| `prod` | `api-prod` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_PROD_TAG}` | `1.0` | `1024m` | `TZ: Asia/Seoul`, `/health`, `env_file: .env`, PayPal Live · Brevo Real |
 | `prod` | `migration` | `api-prod` 동일 이미지 (`profiles: ["migration"]`) | `1.0` | `1024m` | 초기 1회 Google Sheets → PostgreSQL 과거 데이터 이관 전용 (한가한 시간대 실행) |
 | `dev` | `caddy` | `caddy:2-alpine` | `0.25` | `256m` | `TZ: Asia/Seoul`, `80`/`443` 바인딩, `Caddyfile:ro`, `caddy_data` 볼륨 |
 | `dev` | `postgres-dev` | `postgres:16-alpine` | `1.0` | `1536m` | **`TZ: UTC` 권장**, `pg_isready`, Named Volume(`pg_dev_data`), `shared_buffers=256MB` |
-| `dev` | `api-dev` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_DEV_TAG}` | `1.0` | `1024m` | `TZ: Asia/Seoul`, `/health`, `env_file: .env.dev`, PayPal Sandbox · Dev-Guard DI |
+| `dev` | `api-dev` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_DEV_TAG}` | `1.0` | `1024m` | `TZ: Asia/Seoul`, `/health`, `env_file: .env`, PayPal Sandbox · Dev-Guard DI |
 
-- **리소스 값 기준:** Docker는 `cpus`가 호스트 CPU 수를 넘으면 컨테이너를 거부하므로 1 OCPU VM에서는 `1.0` 이하로 둔다. `mem_limit` 합계는 OS·Docker 몫(약 1.5~2GB)을 남기도록 VM당 4GB 이하로 유지하고, 순간 메모리 급증에 대비해 VM마다 2GB 스왑을 둔다. VM 상향(2 OCPU / 12GB) 시 `prod`는 `postgres-prod` `1.5`/`4096m`, `api-prod` `1.0`/`2048m`로 늘린다.
+- **리소스 값 기준:** Docker는 `cpus`가 호스트 CPU 수를 넘으면 컨테이너를 거부하므로 1 OCPU VM에서는 `1.0` 이하로 둔다. `mem_limit` 합계는 OS·Docker 몫(약 1.5~2GB)을 남기도록 VM당 4GB 이하로 유지하고, 순간 메모리 급증에 대비해 VM마다 2GB 스왑을 둔다.
 
 - **공통 운영 규칙:**
   - 모든 상시 컨테이너에 `restart: unless-stopped` 적용.
@@ -250,7 +249,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 
 ### 4.6 환경변수 관리 및 `dev` 오발송 차단 가드레일
 
-Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스크립트 공용), OCI VM의 `.env.prod` / `.env.dev`(`chmod 600`)에 시크릿을 완전 분리 보관한다.
+Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/opt/wangbijib/.env`(`chmod 600`) 파일 하나에 Compose 변수(`COMPOSE_FILE`·이미지 태그)·앱 시크릿·호스트 스크립트 값을 함께 둔다. `prod`/`dev`가 VM 단위로 분리되므로 파일명으로 환경을 구분하지 않으며, Compose가 `${...}` 치환과 `env_file: .env`에 같은 파일을 쓴다. 로컬도 저장소 루트의 `.env`를 쓴다(같은 템플릿).
 
 #### `dev` / `local` 오발송 차단 가드레일
 
@@ -262,17 +261,17 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
 
 | 변수명 | 적용 위치 | 설명 |
 |---|---|---|
-| `APP_SECRET` | `.env.prod` / `.env.dev` / `.env.local` | OAuth `state` 서명·쿠키 보호·예약 세션 토큰(`X-Booking-Session`) HMAC 서명용 고엔트로피 시크릿 (32바이트 이상) |
-| `MANAGE_TOKEN_SECRET` | `.env.prod` / `.env.dev` / `.env.local` | 비회원 관리 링크 HMAC 서명 전용 시크릿 (32바이트 이상, `APP_SECRET`과 분리 — 교체 시 전체 관리 링크 무효화) |
-| `TRUST_PROXY` | `.env.prod` / `.env.dev` | `true` 설정 (Caddy 리버스 프록시 뒤 실제 클라이언트 IP 판별, 로컬은 `false`) |
-| `LOG_LEVEL` | `.env.prod` / `.env.dev` / `.env.local` | Pino 로그 레벨 (`prod`: `info`, `dev`/`local`: `debug`) |
-| `API_PROD_TAG` / `API_DEV_TAG` | 호스트 Compose `.env` | 배포 이미지 태그 고정 및 즉시 롤백용 (`<sha>`, `dev-<sha>`) |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID_TEST` | `.env.prod` / `.env.dev` / `.env.local` | 텔레그램 봇 토큰(`prod` 필수 시크릿)·비운영 테스트 채널(`DevGuardTelegramAdapter` 리다이렉트 대상, DB에 의존하지 않음). **본사 예약(`HQ`)·알림(`ALERT`)·지점별 Chat ID는 환경변수로 두지 않으며** DB(`telegram_channels`·`branches.telegram_chat_id`)에만 저장한다(초기값은 아래 시드 파일, 이후 `ADMIN` 전용 콘솔 설정 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
-| `EMAIL_DRY_RUN` / `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS` | `.env.dev` / `.env.local` | 비운영 환경 Brevo 오발송 차단 화이트리스트·Dry-Run 제어 |
-| `DATA_GO_KR_SERVICE_KEY` | `.env.prod` / `.env.dev` / `.env.local` | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 서비스키 — `sync-public-holidays` 배치·콘솔 "지금 동기화" 공휴일 조회용 (읽기 전용 공공 API라 `dev`에서도 실제 키 사용 가능). 포털 마이페이지의 **Decoding 키** 를 넣는다(HTTP 클라이언트가 쿼리 파라미터를 인코딩하므로 Encoding 키는 이중 인코딩으로 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`). 승인 직후 약 1시간은 같은 오류가 날 수 있다 |
-| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `.env.prod` | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명. 호스트 스크립트(`ops/backup-db.sh`)만 읽고 앱 코드는 읽지 않는다. `dev` VM은 백업하지 않으므로 비운다 (5.3절) |
-| `TELEGRAM_CHAT_ID_ALERT` | `.env.prod` / `.env.dev` | 백업 실패·디스크·컨테이너 재시작 경보를 보낼 본사 알림 채널 Chat ID의 **호스트 스크립트용 사본**(앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
-| `BACKUP_AGE_PUBLIC_KEY` | `.env.prod` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
+| `APP_SECRET` | `.env` (서버·로컬) | OAuth `state` 서명·쿠키 보호·예약 세션 토큰(`X-Booking-Session`) HMAC 서명용 고엔트로피 시크릿 (32바이트 이상) |
+| `MANAGE_TOKEN_SECRET` | `.env` (서버·로컬) | 비회원 관리 링크 HMAC 서명 전용 시크릿 (32바이트 이상, `APP_SECRET`과 분리 — 교체 시 전체 관리 링크 무효화) |
+| `TRUST_PROXY` | 서버 `.env` | `true` 설정 (Caddy 리버스 프록시 뒤 실제 클라이언트 IP 판별, 로컬은 `false`) |
+| `LOG_LEVEL` | `.env` (서버·로컬) | Pino 로그 레벨 (`prod`: `info`, `dev`/`local`: `debug`) |
+| `COMPOSE_FILE` / `API_PROD_TAG` / `API_DEV_TAG` | 서버 `.env` | VM별 Compose 파일 지정(`compose.prod.yml` / `compose.dev.yml`), 배포 이미지 태그 고정 및 즉시 롤백용 (`<sha>`, `dev-<sha>`) |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID_TEST` | `.env` (서버·로컬) | 텔레그램 봇 토큰(`prod` 필수 시크릿)·비운영 테스트 채널(`DevGuardTelegramAdapter` 리다이렉트 대상, DB에 의존하지 않음). **본사 예약(`HQ`)·알림(`ALERT`)·지점별 Chat ID는 환경변수로 두지 않으며** DB(`telegram_channels`·`branches.telegram_chat_id`)에만 저장한다(초기값은 아래 시드 파일, 이후 `ADMIN` 전용 콘솔 설정 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
+| `EMAIL_DRY_RUN` / `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS` | `.env` (`dev` 서버·로컬) | 비운영 환경 Brevo 오발송 차단 화이트리스트·Dry-Run 제어 |
+| `DATA_GO_KR_SERVICE_KEY` | `.env` (서버·로컬) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 서비스키 — `sync-public-holidays` 배치·콘솔 "지금 동기화" 공휴일 조회용 (읽기 전용 공공 API라 `dev`에서도 실제 키 사용 가능). 포털 마이페이지의 **Decoding 키** 를 넣는다(HTTP 클라이언트가 쿼리 파라미터를 인코딩하므로 Encoding 키는 이중 인코딩으로 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`). 승인 직후 약 1시간은 같은 오류가 날 수 있다 |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `prod` 서버 `.env` | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명. 호스트 스크립트(`ops/backup-db.sh`)만 읽고 앱 코드는 읽지 않는다. `dev` VM은 백업하지 않으므로 비운다 (5.3절) |
+| `TELEGRAM_CHAT_ID_ALERT` | 서버 `.env` | 백업 실패·디스크·컨테이너 재시작 경보를 보낼 본사 알림 채널 Chat ID의 **호스트 스크립트용 사본** (앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
+| `BACKUP_AGE_PUBLIC_KEY` | `prod` 서버 `.env` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
 | `LEGACY_SPREADSHEET_ID` / `GOOGLE_SERVICE_ACCOUNT_JSON_PATH` | 1회성 이관 컨테이너 | Google Sheets → PostgreSQL 과거 데이터 1회 이관 시 사용 |
 
 #### 텔레그램 채널 시드 파일 (`seed/telegram-channels.local.json`)
@@ -301,9 +300,9 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
   1. `docker compose exec -T postgres-prod pg_dump -U $DB_USERNAME -d $DB_DATABASE --format=custom`으로 덤프 생성
   2. **`age` 공개키 암호화** (`age -r "$BACKUP_AGE_PUBLIC_KEY"`, 대안 `gpg`) 적용 → 암호문(`.dump.age`)을 `rclone` / AWS CLI(S3 호환)로 Cloudflare R2 업로드
   3. 로컬 임시 파일 즉시 삭제 (`shred` / `rm -f`)
-- **DR 설정 백업 대상:** DB 덤프 외에 VM 재구축 시 즉시 복구할 수 있도록 **`.env.prod`(암호화), `Caddyfile`, `compose.prod.yml`** 변경 시점 스냅샷을 동일하게 `age` 암호화해 R2 `dr-config/` 경로에 버전 보관한다.
+- **DR 설정 백업 대상:** DB 덤프 외에 VM 재구축 시 즉시 복구할 수 있도록 **`/opt/wangbijib/.env`(암호화), `Caddyfile`, `compose.prod.yml`** 변경 시점 스냅샷을 동일하게 `age` 암호화해 R2 `dr-config/` 경로에 버전 보관한다.
 - **보관 정책:** Cloudflare R2 Lifecycle Rule로 최근 **30일** 보관 후 자동 삭제.
-- **백업 실패 텔레그램 즉시 알림:** 백업 스크립트(`ops/backup-db.sh`, `set -euo pipefail` + `trap` 에러 핸들러)에서 `pg_dump`, 암호화, R2 업로드 중 어느 단계라도 실패하면 **텔레그램 봇 API로 본사 알림 채널(`.env.prod`의 `TELEGRAM_CHAT_ID_ALERT`, 4.6절)에 `[시스템]` 태그와 실패 원인·시각을 즉시 발송** 한다.
+- **백업 실패 텔레그램 즉시 알림:** 백업 스크립트(`ops/backup-db.sh`, `set -euo pipefail` + `trap` 에러 핸들러)에서 `pg_dump`, 암호화, R2 업로드 중 어느 단계라도 실패하면 **텔레그램 봇 API로 본사 알림 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`, 4.6절)에 `[시스템]` 태그와 실패 원인·시각을 즉시 발송** 한다.
 - **복구 검증:** 분기 1회(최초 오픈 전 1회 필수) 임시 PostgreSQL 컨테이너에 R2 암호화 덤프를 복호화·복원(`pg_restore`)해 무결성과 RTO를 검증한다.
 
 ### 5.3 호스트 스크립트 (`ops/`, Git 커밋)
@@ -317,9 +316,9 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
 | `ops/check-host.sh` *(구현 단계 작성 예정)* | 디스크 사용률 **80% 이상**, 컨테이너 비정상 재시작(재시작 횟수 증가) 감지 시 알림 채널에 `[시스템]` 텔레그램 경보 |
 | `ops/systemd/*.service`, `ops/systemd/*.timer` *(구현 단계 작성 예정)* | 백업 매일 `04:00 KST`(`prod` VM만 활성화), 호스트 점검 **5분** 간격(`prod`·`dev` VM 모두) 실행 유닛 |
 
-- **시크릿 분리:** 스크립트에는 시크릿이 없으며 앱과 같은 VM 환경 파일(`/opt/wangbijib/.env.prod` / `.env.dev`, `chmod 600`, Git 미추적)에서 `R2_*` 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`를 읽는다(템플릿은 `.env.example` 하나). `dev` VM은 백업을 하지 않으므로 `R2_*`·`BACKUP_AGE_PUBLIC_KEY`를 비운다.
-- **배포:** CI 배포 잡이 `ops/`를 VM의 `/opt/wangbijib/ops/`로 복사하고, 변경된 유닛이 있으면 `systemctl daemon-reload` 후 해당 타이머를 재시작(`enable --now`)한다. `.env.prod`/`.env.dev`는 배포 대상이 아니다.
-- **공개 저장소 보안 규칙:** 저장소가 Public이므로 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 버킷명·키 등 환경 고유 값은 VM의 `.env.prod`/`.env.dev`에만 둔다.
+- **시크릿 분리:** 스크립트에는 시크릿이 없으며 앱과 같은 VM 환경 파일(`/opt/wangbijib/.env`, `chmod 600`, Git 미추적)에서 `R2_*` 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`를 읽는다(템플릿은 `.env.example` 하나). `dev` VM은 백업을 하지 않으므로 `R2_*`·`BACKUP_AGE_PUBLIC_KEY`를 비운다.
+- **배포:** CI 배포 잡이 `ops/`를 VM의 `/opt/wangbijib/ops/`로 복사하고, 변경된 유닛이 있으면 `systemctl daemon-reload` 후 해당 타이머를 재시작(`enable --now`)한다. `/opt/wangbijib/.env`는 배포 대상이 아니다.
+- **공개 저장소 보안 규칙:** 저장소가 Public이므로 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 버킷명·키 등 환경 고유 값은 VM의 `/opt/wangbijib/.env`에만 둔다.
 
 ---
 
@@ -327,7 +326,7 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
 
 ### 6.1 트랜잭션 이메일 발송 (Brevo)
 
-- **사용 서비스:** **Brevo** (일 300통 무료 티어, SPF/DKIM/DMARC 인증 및 바운스 Webhook 지원)
+- **사용 서비스:** **Brevo** (일 300통 무료 티어, DKIM/DMARC 도메인 인증 및 바운스 Webhook 지원)
 - **교체 가능성:** 백엔드에 `EmailProviderPort` 인터페이스를 추상화해 향후 발송량 증가나 정책 변경 시 **AWS SES / Resend** 등으로 비즈니스 로직 수정 없이 교체 가능하다.
 - **제외 대안:**
   - 기존 매장 Gmail(`wangbijib@gmail.com`) 직접 발송: 일 500통 한도, 스팸 오탐 시 업무 계정 정지 리스크, `@gmail.com` 발신 노출
@@ -360,22 +359,22 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
 | 단계 / 이벤트 | `wangbijib-rms-api` (GitHub Actions · `ubuntu-24.04-arm`) | `wangbijib-rms-booking` / `wangbijib-rms-console` |
 |---|---|---|
 | **PR 생성 / 업데이트** | `lint` → `typecheck` → `Vitest(Unit + Testcontainers Integration)` → OpenAPI drift 검증(`pnpm openapi:check`) → Docker 빌드 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
-| **`dev` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:dev-<sha>`, `:dev`) → **Tailscale Ephemeral Auth Key** 로 사설망 합류 → **`dev` VM** SSH 접속 → `docker compose pull api-dev` → DB 마이그레이션(`docker compose run --rm api-dev pnpm db:migrate`) → `API_DEV_TAG=dev-<sha> docker compose up -d api-dev` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
-| **`main` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → **Tailscale Ephemeral Auth Key** 로 사설망 합류 → **`prod` VM** SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm api-prod pnpm db:migrate`) → `API_PROD_TAG=<sha> docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
+| **`dev` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:dev-<sha>`, `:dev`) → **Tailscale OAuth client** (`tag:ci-dev`)로 사설망 합류 → **`dev` VM** SSH 접속 → `docker compose pull api-dev` → DB 마이그레이션(`docker compose run --rm api-dev pnpm db:migrate`) → `API_DEV_TAG=dev-<sha> docker compose up -d api-dev` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
+| **`main` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → **Tailscale OAuth client** (`tag:ci-prod`)로 사설망 합류 → **`prod` VM** SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm api-prod pnpm db:migrate`) → `API_PROD_TAG=<sha> docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
 
-- **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `/opt/wangbijib/ops/`로 복사하고 변경된 systemd 유닛이 있으면 `systemctl daemon-reload` 및 타이머 재시작을 수행한다(5.3절). 서버 전용 `/opt/wangbijib/.env.prod`/`.env.dev`는 덮어쓰지 않는다.
+- **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `/opt/wangbijib/ops/`로 복사하고 변경된 systemd 유닛이 있으면 `systemctl daemon-reload` 및 타이머 재시작을 수행한다(5.3절). 서버 전용 `/opt/wangbijib/.env`는 덮어쓰지 않는다.
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.
   - 구버전 컨테이너 교체 완료 및 안정화 확인 후 후속 배포에서 **Contract(구 컬럼 제거, `NOT NULL` 제약 강화)** 를 수행한다. 이로써 배포 실패 시 이전 이미지 태그로 즉시 롤백해도 스키마 호환성이 유지된다.
 - **롤백 정책 (`wangbijib-rms-api`):** 배포 전 현재 실행 중인 이미지 태그를 기록하고, `/health` 검증 실패 시 `API_PROD_TAG=<이전 태그> docker compose up -d api-prod`로 즉시 롤백한다. (`api-dev`와 `api-prod`는 서로 다른 VM에서 실행되므로 상호 영향 없이 개별 배포·롤백 가능)
 - **ARM 네이티브 빌드:** Public 레포지토리이므로 GitHub Actions 무료 `ubuntu-24.04-arm` 러너를 사용해 QEMU 에뮬레이션 없이 `linux/arm64` 이미지를 빠르게 빌드한다.
-- **시크릿 및 배포 권한 분리:** GitHub Environments(`dev`, `prod`)에서 배포 대상 VM(Tailscale 호스트명)·서비스(`api-dev` vs `api-prod`)·환경파일(`.env.dev` vs `.env.prod`)·Tailscale 태그(`tag:ci-dev`→`tag:dev-vm`, `tag:ci-prod`→`tag:prod-vm`만 ACL 허용) 및 SSH 배포 키를 분리해 `dev` 워크플로우가 `prod` VM에 접속할 수 없도록 제한한다.
+- **시크릿 및 배포 권한 분리:** GitHub Environments(`dev`, `prod`)에서 배포 대상 VM(Tailscale 호스트명)·서비스(`api-dev` vs `api-prod`)·Tailscale 태그(`tag:ci-dev`→`tag:dev-vm`, `tag:ci-prod`→`tag:prod-vm`만 ACL 허용) 및 SSH 배포 키를 분리해 `dev` 워크플로우가 `prod` VM에 접속할 수 없도록 제한한다.
 
 ### 7.2 모니터링 및 알림
 
 - **헬스체크 엔드포인트:** `GET https://api.wangbijib-restaurant.com/health` (API 프로세스 + PostgreSQL 연결 확인)
 - **외부 업타임 체크:** UptimeRobot 등 무료 모니터링으로 5분 간격 `/health` 점검 및 장애 시 이메일/텔레그램 알림 채널 `[시스템]` 알림
-- **서버 자원 및 백업 점검:** 호스트 스크립트(`ops/check-host.sh`·`ops/backup-db.sh`, 5.3절)로 디스크 사용률(80% 이상 경고), 컨테이너 비정상 재시작, 일일 R2 암호화 백업 실패 시 알림 채널(`.env.prod`/`.env.dev`의 `TELEGRAM_CHAT_ID_ALERT`)에 `[시스템]` 태그로 즉시 알림 발송
+- **서버 자원 및 백업 점검:** 호스트 스크립트(`ops/check-host.sh`·`ops/backup-db.sh`, 5.3절)로 디스크 사용률(80% 이상 경고), 컨테이너 비정상 재시작, 일일 R2 암호화 백업 실패 시 알림 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`)에 `[시스템]` 태그로 즉시 알림 발송
 - **구조화 로그 점검:** Pino JSON 로그(PII 레닥션 적용)를 `docker compose logs`로 조회하며 `requestId` 기준으로 요청·결제·Webhook·배치 흐름을 추적한다.
 
 ---
@@ -389,15 +388,16 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
 - [x] 두 VM 스왑 2GB, 시간대 `Asia/Seoul`, Docker 설치
 - [x] 두 VM Tailscale 설치(tailnet 소유자는 왕비집 계정, 담당자 개인 계정은 멤버 초대), 키 만료 비활성화, 서버 `iptables`(`rules.v4`) 80·443 허용 및 공인 22번 차단
 - [x] OCI Security List에서 TCP `22` 인바운드 규칙 삭제, TCP `80`·`443` 허용 확인
-- [ ] `/opt/wangbijib/.env`에 `COMPOSE_FILE` 지정
+- [x] `/opt/wangbijib/.env`에 `COMPOSE_FILE` 지정
 - [x] DNS `api` → `prod` VM IP, `dev-api` → `dev` VM IP A 레코드 등록
-- [ ] Tailscale 태그(`tag:prod-vm` / `tag:dev-vm`)·ACL 설정 및 GitHub Actions용 Tailscale Ephemeral Auth Key 발급
-- [ ] `ap-tokyo-1` A1 용량 확보 시 `prod` VM 2 OCPU / 12GB 상향 및 4.4절 리소스 값 조정
-- [ ] Cloudflare R2 버킷 생성, 30일 Lifecycle Rule 설정 및 `age` 암호화 키 발급(비밀키 오프라인 보관)
-- [ ] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화 및 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)
+- [x] Tailscale 태그 4개(`tag:prod-vm` / `tag:dev-vm` / `tag:ci-prod` / `tag:ci-dev`)·ACL 설정, 서버 2대 태그 부착
+- [ ] GitHub Actions용 Tailscale OAuth client 발급 (CI 작업 시)
+- [x] Cloudflare R2 버킷 생성, 30일 Lifecycle Rule 설정, R2 API 토큰 및 `age` 암호화 키 발급(비밀키 오프라인 보관)
+- [x] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화
+- [ ] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)
 - [ ] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
-- [ ] `prod` VM `/opt/wangbijib/.env.prod`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM `.env.dev`는 `TELEGRAM_CHAT_ID_ALERT`만) 후 `ops/systemd` 타이머 활성화 확인
-- [ ] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
+- [ ] `prod` VM `/opt/wangbijib/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `ops/systemd` 타이머 활성화 확인
+- [x] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
 - [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)
 - [ ] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/brevo`) 등록
 - [ ] `admin.wangbijib-restaurant.com` 추가 보호 필요 여부 검토 (기본 로그인 외 IP 제한 또는 Cloudflare Access 적용 여부)

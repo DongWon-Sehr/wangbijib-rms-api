@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.7  
-**최근작성일:** 2026.12.04 08:34:09  
+**버전:** Draft 0.8  
+**최근작성일:** 2026.12.04 10:00:30  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -17,7 +17,7 @@
 
 | 채널 | 제공사 | 백엔드 포트(Interface) | 어댑터 구현체 | 발신 / 수신 기준 |
 |---|---|---|---|---|
-| **고객 이메일** | **Brevo** (Transactional Email API) | `EmailProviderPort` | `BrevoEmailAdapter` (운영)<br>`DevGuardEmailAdapter` (로컬/개발 차단) | `From`: `Wangbijib Reservation <noreply@wangbijib-restaurant.com>`<br>`Reply-To`: `wangbijib@gmail.com` (SPF·DKIM·DMARC 필수) |
+| **고객 이메일** | **Brevo** (Transactional Email API) | `EmailProviderPort` | `BrevoEmailAdapter` (운영)<br>`DevGuardEmailAdapter` (로컬/개발 차단) | `From`: `Wangbijib Reservation <noreply@wangbijib-restaurant.com>`<br>`Reply-To`: `wangbijib@gmail.com` (DKIM·DMARC 필수, SPF 레코드 불필요) |
 | **매장 알림** | **Telegram Bot API** (`sendMessage`) | `TelegramNotifierPort` | `TelegramBotAdapter` (운영)<br>`DevGuardTelegramAdapter` (로컬/개발 강제 리다이렉트) | 지점 채널(`branches.telegram_chat_id`) + 본사 예약 채널(`telegram_channels.HQ`) + 본사 알림 채널(`telegram_channels.ALERT`) — 채널별 용도는 1.2절<br>*(지점 채널 미설정 시 예약 이벤트는 예약 채널 단독 발송)*<br>*(모든 채널 chat ID는 DB(`telegram_channels`·`branches.telegram_chat_id`)가 단일 기준이며 환경변수로 두지 않는다. 초기값은 gitignore 대상 시드 파일 `seed/telegram-channels.local.json`에서 DB 값이 `NULL`일 때만 적재하고, 이후 변경·조회는 `ADMIN` 전용 콘솔 설정에서 수행 — [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md) 2.1절)* |
 
 > 도메인 서비스는 `EmailProviderPort`와 `TelegramNotifierPort` 인터페이스만 의존하므로, 향후 이메일 발송량 증가로 AWS SES 등으로 교체하더라도 비즈니스 로직을 변경하지 않는다.
@@ -34,7 +34,7 @@
 - **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, 배치 실패, PayPal 가승인 만료(`PAYMENT.AUTHORIZATION.EXPIRED` — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 생략하고 구조화 에러 로그를 남기며, 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
-- **인프라 스크립트 경보:** 백업 실패·디스크·컨테이너 재시작 등 호스트 스크립트 경보는 API를 거치지 않고 Bot API로 알림 채널에 직접 `[시스템]` 태그로 발송한다. 호스트 스크립트는 DB를 읽지 않으므로 VM 환경 파일(`.env.prod`/`.env.dev`)의 `TELEGRAM_CHAT_ID_ALERT` 사본을 사용한다(콘솔에서 `ALERT`를 바꾸면 이 값도 수동 갱신 — [infrastructure.md](../architecture/infrastructure.md) 4.6·5.3절).
+- **인프라 스크립트 경보:** 백업 실패·디스크·컨테이너 재시작 등 호스트 스크립트 경보는 API를 거치지 않고 Bot API로 알림 채널에 직접 `[시스템]` 태그로 발송한다. 호스트 스크립트는 DB를 읽지 않으므로 서버 환경 파일(`/opt/wangbijib/.env`)의 `TELEGRAM_CHAT_ID_ALERT` 사본을 사용한다(콘솔에서 `ALERT`를 바꾸면 이 값도 수동 갱신 — [infrastructure.md](../architecture/infrastructure.md) 4.6·5.3절).
 - **`local` / `dev`:** 세 채널 모두 `DevGuardTelegramAdapter`가 `TELEGRAM_CHAT_ID_TEST`로 강제 리다이렉트한다(6절).
 
 ---

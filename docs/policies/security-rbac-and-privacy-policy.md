@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.8  
-**최근작성일:** 2026.12.04 08:34:09  
+**버전:** Draft 0.9  
+**최근작성일:** 2026.12.04 10:00:30  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -203,9 +203,9 @@
 
 | 영역 | 필수 보안 기준 |
 |---|---|
-| **`APP_SECRET` 및 `TRUST_PROXY`** | - `APP_SECRET`: 최소 32바이트 이상 암호학적 랜덤 키 (쿠키/OAuth `state` 서명 및 예약 세션 토큰(`X-Booking-Session`) HMAC 서명용, `prod`/`dev` 분리). 미설정 시 부팅 실패.<br>- `TRUST_PROXY`: 리버스 프록시(Caddy) 홉 수(예: `1` 또는 Docker 내부 신뢰 서브넷)를 명시적으로 설정하여 클라이언트의 `X-Forwarded-For` 헤더 스푸핑 및 Rate Limit 우회를 차단 |
+| **`APP_SECRET` 및 `TRUST_PROXY`** | - `APP_SECRET`: 최소 32바이트 이상 암호학적 랜덤 키 (쿠키/OAuth `state` 서명 및 예약 세션 토큰(`X-Booking-Session`) HMAC 서명용, `prod`/`dev` 분리). 미설정 시 부팅 실패.<br>- `TRUST_PROXY`: Caddy 리버스 프록시 뒤인 서버(`prod`/`dev`)는 `true`, 로컬은 `false`로 명시적으로 설정하여 클라이언트의 `X-Forwarded-For` 헤더 스푸핑 및 Rate Limit 우회를 차단 |
 | **Pino 구조화 로그 PII 레닥션** | `pino` 로거의 `redact` 옵션으로 다음 경로(camelCase·snake_case 모두)를: `req.headers.authorization`, `req.headers.cookie`, `req.headers["x-booking-session"]`, `res.headers["set-cookie"]`, `*.guestEmail`, `*.guest_email`, `*.guestPhone`, `*.guest_phone`, `*.guestName`, `*.guest_name`, `*.email`, `*.phone`, `*.manageToken`, `*.manage_token`, `*.turnstileToken`, `*.turnstile_token`, `*.token`, `*.password`, `*.secret`, `*.apiKey`, `*.api_key` — 자동 `[REDACTED]` 처리하여 평문 PII·토큰이 컨테이너 로그 파일에 남지 않도록 강제 |
 | **운영 `/openapi.json` 차단** | `APP_ENV === 'prod'` 환경에서는 `/openapi.json` 및 OpenAPI 문서 UI 라우트를 등록하지 않음(`404 NOT_FOUND`)으로써 내부 API 스키마 노출을 차단. (`local`·`dev` 환경에서만 계약 생성·검증용으로 활성화) |
-| **CI/CD Tailscale SSH** | OCI VM의 SSH 포트(`22/tcp`)는 공용 인터넷(`0.0.0.0/0`)에 개방하지 않는다. GitHub Actions 배포 파이프라인은 **Tailscale Ephemeral Auth Key** 를 사용해 프라이빗 메시 네트워크에 임시 합류한 뒤 **Tailscale SSH** 로만 접속해 이미지를 풀·배포한다. (`prod`/`dev` GitHub Environments 및 `.env` 권한 `chmod 600` 분리) |
+| **CI/CD 배포 접속 (Tailscale 사설망)** | OCI VM의 SSH 포트(`22/tcp`)는 공용 인터넷(`0.0.0.0/0`)에 개방하지 않는다. GitHub Actions 배포 파이프라인은 **Tailscale OAuth client** (태그 `tag:ci-prod` / `tag:ci-dev`)로 사설망에 임시 합류한 뒤, VM의 Tailscale IP로 **일반 SSH(배포 전용 키)** 접속해 이미지를 풀·배포한다. ACL은 `ci-prod`→`prod-vm:22`, `ci-dev`→`dev-vm:22`만 허용한다. (`prod`/`dev` GitHub Environments 분리, 서버 `.env` 권한 `chmod 600`) |
 | **암호화 R2 백업 (RPO 24h) 및 복구 점검** | - **주기:** 매일 새벽 `04:00 KST` (`postgres-prod` `pg_dump --format=custom`, **RPO 24시간** ).<br>- **암호화 전송:** 덤프 직후 외부 업로드 전 로컬에서 **`age` 또는 `gpg`로 암호화** 한 파일만 Cloudflare R2에 업로드한다(복호화 키는 VM 외부 오프라인 시크릿 저장소에 별도 보관).<br>- **보관:** R2 Lifecycle 규칙으로 최근 30일 보관 후 자동 삭제.<br>- **복구 리허설:** 서비스 전환 전 1회 필수 및 이후 **분기 1회** 격리된 임시 PostgreSQL 컨테이너에 암호화 백업을 복호화·복원하여 스키마·행 수·무결성을 점검하고 결과를 기록한다. |
-| **호스트 스크립트(`ops/`) 공개 저장소 관리** | - 백업·호스트 점검 스크립트(`ops/backup-db.sh`, `ops/check-host.sh`)와 systemd 유닛(`ops/systemd/*`)은 구현 단계에서 작성·커밋 예정이며(현재 저장소에는 서버 초기 설정 `ops/setup-host.sh`만 존재), `wangbijib-rms-api`의 `ops/`에 커밋하되 저장소가 공개이므로 **시크릿을 절대 포함하지 않는다.** R2 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`는 VM의 `/opt/wangbijib/.env.prod`/`.env.dev`(`chmod 600`, gitignore)에서만 읽는다(템플릿 `.env.example`).<br>- 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿 값을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 상세: [infrastructure.md](../architecture/infrastructure.md) 5.3절 |
+| **호스트 스크립트(`ops/`) 공개 저장소 관리** | - 백업·호스트 점검 스크립트(`ops/backup-db.sh`, `ops/check-host.sh`)와 systemd 유닛(`ops/systemd/*`)은 구현 단계에서 작성·커밋 예정이며(현재 저장소에는 서버 초기 설정 `ops/setup-host.sh`만 존재), `wangbijib-rms-api`의 `ops/`에 커밋하되 저장소가 공개이므로 **시크릿을 절대 포함하지 않는다.** R2 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`는 VM의 `/opt/wangbijib/.env`(`chmod 600`, gitignore)에서만 읽는다(템플릿 `.env.example`).<br>- 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿 값을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 상세: [infrastructure.md](../architecture/infrastructure.md) 5.3절 |
