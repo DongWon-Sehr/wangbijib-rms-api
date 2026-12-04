@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.6  
-**최근작성일:** 2026.12.04 12:03:28  
+**버전:** Draft 0.7  
+**최근작성일:** 2026.12.04 22:08:00  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -54,7 +54,7 @@
 
 - [x] Fastify + TypeScript 프로젝트 생성(Node 22, pnpm, `.nvmrc`), 디렉터리 구조·모듈 경계 ([backend-architecture.md](../architecture/backend-architecture.md) 3절)
 - [x] 환경변수 로딩·검증(Zod, 미설정 시 부팅 실패, `PAYPAL_ENV=live` 비운영 차단, prod 필수 시크릿) (2.3절)
-- [ ] `APP_ENV`별 Adapter DI 골격 — Port를 처음 쓰는 단계(1단계 Turnstile·Clock)에서 추가 (2.2절)
+- [x] `APP_ENV`별 Adapter DI 골격 — Port를 처음 쓰는 단계(1단계 Turnstile·Clock)에서 추가 (2.2절)
 - [x] 공통 미들웨어: `DomainError`·표준 에러 Envelope, RequestContext, Pino PII 레닥션 (5.1·5.4절)
 - [x] Drizzle 설정·DB 클라이언트·마이그레이션 실행기(`pnpm db:generate` / `db:migrate`), 지점·영업시간·공휴일·슬롯·텔레그램 채널 테이블 ([data-model.md](../architecture/data-model.md) 3.1절)
 - [ ] 나머지 테이블은 쓰는 단계에서 추가 — 예약·멱등성(1단계), 관리자·권한·세션·감사 로그(2단계, `telegram_channels.updated_by` FK 포함), 알림 로그·outbox(3단계), 결제·webhook(4단계), 메일 템플릿(5단계)
@@ -73,9 +73,9 @@
 
 ## 1. 고객 예약 (보증금 없는 8인 이하)
 
-- [ ] `GET /public/branches` (4.1절)
-- [ ] `POST /public/booking-session` — Turnstile 검증, `X-Booking-Session` 발급 (4.1.1절)
-- [ ] `GET /public/branches/:slug/availability` — 슬롯·정원·마감·공휴일 반영 (4.2절)
+- [x] `GET /public/branches` (4.1절)
+- [x] `POST /public/booking-session` — Turnstile 검증, `X-Booking-Session` 발급 (4.1.1절)
+- [x] `GET /public/branches/:slug/availability` — 슬롯·정원·마감·공휴일 반영 (4.2절)
 - [ ] `POST /public/reservations` — Advisory Lock 동시성, 영문 이름 검증, 고객당 1건 제한 (4.3절)
 - [ ] 관리 링크 HMAC 토큰, `GET /public/manage/:token` (4.5절)
 - [ ] `PATCH /public/manage/:token` — 변경 마감·슬롯 재검증 (4.6절, 보증금 재승인은 4단계)
