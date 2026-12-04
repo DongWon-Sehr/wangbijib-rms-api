@@ -15,6 +15,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { adminUsers } from './admin.js';
 import { branches } from './branches.js';
 import { createdAt, updatedAt } from './columns.js';
 
@@ -41,7 +42,7 @@ export const DEPOSIT_STATUSES = [
 ] as const;
 export type DepositStatus = (typeof DEPOSIT_STATUSES)[number];
 
-// data-model.md 3.2 (created_by_admin_id FK -> admin_users added in stage 2)
+// data-model.md 3.2
 export const reservations = pgTable(
   'reservations',
   {
@@ -68,7 +69,7 @@ export const reservations = pgTable(
     depositStatus: text({ enum: DEPOSIT_STATUSES }).notNull().default('NA'),
     depositAmount: numeric({ precision: 10, scale: 2 }).notNull().default('0'),
     manageTokenVersion: integer().notNull().default(1),
-    createdByAdminId: uuid(),
+    createdByAdminId: uuid().references((): AnyPgColumn => adminUsers.id, { onDelete: 'set null' }),
     pendingExpiresAt: timestamp({ withTimezone: true }),
     version: integer().notNull().default(1),
     policyVersion: varchar({ length: 32 }),

@@ -22,6 +22,13 @@
       "when": 1796397873162,
       "tag": "0002_branch_google_map_embed_url",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796426788864,
+      "tag": "0003_admin_auth_and_logs",
+      "breakpoints": true
     }
   ]
 }
