@@ -1,0 +1,92 @@
+# Wangbijib RMS — 프로젝트 통합 진행 현황
+
+**프로젝트명:** `wangbijib-rms`  
+**문서 유형:** 통합 진행 현황 (3개 레포)  
+**버전:** Draft 0.1  
+**최근작성일:** 2026.12.04 12:05:55  
+**상위 문서:** [README.md](../../README.md)
+
+> 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
+> - API·전체 단계 세부: [dev-checklist.md](dev-checklist.md) ("현재 상태 및 인수인계" 절 포함)
+> - 고객 예약 화면: [booking dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-booking/blob/dev/docs/checklists/dev-checklist.md)
+> - 관리자 콘솔: [console dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/dev/docs/checklists/dev-checklist.md)
+> - 외부 계정·인프라 세팅: [setup-checklist.md](setup-checklist.md)
+
+**레포(저장소)별 역할**
+
+| 이름 | 무엇인가 | 사용자 | 주소 (운영) |
+|---|---|---|---|
+| **api** (`wangbijib-rms-api`) | 예약·보증금·알림을 처리하고 데이터를 저장하는 **서버**. 아래 두 화면이 모두 이 서버를 통해 동작한다 | (화면 뒤에서 동작) | `api.<도메인>` |
+| **booking** (`wangbijib-rms-booking`) | 고객이 지점·날짜·인원을 골라 **예약하고, 예약을 조회·변경·취소하는 화면** (현재 Elfsight 예약 폼을 대체) | 고객 | `booking.<도메인>` |
+| **console** (`wangbijib-rms-console`) | 직원이 **예약을 확인·관리하고 지점·슬롯·알림 등을 설정하는 관리자 화면** (현재 구글 시트 기반 어드민을 대체) | 매장·본사 직원 | `admin.<도메인>` |
+
+**진행률 (2026.12.04 기준)**
+
+| 구분 | 진행률 | 완료 / 전체 |
+|---|---|:---:|
+| **전체 개발** | `█░░░░░░░░░` 6% | 1 / 17 |
+| api (서버) | `█░░░░░░░░░` 14% | 1 / 7 |
+| booking (고객 예약 화면) | `░░░░░░░░░░` 0% | 0 / 4 |
+| console (관리자 화면) | `░░░░░░░░░░` 0% | 0 / 6 |
+| 외부 세팅 (계정·서버·키) | `██████░░░░` 63% | 5 / 8 |
+
+- **계산 방법:** 개발은 1절 표에서 각 레포가 해야 하는 단계 칸(➖ 제외)을 1로 세고 ✅ 칸 수를 나눈 값이다. 외부 세팅은 3절 표의 영역별로 ✅ = 1, 🔄 = 0.5로 센다.
+- **참고:** 단계마다 작업량이 달라 실제 소요 시간과 비례하지 않는다. 0단계(뼈대·배포)는 작고, 1·4단계(예약·보증금)가 가장 크다.
+
+상태 표기: ✅ 완료 · 🔄 진행 중 · ⬜ 대기 · ➖ 해당 없음
+
+---
+
+## 1. 단계별 진행 현황
+
+| 단계 | 내용 | api | booking | console | 비고 |
+|---|---|:---:|:---:|:---:|---|
+| 0 | 뼈대 · 로컬 실행 · 배포 경로 | ✅ | ⬜ | ⬜ | api 2026.12.04 완료(dev 서버 자동 배포) |
+| 1 | 고객 예약 (보증금 없는 8인 이하) | ⬜ | ⬜ | ➖ | **다음 작업** — api부터 |
+| 2 | 관리자 로그인 · 예약 관리 | ⬜ | ➖ | ⬜ | |
+| 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ⬜ | ➖ | ⬜ | |
+| 4 | 9인 이상 보증금 (PayPal) | ⬜ | ⬜ | ⬜ | |
+| 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ⬜ | ➖ | ⬜ | |
+| 6 | 데이터 이관 · 운영 배포 · 전환 | ⬜ | ⬜ | ⬜ | |
+
+## 2. 배포 환경 현황
+
+| 환경 | 대상 | 상태 | 배포 방식 |
+|---|---|:---:|---|
+| api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 테스트 채널 알림(`[Github]`) |
+| api prod 서버 | `https://api.<도메인>` | ⬜ 배포 전 | `main` 머지(릴리스 PR) 시 자동 배포 — 서버 `.env`·시드 준비 필요 |
+| booking dev / prod | `dev-booking.` / `booking.` | ⬜ | Cloudflare Pages (`dev` / `main` 브랜치), 프론트 뼈대 작성 후 연결 |
+| console dev / prod | `dev-admin.` / `admin.` | ⬜ | Cloudflare Pages (`dev` / `main` 브랜치), 프론트 뼈대 작성 후 연결 |
+| 외부 감시 | UptimeRobot `/health` | 🔄 dev만 | prod는 첫 운영 배포 후 등록 |
+
+## 3. 외부 세팅 요약
+
+세부 항목과 완료 기록은 [setup-checklist.md](setup-checklist.md)에 있다.
+
+| 영역 | 상태 | 남은 일 |
+|---|:---:|---|
+| OCI 서버 2대 · Tailscale · 방화벽 · DNS(`api.`·`dev-api.`) | ✅ | prod 서버 `.env`·시드 파일 |
+| GitHub (브랜치 규칙 · Environments · 배포 시크릿) | ✅ | — |
+| Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | Brevo 바운스 Webhook(배포 후) |
+| PayPal | 🔄 | Sandbox·Live Webhook URL 등록(4단계 배포 후) |
+| Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트(5단계) |
+| Cloudflare Pages · DNS(`booking.`·`admin.` 등) | ⬜ | 프론트 뼈대 작성 후 |
+| UptimeRobot | 🔄 | prod 감시, 텔레그램 연동(선택) |
+| 운영 정책 · 약관 · 전환 준비 | ⬜ | setup-checklist 3절 |
+
+## 4. 주요 이정표
+
+| 이정표 | 상태 | 날짜 |
+|---|:---:|---|
+| 설계 문서 확정 · 3개 레포 브랜치 규칙(`dev`·`main` PR 전용) | ✅ | 2026.12.04 |
+| API 0단계 · dev 서버 첫 자동 배포 | ✅ | 2026.12.04 |
+| API 1단계 (고객 예약 API) | ⬜ | |
+| booking dev 첫 배포 (Cloudflare Pages) | ⬜ | |
+| console dev 첫 배포 (Cloudflare Pages) | ⬜ | |
+| prod 첫 릴리스 (`dev` → `main`) | ⬜ | |
+| 레거시 데이터 이관 · 오픈(Elfsight 교체) | ⬜ | |
+
+## 5. 갱신 규칙
+
+- 단계가 끝나거나 배포 환경·외부 세팅 상태가 바뀌면 해당 레포 체크리스트와 이 문서를 같은 PR에서 갱신한다. 상단 진행률(막대·퍼센트·기준일)도 함께 다시 계산한다.
+- 날짜는 완료한 날(KST)을 적는다. 진행 중 단계는 🔄로 바꾸고 비고에 현재 작업을 한 줄로 적는다.
