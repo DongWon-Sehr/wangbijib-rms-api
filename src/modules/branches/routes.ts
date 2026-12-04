@@ -1,10 +1,12 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Db } from '../../infra/db/client.js';
+import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import { listPublicBranches } from './repo.js';
 import { listPublicBranchesResponseSchema } from './schemas.js';
 
 export interface PublicBranchRoutesOptions {
   db?: Db;
+  rateLimiter: RateLimiter;
 }
 
 const toHHMM = (t: string) => t.slice(0, 5);
@@ -21,7 +23,8 @@ export const publicBranchRoutes: FastifyPluginAsyncZod<PublicBranchRoutesOptions
         },
       },
     },
-    async () => {
+    async (req, reply) => {
+      opts.rateLimiter.enforce(RATE_LIMITS.publicBranchesIp, req.ip, reply);
       if (!opts.db) throw new Error('Database not configured');
       const rows = await listPublicBranches(opts.db);
       return {

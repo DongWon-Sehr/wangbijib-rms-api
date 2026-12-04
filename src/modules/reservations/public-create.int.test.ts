@@ -71,6 +71,9 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     };
   }
 
+  let ipSeq = 1;
+  const nextIp = () => `10.0.${Math.floor(ipSeq / 250)}.${(ipSeq++ % 250) + 1}`;
+
   function makeHeaders(idempotencyKey = randomUUID(), session = sessionToken) {
     return {
       'x-booking-session': session,
@@ -235,6 +238,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
         app.inject({
           method: 'POST',
           url: '/api/v1/public/reservations',
+          remoteAddress: nextIp(),
           headers: makeHeaders(),
           payload: makePayload({
             branchSlug: 'myeongdong-central',
@@ -260,6 +264,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
         app.inject({
           method: 'POST',
           url: '/api/v1/public/reservations',
+          remoteAddress: nextIp(),
           headers: makeHeaders(),
           payload: makePayload({
             branchSlug: 'myeongdong-central',
@@ -285,6 +290,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const noSession = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: { 'idempotency-key': randomUUID() },
       payload: makePayload(),
     });
@@ -295,6 +301,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const badIdem = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: { 'x-booking-session': sessionToken, 'idempotency-key': 'not-a-uuid' },
       payload: makePayload(),
     });
@@ -305,6 +312,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const noPolicy = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(),
       payload: makePayload({ policyAgreed: false }),
     });
@@ -314,6 +322,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const koName = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(),
       payload: makePayload({ guestName: '홍길동' }),
     });
@@ -323,6 +332,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const badPhone = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(),
       payload: makePayload({ guestPhone: '010-1234-5678' }),
     });
@@ -334,6 +344,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const tsFail = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(retryKey),
       payload: makePayload({
         reservedDate: '2026-12-29',
@@ -348,6 +359,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const tsRetry = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(retryKey),
       payload: makePayload({
         reservedDate: '2026-12-29',
@@ -361,6 +373,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const walkIn = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(),
       payload: makePayload({
         branchSlug: 'myeongdong-main',
@@ -375,6 +388,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const cutoff = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(),
       payload: makePayload({
         reservedDate: '2026-12-24',
@@ -390,6 +404,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     const group9 = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
+      remoteAddress: nextIp(),
       headers: makeHeaders(),
       payload: makePayload({
         pax: 10,

@@ -1,0 +1,150 @@
+import { z } from 'zod';
+import { i18nTextSchema } from '../branches/schemas.js';
+
+export const manageTokenParamsSchema = z.object({
+  token: z.string().min(1),
+});
+
+export const cancelManageHeadersSchema = z.object({
+  'idempotency-key': z.string().optional(),
+});
+
+const manageBranchSchema = z.object({
+  id: z.uuid(),
+  slug: z.string(),
+  nameI18n: i18nTextSchema,
+  address: z.string(),
+  googleMapLink: z.string().nullable(),
+  maxPax: z.number().int(),
+  bookingCutoffHours: z.number().int(),
+  modifyCutoffMinutes: z.number().int(),
+  cancelCutoffMinutes: z.number().int(),
+  maxAdvanceDays: z.number().int(),
+});
+
+const managePaymentItemSchema = z.object({
+  id: z.uuid(),
+  paymentKind: z.enum(['INITIAL', 'INCREMENTAL']),
+  currency: z.string(),
+  authorizedAmountUsd: z.number(),
+  capturedAmountUsd: z.number().nullable(),
+  status: z.string(),
+  expiresAt: z.iso.datetime().nullable(),
+});
+
+const cancellationPreviewSchema = z.object({
+  tier: z.enum(['D3_OR_EARLIER', 'D2', 'D1', 'SAME_DAY']),
+  penaltyRate: z.union([z.literal(0), z.literal(50), z.literal(100)]),
+  penaltyAmountUsd: z.number(),
+  releaseAmountUsd: z.number(),
+});
+
+export const manageReservationDetailSchema = z.object({
+  reservationCode: z.string(),
+  version: z.number().int(),
+  branch: manageBranchSchema,
+  reservedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  slotTime: z.string().regex(/^\d{2}:\d{2}$/),
+  pax: z.number().int(),
+  guestName: z.string(),
+  guestEmail: z.string(),
+  guestPhone: z.string(),
+  notes: z.string().nullable(),
+  locale: z.string(),
+  status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'NO_SHOW', 'CANCELLED', 'EXPIRED']),
+  depositStatus: z.enum([
+    'NA',
+    'PENDING',
+    'AUTHORIZED',
+    'CAPTURED',
+    'VOIDED',
+    'EXPIRED',
+    'PARTIALLY_REFUNDED',
+    'REFUNDED',
+    'CAPTURE_DECLINED',
+    'TRANSFERRED',
+  ]),
+  totalAuthorizedAmountUsd: z.number(),
+  depositExpiresAt: z.iso.datetime().nullable(),
+  payments: z.array(managePaymentItemSchema),
+  cancellationPreview: cancellationPreviewSchema.nullable(),
+  transferredTo: z.object({ branchNameI18n: i18nTextSchema }).nullable(),
+  canModify: z.boolean(),
+  canCancel: z.boolean(),
+  modifyCutoffAt: z.iso.datetime(),
+  cancelCutoffAt: z.iso.datetime(),
+});
+
+export type ManageReservationDetail = z.infer<typeof manageReservationDetailSchema>;
+
+export const getManageResponseSchema = z.object({
+  data: manageReservationDetailSchema,
+});
+
+export const patchManageBodySchema = z.object({
+  version: z.number().int().min(1),
+  reservedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  slotTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  pax: z.number().int().min(1).optional(),
+  notes: z.string().max(1000).nullable().optional(),
+  guestEmail: z.email().optional(),
+});
+
+export type PatchManageBody = z.infer<typeof patchManageBodySchema>;
+
+export const patchManageResponseSchema = z.object({
+  data: manageReservationDetailSchema.extend({
+    requiresAdditionalDeposit: z.literal(false),
+    manageToken: z.string().nullable(),
+  }),
+});
+
+export type PatchManageResponse = z.infer<typeof patchManageResponseSchema>;
+
+export const cancelManageBodySchema = z
+  .object({
+    reason: z.string().trim().max(500).optional(),
+  })
+  .optional();
+
+export const cancelManageResponseSchema = z.object({
+  data: z.object({
+    reservationCode: z.string(),
+    status: z.literal('CANCELLED'),
+    depositStatus: z.string(),
+    penaltyRate: z.union([z.literal(0), z.literal(50), z.literal(100)]),
+    capturedAmountUsd: z.number(),
+    releasedAmountUsd: z.number(),
+    depositProcessing: z.enum(['COMPLETED', 'RETRYING']),
+    cancelledAt: z.iso.datetime(),
+  }),
+});
+
+export type CancelManageResponse = z.infer<typeof cancelManageResponseSchema>;
+
+export const resendLinkBodySchema = z.object({
+  guestEmail: z.email(),
+  turnstileToken: z.string().trim().min(1),
+});
+
+export const resendLinkResponseSchema = z.object({
+  data: z.object({
+    message: z.string(),
+  }),
+});
+
+export const lookupBodySchema = z.object({
+  reservationCode: z.string().trim().min(1),
+  guestEmail: z.email().optional(),
+  guestPhone: z.string().trim().min(1).optional(),
+  turnstileToken: z.string().trim().min(1),
+});
+
+export type LookupBody = z.infer<typeof lookupBodySchema>;
+
+export const lookupResponseSchema = z.object({
+  data: z.object({
+    manageToken: z.string(),
+    manageUrl: z.string(),
+  }),
+});
