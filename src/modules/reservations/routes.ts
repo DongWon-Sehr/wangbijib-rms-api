@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Db } from '../../infra/db/client.js';
 import { assertBookingSession } from '../../infra/http/booking-session.js';
 import { ValidationError } from '../../infra/http/errors.js';
+import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import {
@@ -18,6 +19,7 @@ export interface PublicReservationRoutesOptions {
   appSecret: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
+  rateLimiter: RateLimiter;
 }
 
 export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRoutesOptions> = async (
@@ -38,6 +40,7 @@ export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRou
       },
     },
     async (req, reply) => {
+      opts.rateLimiter.enforce(RATE_LIMITS.createReservationIp, req.ip, reply);
       const now = opts.clock.now();
       const rawSession = req.headers['x-booking-session'];
       const sessionToken = Array.isArray(rawSession) ? rawSession[0] : rawSession;

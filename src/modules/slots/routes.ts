@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Db } from '../../infra/db/client.js';
 import { assertBookingSession, issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
+import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { findVisibleBranchBySlug } from '../branches/repo.js';
@@ -21,6 +22,7 @@ export interface PublicSlotRoutesOptions {
   appSecret: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
+  rateLimiter: RateLimiter;
 }
 
 export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = async (app, opts) => {
@@ -36,7 +38,8 @@ export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = 
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
+      opts.rateLimiter.enforce(RATE_LIMITS.bookingSessionIp, req.ip, reply);
       const verified = await opts.botProtection.verify(req.body.turnstileToken, req.ip);
       if (!verified.ok) {
         throw new ValidationError(
@@ -63,11 +66,13 @@ export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = 
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
+      opts.rateLimiter.enforce(RATE_LIMITS.availabilityIp, req.ip, reply);
       const now = opts.clock.now();
       const rawHeader = req.headers['x-booking-session'];
       const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
       assertBookingSession(opts.appSecret, token, now);
+      opts.rateLimiter.enforce(RATE_LIMITS.availabilitySession, token!, reply);
 
       if (!opts.db) throw new Error('Database not configured');
       const branch = await findVisibleBranchBySlug(opts.db, req.params.slug);

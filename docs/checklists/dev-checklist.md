@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.8  
-**최근작성일:** 2026.12.04 22:22:30  
+**버전:** Draft 0.9  
+**최근작성일:** 2026.12.04 22:36:00  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,7 +20,7 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 0단계 완료. **다음은 1단계(고객 예약, 8인 이하)** — `dev`에서 `feat/1-*` 브랜치로 시작. 1단계 첫 작업은 `APP_ENV`별 Adapter DI 골격(Turnstile·Clock Port)과 예약·멱등성 테이블.
+- **진행 단계:** 0·1단계 완료. **다음은 2단계(관리자 로그인 · 예약 관리)** — `dev`에서 `feat/2-*` 브랜치로 시작 (`admin_users`·`admin_sessions`·`activity_logs` 테이블 및 `telegram_channels.updated_by`·`reservations.created_by_admin_id` FK 추가, OAuth·RBAC·관리자 예약 API). `booking` 레포 1단계 착수도 가능.
 - **dev 서버:** `https://dev-api.<도메인>` 운영 중(`/health` 200, `/openapi.json` 공개). UptimeRobot 5분 감시. 지점 9·영업시간 63·슬롯 522·텔레그램 채널 시드 완료.
 - **prod 서버:** 아직 배포 안 함. 첫 `main` 릴리스 전에 prod `/opt/wangbijib/.env`·시드 파일 작성, UptimeRobot prod 감시 등록 필요(setup-checklist 2절).
 - **로컬 실행:** Node 22(`nvm use`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DB_HOST=localhost`, `DATABASE_URL=postgresql://…@localhost:5432/…`. 이미지까지 확인: `docker compose -f compose.local.yml --profile app up --build`.
@@ -77,12 +77,12 @@
 - [x] `POST /public/booking-session` — Turnstile 검증, `X-Booking-Session` 발급 (4.1.1절)
 - [x] `GET /public/branches/:slug/availability` — 슬롯·정원·마감·공휴일 반영 (4.2절)
 - [x] `POST /public/reservations` — Advisory Lock 동시성, 영문 이름 검증, 고객당 1건 제한 (4.3절)
-- [ ] 관리 링크 HMAC 토큰, `GET /public/manage/:token` (4.5절)
-- [ ] `PATCH /public/manage/:token` — 변경 마감·슬롯 재검증 (4.6절, 보증금 재승인은 4단계)
-- [ ] `POST /public/manage/:token/cancel` — `Idempotency-Key` (4.8절, 1.5절)
-- [ ] `POST /public/manage/resend-link`, `POST /public/manage/lookup` (4.9·4.10절)
-- [ ] Rate Limiting (11절)
-- [ ] `openapi.json` 갱신 → booking 1단계 착수
+- [x] 관리 링크 HMAC 토큰, `GET /public/manage/:token` (4.5절)
+- [x] `PATCH /public/manage/:token` — 변경 마감·슬롯 재검증 (4.6절, 보증금 재승인은 4단계)
+- [x] `POST /public/manage/:token/cancel` — `Idempotency-Key` (4.8절, 1.5절)
+- [x] `POST /public/manage/resend-link`, `POST /public/manage/lookup` (4.9·4.10절)
+- [x] Rate Limiting (11절)
+- [x] `openapi.json` 갱신 → booking 1단계 착수
 
 ## 2. 관리자 로그인 · 예약 관리
 
