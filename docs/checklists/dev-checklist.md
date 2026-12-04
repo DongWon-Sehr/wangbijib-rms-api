@@ -2,14 +2,15 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.5  
-**최근작성일:** 2026.12.04 11:47:08  
+**버전:** Draft 0.6  
+**최근작성일:** 2026.12.04 12:03:28  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
 > - 고객 예약 화면: [booking dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-booking/blob/main/docs/checklists/dev-checklist.md)
 > - 관리자 콘솔: [console dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/main/docs/checklists/dev-checklist.md)
 > - 외부 계정·인프라 세팅: [setup-checklist.md](setup-checklist.md)
+> - 3개 레포 통합 진행 현황: [project-progress.md](project-progress.md)
 >
 > 브랜치 규칙: `main`·`dev` 직접 push 금지(GitHub ruleset `main-pr-only`·`dev-pr-only`). `dev`에서 작업 브랜치(`feat/*`, `fix/*`, `docs/*`) 생성 → push → PR(base `dev`) → 머지(`--delete-branch`, 로컬 브랜치도 삭제) → `dev` 자동 배포. `dev` → `main` 릴리스 PR → 운영 배포.
 
