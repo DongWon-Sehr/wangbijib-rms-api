@@ -3,7 +3,7 @@
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
 **버전:** Draft 0.31  
-**최근작성일:** 2026.12.04 10:44:49  
+**최근작성일:** 2026.12.04 11:19:26  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -362,7 +362,8 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 | **`dev` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:dev-<sha>`, `:dev`) → **Tailscale OAuth client** (`tag:ci-dev`)로 사설망 합류 → **`dev` VM** SSH 접속 → `docker compose pull api-dev` → DB 마이그레이션(`docker compose run --rm --no-deps api-dev node dist/scripts/migrate.js`) → `API_DEV_TAG=dev-<sha> docker compose up -d api-dev` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
 | **`main` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → **Tailscale OAuth client** (`tag:ci-prod`)로 사설망 합류 → **`prod` VM** SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm --no-deps api-prod node dist/scripts/migrate.js`) → `API_PROD_TAG=<sha> docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
 
-- **구현 파일:** `.github/workflows/ci.yml`(PR 검증), `.github/workflows/deploy.yml`(배포·롤백), `Dockerfile`, `compose.dev.yml` / `compose.prod.yml`(VM `/opt/wangbijib/`로 복사), `deploy/caddy/Caddyfile.{dev,prod}`(VM `/opt/wangbijib/Caddyfile`로 복사). 서버 DB 접속 주소는 compose가 `DB_*` 값으로 조립하므로(`postgres-<env>` 호스트) 서버 `.env`의 `DB_PASSWORD`는 URL에 그대로 쓸 수 있는 문자(영숫자·hex)로 만든다. GitHub Environments `dev`/`prod`에 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`, Variables `DEPLOY_HOST`·`PUBLIC_HOST`를 둔다.
+- **구현 파일:** `.github/workflows/ci.yml`(PR 검증), `.github/workflows/deploy.yml`(배포·롤백), `Dockerfile`, `compose.dev.yml` / `compose.prod.yml`(VM `/opt/wangbijib/`로 복사), `deploy/caddy/Caddyfile.{dev,prod}`(VM `/opt/wangbijib/Caddyfile`로 복사). 서버 DB 접속 주소는 compose가 `DB_*` 값으로 조립하므로(`postgres-<env>` 호스트) 서버 `.env`의 `DB_PASSWORD`는 URL에 그대로 쓸 수 있는 문자(영숫자·hex)로 만든다. GitHub Environments `dev`/`prod`에 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`·`TELEGRAM_BOT_TOKEN`·`TELEGRAM_DEPLOY_CHAT_ID`, Variables `DEPLOY_HOST`·`PUBLIC_HOST`를 둔다.
+- **배포 결과 텔레그램 알림:** `deploy.yml`의 `notify` 작업이 테스트·배포 결과(성공 / 테스트 실패 / 배포 실패·롤백)를 `[시스템]` 태그로 발송한다. `prod`는 본사 알림 채널(`ALERT`), `dev`는 테스트 채널(`TELEGRAM_CHAT_ID_TEST`)로 보내며 환경별 `TELEGRAM_DEPLOY_CHAT_ID`로 구분한다. 시크릿이 없으면 발송을 건너뛴다.
 - **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `/opt/wangbijib/ops/`로 복사하고 변경된 systemd 유닛이 있으면 `systemctl daemon-reload` 및 타이머 재시작을 수행한다(5.3절). 서버 전용 `/opt/wangbijib/.env`는 덮어쓰지 않는다.
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.

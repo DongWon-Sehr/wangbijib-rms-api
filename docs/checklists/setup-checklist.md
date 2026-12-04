@@ -3,7 +3,7 @@
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
 **버전:** Draft 0.14  
-**최근작성일:** 2026.12.04 10:44:49  
+**최근작성일:** 2026.12.04 11:19:26  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -75,6 +75,7 @@
   - [ ] Tailscale 관리 콘솔 → Settings → OAuth clients: `Auth Keys` 쓰기 권한, 태그 `tag:ci-dev`·`tag:ci-prod`로 발급
   - [ ] 배포 전용 SSH 키쌍 생성(`ssh-keygen -t ed25519 -C wangbijib-deploy`) → 공개키를 두 서버 `~ubuntu/.ssh/authorized_keys`에 추가
   - [ ] GitHub api 레포 → Settings → Environments `dev`·`prod` 생성. 각각 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`(개인키), Variables `DEPLOY_HOST`(Tailscale 호스트명 `wangbijib-rms-dev-api` / `wangbijib-rms-prod-api`)·`PUBLIC_HOST`(`dev-api.<도메인>` / `api.<도메인>`)
+  - [ ] 배포 결과 알림 시크릿: `dev`·`prod` 모두 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEPLOY_CHAT_ID`(`dev` = 테스트 채널 ID, `prod` = 알림 채널 `ALERT` ID)
   - [ ] 첫 배포 후 GHCR 패키지 `wangbijib-rms-api`를 Public으로 변경(서버가 로그인 없이 pull) — 또는 서버에서 `docker login ghcr.io`
 - [ ] **서버 시크릿 생성 (서버 `/opt/wangbijib/.env`)**
   - `APP_SECRET`, `MANAGE_TOKEN_SECRET`(비회원 관리 링크 HMAC 전용, 32바이트 이상, `APP_SECRET`과 분리) 각각 별도 난수로 생성
