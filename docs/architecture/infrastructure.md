@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.04 08:34:09  
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.04 08:40:18  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -21,7 +21,7 @@ flowchart LR
         D_Root["www / @ (기존 유지)"]
         D_Prod["booking. / admin. / api."]
         D_Dev["dev-booking. / dev-admin. / dev-api."]
-        D_Mail["TXT (SPF / DKIM / DMARC)"]
+        D_Mail["Brevo 인증 (brevo-code / DKIM / DMARC)"]
     end
 
     subgraph CF["Cloudflare Pages"]
@@ -89,9 +89,11 @@ flowchart LR
 | `dev-booking` | `CNAME` | `dev.<booking-project>.pages.dev` | 고객용 예약 웹사이트 (개발) |
 | `dev-admin` | `CNAME` | `dev.<admin-project>.pages.dev` | 관리자 대시보드 (개발) |
 | `dev-api` | `A` | `<dev VM Reserved IPv4>` | 백엔드 REST API (개발 · dev VM Caddy) |
-| `@` | `TXT` | Brevo 제공 SPF 값 | 발신 도메인 인증 (기존 SPF 없음, 바로 등록 가능) |
-| `<selector>._domainkey` | `TXT` / `CNAME` | Brevo 제공 DKIM 값 | 이메일 위변조 방지 |
-| `_dmarc` | `TXT` | `v=DMARC1; p=none; rua=mailto:...` (안정화 후 `quarantine` 전환) | DMARC 정책 |
+| `@` | `TXT` | `brevo-code:<Brevo 제공 값>` | Brevo 도메인 소유 확인 |
+| `brevo1._domainkey`, `brevo2._domainkey` | `CNAME` | `b1.` / `b2.wangbijib-restaurant-com.dkim.brevo.com` | DKIM 서명 (이메일 위변조 방지) |
+| `_dmarc` | `TXT` | `v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com` (안정화 후 `quarantine` 전환) | DMARC 정책 |
+
+> SPF 레코드는 등록하지 않는다. Brevo는 반송 주소(Return-Path)에 자체 도메인을 쓰므로 SPF는 Brevo 도메인으로 통과하고, DMARC 정렬은 DKIM으로 충족한다.
 
 ### 2.2 Squarespace 홈페이지 연결
 
@@ -333,7 +335,7 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
 - **발신 / 회신 분리:**
   - `From`: `Wangbijib Reservation <noreply@wangbijib-restaurant.com>` (Brevo API 발송)
   - `Reply-To`: `wangbijib@gmail.com` (고객 회신은 기존 매장 메일함으로 수신)
-- **검증 절차:** 실제 배포 전 Gmail, iCloud, Outlook 계정으로 테스트 메일을 발송해 SPF/DKIM/DMARC 통과 및 받은편지함 정상 수신 여부를 확인한다.
+- **검증 절차:** 실제 배포 전 Gmail, iCloud, Outlook 계정으로 테스트 메일을 발송해 DKIM/DMARC 통과 및 받은편지함 정상 수신 여부를 확인한다.
 
 ### 6.2 결제 연동 (PayPal Business) 및 PG 추상화
 
@@ -396,5 +398,6 @@ Git에는 `.env.example` 템플릿 하나만 추적하고(앱과 호스트 스�
 - [ ] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
 - [ ] `prod` VM `/opt/wangbijib/.env.prod`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM `.env.dev`는 `TELEGRAM_CHAT_ID_ALERT`만) 후 `ops/systemd` 타이머 활성화 확인
 - [ ] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
-- [ ] Brevo 도메인 SPF/DKIM/DMARC DNS 등록 및 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/brevo`) 등록
+- [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)
+- [ ] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/brevo`) 등록
 - [ ] `admin.wangbijib-restaurant.com` 추가 보호 필요 여부 검토 (기본 로그인 외 IP 제한 또는 Cloudflare Access 적용 여부)
