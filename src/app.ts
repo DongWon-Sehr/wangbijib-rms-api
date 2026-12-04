@@ -7,15 +7,21 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
+import { createAdapters, type AppAdapters } from './adapters/index.js';
 import type { Env } from './config/env.js';
 import { registerRequestContext } from './infra/context/request-context.js';
+import type { Db } from './infra/db/client.js';
 import { registerErrorHandlers } from './infra/http/errors.js';
 import { loggerOptions } from './infra/logger/pino.js';
+import { publicBranchRoutes } from './modules/branches/routes.js';
+import { publicSlotRoutes } from './modules/slots/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
 
 export interface AppDeps {
   env: Env;
+  db?: Db;
   checkDb: () => Promise<boolean>;
+  adapters?: Partial<AppAdapters>;
   logger?: FastifyServerOptions['logger'];
 }
 
@@ -45,7 +51,16 @@ export async function buildApp(deps: AppDeps) {
     app.get('/openapi.json', { schema: { hide: true } }, () => app.swagger());
   }
 
+  const adapters: AppAdapters = { ...createAdapters(env), ...deps.adapters };
+
   await app.register(systemRoutes, { checkDb: deps.checkDb });
+  await app.register(publicBranchRoutes, { ...(deps.db ? { db: deps.db } : {}) });
+  await app.register(publicSlotRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    appSecret: env.APP_SECRET,
+    clock: adapters.clock,
+    botProtection: adapters.botProtection,
+  });
 
   return app;
 }

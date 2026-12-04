@@ -15,7 +15,7 @@ async function main() {
   }
 
   const database = createDb(env.DATABASE_URL);
-  const app = await buildApp({ env, checkDb: database.ping });
+  const app = await buildApp({ env, db: database.db, checkDb: database.ping });
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');
