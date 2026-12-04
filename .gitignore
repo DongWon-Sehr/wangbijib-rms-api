@@ -2,7 +2,7 @@
 .env
 .env.*
 !.env.example
-seed/*.local.json
+seed/*.local.*
 graphify-out/
 node_modules/
 dist/
