@@ -67,4 +67,5 @@ export const RATE_LIMITS = {
   resendLinkCooldown: { scope: 'pub:resend:cooldown', limit: 1, windowMs: 3 * 60_000 },
   lookupIp: { scope: 'pub:lookup:ip', limit: 5, windowMs: 15 * 60_000 },
   lookupCode: { scope: 'pub:lookup:code', limit: 5, windowMs: 15 * 60_000 },
+  adminAuthIp: { scope: 'admin:auth:ip', limit: 20, windowMs: 15 * 60_000 },
 } as const satisfies Record<string, RateLimitRule>;

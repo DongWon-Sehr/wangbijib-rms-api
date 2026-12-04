@@ -15,6 +15,7 @@ import { registerCors } from './infra/http/cors.js';
 import { registerErrorHandlers } from './infra/http/errors.js';
 import { RateLimiter } from './infra/http/rate-limit.js';
 import { loggerOptions } from './infra/logger/pino.js';
+import { adminAuthRoutes } from './modules/auth/routes.js';
 import { publicBranchRoutes } from './modules/branches/routes.js';
 import { publicManageRoutes } from './modules/reservations/manage-routes.js';
 import { publicReservationRoutes } from './modules/reservations/routes.js';
@@ -86,6 +87,19 @@ export async function buildApp(deps: AppDeps) {
     clock: adapters.clock,
     botProtection: adapters.botProtection,
     rateLimiter,
+  });
+
+  await app.register(adminAuthRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    oauth: adapters.oauth,
+    rateLimiter,
+    appSecret: env.APP_SECRET,
+    appEnv: env.APP_ENV,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    cookieDomain: env.COOKIE_DOMAIN,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    ...(env.BOOTSTRAP_ADMIN_EMAIL ? { bootstrapAdminEmail: env.BOOTSTRAP_ADMIN_EMAIL } : {}),
   });
 
   return app;
