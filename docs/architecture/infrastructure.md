@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.29  
-**최근작성일:** 2026.12.04 10:01:41  
+**버전:** Draft 0.30  
+**최근작성일:** 2026.12.04 10:40:35  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -276,7 +276,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 
 #### 텔레그램 채널 시드 파일 (`seed/telegram-channels.local.json`)
 
-- **형식:** `{ "HQ": "-100...", "ALERT": "-100...", "branches": { "<slug>": "-100...", ... } }`. Git에는 placeholder만 담은 `seed/telegram-channels.example.json`만 커밋하고, 실제 값이 든 `seed/*.local.json`은 `.gitignore` 대상이다.
+- **형식:** `{ "HQ": "-100...", "ALERT": "-100...", "branches": { "<slug>": "-100...", ... } }`. Git에는 placeholder만 담은 `seed/telegram-channels.example.json`만 커밋하고, 실제 값이 든 `seed/*.local.*`(텔레그램 시드 JSON, 레거시 시트 CSV 등)은 `.gitignore` 대상이다.
 - **작성 주체:** 서버(`prod`·`dev` OCI VM)에서는 **운영자가 SSH로 접속해 직접 작성** 한다(`chmod 600`, CI·GHCR 이미지·GitHub Secrets에 포함하지 않음). 로컬에서는 개발자가 테스트용 값으로 작성한다(`local`/`dev`는 어차피 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트).
 - **적용:** 파일 작성 후 해당 환경 컨테이너에서 `scripts/seed.ts`를 실행한다(파일은 컨테이너에 읽기 전용 마운트). 시드는 `telegram_channels`(`HQ`·`ALERT`)와 `branches.telegram_chat_id`(slug 기준)를 **DB 값이 `NULL`일 때만** 채우므로 재실행해도 콘솔에서 수정한 값을 덮어쓰지 않는다. 이후 변경은 `ADMIN`이 콘솔 설정 "텔레그램" 탭에서 수행한다.
 - **DR:** 적용 후 값은 DB에 있으므로 일일 DB 백업으로 복구된다. 시드 파일 자체는 DR 백업 대상이 아니다.

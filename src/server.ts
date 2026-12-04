@@ -1,5 +1,6 @@
 import { buildApp } from './app.js';
 import { EnvError, loadEnv } from './config/env.js';
+import { createDb } from './infra/db/client.js';
 
 async function main() {
   let env;
@@ -13,12 +14,13 @@ async function main() {
     throw e;
   }
 
-  // shortcut: DB is not wired yet, so /health reports 503; feat/0-db replaces this with a real ping.
-  const app = await buildApp({ env, checkDb: async () => false });
+  const database = createDb(env.DATABASE_URL);
+  const app = await buildApp({ env, checkDb: database.ping });
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');
     await app.close();
+    await database.close();
     process.exit(0);
   };
   process.once('SIGTERM', shutdown);
