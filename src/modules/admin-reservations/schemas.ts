@@ -1,0 +1,169 @@
+import { z } from 'zod';
+import { DEPOSIT_STATUSES, RESERVATION_STATUSES } from '../../infra/db/schema/reservations.js';
+
+const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const hhmmSchema = z.string().regex(/^\d{2}:\d{2}$/);
+const uuidSchema = z.uuid();
+
+export const reservationIdParamsSchema = z.object({
+  id: uuidSchema,
+});
+
+export const adminListReservationsQuerySchema = z.object({
+  branchIds: z.string().optional(),
+  branchId: uuidSchema.optional(),
+  dateType: z.enum(['reserved', 'created']).default('reserved'),
+  dateFrom: ymdSchema.optional(),
+  dateTo: ymdSchema.optional(),
+  status: z.string().optional(),
+  depositStatus: z.string().optional(),
+  search: z.string().max(120).optional(),
+  unreadOnly: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+  sortBy: z.enum(['reservedAt', 'createdAt', 'pax']).default('reservedAt'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const adminCalendarQuerySchema = z.object({
+  view: z.enum(['month', 'week', 'day']).default('month'),
+  dateFrom: ymdSchema,
+  dateTo: ymdSchema,
+  branchIds: z.string().optional(),
+  branchId: uuidSchema.optional(),
+  status: z.string().optional(),
+});
+
+export const transferSummarySchema = z.object({
+  id: uuidSchema,
+  reservationCode: z.string(),
+  branchId: uuidSchema,
+  branchNameKo: z.string(),
+});
+
+export const adminReservationSummarySchema = z.object({
+  id: uuidSchema,
+  reservationCode: z.string(),
+  branchId: uuidSchema,
+  branchNameKo: z.string(),
+  reservedDate: ymdSchema,
+  slotTime: hhmmSchema,
+  pax: z.number().int(),
+  guestName: z.string(),
+  guestEmail: z.string(),
+  guestPhone: z.string(),
+  guestCountryCode: z.string(),
+  locale: z.string(),
+  status: z.enum(RESERVATION_STATUSES),
+  depositStatus: z.enum(DEPOSIT_STATUSES),
+  totalAuthorizedAmountUsd: z.number(),
+  depositExpiresAt: z.string().nullable(),
+  isRead: z.boolean(),
+  emailBounceStatus: z.enum(['NONE', 'BOUNCED', 'CORRECTED']),
+  telegramStatus: z.enum(['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED']),
+  telegramLastSentAt: z.string().nullable(),
+  version: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const adminReservationDetailSchema = adminReservationSummarySchema.extend({
+  notes: z.string().nullable(),
+  internalNotes: z.string().nullable(),
+  privateNotes: z.string().nullable(),
+  transferredFrom: transferSummarySchema.nullable(),
+  transferredTo: transferSummarySchema.nullable(),
+  payments: z.array(z.record(z.string(), z.unknown())),
+  emailLogs: z.array(z.record(z.string(), z.unknown())),
+  telegramLogs: z.array(z.record(z.string(), z.unknown())),
+});
+
+export const adminListReservationsResponseSchema = z.object({
+  data: z.array(adminReservationSummarySchema),
+  meta: z.object({
+    page: z.number().int(),
+    pageSize: z.number().int(),
+    total: z.number().int(),
+    totalPages: z.number().int(),
+  }),
+});
+
+export const adminReservationDetailResponseSchema = z.object({
+  data: adminReservationDetailSchema,
+});
+
+export const adminCalendarResponseSchema = z.object({
+  data: z.object({
+    view: z.enum(['month', 'week', 'day']),
+    dateFrom: ymdSchema,
+    dateTo: ymdSchema,
+    days: z.array(z.record(z.string(), z.unknown())),
+  }),
+});
+
+export const adminCreateReservationBodySchema = z.object({
+  branchId: uuidSchema,
+  reservedDate: ymdSchema,
+  slotTime: hhmmSchema,
+  pax: z.number().int().min(1).max(100),
+  guestName: z.string().min(2).max(80),
+  guestEmail: z.email().max(255),
+  guestPhone: z.string().min(7).max(20),
+  locale: z.enum(['en', 'ko', 'ja', 'zh']).default('en'),
+  internalNotes: z.string().max(1000).nullable().optional(),
+  privateNotes: z.string().max(1000).nullable().optional(),
+  allowOverbooking: z.boolean().default(false),
+  reason: z.string().max(500).nullable().optional(),
+});
+
+export const adminUpdateReservationBodySchema = z
+  .object({
+    version: z.number().int().min(1),
+    reservedDate: ymdSchema.optional(),
+    slotTime: hhmmSchema.optional(),
+    pax: z.number().int().min(1).max(100).optional(),
+    guestName: z.string().min(2).max(80).optional(),
+    guestPhone: z.string().min(7).max(20).optional(),
+    internalNotes: z.string().max(1000).nullable().optional(),
+    privateNotes: z.string().max(1000).nullable().optional(),
+    allowOverbooking: z.boolean().default(false),
+    reason: z.string().max(500).nullable().optional(),
+    // Explicitly capture forbidden fields so we return 400 VALIDATION_ERROR per spec 6.6.
+    branchId: z.unknown().optional(),
+    notes: z.unknown().optional(),
+  })
+  .strict();
+
+export const adminChangeStatusBodySchema = z.object({
+  version: z.number().int().min(1),
+  status: z.enum(['CONFIRMED', 'NO_SHOW', 'CANCELLED']),
+  depositAction: z.enum(['VOID', 'CAPTURE_50', 'CAPTURE_100']).optional(),
+  reason: z.string().max(500).nullable().optional(),
+});
+
+export const adminChangeStatusResponseSchema = z.object({
+  data: adminReservationDetailSchema.extend({
+    depositProcessing: z.enum(['COMPLETED', 'RETRYING']).optional(),
+  }),
+});
+
+export const adminTransferBodySchema = z.object({
+  version: z.number().int().min(1),
+  targetBranchId: uuidSchema,
+  reservedDate: ymdSchema.optional(),
+  slotTime: hhmmSchema.optional(),
+  pax: z.number().int().min(1).max(100).optional(),
+  allowOverbooking: z.boolean().default(false),
+  reason: z.string().trim().min(5).max(500),
+});
+
+export const markReadResponseSchema = z.object({
+  data: z.object({
+    reservationId: uuidSchema,
+    isRead: z.literal(true),
+    readAt: z.string(),
+  }),
+});

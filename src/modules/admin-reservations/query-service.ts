@@ -1,0 +1,626 @@
+import { and, asc, desc, eq, gte, ilike, inArray, lte, notInArray, sql, type SQL } from 'drizzle-orm';
+import type { Db } from '../../infra/db/client.js';
+import {
+  branches,
+  reservationReads,
+  reservations,
+  slotDefaults,
+  slotOverrides,
+  type DepositStatus,
+  type ReservationStatus,
+} from '../../infra/db/schema/index.js';
+import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
+import { assertBranchAccess } from '../auth/guard.js';
+import type { AdminPrincipal } from '../auth/session.js';
+import { toHHMM } from '../slots/policy.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function resolveAllowedBranchFilter(
+  principal: AdminPrincipal,
+  branchIdsCsv?: string,
+  singleBranchId?: string,
+): string[] {
+  const requested: string[] = [];
+  if (singleBranchId) requested.push(singleBranchId);
+  if (branchIdsCsv) {
+    for (const part of branchIdsCsv.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      if (!UUID_RE.test(trimmed)) {
+        throw new ValidationError('Invalid branchIds parameter.', { field: 'branchIds' });
+      }
+      requested.push(trimmed);
+    }
+  }
+  const uniqueRequested = [...new Set(requested)];
+  if (!uniqueRequested.length) return principal.branchIds;
+
+  for (const id of uniqueRequested) {
+    assertBranchAccess(principal, id);
+  }
+  return uniqueRequested;
+}
+
+function parseCsvEnum<T extends string>(raw: string | undefined, allowed: readonly T[]): T[] {
+  if (!raw) return [];
+  const set = new Set<string>(allowed);
+  const out: T[] = [];
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (!set.has(trimmed)) {
+      throw new ValidationError(`Invalid filter value: ${trimmed}`);
+    }
+    out.push(trimmed as T);
+  }
+  return [...new Set(out)];
+}
+
+export function formatAdminSummary(
+  row: typeof reservations.$inferSelect,
+  branchNameKo: string,
+  isRead: boolean,
+) {
+  return {
+    id: row.id,
+    reservationCode: row.reservationCode,
+    branchId: row.branchId,
+    branchNameKo,
+    reservedDate: row.reservedDate,
+    slotTime: toHHMM(row.slotTime),
+    pax: row.pax,
+    guestName: row.guestName,
+    guestEmail: row.guestEmail,
+    guestPhone: row.guestPhone,
+    guestCountryCode: row.guestCountryCode,
+    locale: row.locale,
+    status: row.status,
+    depositStatus: row.depositStatus,
+    totalAuthorizedAmountUsd: row.depositStatus === 'AUTHORIZED' ? Number(row.depositAmount) : 0,
+    depositExpiresAt: null as string | null,
+    isRead,
+    emailBounceStatus: 'NONE' as const,
+    telegramStatus: 'SKIPPED' as const,
+    telegramLastSentAt: null as string | null,
+    version: row.version,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function listAdminReservations(
+  db: Db,
+  principal: AdminPrincipal,
+  query: {
+    branchIds?: string;
+    branchId?: string;
+    dateType: 'reserved' | 'created';
+    dateFrom?: string;
+    dateTo?: string;
+    status?: string;
+    depositStatus?: string;
+    search?: string;
+    unreadOnly?: boolean;
+    sortBy: 'reservedAt' | 'createdAt' | 'pax';
+    sortOrder: 'asc' | 'desc';
+    page: number;
+    pageSize: number;
+  },
+) {
+  const allowedBranches = resolveAllowedBranchFilter(principal, query.branchIds, query.branchId);
+  if (!allowedBranches.length) {
+    return {
+      data: [],
+      meta: { page: query.page, pageSize: query.pageSize, total: 0, totalPages: 0 },
+    };
+  }
+
+  const conditions: SQL[] = [inArray(reservations.branchId, allowedBranches)];
+
+  if (query.dateType === 'reserved') {
+    if (query.dateFrom) conditions.push(gte(reservations.reservedDate, query.dateFrom));
+    if (query.dateTo) conditions.push(lte(reservations.reservedDate, query.dateTo));
+  } else {
+    if (query.dateFrom) {
+      conditions.push(gte(reservations.createdAt, new Date(`${query.dateFrom}T00:00:00+09:00`)));
+    }
+    if (query.dateTo) {
+      conditions.push(lte(reservations.createdAt, new Date(`${query.dateTo}T23:59:59.999+09:00`)));
+    }
+  }
+
+  const statuses = parseCsvEnum<ReservationStatus>(query.status, [
+    'PENDING_PAYMENT',
+    'CONFIRMED',
+    'NO_SHOW',
+    'CANCELLED',
+    'EXPIRED',
+  ]);
+  if (statuses.length) conditions.push(inArray(reservations.status, statuses));
+
+  const depositStatuses = parseCsvEnum<DepositStatus>(query.depositStatus, [
+    'NA',
+    'PENDING',
+    'AUTHORIZED',
+    'CAPTURED',
+    'VOIDED',
+    'EXPIRED',
+    'PARTIALLY_REFUNDED',
+    'REFUNDED',
+    'CAPTURE_DECLINED',
+    'TRANSFERRED',
+  ]);
+  if (depositStatuses.length) conditions.push(inArray(reservations.depositStatus, depositStatuses));
+
+  const trimmedSearch = query.search?.trim();
+  if (trimmedSearch) {
+    conditions.push(ilike(reservations.searchText, `%${trimmedSearch}%`));
+  }
+
+  if (query.unreadOnly) {
+    const readRows = await db
+      .select({ reservationId: reservationReads.reservationId })
+      .from(reservationReads)
+      .where(eq(reservationReads.userId, principal.id));
+    if (readRows.length) {
+      conditions.push(
+        notInArray(
+          reservations.id,
+          readRows.map((r) => r.reservationId),
+        ),
+      );
+    }
+  }
+
+  const whereClause = and(...conditions);
+  const sortCol =
+    query.sortBy === 'createdAt'
+      ? reservations.createdAt
+      : query.sortBy === 'pax'
+        ? reservations.pax
+        : reservations.reservedAt;
+  const orderExpr = query.sortOrder === 'asc' ? asc(sortCol) : desc(sortCol);
+
+  const [{ total }] = (await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(reservations)
+    .where(whereClause)) as [{ total: number }];
+
+  const offset = (query.page - 1) * query.pageSize;
+  const rows = await db
+    .select({
+      reservation: reservations,
+      branchNameI18n: branches.nameI18n,
+    })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(whereClause)
+    .orderBy(orderExpr, desc(reservations.createdAt))
+    .limit(query.pageSize)
+    .offset(offset);
+
+  const readSet = new Set<string>();
+  if (rows.length) {
+    const reads = await db
+      .select({ reservationId: reservationReads.reservationId })
+      .from(reservationReads)
+      .where(
+        and(
+          eq(reservationReads.userId, principal.id),
+          inArray(
+            reservationReads.reservationId,
+            rows.map((r) => r.reservation.id),
+          ),
+        ),
+      );
+    for (const r of reads) readSet.add(r.reservationId);
+  }
+
+  return {
+    data: rows.map((r) =>
+      formatAdminSummary(
+        r.reservation,
+        r.branchNameI18n.ko ?? r.branchNameI18n.en,
+        readSet.has(r.reservation.id),
+      ),
+    ),
+    meta: {
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / query.pageSize),
+    },
+  };
+}
+
+export async function getAdminReservationDetail(
+  db: Db,
+  principal: AdminPrincipal,
+  reservationId: string,
+) {
+  const [row] = await db
+    .select({
+      reservation: reservations,
+      branchNameI18n: branches.nameI18n,
+    })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+
+  if (!row) throw new NotFoundError('Reservation not found.');
+  assertBranchAccess(principal, row.reservation.branchId);
+
+  const [readRow] = await db
+    .select({ readAt: reservationReads.readAt })
+    .from(reservationReads)
+    .where(
+      and(
+        eq(reservationReads.userId, principal.id),
+        eq(reservationReads.reservationId, row.reservation.id),
+      ),
+    )
+    .limit(1);
+
+  const linkedIds = [
+    row.reservation.transferredFromReservationId,
+    row.reservation.transferredToReservationId,
+  ].filter((id): id is string => Boolean(id));
+
+  const linkedMap = new Map<
+    string,
+    { id: string; reservationCode: string; branchId: string; branchNameKo: string }
+  >();
+  if (linkedIds.length) {
+    const linkedRows = await db
+      .select({
+        id: reservations.id,
+        reservationCode: reservations.reservationCode,
+        branchId: reservations.branchId,
+        nameI18n: branches.nameI18n,
+      })
+      .from(reservations)
+      .innerJoin(branches, eq(branches.id, reservations.branchId))
+      .where(inArray(reservations.id, linkedIds));
+    for (const l of linkedRows) {
+      linkedMap.set(l.id, {
+        id: l.id,
+        reservationCode: l.reservationCode,
+        branchId: l.branchId,
+        branchNameKo: l.nameI18n.ko ?? l.nameI18n.en,
+      });
+    }
+  }
+
+  const base = formatAdminSummary(
+    row.reservation,
+    row.branchNameI18n.ko ?? row.branchNameI18n.en,
+    Boolean(readRow),
+  );
+
+  return {
+    ...base,
+    notes: row.reservation.notes,
+    internalNotes: row.reservation.internalNotes,
+    privateNotes: row.reservation.privateNotes,
+    transferredFrom: row.reservation.transferredFromReservationId
+      ? (linkedMap.get(row.reservation.transferredFromReservationId) ?? null)
+      : null,
+    transferredTo: row.reservation.transferredToReservationId
+      ? (linkedMap.get(row.reservation.transferredToReservationId) ?? null)
+      : null,
+    // shortcut: payments/emailLogs/telegramLogs tables are introduced in stages 3 and 4.
+    payments: [] as Record<string, unknown>[],
+    emailLogs: [] as Record<string, unknown>[],
+    telegramLogs: [] as Record<string, unknown>[],
+  };
+}
+
+export async function markReservationRead(
+  db: Db,
+  principal: AdminPrincipal,
+  reservationId: string,
+  now: Date,
+): Promise<{ reservationId: string; isRead: true; readAt: string }> {
+  const [res] = await db
+    .select({ id: reservations.id, branchId: reservations.branchId })
+    .from(reservations)
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+  if (!res) throw new NotFoundError('Reservation not found.');
+  assertBranchAccess(principal, res.branchId);
+
+  const [upserted] = await db
+    .insert(reservationReads)
+    .values({ userId: principal.id, reservationId: res.id, readAt: now })
+    .onConflictDoNothing()
+    .returning({ readAt: reservationReads.readAt });
+
+  if (upserted) {
+    return { reservationId: res.id, isRead: true, readAt: upserted.readAt.toISOString() };
+  }
+  const [existing] = await db
+    .select({ readAt: reservationReads.readAt })
+    .from(reservationReads)
+    .where(
+      and(eq(reservationReads.userId, principal.id), eq(reservationReads.reservationId, res.id)),
+    )
+    .limit(1);
+
+  return {
+    reservationId: res.id,
+    isRead: true,
+    readAt: (existing?.readAt ?? now).toISOString(),
+  };
+}
+
+function diffDaysInclusive(dateFrom: string, dateTo: string): number {
+  const a = new Date(`${dateFrom}T00:00:00Z`).getTime();
+  const b = new Date(`${dateTo}T00:00:00Z`).getTime();
+  return Math.floor((b - a) / (24 * 60 * 60 * 1000)) + 1;
+}
+
+export async function getAdminCalendar(
+  db: Db,
+  principal: AdminPrincipal,
+  query: {
+    view: 'month' | 'week' | 'day';
+    dateFrom: string;
+    dateTo: string;
+    branchIds?: string;
+    branchId?: string;
+    status?: string;
+  },
+) {
+  const daysSpan = diffDaysInclusive(query.dateFrom, query.dateTo);
+  const maxSpan = query.view === 'month' ? 42 : query.view === 'week' ? 7 : 1;
+  if (daysSpan < 1 || daysSpan > maxSpan) {
+    throw new ValidationError(
+      `Invalid date range for view=${query.view} (max ${maxSpan} day(s)).`,
+      { field: 'dateTo' },
+    );
+  }
+
+  const allowedBranches = resolveAllowedBranchFilter(principal, query.branchIds, query.branchId);
+  if (!allowedBranches.length) {
+    return { view: query.view, dateFrom: query.dateFrom, dateTo: query.dateTo, days: [] };
+  }
+
+  const statuses = query.status
+    ? parseCsvEnum<ReservationStatus>(query.status, [
+        'PENDING_PAYMENT',
+        'CONFIRMED',
+        'NO_SHOW',
+        'CANCELLED',
+        'EXPIRED',
+      ])
+    : (['CONFIRMED', 'PENDING_PAYMENT', 'NO_SHOW'] as ReservationStatus[]);
+
+  const [resRows, branchRows, defaultRows, overrideRows] = await Promise.all([
+    db
+      .select({
+        reservation: reservations,
+        branchNameI18n: branches.nameI18n,
+      })
+      .from(reservations)
+      .innerJoin(branches, eq(branches.id, reservations.branchId))
+      .where(
+        and(
+          inArray(reservations.branchId, allowedBranches),
+          gte(reservations.reservedDate, query.dateFrom),
+          lte(reservations.reservedDate, query.dateTo),
+          inArray(reservations.status, statuses),
+        ),
+      )
+      .orderBy(asc(reservations.reservedDate), asc(reservations.slotTime)),
+    db
+      .select({ id: branches.id, nameI18n: branches.nameI18n })
+      .from(branches)
+      .where(inArray(branches.id, allowedBranches)),
+    db
+      .select({
+        branchId: slotDefaults.branchId,
+        slotTime: slotDefaults.slotTime,
+        capacity: slotDefaults.capacity,
+      })
+      .from(slotDefaults)
+      .where(inArray(slotDefaults.branchId, allowedBranches)),
+    db
+      .select({
+        branchId: slotOverrides.branchId,
+        overrideDate: slotOverrides.overrideDate,
+        slotTime: slotOverrides.slotTime,
+        capacity: slotOverrides.capacity,
+      })
+      .from(slotOverrides)
+      .where(
+        and(
+          inArray(slotOverrides.branchId, allowedBranches),
+          gte(slotOverrides.overrideDate, query.dateFrom),
+          lte(slotOverrides.overrideDate, query.dateTo),
+        ),
+      ),
+  ]);
+
+  const branchNameMap = new Map(branchRows.map((b) => [b.id, b.nameI18n.ko ?? b.nameI18n.en]));
+
+  if (query.view === 'month') {
+    const capByBranch = new Map<string, number>();
+    for (const d of defaultRows) {
+      capByBranch.set(d.branchId, (capByBranch.get(d.branchId) ?? 0) + d.capacity);
+    }
+    const overrideSet = new Set(overrideRows.map((o) => `${o.overrideDate}:${o.branchId}`));
+
+    const byDate = new Map<
+      string,
+      {
+        date: string;
+        totalReservations: number;
+        totalPax: number;
+        branches: Map<
+          string,
+          {
+            branchId: string;
+            branchNameKo: string;
+            confirmedCount: number;
+            pendingPaymentCount: number;
+            noShowCount: number;
+            cancelledCount: number;
+            totalPax: number;
+            authorizedDepositCount: number;
+            bookedTeams: number;
+            slotCapacity: number;
+            hasSlotOverride: boolean;
+          }
+        >;
+      }
+    >();
+
+    for (const { reservation: r } of resRows) {
+      let day = byDate.get(r.reservedDate);
+      if (!day) {
+        day = { date: r.reservedDate, totalReservations: 0, totalPax: 0, branches: new Map() };
+        byDate.set(r.reservedDate, day);
+      }
+      day.totalReservations += 1;
+      day.totalPax += r.pax;
+
+      let b = day.branches.get(r.branchId);
+      if (!b) {
+        b = {
+          branchId: r.branchId,
+          branchNameKo: branchNameMap.get(r.branchId) ?? '',
+          confirmedCount: 0,
+          pendingPaymentCount: 0,
+          noShowCount: 0,
+          cancelledCount: 0,
+          totalPax: 0,
+          authorizedDepositCount: 0,
+          bookedTeams: 0,
+          slotCapacity: capByBranch.get(r.branchId) ?? 0,
+          hasSlotOverride: overrideSet.has(`${r.reservedDate}:${r.branchId}`),
+        };
+        day.branches.set(r.branchId, b);
+      }
+      if (r.status === 'CONFIRMED') b.confirmedCount += 1;
+      else if (r.status === 'PENDING_PAYMENT') b.pendingPaymentCount += 1;
+      else if (r.status === 'NO_SHOW') b.noShowCount += 1;
+      else if (r.status === 'CANCELLED') b.cancelledCount += 1;
+      b.totalPax += r.pax;
+      if (r.depositStatus === 'AUTHORIZED') b.authorizedDepositCount += 1;
+      if (r.status === 'CONFIRMED' || r.status === 'PENDING_PAYMENT') b.bookedTeams += 1;
+    }
+
+    const days = Array.from(byDate.values())
+      .sort((a, b) => (a.date < b.date ? -1 : 1))
+      .map((d) => ({
+        date: d.date,
+        totalReservations: d.totalReservations,
+        totalPax: d.totalPax,
+        byBranch: Array.from(d.branches.values()),
+      }));
+
+    return { view: query.view, dateFrom: query.dateFrom, dateTo: query.dateTo, days };
+  }
+
+  // week / day view
+  const readSet = new Set<string>();
+  if (resRows.length) {
+    const reads = await db
+      .select({ reservationId: reservationReads.reservationId })
+      .from(reservationReads)
+      .where(
+        and(
+          eq(reservationReads.userId, principal.id),
+          inArray(
+            reservationReads.reservationId,
+            resRows.map((r) => r.reservation.id),
+          ),
+        ),
+      );
+    for (const r of reads) readSet.add(r.reservationId);
+  }
+
+  const defaultCapMap = new Map<string, number>();
+  for (const d of defaultRows) {
+    const key = toHHMM(d.slotTime);
+    defaultCapMap.set(key, (defaultCapMap.get(key) ?? 0) + d.capacity);
+  }
+  const overrideDateSlotMap = new Map<string, number>();
+  for (const o of overrideRows) {
+    const key = `${o.overrideDate}:${toHHMM(o.slotTime)}`;
+    overrideDateSlotMap.set(key, (overrideDateSlotMap.get(key) ?? 0) + o.capacity);
+  }
+
+  const byDate = new Map<
+    string,
+    {
+      date: string;
+      totalReservations: number;
+      totalPax: number;
+      slots: Map<
+        string,
+        {
+          slotTime: string;
+          effectiveCapacity: number;
+          bookedTeams: number;
+          source: 'DEFAULT' | 'OVERRIDE';
+          reservations: Array<Record<string, unknown>>;
+        }
+      >;
+    }
+  >();
+
+  for (const { reservation: r, branchNameI18n } of resRows) {
+    let day = byDate.get(r.reservedDate);
+    if (!day) {
+      day = { date: r.reservedDate, totalReservations: 0, totalPax: 0, slots: new Map() };
+      byDate.set(r.reservedDate, day);
+    }
+    day.totalReservations += 1;
+    day.totalPax += r.pax;
+
+    const hhmm = toHHMM(r.slotTime);
+    let slot = day.slots.get(hhmm);
+    if (!slot) {
+      const ovKey = `${r.reservedDate}:${hhmm}`;
+      const hasOv = overrideDateSlotMap.has(ovKey);
+      slot = {
+        slotTime: hhmm,
+        effectiveCapacity: hasOv
+          ? (overrideDateSlotMap.get(ovKey) ?? 0)
+          : (defaultCapMap.get(hhmm) ?? 0),
+        bookedTeams: 0,
+        source: hasOv ? 'OVERRIDE' : 'DEFAULT',
+        reservations: [],
+      };
+      day.slots.set(hhmm, slot);
+    }
+    if (r.status === 'CONFIRMED' || r.status === 'PENDING_PAYMENT') {
+      slot.bookedTeams += 1;
+    }
+    slot.reservations.push({
+      id: r.id,
+      reservationCode: r.reservationCode,
+      branchId: r.branchId,
+      branchNameKo: branchNameI18n.ko ?? branchNameI18n.en,
+      guestName: r.guestName,
+      pax: r.pax,
+      status: r.status,
+      depositStatus: r.depositStatus,
+      isRead: readSet.has(r.id),
+    });
+  }
+
+  const days = Array.from(byDate.values())
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .map((d) => ({
+      date: d.date,
+      totalReservations: d.totalReservations,
+      totalPax: d.totalPax,
+      slots: Array.from(d.slots.values()).sort((a, b) => (a.slotTime < b.slotTime ? -1 : 1)),
+    }));
+
+  return { view: query.view, dateFrom: query.dateFrom, dateTo: query.dateTo, days };
+}

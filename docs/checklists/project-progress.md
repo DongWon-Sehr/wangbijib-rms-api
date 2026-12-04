@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.3  
-**최근작성일:** 2026.12.05 00:43:00  
+**버전:** Draft 0.4  
+**최근작성일:** 2026.12.05 08:34:40  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -24,11 +24,11 @@
 
 | 구분 | 진행률 | 완료 / 전체 |
 |---|---|:---:|
-| **전체 개발** | `██░░░░░░░░` 18% | 3 / 17 |
-| api (서버) | `███░░░░░░░` 29% | 2 / 7 |
-| booking (고객 예약 화면) | `███░░░░░░░` 25% | 1 / 4 |
+| **전체 개발** | `███░░░░░░░` 29% | 5 / 17 |
+| api (서버) | `████░░░░░░` 43% | 3 / 7 |
+| booking (고객 예약 화면) | `█████░░░░░` 50% | 2 / 4 |
 | console (관리자 화면) | `░░░░░░░░░░` 0% | 0 / 6 |
-| 외부 세팅 (계정·서버·키) | `██████░░░░` 63% | 5 / 8 |
+| 외부 세팅 (계정·서버·키) | `███████░░░` 69% | 5.5 / 8 |
 
 - **계산 방법:** 개발은 1절 표에서 각 레포가 해야 하는 단계 칸(➖ 제외)을 1로 세고 ✅ 칸 수를 나눈 값이다. 외부 세팅은 3절 표의 영역별로 ✅ = 1, 🔄 = 0.5로 센다.
 - **참고:** 단계마다 작업량이 달라 실제 소요 시간과 비례하지 않는다. 0단계(뼈대·배포)는 작고, 1·4단계(예약·보증금)가 가장 크다.
@@ -41,9 +41,9 @@
 
 | 단계 | 내용 | api | booking | console | 비고 |
 |---|---|:---:|:---:|:---:|---|
-| 0 | 뼈대 · 로컬 실행 · 배포 경로 | ✅ | 🔄 | ⬜ | api 완료(dev 자동 배포), booking 뼈대 완료(Cloudflare Pages 연결 대기) |
-| 1 | 고객 예약 (보증금 없는 8인 이하) | ✅ | ✅ | ➖ | api 2026.12.04 · booking 2026.12.05 완료 (E2E·실서버 연동 검증) |
-| 2 | 관리자 로그인 · 예약 관리 | ⬜ | ➖ | ⬜ | **다음 작업** — api 2단계 → console 0·2단계 |
+| 0 | 뼈대 · 로컬 실행 · 배포 경로 | ✅ | ✅ | ⬜ | api·booking 모두 `dev` 자동 배포 완료 (`dev-api` · `dev-booking`) |
+| 1 | 고객 예약 (보증금 없는 8인 이하) | ✅ | ✅ | ➖ | api 2026.12.04 · booking 2026.12.05 완료 (실서버 Turnstile 포함 검증) |
+| 2 | 관리자 로그인 · 예약 관리 | ✅ | ➖ | ⬜ | api 2026.12.05 완료 — **다음 작업:** console 0·2단계 |
 | 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ⬜ | ➖ | ⬜ | |
 | 4 | 9인 이상 보증금 (PayPal) | ⬜ | ⬜ | ⬜ | |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ⬜ | ➖ | ⬜ | |
@@ -55,7 +55,7 @@
 |---|---|:---:|---|
 | api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 테스트 채널 알림(`[Github]`) |
 | api prod 서버 | `https://api.<도메인>` | ⬜ 배포 전 | `main` 머지(릴리스 PR) 시 자동 배포 — 서버 `.env`·시드 준비 필요 |
-| booking dev / prod | `dev-booking.` / `booking.` | ⬜ | Cloudflare Pages (`dev` / `main` 브랜치), 프론트 뼈대 작성 후 연결 |
+| booking dev / prod | `dev-booking.` / `booking.` | 🔄 dev 운영 중 | GitHub Actions → Cloudflare Pages (`dev` 자동 배포 완료, `main`은 6단계) |
 | console dev / prod | `dev-admin.` / `admin.` | ⬜ | Cloudflare Pages (`dev` / `main` 브랜치), 프론트 뼈대 작성 후 연결 |
 | 외부 감시 | UptimeRobot `/health` | 🔄 dev만 | prod는 첫 운영 배포 후 등록 |
 
@@ -70,7 +70,7 @@
 | Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | Brevo 바운스 Webhook(배포 후) |
 | PayPal | 🔄 | Sandbox·Live Webhook URL 등록(4단계 배포 후) |
 | Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트(5단계) |
-| Cloudflare Pages · DNS(`booking.`·`admin.` 등) | ⬜ | 프론트 뼈대 작성 후 |
+| Cloudflare Pages · DNS(`booking.`·`admin.` 등) | 🔄 | `dev-booking.` 완료, `dev-admin.`·운영 도메인 대기 |
 | UptimeRobot | 🔄 | prod 감시, 텔레그램 연동(선택) |
 | 운영 정책 · 약관 · 전환 준비 | ⬜ | setup-checklist 3절 |
 
@@ -82,7 +82,8 @@
 | API 0단계 · dev 서버 첫 자동 배포 | ✅ | 2026.12.04 |
 | API 1단계 (고객 예약 API) | ✅ | 2026.12.04 |
 | booking 1단계 (고객 예약 웹 · 셀프 관리) | ✅ | 2026.12.05 |
-| booking dev 첫 배포 (Cloudflare Pages) | ⬜ | |
+| booking dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |
+| API 2단계 (관리자 로그인 · 예약 관리 API) | ✅ | 2026.12.05 |
 | console dev 첫 배포 (Cloudflare Pages) | ⬜ | |
 | prod 첫 릴리스 (`dev` → `main`) | ⬜ | |
 | 레거시 데이터 이관 · 오픈(Elfsight 교체) | ⬜ | |
