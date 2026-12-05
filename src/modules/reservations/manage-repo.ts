@@ -51,8 +51,14 @@ export async function findUpcomingActiveReservationsByEmail(
       manageTokenVersion: reservations.manageTokenVersion,
       reservedDate: reservations.reservedDate,
       slotTime: reservations.slotTime,
+      pax: reservations.pax,
+      guestName: reservations.guestName,
+      branchNameEn: sql<string>`${branches.nameI18n}->>'en'`,
+      branchNameKo: sql<string>`${branches.nameI18n}->>'ko'`,
+      branchAddress: branches.address,
     })
     .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
     .where(
       and(
         sql`LOWER(${reservations.guestEmail}) = ${normalizedEmail}`,
