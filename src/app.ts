@@ -162,6 +162,7 @@ export async function buildApp(deps: AppDeps) {
     clock: adapters.clock,
     botProtection: adapters.botProtection,
     rateLimiter,
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
   });
 
   await app.register(adminAuthRoutes, {

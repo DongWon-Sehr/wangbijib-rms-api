@@ -13,6 +13,12 @@ import { issueManageToken, parseManageToken, verifyManageToken } from '../../inf
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { enqueueOutboxJob, triggerOutboxImmediate } from '../notifications/outbox.js';
+import {
+  enqueueReservationEventNotifications,
+  type NotificationRuntimeConfig,
+} from '../notifications/service.js';
+import { renderSystemEmail } from '../notifications/templates.js';
 import { assertAvailabilityPreconditions, toHHMM } from '../slots/policy.js';
 import {
   findReservationByCode,
@@ -39,6 +45,7 @@ export interface ManageServiceDeps {
   bookingOrigin: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
+  notifications?: NotificationRuntimeConfig;
 }
 
 function buildManageDetail(
@@ -125,7 +132,7 @@ export async function patchManageReservation(
   const now = deps.clock.now();
   const normalizedNewEmail = body.guestEmail !== undefined ? normalizeGuestEmail(body.guestEmail) : undefined;
 
-  return deps.db.transaction(async (tx) => {
+  const outcome = await deps.db.transaction(async (tx) => {
     const loaded = await findReservationWithBranchById(tx, parsed.reservationId);
     if (
       !loaded ||
@@ -244,11 +251,36 @@ export async function patchManageReservation(
       : null;
 
     return {
-      ...detail,
-      requiresAdditionalDeposit: false,
-      manageToken: newManageToken,
+      response: {
+        ...detail,
+        requiresAdditionalDeposit: false as const,
+        manageToken: newManageToken,
+      },
+      updated,
+      branch: b,
+      emailChanged,
+      nonEmailChanged,
     };
   });
+
+  if (deps.notifications && (outcome.emailChanged || outcome.nonEmailChanged)) {
+    await enqueueReservationEventNotifications(deps.db, deps.notifications, {
+      reservation: outcome.updated,
+      branch: outcome.branch,
+      emailTemplate: outcome.emailChanged ? 'BOOKING_CONFIRMED' : 'BOOKING_MODIFIED',
+      telegramTag: '[변경]',
+      sendTelegram: outcome.nonEmailChanged,
+    });
+    deps.notifications.outbox.eventBus.emit({
+      type: 'RESERVATION_CHANGED',
+      branchId: outcome.branch.id,
+      reservationId: outcome.updated.id,
+      changeType: 'UPDATED',
+      occurredAt: now.toISOString(),
+    });
+  }
+
+  return outcome.response;
 }
 
 export async function cancelManageReservation(
@@ -327,21 +359,37 @@ export async function cancelManageReservation(
         if (!updated) {
           throw new ConflictError('ALREADY_CANCELLED', 'This reservation is already cancelled.');
         }
-        return updated;
+        return { updated, branch: b };
       });
+
+      if (deps.notifications) {
+        await enqueueReservationEventNotifications(deps.db, deps.notifications, {
+          reservation: cancelled.updated,
+          branch: cancelled.branch,
+          emailTemplate: 'BOOKING_CANCELLED',
+          telegramTag: '[취소]',
+        });
+        deps.notifications.outbox.eventBus.emit({
+          type: 'RESERVATION_CHANGED',
+          branchId: cancelled.branch.id,
+          reservationId: cancelled.updated.id,
+          changeType: 'CANCELLED',
+          occurredAt: now.toISOString(),
+        });
+      }
 
       return {
         status: 200,
         body: {
           data: {
-            reservationCode: cancelled.reservationCode,
+            reservationCode: cancelled.updated.reservationCode,
             status: 'CANCELLED',
-            depositStatus: cancelled.depositStatus,
+            depositStatus: cancelled.updated.depositStatus,
             penaltyRate: 0,
             capturedAmountUsd: 0,
             releasedAmountUsd: 0,
             depositProcessing: 'COMPLETED',
-            cancelledAt: (cancelled.cancelledAt ?? now).toISOString(),
+            cancelledAt: (cancelled.updated.cancelledAt ?? now).toISOString(),
           },
         },
       };
@@ -375,7 +423,44 @@ export async function resendManageLinks(
     deps.clock.now(),
   );
 
-  // shortcut: MANAGE_LINK_RESEND email outbox dispatch is wired in stage 3; token versions remain unchanged.
+  if (upcoming.length > 0 && deps.notifications) {
+    const first = upcoming[0]!;
+    const base = deps.bookingOrigin.replace(/\/$/, '');
+    const rendered = renderSystemEmail('MANAGE_LINK_RESEND', {
+      customerName: first.guestName,
+      pax: first.pax,
+      reservationCode: first.reservationCode,
+      reservationDate: first.reservedDate,
+      reservationTime: toHHMM(first.slotTime),
+      branchNameEn: first.branchNameEn,
+      branchNameKo: first.branchNameKo,
+      branchAddress: first.branchAddress,
+      extraReservations: upcoming.map((u) => {
+        const tok = issueManageToken(deps.manageTokenSecret, u.id, u.manageTokenVersion);
+        return {
+          reservationCode: u.reservationCode,
+          branchNameEn: u.branchNameEn,
+          reservationDate: u.reservedDate,
+          reservationTime: toHHMM(u.slotTime),
+          pax: u.pax,
+          manageUrl: `${base}/r/${tok}`,
+        };
+      }),
+    });
+    await enqueueOutboxJob(deps.db, {
+      jobType: 'EMAIL_SEND',
+      reservationId: first.id,
+      payload: {
+        to: normalizedEmail,
+        subject: rendered.subject,
+        html: rendered.html,
+        systemTemplateCode: 'MANAGE_LINK_RESEND',
+        tags: ['MANAGE_LINK_RESEND'],
+      },
+    });
+    triggerOutboxImmediate(deps.notifications.outbox);
+  }
+
   return { message: NEUTRAL_RESEND_MESSAGE, matchedCount: upcoming.length };
 }
 
