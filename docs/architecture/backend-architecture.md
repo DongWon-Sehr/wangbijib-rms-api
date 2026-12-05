@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.12.05 17:11:39  
+**버전:** Draft 0.16  
+**최근작성일:** 2026.12.05 19:06:16  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -81,7 +81,7 @@ flowchart LR
 
 | Port 인터페이스 | 책임 | `prod` (Real) | `dev` / `local` (Dev-Guard) | `test` (Fake) |
 |---|---|---|---|---|
-| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 매입(`capture`, 부분 매입 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
+| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
 | `EmailProviderPort` | 트랜잭션 이메일 발송, 제공사 메시지 ID 반환, 바운스 Webhook 검증 | `BrevoEmailAdapter` | `DevGuardEmailAdapter` (화이트리스트 외 Dry-Run 차단) | `FakeEmailAdapter` (메모리 아웃박스 수집) |
 | `TelegramNotifierPort` | 지점·본사 예약·본사 알림 채널 발송 | `TelegramBotAdapter` | `DevGuardTelegramAdapter` (`TELEGRAM_CHAT_ID_TEST` 강제 리다이렉트) | `FakeTelegramAdapter` (발송 내역 기록) |
 | `OAuthProviderPort` | Google / Kakao 인가 코드 교환 및 사용자 프로필 조회 | `GoogleKakaoOAuthAdapter` | `GoogleKakaoOAuthAdapter` (개발용 OAuth 앱 자격증명) | `FakeOAuthAdapter` |
@@ -153,7 +153,7 @@ src/
 │   ├── holidays/                # public_holidays CRUD(ADMIN)·공공데이터포털 특일정보(getRestDeInfo) 동기화 — 읽기 전용 공공 API라 Port 없이 모듈 내부 클라이언트로 호출(DATA_GO_KR_SERVICE_KEY, 테스트는 응답 fixture 주입)
 │   ├── slots/                   # slot_defaults(지점 슬롯 목록), slot_overrides, 잔여 정원 계산(공휴일 일요일 영업시간 적용 포함)
 │   ├── reservations/            # 예약 생성·조회·변경·취소·노쇼, 비회원 토큰 관리
-│   ├── payments/                # PayPal 가승인·매입·해제, reservation_payments 관리
+│   ├── payments/                # PayPal 가승인·승인·해제, reservation_payments 관리
 │   ├── notifications/           # 고객 이메일(email_logs)·직원 텔레그램(telegram_logs, telegramStatus·emailBounceStatus 파생 계산)·예약 열람(reservation_reads)·콘솔 SSE(GET /api/v1/admin/events)·예약 알림 피드(activity_logs 기반, admin_users.activity_feed_seen_at)·본사 텔레그램 채널 설정(telegram_channels HQ/ALERT, ADMIN 전용)
 │   ├── templates/               # 자동 발송 코드 템플릿(로케일별 i18n 파일, en 폴백) 렌더링 + 직원 수동 mail_templates CRUD 및 치환 변수 렌더링
 │   ├── admin-auth/              # Google·Kakao OAuth, admin_sessions, 쿠키 인증
@@ -299,7 +299,7 @@ sequenceDiagram
 
 ### 5.2 `Idempotency-Key` 미들웨어
 
-예약 생성, 결제 가승인/매입/해제 등 중복 실행 시 이중 예약·이중 결제를 유발할 수 있는 변경 API는 `Idempotency-Key` 헤더를 지원(결제 관련 엔드포인트는 필수)한다.
+예약 생성, 결제 가승인/승인/해제 등 중복 실행 시 이중 예약·이중 결제를 유발할 수 있는 변경 API는 `Idempotency-Key` 헤더를 지원(결제 관련 엔드포인트는 필수)한다.
 
 1. `(key, scope)`를 `idempotency_keys`에 `INSERT ... ON CONFLICT DO NOTHING` (`status = 'IN_PROGRESS'`, `request_hash = SHA256(canonicalBody)`).
 2. 이미 레코드가 존재하면:
@@ -389,4 +389,4 @@ flowchart LR
 |---|---|---|
 | **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 보증금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일 + `holiday_uses_sunday_hours` 시 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
 | **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 7종 배치 잡·`outbox_jobs` 재시도 |
-| **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +3일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 매입(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |
+| **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +3일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |

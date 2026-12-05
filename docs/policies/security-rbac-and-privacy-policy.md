@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.13  
-**최근작성일:** 2026.12.05 16:30:13  
+**버전:** Draft 0.14  
+**최근작성일:** 2026.12.05 19:06:16  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -82,8 +82,8 @@
 | **예약 알림 피드** | `GET /admin/notifications/activity`, `POST /admin/notifications/activity/seen` | 전 지점 | 할당 지점 | **허용 (본인 시점 한정)** | 할당 지점 예약 활동만 노출, `seen`은 본인 `admin_users.activity_feed_seen_at`만 갱신 |
 | **`notes` (고객 요청)** | 고객 요청 원문 열람 / 수정 | **열람만 (수정 불가)** | **열람만 (수정 불가)** | **열람만 (수정 불가)** | 고객 원문 보존 원칙 |
 | **`internal_notes` / `private_notes`** | 직원 공유 메모 / 내부 전용 비공개 메모 | 열람 · 수정 | 열람 · 수정 | **열람만 (읽기 전용)** | **`private_notes`는 관리자 간 열람 분기 없음** |
-| **보증금 해제 / 재시도** | `POST .../deposit/void` (정상 방문 해제, `CONFIRMED` 유지), `.../retry` | 전 지점 | 할당 지점 | **불가** | `Idempotency-Key` 필수. `retry`는 `DEAD` outbox 작업 재대기열화. 별도 매입 엔드포인트 없음 |
-| **보증금 환불** | `POST .../deposit/refund` (매입 완료 건 100% / 50% 사후 수동 환불) | 전 지점 | 할당 지점 | **불가** | `refundRate` (`100` \| `50`) 명시 선택 + 이중 확인 + `reason` 사유 필수 + 감사 로그 + 알림 채널 `[업무]` 알림 |
+| **보증금 해제 / 재시도** | `POST .../deposit/void` (정상 방문 해제, `CONFIRMED` 유지), `.../retry` | 전 지점 | 할당 지점 | **불가** | `Idempotency-Key` 필수. `retry`는 `DEAD` outbox 작업 재대기열화. 별도 승인 엔드포인트 없음 |
+| **보증금 환불** | `POST .../deposit/refund` (승인 완료 건 100% / 50% 사후 수동 환불) | 전 지점 | 할당 지점 | **불가** | `refundRate` (`100` \| `50`) 명시 선택 + 이중 확인 + `reason` 사유 필수 + 감사 로그 + 알림 채널 `[업무]` 알림 |
 | **알림 / 메일 발송** | 텔레그램 재발송, 오타 교정 재발송, 수동 메일 발송 (`send-template`) | 전 지점 | 할당 지점 | **불가** | 텔레그램 재발송 60초 쿨다운, 수동 발송은 DB 수동 템플릿(`templateId`) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
 | **지점 관리** | 지점 생성 (`POST /admin/branches`) | **전용** | **불가** | **불가** | - |
 | **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고. 공휴일 일요일 영업시간 적용 여부(`holidayUsesSundayHours`, `branches.holiday_uses_sunday_hours`)도 지점 정책 수정에 포함 |

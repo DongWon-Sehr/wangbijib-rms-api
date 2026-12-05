@@ -37,6 +37,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
   let app: App;
   let clock: FixedClockAdapter;
   let paypal: FakePaymentAdapter;
+  const telegram = new FakeTelegramAdapter();
   let adminCookie: string;
   let branchId: string;
   let otherBranchId: string;
@@ -107,7 +108,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
         botProtection: new BypassBotProtectionAdapter(),
         oauth: new FakeOAuthAdapter(),
         email: new FakeEmailAdapter(),
-        telegram: new FakeTelegramAdapter(),
+        telegram,
         payment: paypal,
       },
       logger: false,
@@ -247,7 +248,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED']);
     const tg = await depositTelegrams(r.id);
     expect(tg.map((t) => t.targetType).sort()).toEqual(['BRANCH', 'HQ']);
-    expect(tg[0]!.text).toContain('보증금 매입 $100.00 (50%)');
+    expect(tg[0]!.text).toContain('- 보증금: 부분 승인 ($200.00 중 $100.00)');
     const [log] = await db
       .select()
       .from(activityLogs)
@@ -371,6 +372,9 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
       .from(telegramLogs)
       .where(eq(telegramLogs.eventType, 'CAPTURE_DECLINED'));
     expect(alerts.length).toBeGreaterThanOrEqual(1);
+    const text = telegram.sent.map((m) => m.text).find((t) => t.includes('승인 거절'))!;
+    expect(text).toMatch(/예약: WBJ-DEP\d{3} \(/);
+    expect(text).not.toMatch(/CAPTURE|매입/);
   });
 
   it('visit void via /deposit/void sends DEPOSIT_VOIDED; repeat with new key is 409 ALREADY_PROCESSED', async () => {

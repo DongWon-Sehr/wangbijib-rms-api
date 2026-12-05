@@ -12,11 +12,12 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { sendSystemAlertTelegram, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
+import { DEPOSIT_STATUS_KO } from '../notifications/templates.js';
 import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
-import type { DepositNotice } from './deposit-actions.js';
+import { reservationLabel, type DepositNotice } from './deposit-actions.js';
 
 export function createPayPalOutboxHandler(
   db: Db,
@@ -44,13 +45,8 @@ export function createPayPalOutboxHandler(
         .where(eq(reservations.id, job.reservationId))
         .limit(1);
       if (!row) return;
-      const usd = (n: number | undefined) => `$${(n ?? 0).toFixed(2)}`;
-      const line =
-        notice === 'DEPOSIT_CAPTURED'
-          ? `보증금 매입 ${usd(amounts.penaltyAmountUsd)} (${amounts.penaltyRate ?? 100}%)`
-          : notice === 'DEPOSIT_REFUNDED'
-            ? `보증금 환불 ${usd(amounts.releaseAmountUsd)}`
-            : `보증금 해제 ${usd(amounts.releaseAmountUsd ?? Number(row.reservation.depositAmount))}`;
+      // The "- 보증금:" status line already shows 승인/부분 승인/가승인 취소; refunds add the amount.
+      const line = notice === 'DEPOSIT_REFUNDED' ? `환불 $${(amounts.releaseAmountUsd ?? 0).toFixed(2)}` : null;
       await enqueueReservationEventNotifications(db, cfg, {
         ...row,
         emailTemplate: notice,
@@ -225,7 +221,7 @@ export function createPayPalOutboxHandler(
           await sendSystemAlertTelegram(
             alertDeps,
             'CAPTURE_DECLINED',
-            `[업무] 보증금 매입 거절 (CAPTURE_DECLINED)\n예약 ID: ${job.reservationId ?? '-'}\n금액: $${amountUsd.toFixed(2)} USD`,
+            `[업무] 보증금 승인 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(db, job.reservationId)}\n금액: $${amountUsd.toFixed(2)} USD`,
           );
         }
       } else {
@@ -317,16 +313,10 @@ export function createPayPalOutboxHandler(
       await notifyDeposit(job, 'DEPOSIT_REFUNDED', { releaseAmountUsd: res.refundedAmountUsd });
 
       if (alertDeps && job.reservationId) {
-        const [r] = await db
-          .select({ code: reservations.reservationCode, branchName: branches.nameI18n })
-          .from(reservations)
-          .innerJoin(branches, eq(branches.id, reservations.branchId))
-          .where(eq(reservations.id, job.reservationId))
-          .limit(1);
         await sendSystemAlertTelegram(
           alertDeps,
           'DEPOSIT_REFUNDED',
-          `[업무] 보증금 환불 완료\n예약: ${r?.code ?? job.reservationId} (${r?.branchName.ko ?? ''})\n환불액: $${res.refundedAmountUsd.toFixed(2)} USD (${nextStatus})`,
+          `[업무] 보증금 환불 완료\n예약: ${await reservationLabel(db, job.reservationId)}\n환불액: $${res.refundedAmountUsd.toFixed(2)} USD (${DEPOSIT_STATUS_KO[nextStatus] ?? nextStatus})`,
         );
       }
 

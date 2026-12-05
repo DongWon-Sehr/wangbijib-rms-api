@@ -1,7 +1,9 @@
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
+  branches,
   reservationPayments,
+  reservations,
   type CaptureReason,
   type PaymentStatus,
 } from '../../infra/db/schema/index.js';
@@ -171,4 +173,16 @@ export function assertWithinAuthorizationValidity(
       { depositExpiresAt: payment.expiresAt.toISOString() },
     );
   }
+}
+
+// "WBJ-XXXX (지점명)" for staff alerts; falls back to the raw id if the row is gone.
+export async function reservationLabel(db: Db, reservationId: string | null): Promise<string> {
+  if (!reservationId) return '-';
+  const [r] = await db
+    .select({ code: reservations.reservationCode, branchName: branches.nameI18n })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+  return r ? `${r.code} (${r.branchName.ko})` : reservationId;
 }

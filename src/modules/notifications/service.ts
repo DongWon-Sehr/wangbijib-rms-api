@@ -6,6 +6,7 @@ import {
   branches,
   emailLogs,
   mailTemplates,
+  reservationPayments,
   reservations,
   telegramChannels,
   telegramLogs,
@@ -129,6 +130,8 @@ export async function enqueueReservationEventNotifications(
       guestName: reservation.guestName,
       guestPhone: reservation.guestPhone,
       depositStatus: reservation.depositStatus,
+      depositAmountUsd: Number(reservation.depositAmount),
+      capturedAmountUsd: await loadCapturedUsd(db, reservation.id, reservation.depositStatus),
       notes: reservation.notes,
       internalNotes: reservation.internalNotes,
       extraLine: input.extraTelegramLine ?? null,
@@ -588,6 +591,8 @@ export async function resendTelegramNotification(
     guestName: row.reservation.guestName,
     guestPhone: row.reservation.guestPhone,
     depositStatus: row.reservation.depositStatus,
+    depositAmountUsd: Number(row.reservation.depositAmount),
+    capturedAmountUsd: await loadCapturedUsd(db, reservationId, row.reservation.depositStatus),
     notes: row.reservation.notes,
     internalNotes: row.reservation.internalNotes,
     consoleUrl: `${consoleOrigin.replace(/\/$/, '')}/reservations/${reservationId}`,
@@ -1055,4 +1060,14 @@ export async function handleBrevoWebhook(
     .where(eq(webhookEvents.id, webhookId));
 
   return { duplicate: false, processed: Boolean(matchedLog) };
+}
+
+// Captured total for the "부분 승인 ($X 중 $Y)" telegram label; only looked up once a capture happened.
+async function loadCapturedUsd(db: Pick<Db, 'select'>, reservationId: string, depositStatus: string): Promise<number | null> {
+  if (depositStatus !== 'CAPTURED') return null;
+  const [r] = await db
+    .select({ total: sql<string | null>`sum(${reservationPayments.capturedAmount})` })
+    .from(reservationPayments)
+    .where(eq(reservationPayments.reservationId, reservationId));
+  return r?.total != null ? Number(r.total) : null;
 }

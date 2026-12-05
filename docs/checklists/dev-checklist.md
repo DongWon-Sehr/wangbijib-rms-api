@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.41  
-**최근작성일:** 2026.12.05 18:04:54  
+**버전:** Draft 0.42  
+**최근작성일:** 2026.12.05 19:06:16  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,8 +20,8 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** `dev` 브랜치 PR #27(API) · PR #8(Booking)까지 머지 및 배포 완료. `main`은 아직 배포하지 않았고 `dev`만 배포되어 있다. **다음 세션에서는 4단계 매입·보증금 처리 잔여 + 3단계 관리자 작업 알림 + 4단계 셀프 관리 잔여 + 테스트 보강 완료 후 6단계(호스트 스크립트 · 레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** 로 진행.
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). 단, Sandbox 검증 범위는 가승인(Authorize)·Void까지이며 매입(Capture)·환불은 미구현이라 검증하지 못했다. 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
+- **진행 단계:** `dev` 브랜치 PR #27(API) · PR #8(Booking)까지 머지 및 배포 완료. `main`은 아직 배포하지 않았고 `dev`만 배포되어 있다. **다음 세션에서는 4단계 승인·보증금 처리 잔여 + 3단계 관리자 작업 알림 + 4단계 셀프 관리 잔여 + 테스트 보강 완료 후 6단계(호스트 스크립트 · 레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** 로 진행.
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). 단, Sandbox 검증 범위는 가승인(Authorize)·Void까지이며 승인(Capture)·환불은 미구현이라 검증하지 못했다. 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
   - `console`: `wangbijib-rms-console-dev.pages.dev` 배포 완료 — 단, DNS가 `dev-console.`로 등록되어 있어 `dev-admin.`으로 CNAME 변경 필요(OAuth·CORS는 `dev-admin.` 기준).
@@ -33,10 +33,10 @@
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
   - 보증금 처리 공용 헬퍼 `src/modules/payments/deposit-actions.ts`: `enqueueDepositVoid` · `enqueueDepositCapture` · `enqueueDepositAction`(VOID/CAPTURE_50/CAPTURE_100 → 취소 메일용 위약금·해제 금액 반환) · `findActiveAuthorizedPayment` · `runDepositOutbox`(즉시 실행 후 `COMPLETED`/`RETRYING`) · `assertWithinAuthorizationValidity`(`409 REAUTHORIZATION_REQUIRED`) · `defaultDepositAction`. 셀프 취소·수정 구현 시 재사용한다. Outbox payload의 `notify`(`DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`PAYMENT_EXPIRED_VOIDED`)로 PayPal 성공 후 결과 메일·텔레그램을 보낸다.
-  - **블로커/보류 (실카드 필요):** 매입(Capture, 50% 부분 매입 `final_capture`)·환불(50%/100%)·매입 거절은 `FakePaymentAdapter` 통합 테스트로만 검증했다. PayPal Sandbox에서 실제 가승인 건으로 `depositAction` `CAPTURE_50`/`CAPTURE_100`, `/deposit/refund`, `seller_receivable_breakdown` 수수료 저장을 `dev`에서 검증해야 한다.
+  - **블로커/보류 (실카드 필요):** 승인(Capture, 50% 부분 승인 `final_capture`)·환불(50%/100%)·승인 거절은 `FakePaymentAdapter` 통합 테스트로만 검증했다. PayPal Sandbox에서 실제 가승인 건으로 `depositAction` `CAPTURE_50`/`CAPTURE_100`, `/deposit/refund`, `seller_receivable_breakdown` 수수료 저장을 `dev`에서 검증해야 한다.
   - **`console` 후속 (API 변경 반영 필요):** `POST /admin/reservations/:id/deposit/void` · `refund` · `retry`가 이제 `Idempotency-Key` 헤더(UUID)를 **필수** 로 요구한다(누락 시 `400`). 콘솔 API 클라이언트가 키를 보내도록 수정해야 하며, 상태 변경 응답의 `depositProcessing`(`COMPLETED`/`RETRYING`)과 `409 REAUTHORIZATION_REQUIRED`·`409 CONFLICT`(`details.reason`: `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`) 안내, `depositAction` 선택 UI(위약금 구간 사유 필수)가 필요하다.
-  - **다음 세션 우선 구현 대상 (4단계 매입·보증금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
-    - ~~매입(Capture) 미연동~~ — 해결: 상태 변경 `depositAction`(생략 시 KST D-Day 기본값, `NO_SHOW`는 항상 `CAPTURE_100`)이 같은 트랜잭션에서 `PAYPAL_VOID`/`PAYPAL_CAPTURE`(`capture:{paymentId}`)를 기록하고 즉시 실행, 응답 `depositProcessing`. 매입 후 환불까지 통합 테스트로 검증.
+  - **다음 세션 우선 구현 대상 (4단계 승인·보증금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
+    - ~~승인(Capture) 미연동~~ — 해결: 상태 변경 `depositAction`(생략 시 KST D-Day 기본값, `NO_SHOW`는 항상 `CAPTURE_100`)이 같은 트랜잭션에서 `PAYPAL_VOID`/`PAYPAL_CAPTURE`(`capture:{paymentId}`)를 기록하고 즉시 실행, 응답 `depositProcessing`. 승인 후 환불까지 통합 테스트로 검증.
     - ~~관리자 취소·노쇼 예약의 보증금 미해제~~ — 해결: 취소·노쇼 전환 시 `depositAction` 기본값이 항상 적용되어 `AUTHORIZED` 보증금이 남지 않는다(자동 Void 배치 대상 확장 불필요).
     - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 도메인 트랜잭션 안에서 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 승인 흐름 포함 전 흐름 트랜잭셔널 아웃박스, 커밋 후 즉시 실행 — `transactional-outbox.int.test.ts`)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` — **`console`에 `/reservations/:id` 딥링크 라우트 필요**.
     - `manage-service.ts`: 9인+ 셀프 수정(`feat/manage-group-modify`)과 보증금 보유 셀프 취소(`feat/manage-deposit-cancel` — KST 달력 일수 0%/50%/100%, 공용 `enqueueDepositAction`, `depositProcessing`) 모두 구현 완료. `501 NOT_IMPLEMENTED` 경로 없음.
@@ -146,13 +146,13 @@
 - [x] `POST /public/reservations/:code/paypal/authorize` (4.4절)
 - [x] 재승인 `authorize-additional` — 증원·날짜 연기, `MAX(새 보증금, 현재 가승인액)`, 기존 건 `VOID_PENDING` → `VOIDED` (4.7절)
 - [x] 관리자 보증금 Void(`/deposit/void`), `details.reason` (6.7·6.9절)
-- [x] 관리자 보증금 매입: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 실검증 보류
-- [x] 관리자 보증금 환불 (Fake 어댑터로 매입 → 환불 검증, Sandbox 실검증 보류)
+- [x] 관리자 보증금 승인: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 실검증 보류
+- [x] 관리자 보증금 환불 (Fake 어댑터로 승인 → 환불 검증, Sandbox 실검증 보류)
 - [x] 보증금 결과 알림 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`DEPOSIT_REFUNDED` 메일 + 텔레그램 `[보증금]`, 지연 승인 `PAYMENT_EXPIRED_VOIDED` + `[업무]`
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`
 - [x] `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수, `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋
 - [x] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) — `PAX_INCREASE`·`DATE_EXPIRY`·`BOTH`, D-2 이후 날짜 변경 `MODIFY_RESTRICTED_PENALTY_WINDOW`, 인원 축소 원보증금 유지, 확정 시 슬롯·버전·마감 재검증 및 실패 시 새 홀드 Void (`manage-deposit.int.test.ts`)
-- [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, `BOOKING_CANCELLED` 메일에 위약금 결과 포함(매입 시 `DEPOSIT_CAPTURED` 추가)
+- [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, `BOOKING_CANCELLED` 메일에 위약금 결과 포함(승인 시 `DEPOSIT_CAPTURED` 추가)
 - [x] 고객 셀프 작업 활동 로그(`actorType = GUEST`): 8인 이하 온라인 생성 · 셀프 변경/이메일 수정 · 재가승인 확정 · 셀프 취소 → 콘솔 예약 알림 피드 노출
 - [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
 - [x] 방문일 +3일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
@@ -161,7 +161,7 @@
 - [x] Webhook 이벤트 처리 확장: `AUTHORIZATION.CREATED`(TTL 경과 지연 승인 Void), `CAPTURE.COMPLETED`/`DENIED`/`REFUNDED`, `AUTHORIZATION.EXPIRED` 활성 가승인만 `deposit_status` 반영 (api 9.1절)
 - [x] `paypal/authorize` 금액·통화 불일치 응답을 문서대로 `422 PAYMENT_AUTHORIZATION_FAILED`로 정정(기존 `400`), 동시 재가승인 `PATCH`의 대기 주문 유니크 충돌(`500`)을 예약 행 잠금으로 직렬화
 - [x] QA 실스택 E2E 발견 수정: 관리자 예약 생성·수정 `guestName` 영문 규칙 적용(1장, 이름이 바뀌는 요청만 검증 — 기존 레거시 이름은 그대로 저장), 관리자 목록 `depositExpiresAt`이 항상 `null`이던 문제(활성 가승인 만료 시각 반환), 공휴일 즉시 동기화 외부 실패 `500` → `502 HOLIDAY_SYNC_FAILED`(7.4절, 요청 본문 `{ year }` 문서 정정)
-- [x] 로컬 `FakePaymentAdapter` 주문·가승인·매입·환불 ID에 프로세스별 접두어 추가(`FAKE-ORDER-<run>-<seq>`) — API 재시작 후 첫 9인+ 예약이 `reservation_payments` 유니크 충돌로 `502 PAYMENT_PROVIDER_ERROR`가 되던 문제(QA 실스택 E2E에서 발견)
+- [x] 로컬 `FakePaymentAdapter` 주문·가승인·승인·환불 ID에 프로세스별 접두어 추가(`FAKE-ORDER-<run>-<seq>`) — API 재시작 후 첫 9인+ 예약이 `reservation_payments` 유니크 충돌로 `502 PAYMENT_PROVIDER_ERROR`가 되던 문제(QA 실스택 E2E에서 발견)
 - [x] Outbox Split-brain 정합화: 재시도 작업은 PayPal 호출 전 `getAuthorization`/`getCapture`로 실제 상태 조회 후 DB만 수렴(`PAYMENT_RECONCILE`), 불일치는 `[시스템]` `PG_DB_MISMATCH` (결제 정책 6.4절)
   - [ ] *(보류 — Sandbox)* PayPal Sandbox 웹훅 시뮬레이터로 `PAYMENT.CAPTURE.*`·`AUTHORIZATION.CREATED` 실제 payload 필드(`supplementary_data.related_ids`, 환불 `links[rel=up]`, `seller_payable_breakdown.total_refunded_amount`) 확인. 웹훅 구독 목록에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED`·`DENIED`·`REFUNDED` 포함 여부 확인 (setup-checklist)
 
@@ -247,11 +247,11 @@
    - 기대: 가승인 $200, 이전 $100 홀드 Void(Sandbox 대시보드), "두 건의 홀드가 잠시 보일 수 있음" 안내.
 6. **날짜 연기 재가승인(`DATE_EXPIRY`):** 가승인 만료(29일)를 넘는 날짜는 21일 예약 범위 안에서 만들기 어렵다 — 가능할 때(오래된 홀드) 확인.
    - 기대: 저장 전 재승인 안내, 승인 후 새 29일 홀드.
-7. **보증금 셀프 취소 3구간:** D+5 예약 취소(0% Void), D+2 예약 취소(50% 부분 매입), D+1 예약 취소(100% 매입).
-   - 기대: 취소 모달의 위약금 미리보기와 결과 금액 일치, Sandbox 대시보드 Void/Capture 금액 일치, 매입 시 `DEPOSIT_CAPTURED` 메일.
+7. **보증금 셀프 취소 3구간:** D+5 예약 취소(0% Void), D+2 예약 취소(50% 부분 승인), D+1 예약 취소(100% 승인).
+   - 기대: 취소 모달의 위약금 미리보기와 결과 금액 일치, Sandbox 대시보드 Void/Capture 금액 일치, 승인 시 `DEPOSIT_CAPTURED` 메일.
 8. **콘솔 로그인:** dev-admin에서 딥링크(`/reservations/<id>`)를 먼저 연 뒤 Google 로그인, 로그아웃 후 Kakao 로그인.
    - 기대: 로그인 후 원래 딥링크로 복귀, 미승인 신규 계정은 `/pending`, 거절·비활성 계정은 `/denied`.
-9. **콘솔 보증금 처리(Sandbox):** 9인+ 예약에서 노쇼(100% 매입) → 50% 환불, 다른 예약은 늦은 취소 50% 매입, 또 다른 예약은 방문 처리 Void, 지점 이동.
+9. **콘솔 보증금 처리(Sandbox):** 9인+ 예약에서 노쇼(100% 승인) → 50% 환불, 다른 예약은 늦은 취소 50% 승인, 또 다른 예약은 방문 처리 Void, 지점 이동.
    - 기대: Sandbox 대시보드 Capture·Refund·Void 금액 일치, 고객 `/r/:token` 배지 반영(`Charged`·`Partially Refunded`·`Hold Released`·이동), 메일·텔레그램 `[보증금]` 수신.
 10. **텔레그램:** 설정 → 텔레그램 HQ·ALERT·지점 Chat ID 확인 → 예약 생성·수정·취소 → 상세에서 재발송.
     - 기대: 채널별 `[신규]`·`[변경]`·`[취소]` 메시지, "예약 상세보기" 링크가 dev-admin 딥링크로 열림, 재발송 쿨다운.

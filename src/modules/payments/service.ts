@@ -37,6 +37,7 @@ import {
 import {
   enqueueDepositVoid,
   findActiveAuthorizedPayment,
+  reservationLabel,
   runDepositOutbox,
 } from './deposit-actions.js';
 
@@ -855,7 +856,7 @@ async function handleCaptureDeniedWebhook(
   await sendSystemAlertTelegram(
     deps.notifications.outbox,
     'CAPTURE_DECLINED',
-    `[업무] 보증금 매입 거절 (CAPTURE_DECLINED)\n예약 ID: ${payment.reservationId}\n금액: $${Number(payment.authorizedAmount).toFixed(2)} USD`,
+    `[업무] 보증금 승인 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(deps.db, payment.reservationId)}\n금액: $${Number(payment.authorizedAmount).toFixed(2)} USD`,
   );
   return true;
 }

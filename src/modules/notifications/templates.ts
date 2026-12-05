@@ -347,6 +347,8 @@ export interface TelegramReservationMessageInput {
   guestName: string;
   guestPhone: string;
   depositStatus: string;
+  depositAmountUsd?: number;
+  capturedAmountUsd?: number | null | undefined;
   notes?: string | null;
   internalNotes?: string | null;
   extraLine?: string | null;
@@ -362,6 +364,31 @@ const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
   '[보증금]': '💳',
   '[재발송]': '🔁',
 };
+
+// Staff-facing Korean deposit labels: no DB enums; every no-charge ending is just '가승인 취소'.
+export const DEPOSIT_STATUS_KO: Record<string, string> = {
+  PENDING: '결제 대기',
+  AUTHORIZED: '가승인',
+  CAPTURED: '승인',
+  VOIDED: '가승인 취소',
+  EXPIRED: '가승인 취소',
+  TRANSFERRED: '가승인 취소',
+  PARTIALLY_REFUNDED: '부분 환불',
+  REFUNDED: '전액 환불',
+  CAPTURE_DECLINED: '승인 거절',
+};
+
+// "가승인 $100.00" / "부분 승인 ($100.00 중 $50.00)" / "승인 $100.00" / "가승인 취소" / "승인 거절".
+export function depositStatusKo(status: string, depositUsd?: number, capturedUsd?: number | null): string {
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  if (status === 'AUTHORIZED' && depositUsd) return `가승인 ${usd(depositUsd)}`;
+  if (status === 'CAPTURED' && capturedUsd != null) {
+    return depositUsd && capturedUsd < depositUsd
+      ? `부분 승인 (${usd(depositUsd)} 중 ${usd(capturedUsd)})`
+      : `승인 ${usd(capturedUsd)}`;
+  }
+  return DEPOSIT_STATUS_KO[status] ?? status;
+}
 
 const KO_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -386,7 +413,7 @@ export function formatReservationTelegramText(input: TelegramReservationMessageI
     `- 연락처: ${escapeHtml(maskPhone(input.guestPhone))}`,
   ];
   // Deposit only exists for 9+ group bookings; 'NA' means no deposit, so omit the line.
-  if (input.depositStatus !== 'NA') lines.push(`- 보증금: ${escapeHtml(input.depositStatus)}`);
+  if (input.depositStatus !== 'NA') lines.push(`- 보증금: ${escapeHtml(depositStatusKo(input.depositStatus, input.depositAmountUsd, input.capturedAmountUsd))}`);
   if (input.extraLine) lines.push(`- ${escapeHtml(input.extraLine)}`);
   if (input.notes) lines.push(`- 고객메모:\n${escapeHtml(input.notes)}`);
   if (input.internalNotes) lines.push(`- 관리자메모:\n${escapeHtml(input.internalNotes)}`);
