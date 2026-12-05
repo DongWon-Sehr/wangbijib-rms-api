@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.40  
-**최근작성일:** 2026.12.05 18:01:28  
+**버전:** Draft 0.41  
+**최근작성일:** 2026.12.05 18:04:54  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -56,6 +56,8 @@
   - **console 후속:** `/api/v1/admin/*` 429(`RATE_LIMITED`, `Retry-After`) 처리, SSE 재연결 시 `401`이면 로그인으로 이동·`429`면 탭 중복 안내.
   - ~~공휴일 동기화 보완 필요~~ — 해결: 원본에서 사라진 `API` 행은 `is_active = false`, 다시 나타나면 재활성화. 관리자가 `API` 행 `is_active`를 바꾸면 `public_holidays.admin_override = true`(마이그레이션 `0006`)로 이후 동기화가 유지한다. `resultCode !== "00"`이면 기존 행을 건드리지 않고 실패, 페이지네이션(`totalCount`) 처리. 동기화 응답 `{ syncedCount, deactivatedCount }`, 목록에 `adminOverride` 추가(`jobs.int.test.ts`).
   - **예약 상세 결제 작업 상태 · 텔레그램 실패 필터:** `GET /admin/reservations/:id`에 `depositJobs[]`(보증금 `PAYPAL_*` outbox 작업의 `jobType`·`status`(`DEAD` 포함)·`attempts`·`nextAttemptAt`·`lastError`, 최신순), `GET /admin/reservations`에 `telegramStatus` 콤마 다중 필터(행 `telegramStatus`와 같은 파생 규칙) 추가(`admin-reservations.int.test.ts`) — **`console` `[재시도]` `DEAD` 한정 노출·`텔레그램 실패 (N)` 칩 반영 가능**.
+  - **월간 캘린더 유효 수용량:** `GET /admin/calendar?view=month`가 범위 내 모든 날짜 × 권한 지점을 반환하고(예약 없는 날 포함), `slotCapacity`를 `GET /admin/slots/effective`와 같은 공용 계산(`src/modules/slots/effective.ts` — 영업시간·공휴일·오버라이드·기본 슬롯)으로 채운다(`admin-ops-users-analytics.int.test.ts`: 오버라이드·휴무일·공휴일·예약 없는 날) — **`console` 빈 날짜 배지 반영 가능**.
+  - **`telegramStatus` 로그 없음 판정:** 로그가 없으면 `TELEGRAM_SEND` outbox 작업 유무로 판정 — 작업 없음 `SKIPPED`(채널 미설정은 정상), 작업 생성 1분 이내 `PENDING`, 이후 `FAILED`. 기존 구현은 1분 뒤 무조건 `SKIPPED`라 처리되지 않은 발송이 실패로 드러나지 않았다. 마이그레이션 `0007`(`idx_outbox_jobs_reservation`) 추가(`notifications.unit.test.ts`, `admin-reservations.int.test.ts`).
   - **알림 로그 오류 전문:** `email_logs`·`telegram_logs.error_message`와 `outbox_jobs.last_error`가 500자 절단 대신 제공사 응답 본문 전체(8KB 상한, `…[truncated N chars]`)를 저장한다. 예약 상세 `emailLogs[]`에 `providerMessageId` 추가, `emailLogs[]`·`telegramLogs[]` OpenAPI 스키마 명시 — **`console` 반영 가능**.
 
 ---

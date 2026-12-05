@@ -132,6 +132,23 @@ describe('Stage 3 notification unit logic', () => {
     );
     expect(tg.status).toBe('PARTIAL_FAILED');
     expect(tg.lastSentAt).toBe(t1.toISOString());
+
+    // No BRANCH/HQ logs: nothing enqueued → SKIPPED; enqueued → PENDING for 1 minute, then FAILED.
+    const job = new Date('2026-12-05T01:00:00Z');
+    expect(deriveTelegramStatus([], null, t2).status).toBe('SKIPPED');
+    expect(deriveTelegramStatus([], job, new Date(job.getTime() + 60_000)).status).toBe('PENDING');
+    expect(deriveTelegramStatus([], job, new Date(job.getTime() + 61_000)).status).toBe('FAILED');
+    // DevGuard without TELEGRAM_CHAT_ID_TEST logs SKIPPED rows → SKIPPED, not FAILED.
+    expect(
+      deriveTelegramStatus(
+        [
+          { targetType: 'BRANCH', status: 'SKIPPED', sentAt: null, createdAt: t1 },
+          { targetType: 'HQ', status: 'SKIPPED', sentAt: null, createdAt: t1 },
+        ],
+        job,
+        t2,
+      ).status,
+    ).toBe('SKIPPED');
   });
 
   it('DevGuardEmailAdapter checks dryRun only and DevGuardTelegramAdapter prefixes [DEV] cleanly', async () => {
