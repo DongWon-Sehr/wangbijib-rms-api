@@ -28,6 +28,13 @@ export const RESERVATION_STATUSES = [
 ] as const;
 export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
 
+// Staff screens show only reservations that were once CONFIRMED. Unpaid holds (PENDING_PAYMENT) and
+// never-confirmed EXPIRED rows stay in DB/logs only (slot hold accounting, payment logs, webhooks).
+export const STAFF_VISIBLE_STATUSES = ['CONFIRMED', 'NO_SHOW', 'CANCELLED'] as const;
+export type StaffVisibleStatus = (typeof STAFF_VISIBLE_STATUSES)[number];
+export const isStaffVisibleStatus = (s: string): s is StaffVisibleStatus =>
+  (STAFF_VISIBLE_STATUSES as readonly string[]).includes(s);
+
 export const DEPOSIT_STATUSES = [
   'NA',
   'PENDING',

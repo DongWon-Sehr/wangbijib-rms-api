@@ -228,7 +228,12 @@ async function runSingleJob(job: typeof outboxJobs.$inferSelect, deps: OutboxDep
   throw new ExternalProviderError(`No handler registered for jobType ${job.jobType}`, 400, true);
 }
 
-export async function processOutboxBatch(deps: OutboxDeps, batchSize = 20): Promise<number> {
+// `only` scopes an inline run to one payment/reservation so a backlog of other due jobs can't starve it.
+export async function processOutboxBatch(
+  deps: OutboxDeps,
+  batchSize = 20,
+  only?: { paymentId?: string; reservationId?: string },
+): Promise<number> {
   const now = deps.clock.now();
   const nowIso = now.toISOString();
   const lockUntil = new Date(now.getTime() + 120_000);
@@ -245,6 +250,8 @@ export async function processOutboxBatch(deps: OutboxDeps, batchSize = 20): Prom
       WHERE status IN ('PENDING', 'RUNNING')
         AND next_attempt_at <= ${nowIso}::timestamptz
         AND (locked_until IS NULL OR locked_until < ${nowIso}::timestamptz)
+        ${only?.paymentId ? sql`AND payment_id = ${only.paymentId}` : sql``}
+        ${only?.reservationId ? sql`AND reservation_id = ${only.reservationId}` : sql``}
       ORDER BY next_attempt_at ASC
       LIMIT ${batchSize}
       FOR UPDATE SKIP LOCKED

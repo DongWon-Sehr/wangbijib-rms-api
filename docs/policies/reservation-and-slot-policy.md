@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.05 22:27:10  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.06 02:00:09  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -33,6 +33,11 @@
 | `NO_SHOW` | 미방문(노쇼) 확정 | 미점유(과거 집계 대상) | 매장이 수동으로만 마킹. 9인 이상은 보증금 승인(`Capture`) 연계 가능 |
 | `CANCELLED` | 고객 셀프 취소, 관리자 취소 또는 관리자 지점 이동(`cancel_reason = 'BRANCH_TRANSFER'`)의 원래 예약 | 미점유 | 확정 이후 취소된 건만 해당 (`EXPIRED`와 분리). 지점 이동 원래 예약은 취소율에서 제외(7.2절) |
 | `EXPIRED` | 9인 이상 결제 대기 10분 TTL 만료 | 미점유 | 미결제 자동 만료 전용 상태. 취소율(`cancelRate`) 모수에서 제외 |
+
+> **직원 콘솔 노출 범위 (확정된 예약만):**
+> - 직원 콘솔은 한 번이라도 `CONFIRMED` 가 된 예약(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 보여 준다. 결제 대기 임시 점유(`PENDING_PAYMENT`)와 결제 미완료·카드 실패·이탈로 끝난 예약(`EXPIRED`)은 예약 목록·검색·캘린더·상세·알림(Bell)·반송 메일 목록에 나타나지 않고, DB와 시스템 로그(감사 로그·결제 이력·Webhook 로그)에만 남는다. 상세·수정·상태 변경·지점 이동·읽음 API는 해당 ID에 `404 NOT_FOUND` 를 반환한다([reservation-api.md](../api/reservation-api.md) 6장).
+> - 예약 상태 `EXPIRED` 는 "확정된 적 없음"을 뜻하며 보증금 상태 `deposit_status = 'EXPIRED'`(가승인 만료)와 다르다.
+> - 행은 삭제하지 않는다. 잔여 정원 집계(2.3절)와 결제 로그·Webhook이 이 행을 참조한다. 따라서 잔여 정원(콘솔 일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택)은 미만료 결제 대기 건을 계속 차감하며, 캘린더 집계의 `bookedTeams`(월간 `점유` 배지, 주간 슬롯 헤더)는 확정 예약만 센다.
 
 > **방문 여부(`VISITED`) 미도입 원칙 (Implicit Visited):**
 > - 매장 현장의 반복적인 체크인 마킹 부담을 없애기 위해 **정상 방문한 예약은 별도 상태를 변경하지 않고 `CONFIRMED`를 유지** 한다.

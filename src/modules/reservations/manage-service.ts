@@ -605,7 +605,7 @@ export async function cancelManageReservation(
       let depositProcessing: 'COMPLETED' | 'RETRYING' = 'COMPLETED';
       if (cancelled.paymentId) {
         if (deps.notifications) {
-          await processOutboxBatch(deps.notifications.outbox, 10).catch(() => undefined);
+          await processOutboxBatch(deps.notifications.outbox, 10, { reservationId: cancelled.updated.id }).catch(() => undefined);
         }
         const [after] = await deps.db
           .select({ payStatus: reservationPayments.status, depositStatus: reservations.depositStatus })

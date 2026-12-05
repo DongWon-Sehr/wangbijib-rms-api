@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.30  
-**최근작성일:** 2026.12.05 22:27:10  
+**버전:** Draft 0.31  
+**최근작성일:** 2026.12.06 02:10:06  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -218,6 +218,7 @@ erDiagram
     CHECK ((status = 'PENDING_PAYMENT') = (pending_expires_at IS NOT NULL));
   ```
   - 모든 예약은 `status = 'PENDING_PAYMENT'`일 때만 `pending_expires_at IS NOT NULL`이며, `CONFIRMED`·`NO_SHOW`·`CANCELLED`·`EXPIRED` 전환 시 반드시 `pending_expires_at = NULL`로 초기화한다.
+- **직원 노출 상태 (`STAFF_VISIBLE_STATUSES`):** 직원용 API는 `CONFIRMED`·`NO_SHOW`·`CANCELLED`(한 번이라도 확정된 예약)만 반환한다. `PENDING_PAYMENT`·`EXPIRED` 행은 삭제하지 않고 DB에 남아 슬롯 점유 집계(5.2절)·`reservation_payments`·`webhook_events`·`activity_logs`가 참조하지만, 직원 목록·캘린더·상세·알림에는 노출하지 않는다(상세 계열은 `404`, [reservation-api.md](../api/reservation-api.md) 6장).
 - **지점 이동 연결 (`POST /admin/reservations/:id/transfer`):** 한 트랜잭션에서 원래 예약(`CANCELLED`, `cancel_reason = 'BRANCH_TRANSFER'`, `transferred_to_reservation_id` 설정)과 대상 지점 새 예약(`transferred_from_reservation_id` 설정)을 양방향 연결하고, 활성 `AUTHORIZED` `reservation_payments` 행의 `reservation_id`를 새 예약으로 갱신한다(원래 예약 `deposit_status = 'TRANSFERRED'`, [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.2절).
   ```sql
   ALTER TABLE reservations

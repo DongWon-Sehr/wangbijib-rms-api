@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.23  
-**최근작성일:** 2026.12.05 22:15:58  
+**버전:** Draft 0.24  
+**최근작성일:** 2026.12.06 02:10:06  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -50,6 +50,12 @@
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | ⬜ | ⬜ | api 호스트 스크립트(백업·복구 검증·호스트 점검·systemd)·레거시 이관 스크립트(합성 CSV 검증) 작성 완료 — 서버 타이머 설치·R2 실업로드·실제 CSV 이관은 prod 배포 시 |
 | 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-22, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
 
+**최근 작업 (2026.12.06)**
+
+- ✅ booking #29 (Step 2~4 공용 하단 선택 바 `SelectionBar`, 입력칸 검증 스타일, 고객 문구 `Charged`·`Released (not charged)`, Step 4 제목에서 PayPal 제거) · #30 (결제 시간 만료 → Step 2 슬롯 재확인·입력 정보 유지, 단계 이동 시 맨 위로 스크롤) — `dev` 머지·배포 완료
+- 🔄 booking `feat/booking-floating-bar` (커밋 전, 사용자 UI 검토 대기): Step 4 위약금 동의 전 PayPal 버튼 비활성·클릭 시 안내, PayPal 카드 폼이 하단 바를 덮던 z-index 수정, 결제 완료 직후 Step 3 화면 깜빡임 수정, 공용 `CopyButton`·복사 토스트
+- 🔄 api·console `feat/hide-unpaid-holds` (커밋 전, 사용자 UI 검토 대기): 결제 대기(`PENDING_PAYMENT`)·결제 미완료(`EXPIRED`) 예약을 직원 화면(목록·캘린더·상세·Bell·반송 목록)에서 숨김(`STAFF_VISIBLE_STATUSES`, DB·로그에는 유지), 콘솔 텔레그램 배지 `TG` 접두어 제거
+
 ## 2. 배포 환경 현황
 
 | 환경 | 대상 | 상태 | 배포 방식 |
@@ -90,13 +96,15 @@
 | prod 첫 릴리스 (`dev` → `main`) | ⬜ | |
 | 레거시 데이터 이관 · 오픈(Elfsight 교체) | ⬜ | |
 
-## 5. 사용자 남은 작업 (2026.12.05)
+## 5. 사용자 남은 작업 (2026.12.06)
 
 코드로 할 일은 없고 계정·서버·결정이 필요한 항목이다. 세부 절차는 [setup-checklist.md](setup-checklist.md)와 [dev-checklist.md](dev-checklist.md) "사용자 수동 확인 체크리스트"에 있다.
 
 - [ ] PayPal Sandbox: 콘솔 [해제]로 dev `WBJ-KPWHWS` 가승인 Void 확인, 승인 건 수동 환불(부분·전액) 확인 — 카드 가승인·50% 승인·Webhook 구독/수신은 완료
 - [ ] DNS `dev-admin.` CNAME 정리 및 Google·Kakao OAuth 실제 로그인 확인
 - [ ] prod 서버 `/opt/wangbijib/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`)
+- [ ] 로컬 UI 검토: booking `feat/booking-floating-bar`(동의 게이팅·복사 토스트 등)와 api·console `feat/hide-unpaid-holds`(직원 화면 결제 대기 숨김) — 확인 후 커밋·PR
+- [ ] Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (운영 오픈 전; 로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용)
 - [ ] 레거시 스프레드시트 CSV 전달 → 드라이런 → 이관
 - [ ] 한국어 고객 메일 문구 검토
 - [x] Dependabot 보안 알림·보안 수정 PR 활성화(S-18, 2026.12.05, 3개 레포 — 버전 업데이트 PR은 끔). 보안 수정 PR은 기본 브랜치 `main` 대상으로 올라오므로 `dev` 경유로 옮겨 처리

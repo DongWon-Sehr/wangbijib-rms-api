@@ -5,6 +5,7 @@ import {
   branches,
   publicHolidays,
   reservationPayments,
+  isStaffVisibleStatus,
   reservations,
   slotDefaults,
   slotOverrides,
@@ -338,7 +339,7 @@ export async function updateAdminReservation(
       .from(reservations)
       .where(eq(reservations.id, reservationId))
       .limit(1);
-    if (!existing) throw new NotFoundError('Reservation not found.');
+    if (!existing || !isStaffVisibleStatus(existing.status)) throw new NotFoundError('Reservation not found.');
     assertBranchAccess(principal, existing.branchId);
 
     if (existing.version !== body.version) {
@@ -502,7 +503,7 @@ export async function changeAdminReservationStatus(
       .from(reservations)
       .where(eq(reservations.id, reservationId))
       .limit(1);
-    if (!existing) throw new NotFoundError('Reservation not found.');
+    if (!existing || !isStaffVisibleStatus(existing.status)) throw new NotFoundError('Reservation not found.');
     assertBranchAccess(principal, existing.branchId);
 
     if (existing.version !== body.version) {
@@ -542,7 +543,7 @@ export async function changeAdminReservationStatus(
         });
       }
     } else if (body.status === 'CANCELLED') {
-      if (existing.status !== 'CONFIRMED' && existing.status !== 'PENDING_PAYMENT') {
+      if (existing.status !== 'CONFIRMED') {
         throw new ConflictError('CONFLICT', 'Reservation cannot be cancelled from current status.');
       }
     }
@@ -703,7 +704,7 @@ export async function transferAdminReservation(
       .from(reservations)
       .where(eq(reservations.id, reservationId))
       .limit(1);
-    if (!existing) throw new NotFoundError('Reservation not found.');
+    if (!existing || !isStaffVisibleStatus(existing.status)) throw new NotFoundError('Reservation not found.');
     assertBranchAccess(principal, existing.branchId);
 
     if (existing.branchId === body.targetBranchId) {

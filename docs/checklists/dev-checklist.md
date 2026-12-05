@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.46  
-**최근작성일:** 2026.12.05 22:32:43  
+**버전:** Draft 0.48  
+**최근작성일:** 2026.12.06 02:16:23  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,7 +20,7 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** `dev`에 `api` #57 · `booking` #23 · `console` #35까지 머지·배포 완료(3차 보안 점검 포함). `main`(운영)은 아직 배포하지 않았다. 1~5단계 코드는 완료, 남은 일은 사용자 작업(PayPal Sandbox Void·수동 환불 확인, DNS·OAuth, prod `.env`, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계(운영 배포·컷오버)다.
+- **진행 단계:** `dev`에 `api` #63 · `booking` #30 · `console` #38까지 머지·배포 완료(3차 보안 점검 포함). 커밋 전 작업(사용자 UI 검토 대기): api·console `feat/hide-unpaid-holds`(직원 화면 결제 대기·만료 예약 숨김), booking `feat/booking-floating-bar`([project-progress.md](project-progress.md) "최근 작업"). `main`(운영)은 아직 배포하지 않았다. 1~5단계 코드는 완료, 남은 일은 사용자 작업(PayPal Sandbox Void·수동 환불 확인, DNS·OAuth, prod `.env`, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계(운영 배포·컷오버)다.
 - **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
@@ -32,6 +32,7 @@
 - **열린 결정·후속 메모:**
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
+  - [x] **즉시 처리 아웃박스 범위 한정 (해결):** 고객 셀프 취소·직원 보증금 처리·재시도 직후의 즉시 처리(`processOutboxBatch`)가 전역 대기 작업 중 오래된 N건만 집어, 대기 작업이 밀리면 해당 건의 PayPal Void/Capture가 처리되지 않고 `RETRYING`으로 남던 문제를 해당 예약·결제 건으로 범위를 한정해 수정했다(`manage-deposit.int.test.ts` "D-3 23:59 KST -> 0% Void"가 전체 실행 시에만 실패하던 원인).
   - 보증금 처리 공용 헬퍼 `src/modules/payments/deposit-actions.ts`: `enqueueDepositVoid` · `enqueueDepositCapture` · `enqueueDepositAction`(VOID/CAPTURE_50/CAPTURE_100 → 취소 메일용 위약금·해제 금액 반환) · `findActiveAuthorizedPayment` · `runDepositOutbox`(즉시 실행 후 `COMPLETED`/`RETRYING`) · `assertWithinAuthorizationValidity`(`409 REAUTHORIZATION_REQUIRED`) · `defaultDepositAction`. 셀프 취소·수정 구현 시 재사용한다. Outbox payload의 `notify`(`DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`PAYMENT_EXPIRED_VOIDED`)로 PayPal 성공 후 결과 메일·텔레그램을 보낸다.
   - **PayPal Sandbox 실검증:** 가승인·50% 부분 승인(`final_capture`)·Webhook 수신은 dev에서 확인 완료. 남음: 콘솔 [해제] Void(`WBJ-KPWHWS` 홀드)와 수동 환불(`/deposit/refund`, `seller_receivable_breakdown` 수수료·`PAYMENT.CAPTURE.REFUNDED` 수신) 확인.
   - ~~`console` 후속 (`Idempotency-Key` 필수·`depositAction` UI)~~ — 해결(console #19).
@@ -125,6 +126,7 @@
 - [x] 상태 변경(취소·노쇼 마킹·복구), 개인 읽음 상태(`reservation_reads`)
 - [x] 지점 이동(`POST /admin/reservations/:id/transfer`)
 - [x] 개인정보 마스킹
+- [ ] 직원 화면 노출 범위: 한 번이라도 `CONFIRMED` 가 된 예약(`STAFF_VISIBLE_STATUSES` = `CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 목록·검색·캘린더·중복 의심·Bell·반송 목록·통계에 노출, `PENDING_PAYMENT`·`EXPIRED`는 `status` 필터에서 무시하고 상세·수정·상태 변경·이동·읽음은 `404`, 관리자 취소는 `CONFIRMED`만. 캘린더 `bookedTeams`는 확정만, `GET /admin/slots/effective`는 임시 점유 계속 차감(reservation-api.md 6장) — 구현·테스트(`payments.int.test.ts`) 완료, 커밋 전(UI 검토 대기)
 - [x] `openapi.json` 갱신 → console 2단계 착수
 
 ## 3. 알림 (Brevo 메일 · 텔레그램 · SSE)

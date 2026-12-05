@@ -6,9 +6,12 @@ import {
   outboxJobs,
   reservationPayments,
   reservationReads,
+  RESERVATION_STATUSES,
   reservations,
   slotDefaults,
   slotOverrides,
+  STAFF_VISIBLE_STATUSES,
+  isStaffVisibleStatus,
   telegramLogs,
   type DepositStatus,
   type ReservationStatus,
@@ -73,16 +76,23 @@ function parseCsvEnum<T extends string>(raw: string | undefined, allowed: readon
   return [...new Set(out)];
 }
 
+// status CSV -> staff-visible statuses. PENDING_PAYMENT/EXPIRED are accepted but dropped (old console URLs),
+// so a filter of only hidden statuses matches nothing instead of everything.
+function parseStaffStatusFilter(raw: string | undefined, fallback: readonly ReservationStatus[]): ReservationStatus[] {
+  const requested = parseCsvEnum<ReservationStatus>(raw, RESERVATION_STATUSES);
+  return requested.length ? requested.filter(isStaffVisibleStatus) : [...fallback];
+}
+
 function buildDuplicateSuspectExpr(branchIds: string[]): SQL {
   const branchList = sql.join(
     branchIds.map((id) => sql`${id}::uuid`),
     sql`, `,
   );
-  return sql`(${reservations.status} IN ('CONFIRMED', 'PENDING_PAYMENT') AND EXISTS (
+  return sql`(${reservations.status} = 'CONFIRMED' AND EXISTS (
     SELECT 1 FROM reservations r2
     WHERE r2.id <> ${reservations.id}
       AND r2.branch_id IN (${branchList})
-      AND r2.status IN ('CONFIRMED', 'PENDING_PAYMENT')
+      AND r2.status = 'CONFIRMED'
       AND (
         lower(r2.guest_email) = lower(${reservations.guestEmail})
         OR r2.guest_phone = ${reservations.guestPhone}
@@ -140,6 +150,8 @@ export function formatAdminSummary(
     telegramLastSentAt?: string | null;
   },
 ) {
+  // Safety net: an unpaid hold never leaves an admin endpoint (also narrows status for the response schema).
+  if (!isStaffVisibleStatus(row.status)) throw new NotFoundError('Reservation not found.');
   return {
     id: row.id,
     reservationCode: row.reservationCode,
@@ -224,14 +236,8 @@ export async function listAdminReservations(
     }
   }
 
-  const statuses = parseCsvEnum<ReservationStatus>(query.status, [
-    'PENDING_PAYMENT',
-    'CONFIRMED',
-    'NO_SHOW',
-    'CANCELLED',
-    'EXPIRED',
-  ]);
-  if (statuses.length) conditions.push(inArray(reservations.status, statuses));
+  const statuses = parseStaffStatusFilter(query.status, STAFF_VISIBLE_STATUSES);
+  conditions.push(statuses.length ? inArray(reservations.status, statuses) : sql`false`);
 
   const depositStatuses = parseCsvEnum<DepositStatus>(query.depositStatus, [
     'NA',
@@ -428,7 +434,7 @@ export async function getAdminReservationDetail(
     .where(eq(reservations.id, reservationId))
     .limit(1);
 
-  if (!row) throw new NotFoundError('Reservation not found.');
+  if (!row || !isStaffVisibleStatus(row.reservation.status)) throw new NotFoundError('Reservation not found.');
   assertBranchAccess(principal, row.reservation.branchId);
 
   const [readRow] = await db
@@ -598,11 +604,11 @@ export async function markReservationRead(
   now: Date,
 ): Promise<{ reservationId: string; isRead: true; readAt: string }> {
   const [res] = await db
-    .select({ id: reservations.id, branchId: reservations.branchId })
+    .select({ id: reservations.id, branchId: reservations.branchId, status: reservations.status })
     .from(reservations)
     .where(eq(reservations.id, reservationId))
     .limit(1);
-  if (!res) throw new NotFoundError('Reservation not found.');
+  if (!res || !isStaffVisibleStatus(res.status)) throw new NotFoundError('Reservation not found.');
   assertBranchAccess(principal, res.branchId);
 
   const [upserted] = await db
@@ -662,15 +668,7 @@ export async function getAdminCalendar(
     return { view: query.view, dateFrom: query.dateFrom, dateTo: query.dateTo, days: [] };
   }
 
-  const statuses = query.status
-    ? parseCsvEnum<ReservationStatus>(query.status, [
-        'PENDING_PAYMENT',
-        'CONFIRMED',
-        'NO_SHOW',
-        'CANCELLED',
-        'EXPIRED',
-      ])
-    : (['CONFIRMED', 'PENDING_PAYMENT', 'NO_SHOW'] as ReservationStatus[]);
+  const statuses = parseStaffStatusFilter(query.status, ['CONFIRMED', 'NO_SHOW']);
 
   const [resRows, branchRows, defaultRows, overrideRows] = await Promise.all([
     db
@@ -685,7 +683,7 @@ export async function getAdminCalendar(
           inArray(reservations.branchId, allowedBranches),
           gte(reservations.reservedDate, query.dateFrom),
           lte(reservations.reservedDate, query.dateTo),
-          inArray(reservations.status, statuses),
+          statuses.length ? inArray(reservations.status, statuses) : sql`false`,
         ),
       )
       .orderBy(asc(reservations.reservedDate), asc(reservations.slotTime)),
@@ -735,7 +733,6 @@ export async function getAdminCalendar(
             branchId: string;
             branchNameKo: string;
             confirmedCount: number;
-            pendingPaymentCount: number;
             noShowCount: number;
             cancelledCount: number;
             totalPax: number;
@@ -760,7 +757,6 @@ export async function getAdminCalendar(
         branchId: e.branchId,
         branchNameKo: branchNameMap.get(e.branchId) ?? '',
         confirmedCount: 0,
-        pendingPaymentCount: 0,
         noShowCount: 0,
         cancelledCount: 0,
         totalPax: 0,
@@ -778,12 +774,11 @@ export async function getAdminCalendar(
       day.totalReservations += 1;
       day.totalPax += r.pax;
       if (r.status === 'CONFIRMED') b.confirmedCount += 1;
-      else if (r.status === 'PENDING_PAYMENT') b.pendingPaymentCount += 1;
       else if (r.status === 'NO_SHOW') b.noShowCount += 1;
       else if (r.status === 'CANCELLED') b.cancelledCount += 1;
       b.totalPax += r.pax;
       if (r.depositStatus === 'AUTHORIZED') b.authorizedDepositCount += 1;
-      if (r.status === 'CONFIRMED' || r.status === 'PENDING_PAYMENT') b.bookedTeams += 1;
+      if (r.status === 'CONFIRMED') b.bookedTeams += 1;
     }
 
     const days = Array.from(byDate.values())
@@ -871,9 +866,7 @@ export async function getAdminCalendar(
       };
       day.slots.set(hhmm, slot);
     }
-    if (r.status === 'CONFIRMED' || r.status === 'PENDING_PAYMENT') {
-      slot.bookedTeams += 1;
-    }
+    if (r.status === 'CONFIRMED') slot.bookedTeams += 1;
     slot.reservations.push({
       id: r.id,
       reservationCode: r.reservationCode,
