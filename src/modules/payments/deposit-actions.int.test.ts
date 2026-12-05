@@ -512,6 +512,45 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     });
   });
 
+  it('authorize amount mismatch -> 422 PAYMENT_AUTHORIZATION_FAILED and the hold is voided', async () => {
+    const [r] = await db
+      .insert(reservations)
+      .values({
+        reservationCode: 'WBJ-MISM01',
+        branchId,
+        reservedDate: '2026-12-10',
+        slotTime: '18:00:00',
+        reservedAt: new Date('2026-12-10T09:00:00Z'),
+        pax: 12,
+        guestName: 'Mismatch Guest',
+        guestEmail: 'mismatch@example.com',
+        guestPhone: '+14155550102',
+        guestCountryCode: 'US',
+        locale: 'en',
+        status: 'PENDING_PAYMENT',
+        depositStatus: 'PENDING',
+        depositAmount: '100.00',
+        pendingExpiresAt: new Date(clock.now().getTime() + 10 * 60_000),
+      })
+      .returning();
+    await db
+      .insert(reservationPayments)
+      .values({ reservationId: r!.id, orderId: 'ORD-MISM', authorizedAmount: '100.00', status: 'CREATED' });
+    paypal.orders.set('ORD-MISM', { amountUsd: 50, referenceId: 'WBJ-MISM01' });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/public/reservations/WBJ-MISM01/paypal/authorize',
+      headers: { 'idempotency-key': randomUUID() },
+      payload: { orderId: 'ORD-MISM' },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error.code).toBe('PAYMENT_AUTHORIZATION_FAILED');
+    expect((await reservation(r!.id)).status).toBe('PENDING_PAYMENT');
+    const voidJob = (await jobs(r!.id)).find((j) => j.jobType === 'PAYPAL_VOID');
+    expect(voidJob).toBeTruthy();
+  });
+
   it('rate limits paypal/authorize to 15 requests per 10 minutes per IP', async () => {
     const call = () =>
       app.inject({

@@ -163,7 +163,7 @@ export async function authorizePublicReservation(
       },
     });
     triggerOutboxImmediate(deps.notifications.outbox);
-    throw new DomainError(400, 'VALIDATION_ERROR', 'Authorized amount/currency mismatch.');
+    throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'Authorized amount/currency mismatch.');
   }
 
   const expiresAt = authRes.expiresAt

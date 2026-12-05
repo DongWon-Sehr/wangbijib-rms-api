@@ -436,6 +436,8 @@ async function createReauthorizationOrder(
   const paymentExpiresAt = new Date(now.getTime() + 15 * 60_000);
   await deps.db.transaction(async (tx) => {
     // policy 3.4: at most one pending replacement order per reservation (unique partial index).
+    // Row lock serializes concurrent PATCHes so the later one replaces the earlier pending order.
+    await tx.select({ id: reservations.id }).from(reservations).where(eq(reservations.id, r.id)).for('update');
     await expirePendingReplacementOrders(tx, r.id, now);
     await tx.insert(reservationPayments).values({
       reservationId: r.id,
