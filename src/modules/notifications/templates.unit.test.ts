@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import {
+  escapeHtml,
+  formatReservationTelegramText,
+  renderSystemEmail,
+  renderVariables,
+  sanitizeHttpsUrl,
+  type SystemEmailTemplateCode,
+  type TemplateContext,
+} from './templates.js';
+
+// notification-and-template-policy.md 4.1 (자동 메일 코드 목록, 다국어 폴백) and 5 (치환 변수 HTML 이스케이프).
+const ALL_CODES: SystemEmailTemplateCode[] = [
+  'BOOKING_CONFIRMED',
+  'BOOKING_MODIFIED',
+  'BOOKING_CANCELLED',
+  'BOOKING_TRANSFERRED',
+  'MANAGE_LINK_RESEND',
+  'DEPOSIT_VOIDED',
+  'DEPOSIT_CAPTURED',
+  'DEPOSIT_REFUNDED',
+  'PAYMENT_EXPIRED_VOIDED',
+];
+
+const XSS = `<script>alert("x")</script><a href='https://phish'>`;
+
+const base: TemplateContext = {
+  customerName: 'Alice Kim',
+  pax: 4,
+  reservationCode: 'WBJ-ABC234',
+  reservationDate: '2026-12-26',
+  reservationTime: '6:30 PM',
+  branchNameEn: 'Myeongdong Central',
+  branchNameKo: '왕비집 명동중앙점',
+  branchAddress: 'Seoul',
+  branchGoogleLink: 'https://maps.google.com/?q=1',
+  manageUrl: 'https://booking.wangbijib-restaurant.com/r/tok.1.sig',
+  depositAmountUsd: 150,
+  penaltyRate: 50,
+  penaltyAmountUsd: 75,
+  releaseAmountUsd: 75,
+  notes: 'Window seat\nplease',
+};
+
+const hostile: TemplateContext = {
+  ...base,
+  customerName: XSS,
+  notes: XSS,
+  branchNameEn: XSS,
+  branchNameKo: XSS,
+  branchAddress: XSS,
+  reservationDate: XSS,
+  reservationTime: XSS,
+  customNote: XSS,
+  manageUrl: 'javascript:alert(1)',
+  branchGoogleLink: 'javascript:alert(2)',
+  extraReservations: [
+    { reservationCode: XSS, branchNameEn: XSS, reservationDate: XSS, reservationTime: XSS, pax: 2, manageUrl: 'javascript:alert(3)' },
+  ],
+};
+
+describe('system email templates (notification-and-template-policy.md 4.1)', () => {
+  it.each(ALL_CODES)('%s renders a branded English (fallback) email with code-specific content', (code) => {
+    const { subject, html } = renderSystemEmail(code, base);
+    expect(subject.startsWith('[Wangbijib] ')).toBe(true);
+    expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('KST');
+    if (code !== 'MANAGE_LINK_RESEND') {
+      expect(subject).toContain(base.reservationCode);
+      expect(html).toContain('Dear Alice Kim');
+    }
+    expect(html).not.toMatch(/\[\[[a-z_]+\]\]/); // no unreplaced variables
+    expect(html).not.toContain('undefined');
+    expect(html).not.toContain('NaN');
+  });
+
+  it.each(ALL_CODES)('%s HTML-escapes every user/branch-supplied value and drops non-https links', (code) => {
+    const { html } = renderSystemEmail(code, hostile);
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain("<a href='https://phish'>");
+    expect(html).not.toContain('javascript:');
+    if (code !== 'MANAGE_LINK_RESEND') expect(html).toContain('Dear &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+  });
+
+  it('deposit-bearing templates show the right amounts (payment-and-deposit-policy.md 4 notifications)', () => {
+    expect(renderSystemEmail('DEPOSIT_VOIDED', base).html).toContain('($75 USD) has been fully released ($0 charged)');
+    const { releaseAmountUsd: _r, ...noRelease } = base;
+    expect(renderSystemEmail('DEPOSIT_VOIDED', noRelease).html).toContain('$150 USD');
+    expect(renderSystemEmail('DEPOSIT_CAPTURED', base).html).toContain('deposit penalty of $75 USD (50%)');
+    expect(renderSystemEmail('DEPOSIT_REFUNDED', base).html).toContain('a refund of $75 USD');
+    expect(renderSystemEmail('PAYMENT_EXPIRED_VOIDED', base).html).toContain('($150 USD) was automatically voided ($0 charged)');
+    const cancelled = renderSystemEmail('BOOKING_CANCELLED', base).html;
+    expect(cancelled).toContain('Penalty 50% ($75 USD), Released $75 USD');
+    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, depositAmountUsd: 0 }).html).not.toContain('Deposit Summary');
+    expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).toContain('Deposit Hold');
+    expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, depositAmountUsd: 0 }).html).not.toContain('Deposit Hold');
+  });
+
+  it('manage link button only for https/localhost URLs; notes keep line breaks after escaping', () => {
+    const html = renderSystemEmail('BOOKING_CONFIRMED', base).html;
+    expect(html).toContain(`href="${base.manageUrl}"`);
+    expect(html).toContain('Window seat<br>please');
+    expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, manageUrl: 'http://evil.example.com' }).html).not.toContain('Manage / Modify');
+  });
+
+  it('MANAGE_LINK_RESEND lists every upcoming reservation with its own manage link', () => {
+    const html = renderSystemEmail('MANAGE_LINK_RESEND', {
+      ...base,
+      extraReservations: [
+        { reservationCode: 'WBJ-AAAAAA', branchNameEn: 'Jongno', reservationDate: '2026-12-26', reservationTime: '6:00 PM', pax: 2, manageUrl: 'https://b/r/1' },
+        { reservationCode: 'WBJ-BBBBBB', branchNameEn: 'Hongdae', reservationDate: '2026-12-27', reservationTime: '7:00 PM', pax: 3, manageUrl: 'https://b/r/2' },
+      ],
+    }).html;
+    expect(html).toContain('WBJ-AAAAAA');
+    expect(html).toContain('href="https://b/r/2"');
+  });
+
+  // Gap: policy 4.1 lists `ko` as 1차 지원 locale for automatic mail, but renderSystemEmail has no locale parameter
+  // (English only = the documented fallback). Owned by the notifications feature area.
+  it.todo('renders ko locale automatic mails and falls back to en for ja/zh (policy 4.1 지원 언어)');
+});
+
+describe('manual template variables (policy 5 치환 변수)', () => {
+  it('escapes user input in HTML mode, leaves plain-text mode raw, and blanks unknown variables', () => {
+    const tpl = '[[customer_name]] / [[NOTES]] / [[custom_note]] / [[branch_google_link]] / [[unknown_var]] / [[deposit_amount]]';
+    expect(renderVariables(tpl, hostile, true)).toBe(
+      `${escapeHtml(XSS)} / ${escapeHtml(XSS)} / ${escapeHtml(XSS)} /  /  / $150 USD`,
+    );
+    expect(renderVariables('[[customer_name]]', hostile, false)).toBe(XSS);
+  });
+
+  it('escapeHtml covers & < > " \' and sanitizeHttpsUrl only allows https (and localhost for dev)', () => {
+    expect(escapeHtml(`&<>"'`)).toBe('&amp;&lt;&gt;&quot;&#39;');
+    expect(sanitizeHttpsUrl('https://a.b/c d?x="1"')).toBe('https://a.b/c%20d?x=%221%22');
+    expect(sanitizeHttpsUrl('http://localhost:5174/r/x')).toBe('http://localhost:5174/r/x');
+    for (const bad of ['http://a.b', 'javascript:alert(1)', 'data:text/html,x', '', null, undefined]) expect(sanitizeHttpsUrl(bad)).toBe('');
+  });
+});
+
+describe('Telegram reservation text (policy 3 예약 텔레그램 메시지 포맷: parse_mode=HTML)', () => {
+  it('escapes hostile guest input', () => {
+    const text = formatReservationTelegramText({
+      tag: '[신규]',
+      branchNameKo: '왕비집 <b>종로</b>',
+      reservationCode: 'WBJ-ABC234',
+      reservedDate: '2026-12-26',
+      slotTime: '18:30',
+      guestName: XSS,
+      pax: 2,
+      guestPhone: '+821012345678',
+      notes: XSS,
+      internalNotes: XSS,
+      depositStatus: 'NA',
+      consoleUrl: 'javascript:alert(1)',
+    });
+    expect(text).not.toContain('<script>');
+    expect(text).not.toContain('<b>종로</b>');
+    expect(text).not.toContain('javascript:');
+    expect(text).not.toContain('보증금'); // NA → line omitted
+  });
+});

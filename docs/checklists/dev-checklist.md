@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.30  
-**최근작성일:** 2026.12.05 16:26:03  
+**버전:** Draft 0.31  
+**최근작성일:** 2026.12.05 16:29:04  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -42,6 +42,11 @@
     - `manage-service.ts`: 9인+ 셀프 수정(`feat/manage-group-modify`)과 보증금 보유 셀프 취소(`feat/manage-deposit-cancel` — KST 달력 일수 0%/50%/100%, 공용 `enqueueDepositAction`, `depositProcessing`) 모두 구현 완료. `501 NOT_IMPLEMENTED` 경로 없음.
     - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패, 8인 이하도 영향), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요. API 계약: `PATCH /public/manage/:token` 응답 `data.requiresAdditionalDeposit`로 분기 — `false`면 기존 상세 + `manageToken`, `true`면 `reauthorizationReason`(`PAX_INCREASE` \| `DATE_EXPIRY` \| `BOTH`) · `reservationCode` · `currentAuthorizedTotalUsd` · `newDepositAmountUsd` · `paymentExpiresAt` · `pendingChanges{reservedDate,slotTime,pax,notes}` · `paypal{orderId,currency,amount}` → PayPal JS SDK 승인 후 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key`) → 성공 시 `GET` 재조회. 신규 에러 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`(D-2 이후 보증금 예약 날짜 변경), `400 VALIDATION_ERROR`(재가승인 요청 + 이메일 동시 변경), `502 PAYMENT_PROVIDER_ERROR`, 확정 시 `409 PAYMENT_TTL_EXPIRED`/`SLOT_FULL`/`VERSION_CONFLICT`/`CUTOFF_EXCEEDED`, `422 PAYMENT_AUTHORIZATION_FAILED`. `GET` 응답의 `totalAuthorizedAmountUsd`·`depositExpiresAt`·`payments[]`·`cancellationPreview`가 이제 실제 값으로 채워진다.
     - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
+  - **테스트로 확인한 버그 (블로커/버그, `it.fails`로 고정 — 기능 코드 미수정):**
+    - **DevGuard 텔레그램 운영 채널 오발송:** `TELEGRAM_CHAT_ID_TEST`가 비어 있으면 `DevGuardTelegramAdapter`가 원래 대상(지점·본사 운영 chat)으로 `[DEV]` 메시지를 보낸다(`src/adapters/telegram/telegram.adapter.ts:51` `this.testChatId || input.chatId`). 문서(infrastructure.md 비운영 가드레일, notification 정책 6절)는 미설정 시 발송 스킵 — `adapters.unit.test.ts`.
+    - **PayPal 비 JSON 오류 응답:** `PayPalPaymentAdapter.call()`이 `res.ok` 확인 전에 `JSON.parse`해서(`src/adapters/paypal/paypal.adapter.ts:66`) HTML/평문 오류 본문이면 `SyntaxError`가 난다. HTTP 상태와 4xx 영구 오류 → `DEAD` 규칙이 사라져 outbox가 8회 재시도한다 — `adapters.unit.test.ts`.
+    - **Rate limit 문서 불일치 (reservation-api.md 11.2):** OAuth start가 문서 30회/5분이 아닌 20회/15분(`src/infra/http/rate-limit.ts:70`), `POST /public/reservations/:code/paypal/authorize` 15회/10분 미적용(`src/modules/payments/routes.ts:68`), `/api/v1/admin/*` 세션당 300회/1분 미적용 — `rate-limit.int.test.ts`.
+    - **문서 공백(기능 담당 확인 필요):** 멱등 요청 실패 시 동작(현재 `FAILED` 후 같은 키 재실행 허용) 미정의(reservation-api.md 1.5), `TELEGRAM_SEND` 작업 `DEAD` 시 `[시스템]` 경보 생략(문서는 예외 없음), 자동 메일 `ko` 로케일 미구현(notification 정책 4.1 — 현재 전부 `en` 폴백, `it.todo`), DevGuard 메일 허용 목록(`EMAIL_ALLOWLIST`) 문서 vs `EMAIL_DRY_RUN`만 검사하는 구현.
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
   - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
   - **console 이전 필요 (API 준비 완료):** 사용자 탭은 `PATCH /admin/users/:id`(`approvalStatus`) 대신 `/approve`·`/reject`·`/reopen`으로 옮긴다 — 현재 `PATCH`는 호환을 위해 사유 없이도 승인·거절을 허용하며(`reason` 선택, 거절 기본 사유 `관리자 거절`), 이전 후 `DISABLED` → `APPROVED` 사유 필수로 좁힌다. 통계 화면은 `/admin/analytics/overview`로 옮기고 `count`·`depositAuthorizedUsd` 등 레거시 필드 사용을 걷어낸 뒤 별칭 `/admin/analytics`를 제거한다. 신규 지점(`POST /admin/branches`)은 기본 `bookingMode = HIDDEN`으로 생성된다.
@@ -78,6 +83,13 @@
 - [x] `@fastify/swagger`로 `openapi.json` 생성, `pnpm openapi:export` / `openapi:check` (backend-architecture 7.1절)
 - [x] 테스트 골격: Vitest (단위·`app.inject()`)
 - [x] Testcontainers PostgreSQL 통합 테스트 — 시드 멱등성·제약 조건·health (7.2절)
+- [x] 인프라 커버리지 테스트 (공용 하네스 `src/test-support/harness.ts`, 빌드 제외) *(2026.12.05)*
+  - `outbox.int.test.ts`: 백오프 1·2·4·8·16·32·60분, 8회 초과 `DEAD`, 4xx 즉시 `DEAD`, `DEAD` 시 `[시스템]` 경보(`ALERT` → `HQ` 폴백), 점유(`locked_until` 120초) 만료 재처리, `SKIP LOCKED` 동시 처리, `request_key` 중복 방지
+  - `idempotency.int.test.ts`: 재전송 응답 재반환, `IDEMPOTENCY_MISMATCH`(처리 중 포함), `IDEMPOTENCY_IN_PROGRESS`, 동시 중복 1회 실행, 실패 키 재실행, 24시간 만료 재사용, 스코프 분리
+  - `rate-limit.int.test.ts`: 관리 토큰 30회/5분, 예약 세션당 60회/1분·IP당 120회/1분, 관리자 OAuth, 링크 재발송(이메일 기준·3분 쿨다운), 예약 조회(예약번호 기준) — `429 RATE_LIMITED` + `Retry-After`
+  - `admin-access-matrix.int.test.ts`: 실제 라우트 목록(`app.swagger()`) 기준 표 — 전 관리자 상태 변경 라우트 CSRF(Origin/Referer) 거부, 미인증 `401`, 역할별 `403 FORBIDDEN`/통과(security-rbac 2.1), 미할당 지점 `403 FORBIDDEN_BRANCH`. **관리자 라우트 추가 시 이 파일의 `ROUTES`에 항목을 넣어야 테스트가 통과한다.**
+  - `adapters.unit.test.ts`(PayPal·Brevo·Telegram·DevGuard, fetch mock), `templates.unit.test.ts`(자동 메일 9종 렌더링·HTML 이스케이프), `public-api-contract.int.test.ts`(공개 API 응답을 zod 스키마로 엄격 검증 + 에러 봉투)
+  - 문서와 다른 동작은 `it.fails`로 고정했다(수정되면 테스트가 실패하므로 `it`으로 바꾼다). 목록은 "현재 상태"의 **테스트로 확인한 버그** 항목 참고.
 - [x] `Dockerfile`(Node 22 alpine, 비루트 실행, HEALTHCHECK), `compose.dev.yml` / `compose.prod.yml`(리소스 제한·로그 로테이션), `deploy/caddy/Caddyfile.{dev,prod}` — 로컬에서 이미지로 migrate·seed·`/health` 확인(`docker compose -f compose.local.yml --profile app up --build`)
 - [x] GitHub Actions 작성: `ci.yml`(PR: typecheck·test·openapi:check·docker build), `deploy.yml`(`dev`/`main` push: arm64 이미지 GHCR 푸시 → Tailscale OAuth client로 VM 접속 → compose·Caddyfile·`ops/` 동기화 → migrate → 롤아웃 → `/health` 실패 시 이전 태그로 롤백) ([infrastructure.md](../architecture/infrastructure.md) 7절)
 - [x] 배포 사전 준비(setup-checklist 2절): Tailscale OAuth client(dev·prod 분리), 배포용 SSH 키(dev·prod 분리), GitHub Environments `dev`/`prod` 시크릿·변수, 배포 결과 텔레그램 알림(dev·prod 모두 테스트 채널) *(2026.12.04)*
