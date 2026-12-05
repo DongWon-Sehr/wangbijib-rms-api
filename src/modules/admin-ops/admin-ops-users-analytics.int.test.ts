@@ -466,14 +466,14 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       expect(await activeSessions(m3.id)).toHaveLength(0);
       expect((await lastLog(m3.id)).action).toBe('USER_DISABLE');
 
+      // PATCH only accepts APPROVED (reactivate) / DISABLED; other statuses fail validation.
       const toRejected = await app.inject({
         method: 'PATCH',
         url: `/api/v1/admin/users/${m3.id}`,
         headers: mutate(adminCookie),
         payload: { approvalStatus: 'REJECTED' },
       });
-      expect(toRejected.statusCode).toBe(409);
-      expect(toRejected.json().error.details).toMatchObject({ reason: 'INVALID_ACCOUNT_STATE', from: 'DISABLED', to: 'REJECTED' });
+      expect(toRejected.statusCode).toBe(400);
 
       const reactivate = await app.inject({
         method: 'PATCH',
@@ -485,7 +485,7 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       expect(reactivate.json().data.approvalStatus).toBe('APPROVED');
       expect((await lastLog(m3.id)).action).toBe('USER_UPDATE');
 
-      // Legacy console flow: PATCH approve/reject a PENDING user without a reason still works.
+      // Legacy compat removed: PATCH can no longer approve/reject a PENDING user (use /approve, /reject).
       const p = await makeUser('VIEWER', 'PENDING');
       const legacyReject = await app.inject({
         method: 'PATCH',
@@ -493,8 +493,28 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
         headers: mutate(adminCookie),
         payload: { approvalStatus: 'REJECTED' },
       });
-      expect(legacyReject.statusCode).toBe(200);
-      expect(legacyReject.json().data.rejectedReason).toBe('관리자 거절');
+      expect(legacyReject.statusCode).toBe(400);
+      const legacyApprove = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/users/${p.id}`,
+        headers: mutate(adminCookie),
+        payload: { approvalStatus: 'APPROVED' },
+      });
+      expect(legacyApprove.statusCode).toBe(409);
+      const disableAgain = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/users/${m3.id}`,
+        headers: mutate(adminCookie),
+        payload: { approvalStatus: 'DISABLED' },
+      });
+      expect(disableAgain.statusCode).toBe(200);
+      const noReason = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/users/${m3.id}`,
+        headers: mutate(adminCookie),
+        payload: { approvalStatus: 'APPROVED' },
+      });
+      expect(noReason.statusCode).toBe(400);
       const pendingToDisabled = await makeUser('VIEWER', 'PENDING');
       const bad = await app.inject({
         method: 'PATCH',
@@ -812,7 +832,8 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
         depositNetSettlementUsd: 92, // 96 + (46 - 50)
       });
       expect(d.byBranch).toHaveLength(1);
-      expect(d.byBranch[0]).toMatchObject({ branchId: b.id, bookedTeams: 3, slotCapacity: 406, count: 4 });
+      expect(d.byBranch[0]).toMatchObject({ branchId: b.id, bookedTeams: 3, slotCapacity: 406 });
+      expect(d.byBranch[0]).not.toHaveProperty('count');
       expect(d.byCountry[0]).toMatchObject({ countryCode: 'US', reservations: 2, share: 0.5 });
       // 2026-12-01 is a Tuesday → ISO week starts Monday 2026-11-30; 12-07 starts the next week.
       expect(d.trend.map((t: { bucket: string }) => t.bucket)).toEqual(['2026-11-30', '2026-12-07']);
@@ -825,14 +846,13 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       });
       expect(month.json().data.trend.map((t: { bucket: string }) => t.bucket)).toEqual(['2026-12']);
 
+      // The pre-8.5 alias /admin/analytics was removed.
       const alias = await app.inject({
         method: 'GET',
         url: `/api/v1/admin/analytics?branchIds=${b.id}&dateFrom=2026-12-01&dateTo=2026-12-07`,
         headers: { cookie: adminCookie },
       });
-      expect(alias.statusCode).toBe(200);
-      expect(alias.json().data.summary.totalReservations).toBe(4);
-      expect(alias.json().data.summary.depositAuthorizedUsd).toBe(0);
+      expect(alias.statusCode).toBe(404);
 
       const tooLong = await app.inject({
         method: 'GET',

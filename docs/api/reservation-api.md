@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.39  
-**최근작성일:** 2026.12.05 19:33:31  
+**버전:** Draft 0.40  
+**최근작성일:** 2026.12.05 22:28:27  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1593,7 +1593,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 - **`POST /admin/users`:** `email`은 소문자로 저장하며 이미 등록된 이메일은 `409 CONFLICT`(`details.reason = "EMAIL_ALREADY_REGISTERED"`). 해당 이메일로 OAuth 최초 로그인 시 기존 계정에 연결된다.
 - **응답:** `POST /admin/users`(`201`)·`/approve`·`/reject`·`/reopen`·`PATCH`는 `GET /admin/users` 항목과 같은 형태의 `data`(`approvedBy`·`approvedAt`·`rejectedReason`·`rejectedAt`·`branchIds` 포함)를 반환한다(`PATCH`는 기존 `ok: true`도 유지).
-- **콘솔 호환(임시):** 구 콘솔이 `PATCH`의 `approvalStatus`로 승인·거절하므로, `PATCH` 경로에서는 `reason`(구 `rejectedReason`도 허용)을 선택값으로 두고 거절 사유 미입력 시 `관리자 거절`을 저장한다. 허용 전이 검사와 세션 무효화·마지막 `ADMIN` 보호는 동일하게 적용한다. 콘솔이 `/approve`·`/reject`·`/reopen`으로 옮긴 뒤 재활성화 사유 필수로 좁힌다.
+- **`PATCH` 상태 변경 범위:** `PATCH`의 `approvalStatus`는 `DISABLED`(비활성화, `APPROVED`에서만) 또는 `APPROVED`(재활성화, `DISABLED`에서만, `reason` 필수)만 받는다. 가입 승인·거절·재심사는 `/approve`·`/reject`·`/reopen`만 사용한다(구 콘솔 호환 경로와 `rejectedReason` 필드는 2026.12.05 제거).
 - **상태 전이 규칙:** 허용 전이는 [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 1.2절 표가 정본이며, 그 외 전이 요청은 `409 CONFLICT`(`details.reason = "INVALID_ACCOUNT_STATE"`)로 거부한다.
 
 **`POST /admin/users/:id/approve` Request**
@@ -1674,7 +1674,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ```
 - `changesJson`: 변경된 필드별 `{ before, after }` diff 객체 (`Record<string, { before: unknown, after: unknown }>`). 변경 필드가 없는 이벤트는 `null` 또는 `{}`을 반환한다.
 
-### 8.5 예약 통계 (`/api/v1/admin/analytics`)
+### 8.5 예약 통계 (`/api/v1/admin/analytics/overview`)
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
@@ -1682,7 +1682,6 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 - **조회 기간 상한:** `dateFrom` ~ `dateTo` 기간은 **최대 366일** 까지 허용하며, 초과 시 `400 VALIDATION_ERROR`를 반환한다.
 - **`groupBy`:** 기본 `day`. `week`는 월요일 시작 주의 시작일(`YYYY-MM-DD`), `month`는 `YYYY-MM`을 `trend[].bucket`으로 쓴다. 비율은 소수 셋째 자리 반올림.
-- **구 경로 별칭:** 구 콘솔 호환을 위해 `GET /admin/analytics`를 같은 응답의 별칭(OpenAPI `deprecated`)으로 유지하며, 응답에 레거시 필드(`summary.depositAuthorizedUsd`, `byBranch[].count`·`pax`, `byCountry[].count`)를 함께 담는다. 콘솔 이전 후 별칭과 레거시 필드를 제거한다.
 - **권한 필터링:** `MANAGER`/`VIEWER`는 본인에게 허용된 지점(`user_branch_permissions`) 범위로 자동 필터링되며, 미허용 지점이 `branchIds`에 포함되면 `403 FORBIDDEN_BRANCH`를 반환한다.
 - **산출 기준 (분모가 `0`인 비율 지표는 `null` 반환, `PENDING_PAYMENT`·`EXPIRED` 제외):**
   - `bookingRate` (예약율): `(CONFIRMED + NO_SHOW) ÷ totalSlotCapacity` (기간 내 가용 슬롯 총합은 `slot_overrides` > `slot_defaults` 기준, `branch_operating_hours`(공휴일 일요일 영업시간 적용 포함) 정기 휴무·영업시간 외·브레이크타임 제외)
