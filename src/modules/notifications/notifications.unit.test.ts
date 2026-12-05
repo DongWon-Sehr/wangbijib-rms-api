@@ -3,7 +3,11 @@ import { DevGuardEmailAdapter, FakeEmailAdapter } from '../../adapters/email/bre
 import { DevGuardTelegramAdapter, FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { suggestEmailCorrection } from './email-typo.js';
 import { deriveEmailBounceStatus, deriveTelegramStatus } from './status-helper.js';
-import { formatReservationTelegramText, renderSystemEmail } from './templates.js';
+import {
+  formatKoVisitDateTime,
+  formatReservationTelegramText,
+  renderSystemEmail,
+} from './templates.js';
 
 describe('Stage 3 notification unit logic', () => {
   it('suggests corrections for 15 canonical domains within Damerau-Levenshtein <= 2', () => {
@@ -49,12 +53,58 @@ describe('Stage 3 notification unit logic', () => {
       notes: 'Window seat',
       internalNotes: 'VIP guest',
     });
-    expect(text).toContain('🟢 [신규] 종로점 예약알림');
+    expect(text.split('\n').slice(0, 3)).toEqual([
+      '🟢 [신규] 종로점 예약알림',
+      '- 예약번호: WBJ-8K3P2M',
+      '- 방문일: 2026-12-25 (금) 7:00 PM',
+    ]);
     expect(text).toContain('- 연락처: +1******1234');
     expect(text).toContain('- 관리자메모:\nVIP guest');
-    expect(text).toContain('- 예약번호: WBJ-8K3P2M');
+    expect(text).not.toContain('KST');
+    expect(text).not.toContain('보증금');
     expect(text).not.toContain('+14155551234');
     expect(text).not.toContain('/r/');
+  });
+
+  it('shows the deposit line only for group bookings, escapes HTML and renders the console link text', () => {
+    const base = {
+      tag: '[변경]' as const,
+      branchNameKo: '왕비집 명동점',
+      reservationCode: 'WBJ-AAAAAA',
+      reservedDate: '2026-12-07',
+      slotTime: '18:30',
+      guestName: 'Tom <b>&</b>',
+      guestPhone: '+821012345678',
+      notes: '<script>x</script>',
+      consoleUrl: 'https://console.example.com/reservations?a=1&b="2"',
+    };
+    const eight = formatReservationTelegramText({ ...base, pax: 8, depositStatus: 'NA' });
+    expect(eight).not.toContain('보증금');
+    expect(eight).toContain('- 방문일: 2026-12-07 (월) 6:30 PM');
+    expect(eight).toContain('- 이름: Tom &lt;b&gt;&amp;&lt;/b&gt;');
+    expect(eight).toContain('&lt;script&gt;x&lt;/script&gt;');
+    expect(eight).not.toContain('<script>');
+    expect(eight).toContain(
+      '<a href="https://console.example.com/reservations?a=1&amp;b=%222%22">예약 상세보기</a>',
+    );
+
+    const nine = formatReservationTelegramText({ ...base, pax: 9, depositStatus: 'AUTHORIZED' });
+    expect(nine).toContain('- 보증금: AUTHORIZED');
+
+    const noLink = formatReservationTelegramText({
+      ...base,
+      pax: 2,
+      depositStatus: 'NA',
+      consoleUrl: 'javascript:alert(1)',
+    });
+    expect(noLink).not.toContain('<a ');
+  });
+
+  it('formats visit date with Korean weekday and 12-hour clock', () => {
+    expect(formatKoVisitDateTime('2026-12-07', '12:05')).toBe('2026-12-07 (월) 12:05 PM');
+    expect(formatKoVisitDateTime('2026-12-06', '00:00')).toBe('2026-12-06 (일) 12:00 AM');
+    expect(formatKoVisitDateTime('2026-12-05', '11:59')).toBe('2026-12-05 (토) 11:59 AM');
+    expect(formatKoVisitDateTime('2026-12-08', '23:30:00')).toBe('2026-12-08 (화) 11:30 PM');
   });
 
   it('derives emailBounceStatus with order-guard and telegramStatus per target', () => {
@@ -97,10 +147,11 @@ describe('Stage 3 notification unit logic', () => {
 
     const fakeTg = new FakeTelegramAdapter();
     const tgGuard = new DevGuardTelegramAdapter(fakeTg, '-100TEST');
-    await tgGuard.sendMessage({ chatId: '-100BRANCH', text: '[신규] 왕비집 종로점' });
+    await tgGuard.sendMessage({ chatId: '-100BRANCH', text: '[신규] 왕비집 종로점', parseMode: 'HTML' });
     expect(fakeTg.sent[0]).toEqual({
       chatId: '-100TEST',
       text: '[DEV] [신규] 왕비집 종로점',
+      parseMode: 'HTML',
     });
   });
 });

@@ -31,6 +31,7 @@ export interface TelegramOutboxPayload {
   targetLabel?: string;
   eventType: string;
   text: string;
+  parseMode?: 'HTML';
   branchId?: string | null;
 }
 
@@ -175,6 +176,7 @@ async function runSingleJob(job: typeof outboxJobs.$inferSelect, deps: OutboxDep
       const res = await deps.telegram.sendMessage({
         chatId: p.chatId,
         text: p.text,
+        ...(p.parseMode ? { parseMode: p.parseMode } : {}),
         ...(p.targetLabel ? { targetLabel: p.targetLabel } : {}),
       });
       await deps.db.insert(telegramLogs).values({
