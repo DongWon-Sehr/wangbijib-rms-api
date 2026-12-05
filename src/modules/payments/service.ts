@@ -687,6 +687,223 @@ export async function adminRetryDeposit(
   return { reservationId, retriedCount: deadJobs.length };
 }
 
+type WebhookResource = Record<string, unknown>;
+
+function relatedId(resource: WebhookResource, key: 'order_id' | 'authorization_id'): string | null {
+  const related = (resource.supplementary_data as { related_ids?: Record<string, string> } | undefined)
+    ?.related_ids;
+  return related?.[key] ?? null;
+}
+
+function moneyValue(v: unknown): number | null {
+  const value = (v as { value?: string } | undefined)?.value;
+  return value != null ? Number(value) : null;
+}
+
+// PAYMENT.AUTHORIZATION.CREATED: a hold approved after its 15-min TTL (or for a dead reservation)
+// is released right away; in-TTL holds are left to the authorize call (api 9.1).
+async function handleLateAuthorizationWebhook(
+  deps: PaymentServiceDeps,
+  resource: WebhookResource,
+  now: Date,
+): Promise<boolean> {
+  const authId = String(resource.id);
+  const orderId = relatedId(resource, 'order_id');
+  if (!orderId) return false;
+  const [payRow] = await deps.db
+    .select({ payment: reservationPayments, reservation: reservations })
+    .from(reservationPayments)
+    .innerJoin(reservations, eq(reservations.id, reservationPayments.reservationId))
+    .where(eq(reservationPayments.orderId, orderId))
+    .limit(1);
+  if (!payRow || payRow.payment.authorizationId) return false;
+  const { payment, reservation } = payRow;
+  const ttlPassed = payment.pendingExpiresAt != null && payment.pendingExpiresAt <= now;
+  const late =
+    payment.status === 'EXPIRED' ||
+    (payment.status === 'CREATED' &&
+      (ttlPassed || reservation.status === 'EXPIRED' || reservation.status === 'CANCELLED'));
+  if (!late) return false;
+
+  await deps.db.transaction(async (tx) => {
+    await tx
+      .update(reservationPayments)
+      .set({ authorizationId: authId, status: 'VOID_PENDING', updatedAt: now })
+      .where(eq(reservationPayments.id, payment.id));
+    await enqueueDepositVoid(tx, {
+      reservationId: reservation.id,
+      branchId: reservation.branchId,
+      payment: { id: payment.id, authorizationId: authId },
+      keepReservationStatus: true,
+      ...(payment.paymentKind === 'INITIAL' ? { notify: 'PAYMENT_EXPIRED_VOIDED' as const } : {}),
+      now,
+    });
+    await writeActivityLog(tx, {
+      actorType: 'SYSTEM',
+      action: 'PAYMENT_LATE_AUTH_VOIDED',
+      targetType: 'PAYMENT',
+      targetId: payment.id,
+      targetSummary: reservation.reservationCode,
+      details: 'PAYMENT.AUTHORIZATION.CREATED webhook after TTL expiry',
+    });
+  });
+  triggerOutboxImmediate(deps.notifications.outbox);
+  return true;
+}
+
+async function findPaymentForCapture(deps: PaymentServiceDeps, resource: WebhookResource) {
+  const captureId = resource.id ? String(resource.id) : null;
+  const authId = relatedId(resource, 'authorization_id');
+  if (captureId) {
+    const [byCapture] = await deps.db
+      .select()
+      .from(reservationPayments)
+      .where(eq(reservationPayments.captureId, captureId))
+      .limit(1);
+    if (byCapture) return byCapture;
+  }
+  if (!authId) return null;
+  const [byAuth] = await deps.db
+    .select()
+    .from(reservationPayments)
+    .where(eq(reservationPayments.authorizationId, authId))
+    .limit(1);
+  return byAuth ?? null;
+}
+
+// PAYMENT.CAPTURE.COMPLETED: converges a capture whose outbox job did not record it (split-brain).
+async function handleCaptureCompletedWebhook(
+  deps: PaymentServiceDeps,
+  resource: WebhookResource,
+  now: Date,
+): Promise<boolean> {
+  const payment = await findPaymentForCapture(deps, resource);
+  if (!payment) return false;
+  const breakdown = resource.seller_receivable_breakdown as
+    | { paypal_fee?: unknown; net_amount?: unknown }
+    | undefined;
+  const fee = moneyValue(breakdown?.paypal_fee);
+  const net = moneyValue(breakdown?.net_amount);
+  if (payment.status !== 'AUTHORIZED' && payment.status !== 'CAPTURE_DECLINED') {
+    // Already recorded by the outbox handler: only backfill a missing fee breakdown.
+    if (payment.status === 'CAPTURED' && payment.paypalFee == null && fee != null) {
+      await deps.db
+        .update(reservationPayments)
+        .set({ paypalFee: fee.toFixed(2), netAmount: net?.toFixed(2) ?? null, updatedAt: now })
+        .where(eq(reservationPayments.id, payment.id));
+    }
+    return true;
+  }
+  const amount = moneyValue(resource.amount) ?? Number(payment.authorizedAmount);
+  await deps.db.transaction(async (tx) => {
+    await tx
+      .update(reservationPayments)
+      .set({
+        status: 'CAPTURED',
+        captureId: String(resource.id),
+        capturedAmount: amount.toFixed(2),
+        paypalFee: fee?.toFixed(2) ?? null,
+        netAmount: net?.toFixed(2) ?? null,
+        capturedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(reservationPayments.id, payment.id));
+    await tx
+      .update(reservations)
+      .set({ depositStatus: 'CAPTURED', updatedAt: now })
+      .where(eq(reservations.id, payment.reservationId));
+    await writeActivityLog(tx, {
+      actorType: 'SYSTEM',
+      action: 'PAYMENT_RECONCILE',
+      targetType: 'PAYMENT',
+      targetId: payment.id,
+      targetSummary: `$${amount.toFixed(2)} USD`,
+      details: 'PAYMENT.CAPTURE.COMPLETED webhook',
+    });
+  });
+  return true;
+}
+
+// PAYMENT.CAPTURE.DENIED: asynchronous decline (payment-and-deposit-policy.md 4.6.0).
+async function handleCaptureDeniedWebhook(
+  deps: PaymentServiceDeps,
+  resource: WebhookResource,
+  now: Date,
+): Promise<boolean> {
+  const payment = await findPaymentForCapture(deps, resource);
+  if (!payment) return false;
+  if (payment.status === 'CAPTURE_DECLINED') return true;
+  await deps.db.transaction(async (tx) => {
+    await tx
+      .update(reservationPayments)
+      .set({ status: 'CAPTURE_DECLINED', updatedAt: now })
+      .where(eq(reservationPayments.id, payment.id));
+    await tx
+      .update(reservations)
+      .set({ depositStatus: 'CAPTURE_DECLINED', updatedAt: now })
+      .where(eq(reservations.id, payment.reservationId));
+    await writeActivityLog(tx, {
+      actorType: 'SYSTEM',
+      action: 'PAYMENT_CAPTURE_DECLINED',
+      targetType: 'PAYMENT',
+      targetId: payment.id,
+      targetSummary: `$${payment.authorizedAmount} USD`,
+      details: 'PAYMENT.CAPTURE.DENIED webhook',
+    });
+  });
+  await sendSystemAlertTelegram(
+    deps.notifications.outbox,
+    'CAPTURE_DECLINED',
+    `[업무] 보증금 매입 거절 (CAPTURE_DECLINED)\n예약 ID: ${payment.reservationId}\n금액: $${Number(payment.authorizedAmount).toFixed(2)} USD`,
+  );
+  return true;
+}
+
+// PAYMENT.CAPTURE.REFUNDED: resource is the refund; its "up" link points at the capture.
+async function handleCaptureRefundedWebhook(
+  deps: PaymentServiceDeps,
+  resource: WebhookResource,
+  now: Date,
+): Promise<boolean> {
+  const links = (resource.links as Array<{ rel?: string; href?: string }> | undefined) ?? [];
+  const captureId = links.find((l) => l.rel === 'up')?.href?.split('/').pop() ?? null;
+  if (!captureId) return false;
+  const [payment] = await deps.db
+    .select()
+    .from(reservationPayments)
+    .where(eq(reservationPayments.captureId, captureId))
+    .limit(1);
+  if (!payment || !payment.capturedAmount) return false;
+
+  const refundId = String(resource.id);
+  const total = moneyValue(
+    (resource.seller_payable_breakdown as { total_refunded_amount?: unknown } | undefined)
+      ?.total_refunded_amount,
+  );
+  const thisRefund = moneyValue(resource.amount) ?? 0;
+  const previous = Number(payment.refundedAmount ?? 0);
+  // Our own refund (same refund id) is already counted; a PayPal-side refund adds on top.
+  const refunded = total ?? (payment.refundId === refundId ? previous : previous + thisRefund);
+  const status = refunded >= Number(payment.capturedAmount) ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
+  await deps.db.transaction(async (tx) => {
+    await tx
+      .update(reservationPayments)
+      .set({
+        status,
+        refundedAmount: refunded.toFixed(2),
+        ...(payment.refundId ? {} : { refundId }),
+        refundedAt: payment.refundedAt ?? now,
+        updatedAt: now,
+      })
+      .where(eq(reservationPayments.id, payment.id));
+    await tx
+      .update(reservations)
+      .set({ depositStatus: status, updatedAt: now })
+      .where(eq(reservations.id, payment.reservationId));
+  });
+  return true;
+}
+
 // 9.1 POST /webhooks/paypal
 export async function handlePayPalWebhook(
   deps: PaymentServiceDeps,
@@ -770,12 +987,42 @@ export async function handlePayPalWebhook(
         );
       processed = true;
     }
+  } else if (eventType === 'PAYMENT.AUTHORIZATION.CREATED' && resource.id) {
+    processed = await handleLateAuthorizationWebhook(deps, resource, now);
+  } else if (eventType === 'PAYMENT.CAPTURE.COMPLETED' && resource.id) {
+    processed = await handleCaptureCompletedWebhook(deps, resource, now);
+  } else if (eventType === 'PAYMENT.CAPTURE.DENIED') {
+    processed = await handleCaptureDeniedWebhook(deps, resource, now);
+  } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' && resource.id) {
+    processed = await handleCaptureRefundedWebhook(deps, resource, now);
   } else if (eventType === 'PAYMENT.AUTHORIZATION.EXPIRED' && resource.id) {
     const authId = String(resource.id);
+    const [before] = await deps.db
+      .select()
+      .from(reservationPayments)
+      .where(eq(reservationPayments.authorizationId, authId))
+      .limit(1);
     await deps.db
       .update(reservationPayments)
       .set({ status: 'EXPIRED', updatedAt: now })
       .where(eq(reservationPayments.authorizationId, authId));
+    // Only the reservation's active hold drives deposit_status (api 9.1).
+    if (before?.status === 'AUTHORIZED') {
+      await deps.db
+        .update(reservations)
+        .set({ depositStatus: 'EXPIRED', updatedAt: now })
+        .where(eq(reservations.id, before.reservationId));
+    }
+    if (before) {
+      await writeActivityLog(deps.db, {
+        actorType: 'SYSTEM',
+        action: 'PAYMENT_EXPIRE',
+        targetType: 'PAYMENT',
+        targetId: before.id,
+        targetSummary: authId,
+        details: 'PAYMENT.AUTHORIZATION.EXPIRED webhook',
+      });
+    }
     await sendSystemAlertTelegram(
       deps.notifications.outbox,
       'PAYPAL_AUTH_EXPIRED',

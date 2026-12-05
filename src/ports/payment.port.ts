@@ -53,6 +53,13 @@ export interface PaymentProviderPort {
     requestId: string;
   }): Promise<RefundCaptureResult>;
 
+  // Read-only status lookups used to reconcile retried outbox jobs (payment-and-deposit-policy.md 6.4).
+  // PayPal statuses, e.g. authorization CREATED | CAPTURED | PARTIALLY_CAPTURED | VOIDED | EXPIRED | DENIED,
+  // capture COMPLETED | DECLINED | PARTIALLY_REFUNDED | REFUNDED | PENDING.
+  getAuthorization(input: { authorizationId: string }): Promise<{ status: string }>;
+
+  getCapture(input: { captureId: string }): Promise<{ status: string }>;
+
   verifyWebhookSignature(input: {
     headers: Record<string, string | string[] | undefined>;
     body: Record<string, unknown>;

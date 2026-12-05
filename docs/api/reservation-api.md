@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.29  
-**최근작성일:** 2026.12.05 16:10:35  
+**버전:** Draft 0.30  
+**최근작성일:** 2026.12.05 16:14:45  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1750,6 +1750,12 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 - `PAYMENT.AUTHORIZATION.EXPIRED` → 해당 `reservation_payments.status = "EXPIRED"` 반영, 예약의 활성 결제 건인 경우 `reservations.deposit_status = "EXPIRED"` (날짜 연기 재가승인 규칙상 방문·노쇼 처리 전 만료는 발생하지 않아야 하므로 이상 상황으로 알림 채널 `[시스템]` 경보)
 
 이미 처리된 `event.id`는 재처리 없이 `200 OK`를 반환한다. 서명 검증 실패 시 `401 UNAUTHORIZED`를 반환한다.
+
+**결제 행 매칭 및 처리 세부 (구현 확정):**
+- `AUTHORIZATION.CREATED`: `resource.supplementary_data.related_ids.order_id`로 결제 행을 찾는다. 이미 `authorization_id`가 기록된 행(정상 `authorize` 완료)과 TTL 이내 `CREATED` 행은 처리하지 않는다(`processed: false`, `authorize` 호출이 처리). 결제 행이 `EXPIRED`이거나, `CREATED`인데 `pending_expires_at` 경과 또는 예약이 `EXPIRED`/`CANCELLED`면 `VOID_PENDING` + `PAYPAL_VOID`(예약 `deposit_status` 유지) + `PAYMENT_LATE_AUTH_VOIDED` 감사 로그. `INITIAL` 주문이면 Void 성공 후 `PAYMENT_EXPIRED_VOIDED` 메일 + 알림 채널 `[업무]`.
+- `CAPTURE.COMPLETED` / `CAPTURE.DENIED`: `capture_id`(= `resource.id`) 또는 `related_ids.authorization_id`로 결제 행을 찾는다. `COMPLETED`는 결제 행이 아직 `AUTHORIZED`/`CAPTURE_DECLINED`일 때만 `CAPTURED`·금액·`paypal_fee`·`net_amount`를 기록하고(`PAYMENT_RECONCILE`), 이미 `CAPTURED`면 비어 있는 수수료만 보충한다. `DENIED`는 `CAPTURE_DECLINED` + `PAYMENT_CAPTURE_DECLINED` + `[업무]` 경보.
+- `CAPTURE.REFUNDED`: `resource`는 환불 객체이며 `links[rel="up"]`의 마지막 경로가 `capture_id`다. 누적 환불액은 `seller_payable_breakdown.total_refunded_amount`(없으면 기존 `refunded_amount` + 이번 금액, 같은 `refund_id`는 중복 가산하지 않음).
+- `AUTHORIZATION.EXPIRED`: 결제 행이 직전까지 `AUTHORIZED`(활성 가승인)였을 때만 예약 `deposit_status = "EXPIRED"`, `PAYMENT_EXPIRE` 감사 로그.
 
 ### 9.2 `POST /webhooks/brevo`
 **Brevo** 의 `delivered`, `hard_bounce`, `soft_bounce`, `blocked` 이벤트를 수신해 **`email_logs`만 갱신** 한다(`reservations`는 갱신하지 않음). 예약의 `emailBounceStatus`는 `email_logs`에서 조회 시 계산되므로(6.4절) 바운스는 관리자 콘솔 바운스 목록 및 상단 알림(Bell)에 즉시 반영되고, 이벤트 도착 순서가 뒤바뀌어도 수신 주소·시각 기준으로 자연스럽게 정합성이 유지된다.

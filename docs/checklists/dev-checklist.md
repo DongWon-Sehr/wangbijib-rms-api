@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.05 16:11:34  
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.05 16:14:45  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -135,6 +135,9 @@
 - [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
 - [x] 방문일 +3일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
 - [x] PayPal Webhook + `webhook_events` 멱등성 (9절, 5.3절) — 배포 후 PayPal 앱에 URL 등록 (setup-checklist)
+- [x] Webhook 이벤트 처리 확장: `AUTHORIZATION.CREATED`(TTL 경과 지연 승인 Void), `CAPTURE.COMPLETED`/`DENIED`/`REFUNDED`, `AUTHORIZATION.EXPIRED` 활성 가승인만 `deposit_status` 반영 (api 9.1절)
+- [x] Outbox Split-brain 정합화: 재시도 작업은 PayPal 호출 전 `getAuthorization`/`getCapture`로 실제 상태 조회 후 DB만 수렴(`PAYMENT_RECONCILE`), 불일치는 `[시스템]` `PG_DB_MISMATCH` (결제 정책 6.4절)
+  - [ ] *(보류 — Sandbox)* PayPal Sandbox 웹훅 시뮬레이터로 `PAYMENT.CAPTURE.*`·`AUTHORIZATION.CREATED` 실제 payload 필드(`supplementary_data.related_ids`, 환불 `links[rel=up]`, `seller_payable_breakdown.total_refunded_amount`) 확인. 웹훅 구독 목록에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED`·`DENIED`·`REFUNDED` 포함 여부 확인 (setup-checklist)
 
 ## 5. 운영 기능
 
