@@ -4,6 +4,7 @@ import { ValidationError } from '../../infra/http/errors.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import {
   cancelManageBodySchema,
@@ -36,6 +37,7 @@ export interface PublicManageRoutesOptions {
   clock: ClockPort;
   botProtection: BotProtectionPort;
   rateLimiter: RateLimiter;
+  payment?: PaymentProviderPort;
   notifications?: NotificationRuntimeConfig;
 }
 
@@ -58,6 +60,7 @@ export const publicManageRoutes: FastifyPluginAsyncZod<PublicManageRoutesOptions
       bookingOrigin: opts.bookingOrigin,
       clock: opts.clock,
       botProtection: opts.botProtection,
+      ...(opts.payment ? { payment: opts.payment } : {}),
       ...(opts.notifications ? { notifications: opts.notifications } : {}),
     };
   };

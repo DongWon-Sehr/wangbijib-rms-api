@@ -162,6 +162,7 @@ export async function buildApp(deps: AppDeps) {
     clock: adapters.clock,
     botProtection: adapters.botProtection,
     rateLimiter,
+    payment: adapters.payment,
     ...(notificationConfig ? { notifications: notificationConfig } : {}),
   });
 

@@ -1419,288 +1419,30 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "reservationCode": {
-                          "type": "string"
-                        },
-                        "version": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
-                        },
-                        "branch": {
+                      "oneOf": [
+                        {
                           "type": "object",
                           "properties": {
-                            "id": {
-                              "type": "string",
-                              "format": "uuid",
-                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                            },
-                            "slug": {
+                            "reservationCode": {
                               "type": "string"
                             },
-                            "nameI18n": {
+                            "version": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "branch": {
                               "type": "object",
                               "properties": {
-                                "en": {
-                                  "type": "string"
-                                },
-                                "ko": {
-                                  "type": "string"
-                                },
-                                "ja": {
-                                  "type": "string"
-                                },
-                                "zh": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "en",
-                                "ko"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "address": {
-                              "type": "string"
-                            },
-                            "googleMapLink": {
-                              "type": [
-                                "string",
-                                "null"
-                              ]
-                            },
-                            "maxPax": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "bookingCutoffHours": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "modifyCutoffMinutes": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "cancelCutoffMinutes": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "maxAdvanceDays": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "slug",
-                            "nameI18n",
-                            "address",
-                            "googleMapLink",
-                            "maxPax",
-                            "bookingCutoffHours",
-                            "modifyCutoffMinutes",
-                            "cancelCutoffMinutes",
-                            "maxAdvanceDays"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "reservedDate": {
-                          "type": "string",
-                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-                        },
-                        "slotTime": {
-                          "type": "string",
-                          "pattern": "^\\d{2}:\\d{2}$"
-                        },
-                        "pax": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
-                        },
-                        "guestName": {
-                          "type": "string"
-                        },
-                        "guestEmail": {
-                          "type": "string"
-                        },
-                        "guestPhone": {
-                          "type": "string"
-                        },
-                        "notes": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "locale": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "PENDING_PAYMENT",
-                            "CONFIRMED",
-                            "NO_SHOW",
-                            "CANCELLED",
-                            "EXPIRED"
-                          ]
-                        },
-                        "depositStatus": {
-                          "type": "string",
-                          "enum": [
-                            "NA",
-                            "PENDING",
-                            "AUTHORIZED",
-                            "CAPTURED",
-                            "VOIDED",
-                            "EXPIRED",
-                            "PARTIALLY_REFUNDED",
-                            "REFUNDED",
-                            "CAPTURE_DECLINED",
-                            "TRANSFERRED"
-                          ]
-                        },
-                        "totalAuthorizedAmountUsd": {
-                          "type": "number"
-                        },
-                        "depositExpiresAt": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "format": "date-time",
-                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "payments": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string",
-                                "format": "uuid",
-                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                              },
-                              "paymentKind": {
-                                "type": "string",
-                                "enum": [
-                                  "INITIAL",
-                                  "INCREMENTAL"
-                                ]
-                              },
-                              "currency": {
-                                "type": "string"
-                              },
-                              "authorizedAmountUsd": {
-                                "type": "number"
-                              },
-                              "capturedAmountUsd": {
-                                "type": [
-                                  "number",
-                                  "null"
-                                ]
-                              },
-                              "status": {
-                                "type": "string"
-                              },
-                              "expiresAt": {
-                                "anyOf": [
-                                  {
-                                    "type": "string",
-                                    "format": "date-time",
-                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-                                  },
-                                  {
-                                    "type": "null"
-                                  }
-                                ]
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "paymentKind",
-                              "currency",
-                              "authorizedAmountUsd",
-                              "capturedAmountUsd",
-                              "status",
-                              "expiresAt"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "cancellationPreview": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "tier": {
+                                "id": {
                                   "type": "string",
-                                  "enum": [
-                                    "D3_OR_EARLIER",
-                                    "D2",
-                                    "D1",
-                                    "SAME_DAY"
-                                  ]
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                                 },
-                                "penaltyRate": {
-                                  "anyOf": [
-                                    {
-                                      "type": "number",
-                                      "enum": [
-                                        0
-                                      ]
-                                    },
-                                    {
-                                      "type": "number",
-                                      "enum": [
-                                        50
-                                      ]
-                                    },
-                                    {
-                                      "type": "number",
-                                      "enum": [
-                                        100
-                                      ]
-                                    }
-                                  ]
+                                "slug": {
+                                  "type": "string"
                                 },
-                                "penaltyAmountUsd": {
-                                  "type": "number"
-                                },
-                                "releaseAmountUsd": {
-                                  "type": "number"
-                                }
-                              },
-                              "required": [
-                                "tier",
-                                "penaltyRate",
-                                "penaltyAmountUsd",
-                                "releaseAmountUsd"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "transferredTo": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "branchNameI18n": {
+                                "nameI18n": {
                                   "type": "object",
                                   "properties": {
                                     "en": {
@@ -1721,74 +1463,434 @@
                                     "ko"
                                   ],
                                   "additionalProperties": false
+                                },
+                                "address": {
+                                  "type": "string"
+                                },
+                                "googleMapLink": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "maxPax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "bookingCutoffHours": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "modifyCutoffMinutes": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "cancelCutoffMinutes": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "maxAdvanceDays": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "required": [
-                                "branchNameI18n"
+                                "id",
+                                "slug",
+                                "nameI18n",
+                                "address",
+                                "googleMapLink",
+                                "maxPax",
+                                "bookingCutoffHours",
+                                "modifyCutoffMinutes",
+                                "cancelCutoffMinutes",
+                                "maxAdvanceDays"
                               ],
                               "additionalProperties": false
                             },
-                            {
-                              "type": "null"
+                            "reservedDate": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                            },
+                            "slotTime": {
+                              "type": "string",
+                              "pattern": "^\\d{2}:\\d{2}$"
+                            },
+                            "pax": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "guestName": {
+                              "type": "string"
+                            },
+                            "guestEmail": {
+                              "type": "string"
+                            },
+                            "guestPhone": {
+                              "type": "string"
+                            },
+                            "notes": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "locale": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "PENDING_PAYMENT",
+                                "CONFIRMED",
+                                "NO_SHOW",
+                                "CANCELLED",
+                                "EXPIRED"
+                              ]
+                            },
+                            "depositStatus": {
+                              "type": "string",
+                              "enum": [
+                                "NA",
+                                "PENDING",
+                                "AUTHORIZED",
+                                "CAPTURED",
+                                "VOIDED",
+                                "EXPIRED",
+                                "PARTIALLY_REFUNDED",
+                                "REFUNDED",
+                                "CAPTURE_DECLINED",
+                                "TRANSFERRED"
+                              ]
+                            },
+                            "totalAuthorizedAmountUsd": {
+                              "type": "number"
+                            },
+                            "depositExpiresAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "payments": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "paymentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "INITIAL",
+                                      "INCREMENTAL"
+                                    ]
+                                  },
+                                  "currency": {
+                                    "type": "string"
+                                  },
+                                  "authorizedAmountUsd": {
+                                    "type": "number"
+                                  },
+                                  "capturedAmountUsd": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
+                                  "status": {
+                                    "type": "string"
+                                  },
+                                  "expiresAt": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "paymentKind",
+                                  "currency",
+                                  "authorizedAmountUsd",
+                                  "capturedAmountUsd",
+                                  "status",
+                                  "expiresAt"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "cancellationPreview": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "tier": {
+                                      "type": "string",
+                                      "enum": [
+                                        "D3_OR_EARLIER",
+                                        "D2",
+                                        "D1",
+                                        "SAME_DAY"
+                                      ]
+                                    },
+                                    "penaltyRate": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number",
+                                          "enum": [
+                                            0
+                                          ]
+                                        },
+                                        {
+                                          "type": "number",
+                                          "enum": [
+                                            50
+                                          ]
+                                        },
+                                        {
+                                          "type": "number",
+                                          "enum": [
+                                            100
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    "penaltyAmountUsd": {
+                                      "type": "number"
+                                    },
+                                    "releaseAmountUsd": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "tier",
+                                    "penaltyRate",
+                                    "penaltyAmountUsd",
+                                    "releaseAmountUsd"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "transferredTo": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "branchNameI18n": {
+                                      "type": "object",
+                                      "properties": {
+                                        "en": {
+                                          "type": "string"
+                                        },
+                                        "ko": {
+                                          "type": "string"
+                                        },
+                                        "ja": {
+                                          "type": "string"
+                                        },
+                                        "zh": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "en",
+                                        "ko"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": [
+                                    "branchNameI18n"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "canModify": {
+                              "type": "boolean"
+                            },
+                            "canCancel": {
+                              "type": "boolean"
+                            },
+                            "modifyCutoffAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "cancelCutoffAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "requiresAdditionalDeposit": {
+                              "type": "boolean",
+                              "enum": [
+                                false
+                              ]
+                            },
+                            "manageToken": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
-                          ]
+                          },
+                          "required": [
+                            "reservationCode",
+                            "version",
+                            "branch",
+                            "reservedDate",
+                            "slotTime",
+                            "pax",
+                            "guestName",
+                            "guestEmail",
+                            "guestPhone",
+                            "notes",
+                            "locale",
+                            "status",
+                            "depositStatus",
+                            "totalAuthorizedAmountUsd",
+                            "depositExpiresAt",
+                            "payments",
+                            "cancellationPreview",
+                            "transferredTo",
+                            "canModify",
+                            "canCancel",
+                            "modifyCutoffAt",
+                            "cancelCutoffAt",
+                            "requiresAdditionalDeposit",
+                            "manageToken"
+                          ],
+                          "additionalProperties": false
                         },
-                        "canModify": {
-                          "type": "boolean"
-                        },
-                        "canCancel": {
-                          "type": "boolean"
-                        },
-                        "modifyCutoffAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-                        },
-                        "cancelCutoffAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-                        },
-                        "requiresAdditionalDeposit": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
-                        },
-                        "manageToken": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
+                        {
+                          "type": "object",
+                          "properties": {
+                            "requiresAdditionalDeposit": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ]
+                            },
+                            "reauthorizationReason": {
+                              "type": "string",
+                              "enum": [
+                                "PAX_INCREASE",
+                                "DATE_EXPIRY",
+                                "BOTH"
+                              ]
+                            },
+                            "reservationCode": {
+                              "type": "string"
+                            },
+                            "currentAuthorizedTotalUsd": {
+                              "type": "number"
+                            },
+                            "newDepositAmountUsd": {
+                              "type": "number"
+                            },
+                            "paymentExpiresAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "pendingChanges": {
+                              "type": "object",
+                              "properties": {
+                                "reservedDate": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                },
+                                "slotTime": {
+                                  "type": "string",
+                                  "pattern": "^\\d{2}:\\d{2}$"
+                                },
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "notes": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "reservedDate",
+                                "slotTime",
+                                "pax",
+                                "notes"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "paypal": {
+                              "type": "object",
+                              "properties": {
+                                "orderId": {
+                                  "type": "string"
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "enum": [
+                                    "USD"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "orderId",
+                                "currency",
+                                "amount"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "requiresAdditionalDeposit",
+                            "reauthorizationReason",
+                            "reservationCode",
+                            "currentAuthorizedTotalUsd",
+                            "newDepositAmountUsd",
+                            "paymentExpiresAt",
+                            "pendingChanges",
+                            "paypal"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "reservationCode",
-                        "version",
-                        "branch",
-                        "reservedDate",
-                        "slotTime",
-                        "pax",
-                        "guestName",
-                        "guestEmail",
-                        "guestPhone",
-                        "notes",
-                        "locale",
-                        "status",
-                        "depositStatus",
-                        "totalAuthorizedAmountUsd",
-                        "depositExpiresAt",
-                        "payments",
-                        "cancellationPreview",
-                        "transferredTo",
-                        "canModify",
-                        "canCancel",
-                        "modifyCutoffAt",
-                        "cancelCutoffAt",
-                        "requiresAdditionalDeposit",
-                        "manageToken"
-                      ],
-                      "additionalProperties": false
+                      ]
                     }
                   },
                   "required": [
@@ -5744,10 +5846,22 @@
                         "reservationCode": {
                           "type": "string"
                         },
+                        "status": {
+                          "type": "string"
+                        },
+                        "reservedDate": {
+                          "type": "string"
+                        },
+                        "slotTime": {
+                          "type": "string"
+                        },
                         "pax": {
                           "type": "integer",
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
+                        },
+                        "depositStatus": {
+                          "type": "string"
                         },
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
@@ -5761,7 +5875,11 @@
                       },
                       "required": [
                         "reservationCode",
+                        "status",
+                        "reservedDate",
+                        "slotTime",
                         "pax",
+                        "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt"
                       ],
