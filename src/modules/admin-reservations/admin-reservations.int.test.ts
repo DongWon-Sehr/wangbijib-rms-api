@@ -13,6 +13,8 @@ import {
   activityLogs,
   adminUsers,
   branches,
+  outboxJobs,
+  telegramChannels,
   userBranchPermissions,
 } from '../../infra/db/schema/index.js';
 import { createAdminSession } from '../auth/session.js';
@@ -356,5 +358,177 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       .from(activityLogs)
       .where(eq(activityLogs.action, 'RESERVATION_TRANSFER'));
     expect(logs.length).toBe(2);
+  });
+  it('enqueues customer mail + branch/HQ telegram for admin create/update/cancel/no-show/transfer', async () => {
+    clock.set('2026-12-24T00:00:00.000Z');
+    await db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, jongnoId));
+    await db.update(branches).set({ telegramChatId: '-100central' }).where(eq(branches.id, centralId));
+    await db
+      .insert(telegramChannels)
+      .values({ code: 'HQ', chatId: '-100hq' })
+      .onConflictDoUpdate({ target: telegramChannels.code, set: { chatId: '-100hq' } });
+
+    const jobsFor = async (reservationId: string) => {
+      const rows = await db
+        .select()
+        .from(outboxJobs)
+        .where(eq(outboxJobs.reservationId, reservationId))
+        .orderBy(outboxJobs.createdAt);
+      return rows.map((r) => ({ type: r.jobType, p: r.payloadJson as Record<string, string> }));
+    };
+    const emails = (jobs: Awaited<ReturnType<typeof jobsFor>>) =>
+      jobs.filter((j) => j.type === 'EMAIL_SEND').map((j) => j.p.systemTemplateCode);
+    const telegrams = (jobs: Awaited<ReturnType<typeof jobsFor>>) =>
+      jobs.filter((j) => j.type === 'TELEGRAM_SEND');
+
+    // Create -> BOOKING_CONFIRMED + [신규] to BRANCH + HQ, console deep link
+    const createKey = randomUUID();
+    const createPayload = {
+      branchId: jongnoId,
+      reservedDate: '2026-12-28',
+      slotTime: '19:00',
+      pax: 4,
+      guestName: 'Notify Guest',
+      guestEmail: 'notify@example.com',
+      guestPhone: '+14155550123',
+      locale: 'en',
+      allowOverbooking: true,
+      reason: 'Phone booking',
+    };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/reservations',
+      headers: adminHeaders(adminCookie, { 'idempotency-key': createKey }),
+      payload: createPayload,
+    });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().data.id as string;
+    let jobs = await jobsFor(id);
+    expect(emails(jobs)).toEqual(['BOOKING_CONFIRMED']);
+    expect(jobs.find((j) => j.type === 'EMAIL_SEND')!.p.to).toBe('notify@example.com');
+    let tg = telegrams(jobs);
+    expect(tg.map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
+    expect(tg.every((j) => j.p.eventType === 'BOOKING_CONFIRMED')).toBe(true);
+    expect(tg[0]!.p.text).toContain('[신규]');
+    expect(tg[0]!.p.text).toContain(`${env.CONSOLE_ORIGIN.replace(/\/$/, '')}/reservations/${id}"`);
+
+    // Idempotent replay does not enqueue again
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/reservations',
+      headers: adminHeaders(adminCookie, { 'idempotency-key': createKey }),
+      payload: createPayload,
+    });
+    expect((await jobsFor(id)).length).toBe(3);
+
+    // Memo-only update -> nothing
+    const memo = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${id}`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 1, internalNotes: 'VIP', privateNotes: 'secret' },
+    });
+    expect(memo.statusCode).toBe(200);
+    expect((await jobsFor(id)).length).toBe(3);
+
+    // Guest name change -> BOOKING_MODIFIED mail only (no telegram)
+    const rename = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${id}`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 2, guestName: 'Notify Guest Two' },
+    });
+    expect(rename.statusCode).toBe(200);
+    jobs = await jobsFor(id);
+    expect(emails(jobs)).toEqual(['BOOKING_CONFIRMED', 'BOOKING_MODIFIED']);
+    expect(telegrams(jobs).length).toBe(2);
+
+    // Pax change -> BOOKING_MODIFIED + [변경] with diff to BRANCH + HQ
+    const paxChange = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${id}`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 3, pax: 5, allowOverbooking: true, reason: 'More guests' },
+    });
+    expect(paxChange.statusCode).toBe(200);
+    jobs = await jobsFor(id);
+    expect(emails(jobs)).toEqual(['BOOKING_CONFIRMED', 'BOOKING_MODIFIED', 'BOOKING_MODIFIED']);
+    tg = telegrams(jobs).filter((j) => j.p.text!.includes('[변경]'));
+    expect(tg.map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
+    expect(tg[0]!.p.text).toContain('인원 4 → 5');
+    expect(tg[0]!.p.text).toContain('관리자메모');
+    expect(tg[0]!.p.text).not.toContain('secret');
+
+    // Transfer -> one BOOKING_TRANSFERRED mail (new id), [취소] old branch, [신규] new branch, one HQ [지점 이동]
+    const transfer = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/reservations/${id}/transfer`,
+      headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
+      payload: {
+        version: 4,
+        targetBranchId: centralId,
+        allowOverbooking: true,
+        reason: 'Move to central',
+      },
+    });
+    expect(transfer.statusCode).toBe(201);
+    const newId = transfer.json().data.id as string;
+    const oldJobs = (await jobsFor(id)).slice(7);
+    expect(oldJobs).toHaveLength(1);
+    expect(oldJobs[0]!.p).toMatchObject({
+      targetType: 'BRANCH',
+      chatId: '-100jongno',
+      eventType: 'BOOKING_TRANSFERRED',
+    });
+    expect(oldJobs[0]!.p.text).toContain('[취소]');
+    expect(oldJobs[0]!.p.text).toContain('으로 이동');
+    const newJobs = await jobsFor(newId);
+    expect(emails(newJobs)).toEqual(['BOOKING_TRANSFERRED']);
+    const newTg = telegrams(newJobs);
+    expect(newTg).toHaveLength(2);
+    const branchTg = newTg.find((j) => j.p.targetType === 'BRANCH')!;
+    expect(branchTg.p.chatId).toBe('-100central');
+    expect(branchTg.p.text).toContain('[신규]');
+    expect(branchTg.p.text).toContain('에서 이동');
+    const hqTg = newTg.find((j) => j.p.targetType === 'HQ')!;
+    expect(hqTg.p.text).toContain('[지점 이동]');
+    expect(hqTg.p.text).toContain(created.json().data.reservationCode);
+    expect(hqTg.p.text).toContain(`/reservations/${newId}"`);
+
+    // Admin cancel -> BOOKING_CANCELLED + [취소] to BRANCH + HQ
+    const cancel = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${newId}/status`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 1, status: 'CANCELLED', reason: 'Guest called' },
+    });
+    expect(cancel.statusCode).toBe(200);
+    const cancelJobs = (await jobsFor(newId)).slice(3);
+    expect(emails(cancelJobs)).toEqual(['BOOKING_CANCELLED']);
+    expect(telegrams(cancelJobs).map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
+    expect(telegrams(cancelJobs)[0]!.p.text).toContain('[취소]');
+
+    // No-show -> [노쇼] to BRANCH + HQ, no customer mail
+    const ns = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/reservations',
+      headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
+      payload: { ...createPayload, reservedDate: '2026-12-24', slotTime: '10:00' },
+    });
+    expect(ns.statusCode).toBe(201);
+    const nsId = ns.json().data.id as string;
+    clock.set('2026-12-24T01:15:00.000Z');
+    const noShow = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${nsId}/status`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 1, status: 'NO_SHOW' },
+    });
+    expect(noShow.statusCode).toBe(200);
+    const nsJobs = (await jobsFor(nsId)).slice(3);
+    expect(emails(nsJobs)).toEqual([]);
+    expect(telegrams(nsJobs).map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
+    expect(telegrams(nsJobs).every((j) => j.p.eventType === 'BOOKING_NO_SHOW')).toBe(true);
+    expect(telegrams(nsJobs)[0]!.p.text).toContain('[노쇼]');
   });
 });

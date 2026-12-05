@@ -190,7 +190,14 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         payload: req.body,
         now: cfg.clock.now(),
         run: async () => {
-          const data = await createAdminReservation(cfg.db, cfg.clock, principal, req.body, req.ip);
+          const data = await createAdminReservation(
+            cfg.db,
+            cfg.clock,
+            principal,
+            req.body,
+            req.ip,
+            opts.notifications,
+          );
           opts.notifications?.outbox.eventBus.emit({
             type: 'RESERVATION_CHANGED',
             branchId: data.branchId,
@@ -228,6 +235,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         req.params.id,
         req.body,
         req.ip,
+        opts.notifications,
       );
       opts.notifications?.outbox.eventBus.emit({
         type: 'RESERVATION_CHANGED',
@@ -262,6 +270,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         req.params.id,
         req.body,
         req.ip,
+        opts.notifications,
       );
       opts.notifications?.outbox.eventBus.emit({
         type: 'RESERVATION_CHANGED',
@@ -304,6 +313,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
             req.params.id,
             req.body,
             req.ip,
+            opts.notifications,
           );
           if (opts.notifications) {
             const occurredAt = cfg.clock.now().toISOString();
