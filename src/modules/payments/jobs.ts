@@ -4,7 +4,7 @@ import { reservationPayments, reservations } from '../../infra/db/schema/index.j
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { enqueueOutboxJob, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
+import { enqueueOutboxJob, processOutboxBatch, type OutboxDeps } from '../notifications/outbox.js';
 
 // Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past 15-min TTL.
 export async function expirePendingPaymentsJob(
@@ -125,7 +125,7 @@ export async function autoVoidVisitedDepositsJob(
   }
 
   if (enqueued > 0) {
-    triggerOutboxImmediate(outboxDeps);
+    await processOutboxBatch(outboxDeps, 20);
   }
   return enqueued;
 }
