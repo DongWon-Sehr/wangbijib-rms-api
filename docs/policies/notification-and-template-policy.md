@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.05 16:54:31  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.05 17:06:19  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -140,7 +140,7 @@
 - **직원 수동 템플릿 (DB):** `mail_templates` 테이블은 지점 운영·고객 응대 목적의 직원 수동 템플릿만 저장한다(구분 컬럼·시스템 코드 없음). 수동 발송 이력은 `email_logs.template_id`로 연결한다.
 - **대체 지점 필요 여부 명시 (`requires_alt_branch BOOLEAN`):** 대체 지점 선택 필수 여부는 명시적 DB 컬럼 **`requires_alt_branch BOOLEAN NOT NULL DEFAULT false`** 로 선언한다. `requires_alt_branch = true`인 템플릿 발송 시 `altBranchId`가 누락되면 `400 VALIDATION_ERROR`를 반환한다.
 - **지원 언어 (`locale`):** `en` (기본), `ko` (1차 지원), `ja`, `zh` (단계 확장).
-- **자동 메일 폴백 체인:** `reservation.locale`의 i18n 템플릿이 없으면 **`en`** 기본 영문 템플릿으로 자동 폴백한다. 영문 템플릿은 코드에 항상 포함된다.
+- **자동 메일 폴백 체인:** `reservation.locale`의 i18n 템플릿이 없으면 **`en`** 기본 영문 템플릿으로 자동 폴백한다. 영문 템플릿은 코드에 항상 포함된다. 현재 구현: `en`·`ko`(제목 `[왕비집] …`, 본문·표·푸터 한국어, `<html lang="ko">`) 9종 모두 제공, `ja`·`zh`는 `en` 폴백(`templates.ts`). 직원 수동 템플릿은 템플릿의 `locale`로 외곽(언어 속성·푸터)만 맞춘다.
 - **레거시 이관:** 레거시 `mail_template` 시트의 모든 행은 직원 수동 템플릿으로 이관한다. 레거시 `DEPOSIT_PENDING` 템플릿도 일반 수동 템플릿이 되며 더 이상 자동 발송에 사용하지 않는다.
 
 ### 4.2 수동 템플릿 권한 및 수동 발송 정책
@@ -229,6 +229,6 @@
 | 환경 (`APP_ENV`) | 이메일 (`EmailProviderPort`) | 텔레그램 (`TelegramNotifierPort`) |
 |---|---|---|
 | **`prod`** | `BrevoEmailAdapter`로 실제 수신자 발송 | `branches.telegram_chat_id` + `telegram_channels`의 `HQ` + `ALERT`(미설정 시 `HQ` 폴백) 실제 발송 |
-| **`local` / `dev`** | **`DevGuardEmailAdapter` 강제 검사:** <br>- `EMAIL_DRY_RUN=true`이거나 수신자가 `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS`에 없으면 Brevo API를 호출하지 않고 **발송 차단(Dry-Run)** 후 로그·`email_logs` 기록만 남김<br>- 허용 목록 수신자만 제목에 `[DEV]` 접두어를 붙여 실제 발송 | **`DevGuardTelegramAdapter` 강제 테스트 채널 리다이렉트:** <br>- `branches.telegram_chat_id`, `telegram_channels`(`HQ`·`ALERT`) 값을 **무조건 무시** <br>- 모든 메시지를 **`TELEGRAM_CHAT_ID_TEST`** 로 강제 리다이렉트하고 1.3절 형식(`[API]` 출처 태그, `원래 대상:`·`환경:` 줄)으로 감싸서 발송<br>- `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵 + 로그 기록 |
+| **`local` / `dev`** | **`DevGuardEmailAdapter` 강제 검사:** <br>- `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 **발송 차단(Dry-Run)** 후 로그·`email_logs` 기록만 남김<br>- `EMAIL_DRY_RUN=false`이면 제목에 `[DEV]` 접두어를 붙여 실제 발송(수신자 허용 목록 없음 — PR #24 결정, 실발송 점검 시에만 잠시 `false`) | **`DevGuardTelegramAdapter` 강제 테스트 채널 리다이렉트:** <br>- `branches.telegram_chat_id`, `telegram_channels`(`HQ`·`ALERT`) 값을 **무조건 무시** <br>- 모든 메시지를 **`TELEGRAM_CHAT_ID_TEST`** 로 강제 리다이렉트하고 1.3절 형식(`[API]` 출처 태그, `원래 대상:`·`환경:` 줄)으로 감싸서 발송<br>- `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵(`telegram_logs.status = 'SKIPPED'`) — 원래 대상 chat으로 폴백하지 않음 |
 
 > **환경 기동 검증:** `APP_ENV === 'prod'`에서 `EMAIL_API_KEY` 또는 `TELEGRAM_BOT_TOKEN`이 누락되면 서버 부팅 단계에서 fail-fast로 기동을 중단한다. 채널 chat ID는 DB 값이므로 기동 검증 대상이 아니다(`HQ` 미설정 시 발송 생략 + 에러 로그 + `ADMIN` 콘솔 배너, `ALERT` 미설정 시 `HQ` 폴백). 반대로 `APP_ENV !== 'prod'`에서는 DB(`telegram_channels`·`branches.telegram_chat_id`)에 운영 chat ID가 들어 있더라도 가드레일이 이를 무시하고 `TELEGRAM_CHAT_ID_TEST`로만 보내므로 운영 채널 오발송이 구조적으로 불가능하다.

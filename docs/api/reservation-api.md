@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.33  
-**최근작성일:** 2026.12.05 16:58:24  
+**버전:** Draft 0.34  
+**최근작성일:** 2026.12.05 17:06:19  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -87,6 +87,7 @@
   - **동일 키 + 동일 payload 재시도:** 이미 완료된 경우 최초 성공 응답(`200`/`201`)과 동일한 본문을 재반환한다.
   - **동일 키 + 상이한 payload:** `409 IDEMPOTENCY_MISMATCH`를 반환한다.
   - **동일 키 요청이 아직 처리 중(in-flight):** `409 IDEMPOTENCY_IN_PROGRESS`를 반환한다.
+  - **처리 실패(오류 응답):** 오류 응답(`4xx`/`5xx`)은 저장·재반환하지 않는다. 키는 `FAILED`로 남고, 같은 키로 다시 보내면(payload가 달라도) 새 요청으로 처음부터 다시 실행한다 — 검증 오류를 고친 재시도나 일시 장애 후 재시도를 같은 키로 허용하기 위함이며, 도메인 변경은 트랜잭션 롤백으로 남지 않으므로 중복이 생기지 않는다.
 
 ---
 

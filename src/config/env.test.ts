@@ -8,13 +8,11 @@ describe('loadEnv', () => {
     expect(env.PORT).toBe(3000);
     expect(env.TRUST_PROXY).toBe(false);
     expect(env.EMAIL_DRY_RUN).toBe(true);
-    expect(env.EMAIL_ALLOWLIST).toEqual([]);
   });
 
-  it('parses booleans and csv lists', () => {
-    const env = loadEnv({ ...fixtureEnvSource, TRUST_PROXY: 'true', EMAIL_ALLOWLIST: 'a@x.com, b@y.com' });
+  it('parses booleans', () => {
+    const env = loadEnv({ ...fixtureEnvSource, TRUST_PROXY: 'true' });
     expect(env.TRUST_PROXY).toBe(true);
-    expect(env.EMAIL_ALLOWLIST).toEqual(['a@x.com', 'b@y.com']);
   });
 
   it('fails when APP_SECRET is shorter than 32 chars', () => {

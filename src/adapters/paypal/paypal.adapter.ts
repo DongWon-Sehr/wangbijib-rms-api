@@ -63,16 +63,16 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
 
     if (res.status === 204) return {} as T;
     const text = await res.text();
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    // Status first: gateway HTML / plain-text error bodies must keep the HTTP status and 4xx permanence.
     if (!res.ok) {
       const permanent = res.status >= 400 && res.status < 500 && res.status !== 429;
       throw new ExternalProviderError(
-        `PayPal ${method} ${path} failed (${res.status}): ${text.slice(0, 300)}`,
+        `PayPal ${method} ${path} failed (${res.status}): ${text}`,
         res.status,
         permanent,
       );
     }
-    return parsed as T;
+    return (text ? JSON.parse(text) : {}) as T;
   }
 
   async createOrder(input: {

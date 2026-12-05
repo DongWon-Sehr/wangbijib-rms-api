@@ -290,7 +290,9 @@ export async function processOutboxBatch(deps: OutboxDeps, batchSize = 20): Prom
 
       deps.logger?.warn({ jobId: job.id, jobType: job.jobType, dead, err: msg }, 'outbox job failed');
 
-      if (dead && job.jobType !== 'TELEGRAM_SEND') {
+      // Every DEAD job alerts, TELEGRAM_SEND included. The alert is a direct send (never an outbox job) that
+      // swallows its own failure, so a broken bot cannot loop alerts back into the outbox.
+      if (dead) {
         await sendSystemAlertTelegram(
           deps,
           'OUTBOX_JOB_DEAD',

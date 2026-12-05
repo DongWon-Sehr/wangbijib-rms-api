@@ -4,11 +4,6 @@ const bool = z
   .enum(['true', 'false'])
   .transform((v) => v === 'true');
 
-const csv = z
-  .string()
-  .default('')
-  .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean));
-
 const optional = z.string().optional().transform((v) => (v ? v : undefined));
 
 const envSchema = z.object({
@@ -48,8 +43,6 @@ const envSchema = z.object({
   EMAIL_REPLY_TO: z.email(),
   EMAIL_WEBHOOK_SECRET: optional,
   EMAIL_DRY_RUN: bool.default(true),
-  EMAIL_ALLOWLIST: csv,
-  EMAIL_WHITELIST_DOMAINS: csv,
 
   TURNSTILE_SECRET_KEY: optional,
   TELEGRAM_BOT_TOKEN: optional,

@@ -169,14 +169,13 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
     expect(await providerError(fresh.voidAuthorization({ authorizationId: 'A', requestId: 'r' }))).toMatchObject({ httpStatus: 401, permanent: false });
   });
 
-  // BUG: PayPalPaymentAdapter.call() runs JSON.parse on the body before checking res.ok
-  // (src/adapters/paypal/paypal.adapter.ts:66), so a non-JSON error body (gateway HTML 502, plain-text 4xx) throws a
-  // SyntaxError instead of ExternalProviderError: HTTP status and the 4xx-permanent → DEAD rule are lost
-  // (outbox retries 8 times instead of DEAD). Flip to `it` when fixed.
-  it.fails('non-JSON error bodies still map to ExternalProviderError with status/permanence', async () => {
+  // Non-JSON error bodies (gateway HTML 502, plain-text 4xx) keep HTTP status and the 4xx-permanent → DEAD rule.
+  it('non-JSON error bodies still map to ExternalProviderError with status/permanence', async () => {
     const pp = new PayPalPaymentAdapter('sandbox', 'cid', 'secret');
     responses.push(token, text(400, '<html>Bad Request</html>'));
     expect(await providerError(pp.voidAuthorization({ authorizationId: 'A', requestId: 'r' }))).toMatchObject({ httpStatus: 400, permanent: true });
+    responses.push(text(502, '<html>Bad Gateway</html>'));
+    expect(await providerError(pp.voidAuthorization({ authorizationId: 'A', requestId: 'r' }))).toMatchObject({ httpStatus: 502, permanent: false });
   });
 
   it('verifyWebhookSignature forwards PayPal transmission headers and requires SUCCESS', async () => {
@@ -279,15 +278,15 @@ describe('DevGuard adapters and createAdapters wiring', () => {
     });
   });
 
-  // BUG: infrastructure.md "비운영 가드레일" / notification-and-template-policy.md 6: with TELEGRAM_CHAT_ID_TEST unset,
-  // non-prod must skip (Dry-Run log only). DevGuardTelegramAdapter falls back to the real target chat
-  // (`this.testChatId || input.chatId`, src/adapters/telegram/telegram.adapter.ts:51), so dev with a bot token
-  // but no test chat posts to production branch/HQ chats. Flip to `it` when fixed.
-  it.fails('DevGuardTelegramAdapter without TELEGRAM_CHAT_ID_TEST never sends to the original chat', async () => {
+  // infrastructure.md "비운영 가드레일" / notification-and-template-policy.md 6: with TELEGRAM_CHAT_ID_TEST unset,
+  // non-prod skips instead of falling back to the real branch/HQ chat.
+  it('DevGuardTelegramAdapter without TELEGRAM_CHAT_ID_TEST never sends to the original chat', async () => {
     const inner = new FakeTelegramAdapter();
-    const res = await new DevGuardTelegramAdapter(inner, undefined).sendMessage({ chatId: '-100PROD_HQ', text: 'x' });
+    for (const testChat of [undefined, '']) {
+      const res = await new DevGuardTelegramAdapter(inner, testChat).sendMessage({ chatId: '-100PROD_HQ', text: 'x' });
+      expect(res.skipped).toBe(true);
+    }
     expect(inner.sent).toHaveLength(0);
-    expect(res.skipped).toBe(true);
   });
 
   it('DevGuardEmailAdapter: dry-run or missing key never calls the provider; otherwise prefixes [DEV] once', async () => {

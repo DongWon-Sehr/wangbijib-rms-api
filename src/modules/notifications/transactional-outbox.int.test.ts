@@ -62,7 +62,7 @@ describe('transactional outbox for reservation notifications', () => {
     }
   }
 
-  async function adminCreate(guestEmail: string) {
+  async function adminCreate(guestEmail: string, locale = 'en') {
     return h.app.inject({
       method: 'POST',
       url: '/api/v1/admin/reservations',
@@ -75,7 +75,7 @@ describe('transactional outbox for reservation notifications', () => {
         guestName: 'Outbox Guest',
         guestEmail,
         guestPhone: '+14155550123',
-        locale: 'en',
+        locale,
         allowOverbooking: true,
         reason: 'test',
       },
@@ -90,6 +90,16 @@ describe('transactional outbox for reservation notifications', () => {
     expect(res.statusCode).toBe(201);
     const jobs = await jobsFor(res.json().data.id);
     expect(jobs.map((j) => j.jobType).sort()).toEqual(['EMAIL_SEND', 'TELEGRAM_SEND', 'TELEGRAM_SEND']);
+    await drain();
+  });
+
+  it('automatic mail follows reservations.locale (ko rendered in Korean, policy 4.1)', async () => {
+    const res = await adminCreate('ko-guest@example.com', 'ko');
+    expect(res.statusCode).toBe(201);
+    const mail = (await jobsFor(res.json().data.id)).find((j) => j.jobType === 'EMAIL_SEND')!;
+    const payload = mail.payloadJson as { subject: string; html: string };
+    expect(payload.subject.startsWith('[왕비집] 예약이 확정되었습니다')).toBe(true);
+    expect(payload.html).toContain('<html lang="ko">');
     await drain();
   });
 
