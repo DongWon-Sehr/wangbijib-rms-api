@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.16  
-**최근작성일:** 2026.12.05 15:02:00  
+**버전:** Draft 0.17  
+**최근작성일:** 2026.12.05 15:17:30  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,7 +20,7 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 0~5단계 완료 (`dev` 브랜치 PR #25까지 머지 및 배포 완료). **다음은 6단계(레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** .
+- **진행 단계:** `dev` 브랜치 PR #27(API) · PR #8(Booking)까지 머지 및 배포 완료. **다음 세션에서는 4단계 셀프 관리 잔여 + 관리자 취소 알림 + 테스트 보강 완료 후 6단계(레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** 로 진행.
 - **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
@@ -33,9 +33,11 @@
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
   - 관리자 상태 변경(`PATCH /admin/reservations/:id/status`) 내 `depositAction` 자동 Outbox 연동은 현재 `/deposit/void` · `/deposit/refund` 별도 API로 분리 구현되어 있음 — 필요 시 상태 변경 시점과 통합.
-  - **다음 세션 우선 구현 대상 (4단계 셀프 관리 잔여):**
-    - `manage-service.ts`: `nextPax >= 9` 셀프 수정(기존 9인+ 날짜·시간 변경 및 증원 `INCREMENTAL` 추가 가승인)과 `depositStatus === 'AUTHORIZED'` 고객 셀프 취소(위약금 구간별 Void/Capture 아웃박스)가 현재 `501 NOT_IMPLEMENTED` 상태.
-    - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정, 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요.
+  - **다음 세션 우선 구현 대상 (4단계 셀프 관리 잔여 · 알림 누락 · 테스트 보강):**
+    - `manage-service.ts`: `nextPax >= 9` 셀프 수정(기존 9인+ 날짜·시간 변경 및 증원 `INCREMENTAL` 또는 신규 가승인 후 기존 홀드 Void)과 `depositStatus === 'AUTHORIZED'` 고객 셀프 취소(위약금 구간별 Void/Capture 아웃박스)가 현재 `501 NOT_IMPLEMENTED` 상태.
+    - `admin-reservations/routes.ts` (`PATCH /admin/reservations/:id/status`) 및 `command-service.ts`: 어드민 예약 취소(`CANCELLED`) 시 SSE 이벤트만 발행되고 `enqueueReservationEventNotifications`(고객 메일 + 매장/본사 텔레그램 알림) 호출이 누락되어 있음 — 어드민 수정·이관 포함 알림 연동 보완 필요.
+    - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요.
+    - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 어드민 취소 시 `outbox_jobs`(메일/텔레그램) 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
   - 이관 전용 compose `migration` 서비스는 6단계(레거시 Google Sheets CSV 수령 후 이관 스크립트 작성 시) 추가.
 
