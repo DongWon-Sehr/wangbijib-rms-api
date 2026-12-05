@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.19  
-**최근작성일:** 2026.12.05 15:48:47  
+**버전:** Draft 0.20  
+**최근작성일:** 2026.12.05 15:53:04  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -41,6 +41,7 @@
     - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패, 8인 이하도 영향), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요.
     - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
+  - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
   - 이관 전용 compose `migration` 서비스는 6단계(레거시 Google Sheets CSV 수령 후 이관 스크립트 작성 시) 추가.
 
 ---
@@ -136,7 +137,8 @@
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
-- [ ] 호스트 스크립트: `ops/backup-db.sh`, `ops/check-host.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절) — 5단계에서 이동, 현재 `ops/`에는 `setup-host.sh`만 있음
+- [x] 호스트 스크립트: `ops/backup-db.sh`, `ops/restore-db.sh`, `ops/check-host.sh`, `ops/install-systemd.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절) — CI `shellcheck`, `src/scripts/ops-host-scripts.int.test.ts`(백업 → 임시 컨테이너 복원 행 수 비교, 실패 경보, 디스크·재시작 경보)
+  - [ ] *(블로커 — prod 서버)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
 - [ ] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8절)
 - [ ] prod 서버 `/opt/wangbijib/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
