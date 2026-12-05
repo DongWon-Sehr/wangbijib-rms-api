@@ -25,7 +25,7 @@ import {
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import { triggerOutboxImmediate } from '../notifications/outbox.js';
-import { calcDepositUsd } from '../payments/policy.js';
+import { calcDepositUsd, type PaymentTestDeposit } from '../payments/policy.js';
 import { assertAvailabilityPreconditions } from '../slots/policy.js';
 import {
   assertSlotBookable,
@@ -53,6 +53,7 @@ export interface CreatePublicReservationDeps {
   botProtection: BotProtectionPort;
   payment?: PaymentProviderPort;
   notifications?: NotificationRuntimeConfig;
+  paymentTestDeposit?: PaymentTestDeposit;
 }
 
 export async function createPublicReservation(
@@ -125,7 +126,7 @@ export async function createPublicReservation(
         });
 
         const requiresDeposit = body.pax >= DEPOSIT_MIN_PAX;
-        const depositUsd = requiresDeposit ? calcDepositUsd(body.pax) : 0;
+        const depositUsd = requiresDeposit ? calcDepositUsd(body.pax, guestEmail, deps.paymentTestDeposit) : 0;
 
         await acquireAdvisoryLocks(tx, [
           slotLockKey(branch.id, body.reservedDate, slotTimeSec),

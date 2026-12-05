@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.50  
-**최근작성일:** 2026.12.06 08:27:56
+**버전:** Draft 0.51  
+**최근작성일:** 2026.12.06 08:32:50  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -150,6 +150,7 @@
 - [x] 관리자 보증금 Void(`/deposit/void`), `details.reason` (6.7·6.9절)
 - [x] 관리자 보증금 승인: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 50% 부분 승인 확인(`WBJ-ETNSQ4`)
 - [x] 관리자 보증금 환불 (Fake 어댑터로 승인 → 환불 검증) — Sandbox 수동 환불 확인은 사용자 작업
+- [x] 실카드 소액 테스트 오버라이드 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`, 9인+ 생성·홀드 재사용·증원 재가승인에 적용, 부팅 `WARN`) — `test-deposit.int.test.ts`(노쇼 `$2`·D-2 50% `$1`·증원 시 유지). 운영 검증 후 반드시 비움 ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절)
 - [x] 보증금 결과 알림 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`DEPOSIT_REFUNDED` 메일 + 텔레그램 `[보증금]`, 지연 승인 `PAYMENT_EXPIRED_VOIDED` + `[업무]`
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`
 - [x] `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수, `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋

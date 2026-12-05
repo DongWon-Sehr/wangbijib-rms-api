@@ -15,6 +15,7 @@ import {
   releasePendingBodySchema,
   releasePendingParamsSchema,
 } from './schemas.js';
+import type { PaymentTestDeposit } from '../payments/policy.js';
 import { createPublicReservation, releasePendingReservation } from './service.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,6 +28,7 @@ export interface PublicReservationRoutesOptions {
   rateLimiter: RateLimiter;
   payment?: PaymentProviderPort;
   notifications?: NotificationRuntimeConfig;
+  paymentTestDeposit?: PaymentTestDeposit;
 }
 
 export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRoutesOptions> = async (
@@ -70,6 +72,7 @@ export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRou
           botProtection: opts.botProtection,
           ...(opts.payment ? { payment: opts.payment } : {}),
           ...(opts.notifications ? { notifications: opts.notifications } : {}),
+          ...(opts.paymentTestDeposit ? { paymentTestDeposit: opts.paymentTestDeposit } : {}),
         },
         {
           idempotencyKey,

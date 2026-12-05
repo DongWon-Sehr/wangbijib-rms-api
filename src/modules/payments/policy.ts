@@ -1,9 +1,17 @@
 import { DEPOSIT_MIN_PAX } from '../../config/constants.js';
 
+// Real-card test override (PAYMENT_TEST_EMAILS / PAYMENT_TEST_DEPOSIT_USD, payment-and-deposit-policy.md 2.1.1).
+export interface PaymentTestDeposit {
+  emails: ReadonlySet<string>; // normalized (trim + lowercase)
+  usd: number;
+}
+
 // Deposit tiers (payment-and-deposit-policy.md 2.1):
 // 1-8 -> $0, 9-19 -> $100, 20-79 -> $100 + ceil((pax - 19) / 10) * $100
-export function calcDepositUsd(pax: number): number {
+// guestEmail must already be normalized (normalizeGuestEmail).
+export function calcDepositUsd(pax: number, guestEmail?: string, test?: PaymentTestDeposit): number {
   if (pax < DEPOSIT_MIN_PAX) return 0;
+  if (guestEmail && test?.emails.has(guestEmail)) return test.usd;
   if (pax <= 19) return 100;
   return 100 + Math.ceil((pax - 19) / 10) * 100;
 }
@@ -24,6 +32,11 @@ export function calcCancelPenaltyRate(reservedDateKst: string, todayKst: string)
 }
 
 // Re-authorization replacement amount: never reduces existing deposit (policy 3.4)
-export function calcReauthorizationAmountUsd(newPax: number, currentAuthorizedUsd: number): number {
-  return Math.max(calcDepositUsd(newPax), currentAuthorizedUsd);
+export function calcReauthorizationAmountUsd(
+  newPax: number,
+  currentAuthorizedUsd: number,
+  guestEmail?: string,
+  test?: PaymentTestDeposit,
+): number {
+  return Math.max(calcDepositUsd(newPax, guestEmail, test), currentAuthorizedUsd);
 }

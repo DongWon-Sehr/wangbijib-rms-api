@@ -36,6 +36,12 @@ const envSchema = z.object({
   PAYPAL_CLIENT_ID: optional,
   PAYPAL_CLIENT_SECRET: optional,
   PAYPAL_WEBHOOK_ID: optional,
+  // Real-card test only: these guest emails get PAYMENT_TEST_DEPOSIT_USD instead of the tier deposit (9+ pax).
+  PAYMENT_TEST_EMAILS: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)),
+  PAYMENT_TEST_DEPOSIT_USD: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().positive().default(2)),
 
   EMAIL_PROVIDER: z.enum(['brevo']).default('brevo'),
   EMAIL_API_KEY: optional,

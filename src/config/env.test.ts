@@ -55,4 +55,15 @@ describe('loadEnv', () => {
       }),
     ).toThrow(/DEV_LOGIN_ENABLED/);
   });
+
+  it('parses PAYMENT_TEST_EMAILS into a normalized list with a $2 default', () => {
+    const empty = loadEnv(fixtureEnvSource);
+    expect(empty.PAYMENT_TEST_EMAILS).toEqual([]);
+    expect(empty.PAYMENT_TEST_DEPOSIT_USD).toBe(2);
+    const env = loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_EMAILS: ' A@X.com, ,b@y.com ', PAYMENT_TEST_DEPOSIT_USD: '' });
+    expect(env.PAYMENT_TEST_EMAILS).toEqual(['a@x.com', 'b@y.com']);
+    expect(env.PAYMENT_TEST_DEPOSIT_USD).toBe(2);
+    expect(loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '1.5' }).PAYMENT_TEST_DEPOSIT_USD).toBe(1.5);
+    expect(() => loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '0' })).toThrow(EnvError);
+  });
 });

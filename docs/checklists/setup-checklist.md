@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.06 08:27:56
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.06 08:32:50  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -142,11 +142,13 @@
   - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
   - [ ] *(오픈 전)* Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용) — `localhost`는 로컬 개발용으로 유지 여부를 함께 판단
-  - [ ] **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — 보증금은 가승인(카드 홀드)이라 대부분 비용이 들지 않는다. 본인 실제 카드로 진행하고 Sandbox 대신 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
-    1. 가승인 → 해제 (비용 $0): 9인 이상 예약 생성 → 4단계 PayPal 결제 → 예약 확정·카드 홀드 $100 확인(카드 앱·PayPal 활동 내역) → 콘솔 보증금 영역 `[해제]` → 홀드 해제·고객 메일·`[보증금]` 텔레그램 `가승인 취소` 확인
-    2. 결제 시간 초과 (비용 $0): 4단계에서 10분 카운트다운이 끝날 때까지 기다린 뒤 만료 화면 확인 → 카드에 홀드가 생기지 않았는지 확인
-    3. 부분 승인 → 환불 (실제 청구 $50, 환불 후 PayPal 수수료만 손실 가능): 새 9인 예약(방문 2일 전 날짜) → 콘솔 `[예약 취소 + 보증금 처리]` → `부분 승인 (50%)` → 카드에 $50 청구·`부분 승인 ($100.00 중 $50.00)` 표시·`DEPOSIT_CAPTURED` 메일·웹훅 `PAYMENT.CAPTURE.COMPLETED` 수신 확인 → `[보증금 환불]` 100% → `전액 환불` 표시·환불 메일·카드 환불 확인
-    4. 정리: 콘솔 활동 로그·PayPal 거래 내역·지점 정산액(`netAmountUsd`)이 서로 맞는지 확인하고, 테스트 예약은 취소 상태로 남긴다(삭제하지 않음)
+  - [ ] **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — `PAYMENT_TEST_EMAILS` 오버라이드로 보증금을 `$2`로 낮춰 본인 실제 카드로 진행한다(실제 청구 최대 `$2` + PayPal 수수료, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절). 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
+    1. 준비: 서버 `/opt/wangbijib/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `payment test deposit override active for 1 email(s)` WARN 확인
+    2. 노쇼 100% 승인 (청구 $2): 그 이메일로 9인 예약 생성 → 4단계 결제 금액 `$2` 확인 → PayPal 승인 → 예약 확정·카드 홀드 $2 확인 → 방문 시각 10분 후 콘솔에서 노쇼 확정 → `$2` 승인(`승인` 표시)·`DEPOSIT_CAPTURED` 메일·웹훅 `PAYMENT.CAPTURE.COMPLETED` 수신 확인
+    3. D-2 취소 50% 부분 승인 → 환불 (청구 $1 후 환불): 같은 이메일로 방문 2일 전 날짜의 9인 예약 → 결제 → 콘솔 `[예약 취소 + 보증금 처리]` → `부분 승인 (50%)` → 카드에 $1 청구·`부분 승인 ($2.00 중 $1.00)` 표시·메일·웹훅 확인 → `[보증금 환불]` 100% → `전액 환불` 표시·환불 메일·카드 환불 확인
+    4. 결제 시간 초과 (비용 $0, 선택): 4단계에서 10분 카운트다운이 끝날 때까지 기다린 뒤 만료 화면 확인 → 카드에 홀드가 생기지 않았는지 확인
+    5. 정리: 콘솔 활동 로그·PayPal 거래 내역·지점 정산액(`netAmountUsd`)이 서로 맞는지 확인하고, 테스트 예약은 취소/노쇼 상태로 남긴다(삭제하지 않음)
+    6. **(필수, 고객 오픈 전)** `PAYMENT_TEST_EMAILS=`를 비우고 API 재시작 → 부팅 WARN이 사라졌는지 확인 → 다른 이메일로 9인 예약 4단계까지 진행해 `$100`이 표시되는지 확인(결제하지 않고 이탈). 게스트 이메일은 검증되지 않으므로 값이 남아 있으면 그 이메일을 아는 누구나 `$2`로 예약할 수 있다.
   - [ ] **Squarespace 전환 (전환 절차의 맨 마지막 단계)** — Squarespace는 미리보기 없이 저장 즉시 운영에 반영되므로, 아래 사전 검증이 모두 끝난 뒤 손님이 적은 시간대에 한 번에 적용한다.
     - [ ] 사전 조건: `prod` 배포(`main`) 완료, `https://booking.<도메인>`에서 예약 생성·조회·변경·취소 직접 검증, 레거시 데이터 이관(`--apply`) 후 콘솔에서 미래 예약 확인
     - [ ] 사전 준비(전환일 이전): 내비게이션 `Not Linked` 영역에 **Link** 항목 `Reservations` → `https://booking.<도메인>`("Open in new tab" 끔)을 미리 만들어 둔다
