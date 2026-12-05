@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.38  
-**최근작성일:** 2026.12.05 17:06:19  
+**버전:** Draft 0.39  
+**최근작성일:** 2026.12.05 17:11:39  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -259,7 +259,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 
 #### `dev` / `local` 오발송 차단 가드레일
 
-- **텔레그램:** `APP_ENV=dev` 또는 `local`에서는 `DevGuardTelegramAdapter`가 모든 지점·본사(예약·알림) Chat ID를 무시하고 **`TELEGRAM_CHAT_ID_TEST`로 강제 리다이렉트** 한다(미설정 시 Dry-Run 로그만 출력, 운영 채널 발송 원천 차단).
+- **텔레그램:** `APP_ENV=dev` 또는 `local`에서는 `DevGuardTelegramAdapter`가 모든 지점·본사(예약·알림) Chat ID를 무시하고 **`TELEGRAM_CHAT_ID_TEST`로 강제 리다이렉트** 하고 메시지 앞에 `[DEV]` 접두어를 붙인다(미설정 시 발송 생략 — `telegram_logs.status = 'SKIPPED'`, 원래 대상 chat 폴백 없음 · 운영 채널 발송 원천 차단).
 - **이메일(Brevo):** `dev`/`local`에서는 `DevGuardEmailAdapter`가 `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 Dry-Run(로그·`email_logs` 기록만), `false`이면 제목에 `[DEV]` 접두사를 붙여 실제 발송한다(수신자 허용 목록은 두지 않음 — PR #24 결정, 실발송 점검 시에만 `false`로 잠시 전환).
 - **PayPal:** `APP_ENV !== 'prod'`에서 `PAYPAL_ENV=live`가 감지되면 서버 부팅 시 즉시 Fail-Fast 종료한다.
 

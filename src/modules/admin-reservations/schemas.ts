@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   EMAIL_LOG_STATUSES,
+  OUTBOX_JOB_STATUSES,
   TELEGRAM_LOG_STATUSES,
   TELEGRAM_TARGET_TYPES,
 } from '../../infra/db/schema/notifications.js';
@@ -32,6 +33,8 @@ export const adminListReservationsQuerySchema = z.object({
     .transform((v) => v === 'true')
     .optional(),
   emailBounceStatus: z.enum(['BOUNCED', 'CORRECTED', 'NONE']).optional(),
+  // CSV of PENDING,SENT,PARTIAL_FAILED,FAILED,SKIPPED (derived like the row's telegramStatus).
+  telegramStatus: z.string().optional(),
   sortBy: z.enum(['reservedAt', 'createdAt', 'pax']).default('reservedAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
   page: z.coerce.number().int().min(1).default(1),
@@ -89,6 +92,20 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
   transferredFrom: transferSummarySchema.nullable(),
   transferredTo: transferSummarySchema.nullable(),
   payments: z.array(z.record(z.string(), z.unknown())),
+  // Deposit (PAYPAL_*) outbox jobs, newest first. Console shows [재시도] only when one is DEAD.
+  depositJobs: z.array(
+    z.object({
+      id: z.string(),
+      paymentId: z.string().nullable(),
+      jobType: z.enum(['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND']),
+      status: z.enum(OUTBOX_JOB_STATUSES),
+      attempts: z.number().int(),
+      nextAttemptAt: z.string(),
+      lastError: z.string().nullable(),
+      createdAt: z.string(),
+      updatedAt: z.string(),
+    }),
+  ),
   emailLogs: z.array(
     z.object({
       id: z.string(),
