@@ -1,0 +1,5 @@
+id,branch_name_en,branch_name_ko,address,google_map_link,enabled,calendar_id,created_at,updated_at
+f70acea1-b633-485e-9c88-182686743861,Wangbijib Myeongdong Central Branch,왕비집 명동중앙점,"2nd Floor, 45 Myeongdong 8na-gil, Jung District, Seoul",https://maps.app.goo.gl/example1,TRUE,cal-1@group.calendar.google.com,2024-01-01 09:00:00,2024-01-01 09:00:00
+f6a0f993-6641-4753-b5f9-25af364ce1ed,Wangbijib Jongno Branch,왕비집 종로점,"24 Samil-daero 15-gil, Jongno District, Seoul",https://maps.app.goo.gl/example2,TRUE,cal-2@group.calendar.google.com,2024-01-01 09:00:00,2024-01-01 09:00:00
+9deef66f-9ad6-4695-8234-748ee5af0fce,Wangbijib City Hall Branch,왕비집 시청무교점,"45 Mugyo-dong, Jung District, Seoul",https://maps.app.goo.gl/example3,TRUE,cal-3@group.calendar.google.com,2024-01-01 09:00:00,2024-01-01 09:00:00
+00000000-0000-4000-8000-000000000999,Closed Test Branch,폐점 테스트점,Nowhere,,FALSE,,2024-01-01 09:00:00,2024-01-01 09:00:00

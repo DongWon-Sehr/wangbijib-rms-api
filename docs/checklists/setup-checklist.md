@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.18  
-**최근작성일:** 2026.12.05 15:51:47  
+**버전:** Draft 0.19  
+**최근작성일:** 2026.12.05 16:01:15  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -131,6 +131,8 @@
   - [ ] 오픈 전 직원 역할별 권한 브리핑 — 레거시 어드민은 서버에서 권한을 강제하지 않았으므로, 신규 콘솔에서 할 수 있는 일·없는 일을 역할별로 안내 (`VIEWER` 읽기 전용, `MANAGER` 할당 지점만, 보증금 환불 등 금전 처리·사용자 관리 제한)
   - [ ] 마이그레이션 드라이런 대조 리포트 확인 — Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 이관되지 않은 행(`Group Reservation` 행, 지점명 불일치 행 등) 출력 → 추가 이관 여부 운영자 판단 ([data-model.md](../architecture/data-model.md) 8.3절)
   - [ ] 마이그레이션 드라이런 `deposit_amount` 분포 확인 — 원화 의심 값(예: `>= 1000`) 수동 검토 후 정제
+  - [ ] 레거시 스프레드시트에서 시트별 CSV(`branch`·`user`·`user_branch_permission`·`mail_template`·`reservation`·`activity_log`·`Responses`) 내보내기 → `prod` 서버 `/opt/wangbijib/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음)
+  - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
   - Squarespace `/reservations`에서 Elfsight 제거 → `https://booking.<도메인>` 교체
   - 전환 안정화 후 **Elfsight 구독 해지** 및 기존 Google Sheets / GAS 아카이브

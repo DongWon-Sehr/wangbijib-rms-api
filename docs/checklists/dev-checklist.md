@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.05 16:05:47  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.05 16:08:15  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -45,7 +45,7 @@
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
   - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
   - **console 이전 필요 (API 준비 완료):** 사용자 탭은 `PATCH /admin/users/:id`(`approvalStatus`) 대신 `/approve`·`/reject`·`/reopen`으로 옮긴다 — 현재 `PATCH`는 호환을 위해 사유 없이도 승인·거절을 허용하며(`reason` 선택, 거절 기본 사유 `관리자 거절`), 이전 후 `DISABLED` → `APPROVED` 사유 필수로 좁힌다. 통계 화면은 `/admin/analytics/overview`로 옮기고 `count`·`depositAuthorizedUsd` 등 레거시 필드 사용을 걷어낸 뒤 별칭 `/admin/analytics`를 제거한다. 신규 지점(`POST /admin/branches`)은 기본 `bookingMode = HIDDEN`으로 생성된다.
-  - 이관 전용 compose `migration` 서비스는 6단계(레거시 Google Sheets CSV 수령 후 이관 스크립트 작성 시) 추가.
+  - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 CSV를 아직 받지 못해 합성 CSV로만 검증했으므로, 수령 후 드라이런 리포트로 날짜 표시 형식(로캘)·`Responses` 컬럼 위치를 먼저 확인한다(data-model.md 8.4절).
 
 ---
 
@@ -151,7 +151,8 @@
 
 - [x] 호스트 스크립트: `ops/backup-db.sh`, `ops/restore-db.sh`, `ops/check-host.sh`, `ops/install-systemd.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절) — CI `shellcheck`, `src/scripts/ops-host-scripts.int.test.ts`(백업 → 임시 컨테이너 복원 행 수 비교, 실패 경보, 디스크·재시작 경보)
   - [ ] *(블로커 — prod 서버)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
-- [ ] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8절)
+- [x] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8.4절) — `pnpm migrate:legacy --dry-run|--apply`, `prod` compose `migration` 서비스, 합성 CSV 테스트
+  - [ ] *(블로커 — 실제 CSV)* 레거시 시트 CSV 수령 후 로컬(또는 dev) 드라이런으로 날짜 로캘·컬럼·거부 행 확인 → 필요 시 파서 보완 → `prod`에서 `docker compose run --rm migration --dry-run` → `--apply`
 - [ ] prod 서버 `/opt/wangbijib/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
 - [ ] 전환 절차는 [setup-checklist.md](setup-checklist.md) 3절

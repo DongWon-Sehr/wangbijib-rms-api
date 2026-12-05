@@ -1,0 +1,4 @@
+id,template_name,body_html,enabled,created_at,updated_at
+3ed5cdb9-b624-44e6-9e45-6a8c9188a1c4,Deposit Pending,"<p>Dear [[customer_name]],</p>
+<p>Please pay the deposit of $[[deposit_amount]], thank you.</p>",TRUE,2024-01-01 09:00:00,2024-01-01 09:00:00
+55555555-5555-4555-8555-555555555555,Fully Booked - Alternative,"<p>We are full. How about <a href=""[[alt_map_link]]"">[[alt_branch_name]]</a>?</p>",FALSE,2024-01-01 09:00:00,2024-01-01 09:00:00
