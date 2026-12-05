@@ -11,7 +11,7 @@ import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { sendSystemAlertTelegram, type OutboxDeps } from '../notifications/outbox.js';
+import { sendSystemAlertTelegram, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
@@ -61,6 +61,7 @@ export function createPayPalOutboxHandler(
         telegramTargets: notice === 'DEPOSIT_REFUNDED' ? ['BRANCH'] : ['BRANCH', 'HQ'],
         extraTelegramLine: line,
       });
+      triggerOutboxImmediate(cfg.outbox);
       if (notice === 'PAYMENT_EXPIRED_VOIDED' && alertDeps) {
         await sendSystemAlertTelegram(
           alertDeps,

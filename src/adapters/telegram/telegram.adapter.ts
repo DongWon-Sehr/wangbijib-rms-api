@@ -24,7 +24,7 @@ export class TelegramBotAdapter implements TelegramNotifierPort {
       const bodyText = await res.text().catch(() => '');
       const permanent = res.status >= 400 && res.status < 500 && res.status !== 429;
       throw new ExternalProviderError(
-        `Telegram error ${res.status}: ${bodyText.slice(0, 300)}`,
+        `Telegram error ${res.status}: ${bodyText}`,
         res.status,
         permanent,
       );

@@ -23,6 +23,7 @@ import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
+import { triggerOutboxImmediate } from '../notifications/outbox.js';
 import { calcDepositUsd } from '../payments/policy.js';
 import { assertAvailabilityPreconditions } from '../slots/policy.js';
 import {
@@ -207,6 +208,14 @@ export async function createPublicReservation(
                 targetSummary: `${row.reservationCode} / ${guestName} (${body.pax})`,
                 details: 'Guest online booking',
               });
+              if (deps.notifications) {
+                await enqueueReservationEventNotifications(tx, deps.notifications, {
+                  reservation: row,
+                  branch,
+                  emailTemplate: 'BOOKING_CONFIRMED',
+                  telegramTag: '[신규]',
+                });
+              }
             }
             return { reservation: row, branch, requiresDeposit, depositUsd, pendingExpiresAt };
           }
@@ -282,12 +291,7 @@ export async function createPublicReservation(
       }
 
       if (deps.notifications) {
-        await enqueueReservationEventNotifications(deps.db, deps.notifications, {
-          reservation: created.reservation,
-          branch: created.branch,
-          emailTemplate: 'BOOKING_CONFIRMED',
-          telegramTag: '[신규]',
-        });
+        triggerOutboxImmediate(deps.notifications.outbox);
         deps.notifications.outbox.eventBus.emit({
           type: 'RESERVATION_CHANGED',
           branchId: created.branch.id,

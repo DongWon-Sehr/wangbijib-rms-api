@@ -179,14 +179,15 @@ describe('Route rate limits (reservation-api.md 11.2, PostgreSQL integration)', 
 
   // BUG (doc mismatch): reservation-api.md 11.2 says `GET /admin/auth/oauth/:provider/start` = 30 req / 5 min,
   // but RATE_LIMITS.adminAuthIp is 20 req / 15 min (src/infra/http/rate-limit.ts:70). Flip to `it` when fixed.
-  it.fails('admin OAuth start allows 30 req / 5 min per IP (reservation-api.md 11.2)', async () => {
+  it('admin OAuth start allows 30 req / 5 min per IP, then 429 (reservation-api.md 11.2)', async () => {
     const ip = freshIp();
-    const { codes } = await burst(h, 30, () => ({
+    const { codes, last } = await burst(h, 31, () => ({
       method: 'GET',
       url: `/api/v1/admin/auth/oauth/google/start?redirectUri=${encodeURIComponent('http://localhost:5174/auth/callback/google')}`,
       remoteAddress: ip,
     }));
-    expect(codes.every((c) => c === 200)).toBe(true);
+    expect(codes.slice(0, 30).every((c) => c === 200)).toBe(true);
+    expect429(last);
   });
 
   it('admin OAuth callback shares the admin-auth IP bucket', async () => {

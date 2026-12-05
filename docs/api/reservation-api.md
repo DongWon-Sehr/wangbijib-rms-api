@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.32  
-**최근작성일:** 2026.12.05 16:47:03  
+**버전:** Draft 0.33  
+**최근작성일:** 2026.12.05 16:58:24  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1043,10 +1043,12 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
         "recipientEmail": "jane.doe@example.com",
         "subject": "Reservation Confirmed — Wangbijib",
         "provider": "brevo",
+        "providerMessageId": "<202611300605.1234567890@smtp-relay.mailin.fr>",
         "status": "DELIVERED",
         "errorMessage": null,
         "sentAt": "2026-11-30T06:05:10.000Z",
-        "bouncedAt": null
+        "bouncedAt": null,
+        "createdAt": "2026-11-30T06:05:09.000Z"
       }
     ],
     "telegramLogs": [
@@ -1074,6 +1076,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - `transferredFrom` / `transferredTo`: 지점 이동 연결 예약 요약 `{ "id", "reservationCode", "branchId", "branchNameKo" }` (새 예약은 `transferredFrom`, 이동된 원래 예약은 `transferredTo`, 해당 없으면 `null`). 콘솔은 "이전 예약 WBJ-… / 이동된 예약 WBJ-…" 링크로 표시한다.
 - `depositExpiresAt`: 단일 활성 `AUTHORIZED` 결제 건의 만료 시각 (`expires_at`, 활성 가승인이 없으면 `null`).
 - `emailLogs[].templateId` / `emailLogs[].systemTemplateCode`: 직원 수동 템플릿 발송은 `templateId`, 자동 발송 메일은 코드 템플릿 코드(`systemTemplateCode`)를 반환하며 나머지는 `null`이다.
+- `emailLogs[].providerMessageId`: Brevo 메시지 ID(바운스 Webhook 매칭 키, 발송 실패 건은 `null`). `emailLogs[].errorMessage` / `telegramLogs[].errorMessage`: 제공사 응답 본문을 포함한 전체 오류(8KB 초과 시 `…[truncated N chars]`로 절단).
 - `payments[].refundedAmountUsd`: 매입 완료(`CAPTURED`) 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액(USD, 미환불 시 `null`).
 - `payments[].refundId`: PayPal 환불 ID(`reservation_payments.refund_id`, 미환불 시 `null`).
 - `payments[].paypalFeeUsd` / `payments[].netAmountUsd`: PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 결제 수수료(지점 부담) 및 본사 계정 순수령액(`capturedAmountUsd - paypalFeeUsd`, 본사→지점 정산 기준액). `Capture` 이전(`AUTHORIZED`·`VOIDED` 등)에는 `null`을 반환한다.
@@ -1465,7 +1468,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 7.4 공휴일 (`/api/v1/admin/holidays`)
 한국 공휴일(`public_holidays`)을 관리한다. 콘솔 설정 "공휴일" 탭에서 사용하며 조회는 `VIEWER` 이상, 모든 변경·동기화는 `ADMIN` 전용이다. 공휴일 데이터는 `sync-public-holidays` 배치(매년 12월 1일 05:00 KST 다음 해 / 매월 1일 05:00 KST 당해·다음 해 재동기화)가 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)에서 자동 적재한다(`backend-architecture.md` 6.2절).
-- **`source`:** `API`(자동 동기화) | `MANUAL`(관리자 수동 추가). 동기화는 `API` 행만 UPSERT하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않는다. 원본에서 사라진 `API` 행은 `isActive = false`로 전환한다.
+- **`source`:** `API`(자동 동기화) | `MANUAL`(관리자 수동 추가). 동기화는 `API` 행만 UPSERT하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않는다. 원본에서 사라진 `API` 행은 `isActive = false`로 전환하고 다시 나타나면 재활성화한다. 관리자가 `API` 행의 `isActive`를 바꾸면 `adminOverride = true`가 되어 이후 동기화가 그 값을 유지한다.
 - **변경 규칙:** `POST`는 `source = 'MANUAL'` 행을 만든다(같은 날짜 행이 이미 있으면 `409 CONFLICT`). `PATCH`는 `MANUAL` 행의 `name`·`isActive`, `API` 행의 `isActive`(비활성화·재활성화)만 수정한다(`API` 행 `name` 수정 시 `400 VALIDATION_ERROR`). `DELETE`는 `MANUAL` 행만 허용하며 `API` 행은 `409 CONFLICT`(비활성화로 대체).
 - **감사·실시간:** 추가·수정은 `HOLIDAY_UPSERT`, 삭제는 `HOLIDAY_DELETE`, 동기화(수동·배치)는 `HOLIDAY_SYNC` 액션으로 `targetType = HOLIDAY` 감사 로그를 남기고, 변경 시 `SLOT_CHANGED` SSE 이벤트를 발행한다.
 - **동기화 실패:** `POST /admin/holidays/sync` 실패 시 `502 HOLIDAY_SYNC_FAILED`를 반환하고 기존 행은 변경하지 않는다(배치 실패는 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도).
@@ -1474,8 +1477,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ```json
 {
   "data": [
-    { "date": "2026-12-25", "name": "기독탄신일", "source": "API", "isActive": true, "updatedAt": "2026-12-01T20:00:00.000Z" },
-    { "date": "2026-12-31", "name": "회사 지정 휴일", "source": "MANUAL", "isActive": true, "updatedAt": "2026-12-02T03:00:00.000Z" }
+    { "holidayDate": "2026-12-25", "name": "기독탄신일", "source": "API", "isActive": true, "adminOverride": false },
+    { "holidayDate": "2026-12-31", "name": "회사 지정 휴일", "source": "MANUAL", "isActive": true, "adminOverride": false }
   ]
 }
 ```
@@ -1487,7 +1490,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 **`POST /admin/holidays/sync?year=2027` Response `200 OK`**
 ```json
-{ "data": { "year": 2027, "upserted": 15, "deactivated": 0, "syncedAt": "2026-12-03T01:00:00.000Z" } }
+{ "data": { "syncedCount": 15, "deactivatedCount": 0 } }
 ```
 - **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT`, `502 HOLIDAY_SYNC_FAILED`
 

@@ -243,7 +243,8 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
 
     const captureJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!;
     expect(captureJob.requestKey).toBe(`capture:${r.paymentId}`);
-    expect(await mails(r.id)).toEqual(['DEPOSIT_CAPTURED', 'BOOKING_CANCELLED']);
+    // BOOKING_CANCELLED commits with the status change (transactional outbox); DEPOSIT_CAPTURED follows PayPal.
+    expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED']);
     const tg = await depositTelegrams(r.id);
     expect(tg.map((t) => t.targetType).sort()).toEqual(['BRANCH', 'HQ']);
     expect(tg[0]!.text).toContain('보증금 매입 $100.00 (50%)');

@@ -46,6 +46,15 @@ export interface OutboxDeps {
 }
 
 const MAX_ATTEMPTS = 8;
+const ERROR_TEXT_MAX = 8192;
+
+// Full provider error for email/telegram logs and outbox last_error, capped with an explicit marker.
+export function providerErrorText(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.length > ERROR_TEXT_MAX
+    ? `${msg.slice(0, ERROR_TEXT_MAX)}…[truncated ${msg.length - ERROR_TEXT_MAX} chars]`
+    : msg;
+}
 
 function computeBackoffMs(attempts: number): number {
   // 1m, 2m, 4m, 8m, 16m, 32m, capped at 60m
@@ -115,7 +124,7 @@ export async function sendSystemAlertTelegram(
         chatId: targetChat,
         eventType,
         status: 'FAILED',
-        errorMessage: err instanceof Error ? err.message.slice(0, 500) : String(err),
+        errorMessage: providerErrorText(err),
       });
     }
   } catch {
@@ -156,7 +165,7 @@ async function runSingleJob(job: typeof outboxJobs.$inferSelect, deps: OutboxDep
         subject: p.subject,
         provider: 'brevo',
         status: 'FAILED',
-        errorMessage: err instanceof Error ? err.message.slice(0, 500) : String(err),
+        errorMessage: providerErrorText(err),
       });
       if (p.branchId) {
         deps.eventBus.emit({
@@ -195,7 +204,7 @@ async function runSingleJob(job: typeof outboxJobs.$inferSelect, deps: OutboxDep
         chatId: p.chatId,
         eventType: p.eventType,
         status: 'FAILED',
-        errorMessage: err instanceof Error ? err.message.slice(0, 500) : String(err),
+        errorMessage: providerErrorText(err),
       });
       if (p.branchId) {
         deps.eventBus.emit({
@@ -263,7 +272,7 @@ export async function processOutboxBatch(deps: OutboxDeps, batchSize = 20): Prom
         .set({ status: 'DONE', lockedUntil: null, lastError: null, updatedAt: deps.clock.now() })
         .where(eq(outboxJobs.id, job.id));
     } catch (err) {
-      const msg = err instanceof Error ? err.message.slice(0, 500) : String(err);
+      const msg = providerErrorText(err);
       const permanent = err instanceof ExternalProviderError && err.permanent;
       const dead = permanent || job.attempts >= MAX_ATTEMPTS;
       const nextAttemptAt = new Date(deps.clock.now().getTime() + computeBackoffMs(job.attempts));
@@ -285,7 +294,7 @@ export async function processOutboxBatch(deps: OutboxDeps, batchSize = 20): Prom
         await sendSystemAlertTelegram(
           deps,
           'OUTBOX_JOB_DEAD',
-          `[시스템] Outbox 작업 DEAD\n작업: ${job.jobType}\nID: ${job.id}\n사유: ${msg}`,
+          `[시스템] Outbox 작업 DEAD\n작업: ${job.jobType}\nID: ${job.id}\n사유: ${msg.slice(0, 500)}`, // Telegram caps a message at 4096 chars
         );
       }
     }

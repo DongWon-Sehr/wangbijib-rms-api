@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  EMAIL_LOG_STATUSES,
+  TELEGRAM_LOG_STATUSES,
+  TELEGRAM_TARGET_TYPES,
+} from '../../infra/db/schema/notifications.js';
 import { DEPOSIT_STATUSES, RESERVATION_STATUSES } from '../../infra/db/schema/reservations.js';
 
 const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -84,8 +89,34 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
   transferredFrom: transferSummarySchema.nullable(),
   transferredTo: transferSummarySchema.nullable(),
   payments: z.array(z.record(z.string(), z.unknown())),
-  emailLogs: z.array(z.record(z.string(), z.unknown())),
-  telegramLogs: z.array(z.record(z.string(), z.unknown())),
+  emailLogs: z.array(
+    z.object({
+      id: z.string(),
+      templateId: z.string().nullable(),
+      systemTemplateCode: z.string().nullable(),
+      recipientEmail: z.string(),
+      subject: z.string(),
+      provider: z.string(),
+      providerMessageId: z.string().nullable(),
+      status: z.enum(EMAIL_LOG_STATUSES),
+      // Full provider error/bounce reason, capped at 8KB with a `…[truncated N chars]` marker.
+      errorMessage: z.string().nullable(),
+      sentAt: z.string().nullable(),
+      bouncedAt: z.string().nullable(),
+      createdAt: z.string(),
+    }),
+  ),
+  telegramLogs: z.array(
+    z.object({
+      id: z.string(),
+      targetType: z.enum(TELEGRAM_TARGET_TYPES),
+      eventType: z.string(),
+      status: z.enum(TELEGRAM_LOG_STATUSES),
+      errorMessage: z.string().nullable(),
+      sentAt: z.string().nullable(),
+      createdAt: z.string(),
+    }),
+  ),
 });
 
 export const adminListReservationsResponseSchema = z.object({

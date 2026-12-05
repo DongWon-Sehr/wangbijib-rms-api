@@ -1,6 +1,7 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { eq, gte } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
 import { FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { createDb, type Db } from '../../infra/db/client.js';
@@ -12,13 +13,16 @@ import {
   branches,
   emailLogs,
   idempotencyKeys,
+  publicHolidays,
   reservationPayments,
   reservations,
   telegramChannels,
   telegramLogs,
 } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
+import { syncPublicHolidaysFromApi, updateHoliday } from '../admin-ops/service.js';
 import { writeActivityLog } from '../audit/activity-log.js';
+import type { AdminPrincipal } from '../auth/session.js';
 import { expirePendingPaymentsJob } from '../payments/jobs.js';
 import {
   anonymizeOldPiiJob,
@@ -187,6 +191,80 @@ describe('system batch jobs (PostgreSQL)', () => {
     await writeActivityLog(db, { actorType: 'SYSTEM', action: 'HOLIDAY_SYNC', targetType: 'HOLIDAY', targetId: '2026' });
     // NOW (2026-12-05) is after this month's 05:00 and a SYSTEM sync already exists → no API call.
     expect(await syncPublicHolidaysJob(db, 'key', clock, bus)).toEqual({ skipped: 'already synced this month' });
+  });
+
+  // reservation-and-slot-policy.md 4.1: API rows upserted, MANUAL untouched, source-removed API rows deactivated,
+  // admin is_active overrides on API rows survive every re-sync.
+  it('sync-public-holidays deactivates source-removed holidays and keeps admin overrides', async () => {
+    const bus = new AppEventBus();
+    const item = (locdate: number, dateName: string) => ({ locdate, dateName, isHoliday: 'Y' });
+    const respond = (items: unknown) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          new Response(
+            JSON.stringify({
+              response: {
+                header: { resultCode: '00', resultMsg: 'NORMAL SERVICE.' },
+                body: { items: items === '' ? '' : { item: items }, totalCount: Array.isArray(items) ? items.length : items ? 1 : 0 },
+              },
+            }),
+          ),
+        ),
+      );
+    const rows = async () =>
+      Object.fromEntries(
+        (await db.select().from(publicHolidays).where(gte(publicHolidays.holidayDate, '2031-01-01'))).map((r) => [
+          r.holidayDate,
+          { source: r.source, isActive: r.isActive, adminOverride: r.adminOverride, name: r.name },
+        ]),
+      );
+    const [u] = await db.insert(adminUsers).values({ name: 'H', role: 'ADMIN', approvalStatus: 'APPROVED' }).returning();
+    const admin = { id: u!.id, sessionId: randomUUID(), email: null, name: 'H', role: 'ADMIN' } as AdminPrincipal;
+    try {
+      await db.insert(publicHolidays).values({ holidayDate: '2031-05-05', name: '수동', source: 'MANUAL' });
+      respond([item(20310101, '신정'), item(20310301, '삼일절'), item(20310505, '어린이날'), item(20310606, '현충일')]);
+      expect(await syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus)).toEqual({ syncedCount: 3, deactivatedCount: 0 });
+
+      // Admin turns off an API holiday that is still in the source, and turns back on one that will vanish.
+      await updateHoliday(db, admin, '2031-03-01', { isActive: false }, clock, bus);
+
+      // 신정 and 현충일 disappear (single-object item shape); 삼일절 stays off; MANUAL untouched.
+      respond(item(20310301, '삼일절'));
+      expect(await syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus)).toEqual({ syncedCount: 1, deactivatedCount: 2 });
+      expect(await rows()).toEqual({
+        '2031-01-01': { source: 'API', isActive: false, adminOverride: false, name: '신정' },
+        '2031-03-01': { source: 'API', isActive: false, adminOverride: true, name: '삼일절' },
+        '2031-05-05': { source: 'MANUAL', isActive: true, adminOverride: false, name: '수동' },
+        '2031-06-06': { source: 'API', isActive: false, adminOverride: false, name: '현충일' },
+      });
+
+      // Admin re-activates a source-removed row: override wins even when the source returns nothing.
+      await updateHoliday(db, admin, '2031-06-06', { isActive: true }, clock, bus);
+      // 신정 comes back in the source → re-activated (it was deactivated by sync, not by an admin).
+      respond([item(20310101, '신정')]);
+      await syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus);
+      const after = await rows();
+      expect(after['2031-01-01']!.isActive).toBe(true);
+      expect(after['2031-03-01']!.isActive).toBe(false);
+      expect(after['2031-06-06']!.isActive).toBe(true);
+
+      // A non-"00" result (e.g. auth error) fails without touching existing rows.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(JSON.stringify({ response: { header: { resultCode: '30', resultMsg: 'SERVICE KEY IS NOT REGISTERED' } } }))),
+      );
+      await expect(syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus)).rejects.toThrow(/30/);
+      respond('');
+      await syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus);
+      // Empty source (items === '') deactivates every non-overridden API row.
+      const empty = await rows();
+      expect(empty['2031-01-01']!.isActive).toBe(false);
+      expect(empty['2031-06-06']!.isActive).toBe(true);
+      expect(empty['2031-05-05']!.isActive).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('expire-pending-payments bumps version and logs INCREMENTAL order expiry', async () => {

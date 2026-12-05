@@ -384,6 +384,7 @@ export async function listHolidays(db: Db, year?: number) {
     name: r.name,
     source: r.source,
     isActive: r.isActive,
+    adminOverride: r.adminOverride,
   }));
 }
 
@@ -444,6 +445,7 @@ export async function updateHoliday(
     .set({
       ...(patch.name ? { name: patch.name.trim() } : {}),
       ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
+      ...(patch.isActive !== undefined && existing.source === 'API' ? { adminOverride: true } : {}),
       updatedAt: now,
     })
     .where(eq(publicHolidays.holidayDate, holidayDate));
@@ -497,40 +499,76 @@ export async function syncPublicHolidaysFromApi(
   clock: ClockPort,
   eventBus: AppEventBus,
   principal?: AdminPrincipal,
-): Promise<{ syncedCount: number }> {
+): Promise<{ syncedCount: number; deactivatedCount: number }> {
   if (!serviceKey) {
     throw new ValidationError('DATA_GO_KR_SERVICE_KEY is not configured.');
   }
-  const url = `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/getRestDeInfo?solYear=${year}&numOfRows=100&_type=json&ServiceKey=${encodeURIComponent(serviceKey)}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Holiday API returned ${res.status}`);
-  const data = (await res.json()) as {
-    response?: { body?: { items?: { item?: Array<{ locdate: number; dateName: string; isHoliday: string }> | { locdate: number; dateName: string; isHoliday: string } } } };
-  };
-  const rawItem = data.response?.body?.items?.item;
-  const items = Array.isArray(rawItem) ? rawItem : rawItem ? [rawItem] : [];
+  type HolidayItem = { locdate: number; dateName: string; isHoliday: string };
+  const items: HolidayItem[] = [];
+  for (let pageNo = 1; ; pageNo++) {
+    const url = `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/getRestDeInfo?solYear=${year}&numOfRows=100&pageNo=${pageNo}&_type=json&ServiceKey=${encodeURIComponent(serviceKey)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Holiday API returned ${res.status}`);
+    const data = (await res.json().catch(() => null)) as {
+      response?: {
+        header?: { resultCode?: string; resultMsg?: string };
+        body?: { totalCount?: number; items?: { item?: HolidayItem[] | HolidayItem } | '' };
+      };
+    } | null;
+    // Anything but a "00" result must fail before the deactivation pass below wipes the year.
+    const header = data?.response?.header;
+    if (header?.resultCode !== '00') {
+      throw new Error(`Holiday API error: ${header?.resultCode ?? 'invalid response'} ${header?.resultMsg ?? ''}`.trim());
+    }
+    const body = data!.response!.body;
+    const rawItem = body?.items ? body.items.item : undefined;
+    const page = Array.isArray(rawItem) ? rawItem : rawItem ? [rawItem] : [];
+    items.push(...page);
+    if (!page.length || items.length >= (body?.totalCount ?? 0)) break;
+  }
   const holidays = items.filter((i) => i.isHoliday === 'Y');
 
   const now = clock.now();
   let syncedCount = 0;
-  for (const h of holidays) {
-    const s = String(h.locdate);
-    const ymd = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
-    const [existing] = await db
+  let deactivatedCount = 0;
+  await db.transaction(async (tx) => {
+    const existingRows = await tx
       .select()
       .from(publicHolidays)
-      .where(eq(publicHolidays.holidayDate, ymd))
-      .limit(1);
-    if (existing?.source === 'MANUAL') continue;
-    await db
-      .insert(publicHolidays)
-      .values({ holidayDate: ymd, name: h.dateName, source: 'API', isActive: true, updatedAt: now })
-      .onConflictDoUpdate({
-        target: publicHolidays.holidayDate,
-        set: { name: h.dateName, isActive: true, updatedAt: now },
-      });
-    syncedCount += 1;
-  }
+      .where(
+        and(
+          gte(publicHolidays.holidayDate, `${year}-01-01`),
+          lte(publicHolidays.holidayDate, `${year}-12-31`),
+        ),
+      );
+    const byDate = new Map(existingRows.map((r) => [r.holidayDate, r]));
+    const seen = new Set<string>();
+    for (const h of holidays) {
+      const d = String(h.locdate);
+      const ymd = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+      seen.add(ymd);
+      const existing = byDate.get(ymd);
+      if (existing?.source === 'MANUAL') continue;
+      await tx
+        .insert(publicHolidays)
+        .values({ holidayDate: ymd, name: h.dateName, source: 'API', isActive: true, updatedAt: now })
+        .onConflictDoUpdate({
+          target: publicHolidays.holidayDate,
+          // Admin overrides keep their is_active; otherwise a holiday back in the source is re-activated.
+          set: { name: h.dateName, ...(existing?.adminOverride ? {} : { isActive: true }), updatedAt: now },
+        });
+      syncedCount += 1;
+    }
+    // API rows that disappeared from the source are deactivated (never deleted), unless an admin overrode them.
+    for (const r of existingRows) {
+      if (r.source !== 'API' || r.adminOverride || !r.isActive || seen.has(r.holidayDate)) continue;
+      await tx
+        .update(publicHolidays)
+        .set({ isActive: false, updatedAt: now })
+        .where(eq(publicHolidays.holidayDate, r.holidayDate));
+      deactivatedCount += 1;
+    }
+  });
 
   await writeActivityLog(db, {
     actorType: principal ? 'ADMIN' : 'SYSTEM',
@@ -540,10 +578,10 @@ export async function syncPublicHolidaysFromApi(
     action: 'HOLIDAY_SYNC',
     targetType: 'HOLIDAY',
     targetId: String(year),
-    details: `synced=${syncedCount}`,
+    details: `synced=${syncedCount} deactivated=${deactivatedCount}`,
   });
   eventBus.emit({ type: 'SLOT_CHANGED', occurredAt: now.toISOString() });
-  return { syncedCount };
+  return { syncedCount, deactivatedCount };
 }
 
 // 8.1 Mail Templates
