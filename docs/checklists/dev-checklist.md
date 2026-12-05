@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.05 16:14:45  
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.05 16:19:02  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -165,7 +165,7 @@
 3개 레포(`api` · `booking` · `console`)를 [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) · [infrastructure.md](../architecture/infrastructure.md) 및 OWASP ASVS · Top 10 기준으로 점검한다. 기능 코드가 바뀌는 중에는 기준선 점검 결과를 아래 "보안 점검 결과"에 기록하고, 기능 PR 머지 후 재점검·수정한다. dev 환경 점검은 비파괴·저속(헤더·TLS·CORS 확인)으로만 하며 운영(`prod`) 대상 점검은 하지 않는다.
 
 - [ ] 의존성: `pnpm audit`(prod·전체), GitHub Dependabot 알림 — 3개 레포
-- [ ] 시크릿: git 히스토리 시크릿 스캔, `.gitignore`(`.env`, `seed/*.local.*`) 점검
+- [x] 시크릿: git 히스토리 시크릿 스캔, `.gitignore`(`.env`, `seed/*.local.*`) 점검 — 3개 레포 이상 없음(아래 S-12)
 - [ ] 인증·세션: 쿠키 플래그(`HttpOnly` · `Secure` · `SameSite`), 슬라이딩·절대 만료, OAuth `state`(·PKCE)
 - [ ] CSRF: 모든 상태 변경 라우트 보호 여부
 - [ ] 권한: 관리자 라우트 RBAC · 지점 범위(IDOR)
@@ -175,8 +175,33 @@
 - [ ] 로그 PII 레닥션(Pino), 에러 메시지 노출, CORS, API 보안 헤더
 - [ ] 인프라: Docker(비루트·이미지), Caddy TLS·헤더, GitHub Actions(액션 고정·권한·시크릿 노출·`pull_request_target`), 배포 스크립트 인젝션(커밋 메시지 → 셸·텔레그램)
 - [ ] 프론트(`booking` · `console`): XSS 싱크(`dangerouslySetInnerHTML`, 템플릿 미리보기 sanitize), `public/_headers` CSP · `frame-ancestors`, 토큰 저장 위치, 오픈 리다이렉트, 서드파티 스크립트(Turnstile · PayPal SDK)
-- [ ] dev 환경 HTTP 보안 헤더 · TLS · CORS (`dev-api.` · `dev-booking.` · `dev-admin.`)
+- [x] dev 환경 HTTP 보안 헤더 · TLS · CORS (`dev-api.` · `dev-booking.` · `dev-admin.`) — 부족한 헤더는 S-2 · S-6으로 수정
 
 ### 보안 점검 결과
 
 기준선 점검 후 심각도(High · Medium · Low)·위치·권장 수정·상태(수정 PR / 2차 수정 예정 / 위험 수용)를 기록한다.
+
+기준선: `api` `757272a` · `booking` `e16f1fb` · `console` `812aaf3` (2026.12.05). 기능 PR이 진행 중인 파일은 수정하지 않고 2차 점검에서 처리한다.
+
+| ID | 심각도 | 레포 | 위치 | 내용 · 권장 수정 | 상태 |
+|---|---|---|---|---|---|
+| S-1 | Medium | api | `src/infra/logger/pino.ts` | 요청 로그 `req.url`에 관리 토큰(`/public/manage/:token`)이 평문으로 남음 → `req` 직렬화에서 토큰 세그먼트 마스킹 | 수정 (`fix/security-hardening`) |
+| S-2 | Low | api | `deploy/caddy/Caddyfile.{dev,prod}`, `deploy.yml` | API 응답에 CSP · `Referrer-Policy` 없음, dev HSTS 없음. 배포가 `Caddyfile`을 복사만 하고 reload하지 않아 헤더 변경이 반영되지 않음 → 헤더 추가 + `caddy reload` | 수정 (`fix/security-hardening`) |
+| S-3 | Low | 3개 레포 | `.github/workflows/ci.yml` | 워크플로 토큰 권한 미지정(저장소 기본값 의존) → `permissions: contents: read` | 수정 (api `fix/security-hardening`, booking #14, console #18) |
+| S-4 | Low | api | `.github/workflows/deploy.yml` (SSH key 단계) | `secrets.DEPLOY_SSH_KEY`를 `run` 스크립트에 직접 보간 → `env`로 전달 | 수정 (`fix/security-hardening`) |
+| S-5 | Critical(dev 전용) · High | booking · console | `package.json` | `vitest` 3(tinypool 프로토타입 오염→RCE, @vitest/mocker), booking 운영 의존성 `zod` 3(메모리 고갈, 미사용)·`i18next` 25(deepExtend) → vitest 4.1.12, i18next 26, 미사용 `zod`·`@hookform/resolvers` 제거. `pnpm audit` 0건 | 수정 (booking #14, console #18) |
+| S-6 | Low | booking · console | `public/_headers` | CSP에 `frame-ancestors` · `base-uri` · `object-src` · `form-action` 없음, HSTS 없음 → 추가 | 수정 (booking #14, console #18) |
+| S-7 | Medium | api | `src/config/env.ts:77`, `src/modules/notifications/service.ts:956` | Brevo Webhook: `EMAIL_WEBHOOK_SECRET` 미설정 시 인증 없이 수신(fail-open)하며 prod 필수 시크릿에도 없음, 비교가 상수 시간 아님 → prod 필수 목록에 추가, 미설정이면 `local`/테스트 외 거부, `timingSafeEqual` 비교 | 2차 수정 예정 |
+| S-8 | Low | api | `src/modules/payments/service.ts:684` | PayPal Webhook: `PAYPAL_WEBHOOK_ID` 미설정 시 서명 검증 생략(prod는 필수라 영향 없음) → `local`/테스트 외에는 미설정 시 거부 | 2차 수정 예정 |
+| S-9 | Medium | api | `src/modules/admin-ops/routes.ts:113`, `service.ts:120` | `PATCH /admin/branches/:id` 본문이 `z.record(unknown)` — 필드별 검증 없음. `MANAGER`가 `googleMapLink`·`googleMapEmbedUrl`에 임의 값(`javascript:` 등)을 저장 가능(booking `href`·`iframe`에 사용, React 19 URL 차단·CSP `frame-src`로 완화) → strict Zod 스키마 + `https:` URL 제한 | 2차 수정 예정 |
+| S-10 | Medium | api | `src/modules/notifications/routes.ts:46` | SSE 스트림이 세션 무효화·`DISABLED` 전환 후에도 유지됨(정책 1.3절 위반) → keep-alive 주기에 세션 재검증 후 종료 | 2차 수정 예정 |
+| S-11 | Low | api | `src/modules/auth/routes.ts:126`, `session.ts` | 세션 쿠키 `Max-Age`가 로그인 시 7일로 고정, 서버 슬라이딩 연장 시 쿠키를 다시 내려주지 않아 활동 중에도 7일 후 로그아웃 → 연장 시 쿠키 재발급 | 2차 수정 예정 |
+| S-12 | 정보 | 3개 레포 | 커밋 히스토리, `.gitignore` | 시크릿 패턴(키·토큰·PEM·DB URL) 히스토리 검색 결과 플레이스홀더 외 없음, `.env`·`*.local.*` 커밋 이력 없음 | 이상 없음 |
+| S-13 | Low | api | `src/modules/auth/oauth-state.ts` | OAuth `state`가 무상태 HMAC이라 TTL(10분) 안에서 재사용 가능(정책 "1회 사용 즉시 폐기"와 차이), PKCE 미사용. 쿠키 바인딩·제공자 측 code 1회성으로 완화 | 위험 수용 검토 (2차에서 결정) |
+| S-14 | Low | api | `src/modules/admin-ops` (메일 템플릿) | 수동 메일 템플릿 HTML을 서버에서 sanitize하지 않음(`MANAGER`가 임의 HTML 발송 가능, console-spec은 sanitize 요구) → 저장 시 허용 태그 화이트리스트 | 2차 수정 예정 |
+| S-15 | Low | api | `src/infra/http/rate-limit.ts` | Rate Limit 버킷이 프로세스 메모리(재시작 시 초기화, 단일 인스턴스 전제) | 위험 수용 (단일 VM 단일 컨테이너 구성) |
+| S-16 | Low | 3개 레포 | `.github/workflows/*` | 액션을 SHA가 아닌 메이저 태그로 참조, 배포 시 `ssh-keyscan` TOFU(Tailscale 사설망 내부) | 위험 수용 (공식·검증 게시자 액션, 사설망) — 호스트 키 고정은 후속 권장 |
+| S-17 | Low | api | `package.json` (dev) | `drizzle-kit`→esbuild ≤0.24(개발 서버 CORS), `testcontainers`→glob·minimatch(DoS) — 개발·테스트 전용, 운영 이미지 미포함(`pnpm audit --prod` 0건) | 위험 수용 |
+| S-18 | 정보 | 3개 레포 | GitHub 설정 | Dependabot alerts 비활성 → 저장소 Settings → Code security에서 활성화 권장(소유자 작업) | 권장 |
+
+확인 결과 이상 없음: 모든 관리자 라우트가 `authenticateAdminRequest`(Origin/Referer CSRF 검사 + 세션 + 역할)를 거치고 예약·결제·알림·운영 서비스가 `assertBranchAccess`로 지점 범위를 검사함, 세션 토큰 SHA-256 저장·`HttpOnly`·`Secure`·`SameSite=Lax`, 관리 토큰 HMAC-SHA256 + `timingSafeEqual`, `redirectUri` 완전 일치, 메일·텔레그램 템플릿 변수 HTML 이스케이프, `sql.raw` 미사용(Drizzle 파라미터 바인딩), CORS 명시 허용 목록, prod `/openapi.json` 미등록, Docker 비루트·API/DB 호스트 포트 미개방, 배포 텔레그램 알림은 커밋 메시지를 `env`로 받아 HTML 이스케이프(셸 인젝션 없음), console `returnTo`는 동일 출처 경로만 허용.
