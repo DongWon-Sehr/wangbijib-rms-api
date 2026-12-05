@@ -49,7 +49,9 @@ beforeAll(async () => {
   postgres-prod:
     image: postgres:16-alpine
     environment: { POSTGRES_DB: app, POSTGRES_USER: appuser, POSTGRES_PASSWORD: pw }
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U appuser -d app"], interval: 1s, retries: 120 }
+    # TCP (-h 127.0.0.1): the image's init-phase temp server is socket-only, so a socket pg_isready would report
+    # healthy just before the init restart and the first psql below would hit "No such file" on the socket.
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U appuser -d app"], interval: 1s, retries: 120 }
   crashy:
     image: postgres:16-alpine
     command: ["sh", "-c", "sleep 1; exit 1"]
@@ -118,21 +120,23 @@ describe('ops/backup-db.sh + ops/restore-db.sh', () => {
 
 describe('ops/check-host.sh', () => {
   it('alerts once per disk alarm and on container restarts', async () => {
-    await script('check-host.sh', { DISK_ALERT_PERCENT: '0' });
+    await script('check-host.sh', { DISK_ALERT_PERCENT: '0', MEM_ALERT_PERCENT: '101' });
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toMatch(/디스크 사용률 \d+%/);
 
-    await script('check-host.sh', { DISK_ALERT_PERCENT: '0' });
+    await script('check-host.sh', { DISK_ALERT_PERCENT: '0', MEM_ALERT_PERCENT: '101' });
     expect(alerts).toHaveLength(1); // still in alarm: no repeat
 
     await compose('up', '-d', 'crashy');
-    for (let i = 0; i < 30; i++) {
+    let restarts = 0;
+    for (let i = 0; i < 60 && restarts === 0; i++) {
       const { stdout } = await run('docker', ['inspect', '-f', '{{.RestartCount}}', `wbjops${process.pid}-crashy-1`]);
-      if (Number(stdout) > 0) break;
-      await new Promise((r) => setTimeout(r, 1000));
+      restarts = Number(stdout);
+      if (restarts === 0) await new Promise((r) => setTimeout(r, 1000));
     }
-    await script('check-host.sh', { DISK_ALERT_PERCENT: '101' });
+    expect(restarts).toBeGreaterThan(0);
+    await script('check-host.sh', { DISK_ALERT_PERCENT: '101', MEM_ALERT_PERCENT: '101' });
     expect(alerts).toHaveLength(2);
     expect(alerts[1]).toMatch(/컨테이너 비정상 재시작: wbjops\d+-crashy-1/);
-  }, 120_000);
+  }, 180_000);
 });

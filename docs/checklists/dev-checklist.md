@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.32  
-**최근작성일:** 2026.12.05 16:39:31  
+**버전:** Draft 0.33  
+**최근작성일:** 2026.12.05 16:46:12  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -47,6 +47,7 @@
     - **PayPal 비 JSON 오류 응답:** `PayPalPaymentAdapter.call()`이 `res.ok` 확인 전에 `JSON.parse`해서(`src/adapters/paypal/paypal.adapter.ts:66`) HTML/평문 오류 본문이면 `SyntaxError`가 난다. HTTP 상태와 4xx 영구 오류 → `DEAD` 규칙이 사라져 outbox가 8회 재시도한다 — `adapters.unit.test.ts`.
     - **Rate limit 문서 불일치 (reservation-api.md 11.2):** OAuth start가 문서 30회/5분이 아닌 20회/15분(`src/infra/http/rate-limit.ts:70`), `POST /public/reservations/:code/paypal/authorize` 15회/10분 미적용(`src/modules/payments/routes.ts:68`), `/api/v1/admin/*` 세션당 300회/1분 미적용 — `rate-limit.int.test.ts`.
     - **문서 공백(기능 담당 확인 필요):** 멱등 요청 실패 시 동작(현재 `FAILED` 후 같은 키 재실행 허용) 미정의(reservation-api.md 1.5), `TELEGRAM_SEND` 작업 `DEAD` 시 `[시스템]` 경보 생략(문서는 예외 없음), 자동 메일 `ko` 로케일 미구현(notification 정책 4.1 — 현재 전부 `en` 폴백, `it.todo`), DevGuard 메일 허용 목록(`EMAIL_ALLOWLIST`) 문서 vs `EMAIL_DRY_RUN`만 검사하는 구현.
+    - **Postgres 헬스체크 init 경합 (인프라, 미수정):** `compose.{local,dev,prod}.yml`의 `pg_isready -U … -d …`는 소켓으로 검사하는데, 빈 볼륨 첫 기동 때 이미지 init 단계의 임시 서버(소켓 전용)에서도 성공한다. 그래서 init 재시작 직전에 `healthy`가 되어 `depends_on: service_healthy`·`pnpm db:up --wait` 직후의 첫 접속(마이그레이션 등)이 실패할 수 있다(`ops-host-scripts.int.test.ts`가 전체 테스트 부하에서 간헐 실패한 원인 — 테스트는 `-h 127.0.0.1` TCP 검사로 고침). → compose 헬스체크에 `-h 127.0.0.1` 추가 검토. 같은 이유로 `ops/restore-db.sh`는 대기 60초를 넘겨도 오류 없이 진행한다(대기 실패 시 명확한 오류 종료 검토).
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
   - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
   - **console 이전 필요 (API 준비 완료):** 사용자 탭은 `PATCH /admin/users/:id`(`approvalStatus`) 대신 `/approve`·`/reject`·`/reopen`으로 옮긴다 — 현재 `PATCH`는 호환을 위해 사유 없이도 승인·거절을 허용하며(`reason` 선택, 거절 기본 사유 `관리자 거절`), 이전 후 `DISABLED` → `APPROVED` 사유 필수로 좁힌다. 통계 화면은 `/admin/analytics/overview`로 옮기고 `count`·`depositAuthorizedUsd` 등 레거시 필드 사용을 걷어낸 뒤 별칭 `/admin/analytics`를 제거한다. 신규 지점(`POST /admin/branches`)은 기본 `bookingMode = HIDDEN`으로 생성된다.
@@ -92,6 +93,7 @@
   - `admin-access-matrix.int.test.ts`: 실제 라우트 목록(`app.swagger()`) 기준 표 — 전 관리자 상태 변경 라우트 CSRF(Origin/Referer) 거부, 미인증 `401`, 역할별 `403 FORBIDDEN`/통과(security-rbac 2.1), 미할당 지점 `403 FORBIDDEN_BRANCH`. **관리자 라우트 추가 시 이 파일의 `ROUTES`에 항목을 넣어야 테스트가 통과한다.**
   - `adapters.unit.test.ts`(PayPal·Brevo·Telegram·DevGuard, fetch mock), `templates.unit.test.ts`(자동 메일 9종 렌더링·HTML 이스케이프), `public-api-contract.int.test.ts`(공개 API 응답을 zod 스키마로 엄격 검증 + 에러 봉투)
   - 문서와 다른 동작은 `it.fails`로 고정했다(수정되면 테스트가 실패하므로 `it`으로 바꾼다). 목록은 "현재 상태"의 **테스트로 확인한 버그** 항목 참고.
+  - 간헐 실패 대응: 전체 테스트 2개 동시 실행 부하에서 재현했다. Testcontainers 기반 테스트가 Vitest 기본 5초 제한을 넘겨 `vitest.config.ts` `testTimeout`을 30초로 올렸고, `ops-host-scripts.int.test.ts`는 TCP 헬스체크와 재시작 대기 확인·메모리 경보 비활성화로 고쳤다. 수정 후 2개 동시 실행은 통과했다. 남은 위험: 3개 이상 동시 실행처럼 Docker가 매우 바쁘면 기존 통합 테스트 일부(`notifications`·`payments`·`admin-ops`·`system/jobs`)의 `beforeAll` 개별 60초 제한에서 컨테이너 기동이 시간 초과될 수 있다(각 파일이 제한을 직접 지정해 전역 설정이 적용되지 않음).
 - [x] `Dockerfile`(Node 22 alpine, 비루트 실행, HEALTHCHECK), `compose.dev.yml` / `compose.prod.yml`(리소스 제한·로그 로테이션), `deploy/caddy/Caddyfile.{dev,prod}` — 로컬에서 이미지로 migrate·seed·`/health` 확인(`docker compose -f compose.local.yml --profile app up --build`)
 - [x] GitHub Actions 작성: `ci.yml`(PR: typecheck·test·openapi:check·docker build), `deploy.yml`(`dev`/`main` push: arm64 이미지 GHCR 푸시 → Tailscale OAuth client로 VM 접속 → compose·Caddyfile·`ops/` 동기화 → migrate → 롤아웃 → `/health` 실패 시 이전 태그로 롤백) ([infrastructure.md](../architecture/infrastructure.md) 7절)
 - [x] 배포 사전 준비(setup-checklist 2절): Tailscale OAuth client(dev·prod 분리), 배포용 SSH 키(dev·prod 분리), GitHub Environments `dev`/`prod` 시크릿·변수, 배포 결과 텔레그램 알림(dev·prod 모두 테스트 채널) *(2026.12.04)*
