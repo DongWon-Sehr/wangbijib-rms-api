@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.38  
-**최근작성일:** 2026.12.05 19:06:16  
+**버전:** Draft 0.39  
+**최근작성일:** 2026.12.05 19:33:31  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -938,6 +938,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
       "status": "CONFIRMED",
       "depositStatus": "AUTHORIZED",
       "totalAuthorizedAmountUsd": 200,
+      "depositAmountUsd": 200,
+      "depositCapturedAmountUsd": null,
       "depositExpiresAt": "2027-01-03T11:20:00.000Z",
       "isRead": true,
       "emailBounceStatus": "NONE",
@@ -956,6 +958,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   }
 }
 ```
+- `depositAmountUsd`: 예약의 보증금(가승인) 금액(`reservations.deposit_amount`, 보증금 없으면 `0`). `depositCapturedAmountUsd`: 결제 건 `captured_amount` 합계(승인 전 `null`). 콘솔은 두 값으로 `가승인 $200.00` · `부분 승인 ($200.00 중 $100.00)` · `승인 $200.00` 을 표시한다(상세 `GET /admin/reservations/:id` 도 동일 필드).
 - `isRead`: `reservation_reads` 테이블에서 현재 로그인 사용자(`admin_users.id`)의 열람 레코드 존재 여부로 개인별 산출한다.
 - `telegramLastSentAt`: `telegram_logs` 기준 해당 예약의 마지막 텔레그램 발송 시각(`MAX(sent_at)`, 미발송 시 `null`).
 - **파생 상태 (DB 요약 컬럼 없음):** `telegramStatus`·`telegramLastSentAt`·`emailBounceStatus`는 `reservations`에 저장하지 않고 조회 시점에 로그에서 계산한다([data-model.md](../architecture/data-model.md) 4장 파생 상태 계산 규칙).

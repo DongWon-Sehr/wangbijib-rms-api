@@ -156,6 +156,8 @@ export function formatAdminSummary(
     status: row.status,
     depositStatus: row.depositStatus,
     totalAuthorizedAmountUsd: row.depositStatus === 'AUTHORIZED' ? Number(row.depositAmount) : 0,
+    depositAmountUsd: Number(row.depositAmount),
+    depositCapturedAmountUsd: null as number | null,
     depositExpiresAt: null as string | null,
     isRead,
     isDuplicateSuspect,
@@ -325,6 +327,10 @@ export async function listAdminReservations(
         WHERE rp.reservation_id = ${reservations.id} AND rp.status = 'AUTHORIZED'
         LIMIT 1
       )`,
+      depositCapturedAmountUsd: sql<string | null>`(
+        SELECT sum(rp.captured_amount) FROM reservation_payments rp
+        WHERE rp.reservation_id = ${reservations.id}
+      )`,
     })
     .from(reservations)
     .innerJoin(branches, eq(branches.id, reservations.branchId))
@@ -393,6 +399,7 @@ export async function listAdminReservations(
           },
         ),
         depositExpiresAt: r.depositExpiresAt ? new Date(r.depositExpiresAt).toISOString() : null,
+        depositCapturedAmountUsd: r.depositCapturedAmountUsd != null ? Number(r.depositCapturedAmountUsd) : null,
       };
     }),
     meta: {
@@ -513,6 +520,9 @@ export async function getAdminReservationDetail(
   return {
     ...base,
     depositExpiresAt: activePayment?.expiresAt ? activePayment.expiresAt.toISOString() : null,
+    depositCapturedAmountUsd: pLogs.some((p) => p.capturedAmount != null)
+      ? pLogs.reduce((sum, p) => sum + Number(p.capturedAmount ?? 0), 0)
+      : null,
     suggestedEmail: suggestEmailCorrection(row.reservation.guestEmail),
     transferredFrom: row.reservation.transferredFromReservationId
       ? (linkedMap.get(row.reservation.transferredFromReservationId) ?? null)

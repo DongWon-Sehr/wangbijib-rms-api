@@ -2865,6 +2865,15 @@
                           "totalAuthorizedAmountUsd": {
                             "type": "number"
                           },
+                          "depositAmountUsd": {
+                            "type": "number"
+                          },
+                          "depositCapturedAmountUsd": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
                           "depositExpiresAt": {
                             "type": [
                               "string",
@@ -2947,6 +2956,8 @@
                           "status",
                           "depositStatus",
                           "totalAuthorizedAmountUsd",
+                          "depositAmountUsd",
+                          "depositCapturedAmountUsd",
                           "depositExpiresAt",
                           "isRead",
                           "isDuplicateSuspect",
@@ -3209,6 +3220,15 @@
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
                         },
+                        "depositAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositCapturedAmountUsd": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
                         "depositExpiresAt": {
                           "type": [
                             "string",
@@ -3582,6 +3602,8 @@
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
+                        "depositAmountUsd",
+                        "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
                         "isDuplicateSuspect",
@@ -3717,6 +3739,15 @@
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
                         },
+                        "depositAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositCapturedAmountUsd": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
                         "depositExpiresAt": {
                           "type": [
                             "string",
@@ -4090,6 +4121,8 @@
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
+                        "depositAmountUsd",
+                        "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
                         "isDuplicateSuspect",
@@ -4306,6 +4339,15 @@
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
                         },
+                        "depositAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositCapturedAmountUsd": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
                         "depositExpiresAt": {
                           "type": [
                             "string",
@@ -4679,6 +4721,8 @@
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
+                        "depositAmountUsd",
+                        "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
                         "isDuplicateSuspect",
@@ -4924,6 +4968,15 @@
                         },
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
+                        },
+                        "depositAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositCapturedAmountUsd": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
                         },
                         "depositExpiresAt": {
                           "type": [
@@ -5305,6 +5358,8 @@
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
+                        "depositAmountUsd",
+                        "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
                         "isDuplicateSuspect",
@@ -5488,6 +5543,15 @@
                         },
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
+                        },
+                        "depositAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositCapturedAmountUsd": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
                         },
                         "depositExpiresAt": {
                           "type": [
@@ -5862,6 +5926,8 @@
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
+                        "depositAmountUsd",
+                        "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
                         "isDuplicateSuspect",

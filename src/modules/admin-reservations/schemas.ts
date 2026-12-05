@@ -73,6 +73,8 @@ export const adminReservationSummarySchema = z.object({
   status: z.enum(RESERVATION_STATUSES),
   depositStatus: z.enum(DEPOSIT_STATUSES),
   totalAuthorizedAmountUsd: z.number(),
+  depositAmountUsd: z.number(),
+  depositCapturedAmountUsd: z.number().nullable(),
   depositExpiresAt: z.string().nullable(),
   isRead: z.boolean(),
   isDuplicateSuspect: z.boolean(),

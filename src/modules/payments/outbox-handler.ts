@@ -45,14 +45,8 @@ export function createPayPalOutboxHandler(
         .where(eq(reservations.id, job.reservationId))
         .limit(1);
       if (!row) return;
-      const usd = (n: number | undefined) => `$${(n ?? 0).toFixed(2)}`;
-      const rate = amounts.penaltyRate ?? 100;
-      const line =
-        notice === 'DEPOSIT_CAPTURED'
-          ? `보증금 ${usd(amounts.penaltyAmountUsd)} 승인 (위약금 ${rate}%${rate < 100 ? ', 나머지 자동 해제' : ''})`
-          : notice === 'DEPOSIT_REFUNDED'
-            ? `보증금 ${usd(amounts.releaseAmountUsd)} 환불`
-            : `보증금 가승인 ${usd(amounts.releaseAmountUsd ?? Number(row.reservation.depositAmount))} 해제 (청구 없음)`;
+      // The "- 보증금:" status line already shows 승인/부분 승인/가승인 취소; refunds add the amount.
+      const line = notice === 'DEPOSIT_REFUNDED' ? `환불 $${(amounts.releaseAmountUsd ?? 0).toFixed(2)}` : null;
       await enqueueReservationEventNotifications(db, cfg, {
         ...row,
         emailTemplate: notice,

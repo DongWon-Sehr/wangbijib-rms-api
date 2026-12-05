@@ -88,8 +88,14 @@ describe('Stage 3 notification unit logic', () => {
       '<a href="https://console.example.com/reservations?a=1&amp;b=%222%22">예약 상세보기</a>',
     );
 
-    const nine = formatReservationTelegramText({ ...base, pax: 9, depositStatus: 'AUTHORIZED' });
-    expect(nine).toContain('- 보증금: 가승인');
+    const nine = formatReservationTelegramText({ ...base, pax: 9, depositStatus: 'AUTHORIZED', depositAmountUsd: 100 });
+    expect(nine).toContain('- 보증금: 가승인 $100.00');
+    const dep = (depositStatus: string, capturedAmountUsd?: number) =>
+      formatReservationTelegramText({ ...base, pax: 9, depositStatus, depositAmountUsd: 100, capturedAmountUsd });
+    expect(dep('CAPTURED', 50)).toContain('- 보증금: 부분 승인 ($100.00 중 $50.00)');
+    expect(dep('CAPTURED', 100)).toContain('- 보증금: 승인 $100.00');
+    for (const s of ['VOIDED', 'EXPIRED', 'TRANSFERRED']) expect(dep(s)).toContain('- 보증금: 가승인 취소');
+    expect(dep('CAPTURE_DECLINED')).toContain('- 보증금: 승인 거절');
 
     const noLink = formatReservationTelegramText({
       ...base,

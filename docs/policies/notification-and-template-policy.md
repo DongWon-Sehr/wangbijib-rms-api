@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.19  
-**최근작성일:** 2026.12.05 19:07:15  
+**버전:** Draft 0.20  
+**최근작성일:** 2026.12.05 19:33:31  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -94,7 +94,7 @@
 >
 > **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} {태그} {지점} 예약알림` ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 보증금: {상태}` — **단체(9인+) 보증금 예약만** 표시하고 보증금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역·고객메모·관리자메모(있을 때) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약).
 
-> **직원 알림 용어 (확정):** 텔레그램 등 직원 알림에는 DB·PayPal 용어(`CAPTURED`, `CAPTURE_DECLINED`, `PARTIALLY_REFUNDED` 등)를 쓰지 않고 비개발자가 이해할 수 있는 한국어로 표시한다. 보증금 상태는 `가승인` / `승인`(capture, "매입" 표기 사용 안 함) / `가승인 해제` / `만료` / `부분 환불` / `전액 환불` / `승인 거절` / `다른 예약으로 이전` 으로 표기한다(`DEPOSIT_STATUS_KO`). `[보증금]` 결과 줄은 `보증금 $50.00 승인 (위약금 50%, 나머지 자동 해제)` · `보증금 $100.00 승인 (위약금 100%)` · `보증금 가승인 $100.00 해제 (청구 없음)` · `보증금 $50.00 환불` 형식이며, `[업무]` 승인 거절·환불 완료 알림은 예약 UUID 대신 `예약: WBJ-XXXXXX (지점명)` 을 표시한다. "환불"은 승인된 금액을 실제로 돌려준 경우에만 쓴다.
+> **직원 알림 용어 (확정):** 텔레그램 등 직원 알림에는 DB·PayPal 용어(`CAPTURED`, `CAPTURE_DECLINED` 등)와 "매입"을 쓰지 않는다. `- 보증금:` 줄은 다음 다섯 가지만 쓴다(`depositStatusKo`): 예약(가승인) `가승인 $100.00` / 50% 위약금 `부분 승인 ($100.00 중 $50.00)` / 노쇼·100% 위약금 `승인 $100.00` / 청구 없이 끝남(무료 취소·방문 후 해제·기한 만료·지점 이동으로 이전) `가승인 취소` / 카드사 거절 `승인 거절`. 관리자 수동 환불만 `부분 환불`·`전액 환불` 과 `- 환불 $X` 줄을 쓴다. `[업무]` 승인 거절·환불 완료 알림은 예약 UUID 대신 `예약: WBJ-XXXXXX (지점명)` 을 표시한다.
 >
 > **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 `변경 내역: 인원 4 → 5` 줄과 함께 보낸다. 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `local`/`dev`의 `[DEV]` 접두어는 그대로 유지된다.
 >

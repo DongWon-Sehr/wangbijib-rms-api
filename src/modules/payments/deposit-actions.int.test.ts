@@ -248,7 +248,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED']);
     const tg = await depositTelegrams(r.id);
     expect(tg.map((t) => t.targetType).sort()).toEqual(['BRANCH', 'HQ']);
-    expect(tg[0]!.text).toContain('보증금 $100.00 승인 (위약금 50%, 나머지 자동 해제)');
+    expect(tg[0]!.text).toContain('- 보증금: 부분 승인 ($200.00 중 $100.00)');
     const [log] = await db
       .select()
       .from(activityLogs)
