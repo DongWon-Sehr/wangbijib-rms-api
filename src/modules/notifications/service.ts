@@ -64,6 +64,8 @@ export async function enqueueReservationEventNotifications(
     telegramTag?: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]';
     extraTelegramLine?: string | null;
     sendTelegram?: boolean;
+    telegramTargets?: Array<'BRANCH' | 'HQ'>;
+    telegramEventType?: string;
     penaltyRate?: number;
     penaltyAmountUsd?: number;
     releaseAmountUsd?: number;
@@ -126,14 +128,15 @@ export async function enqueueReservationEventNotifications(
       notes: reservation.notes,
       internalNotes: reservation.internalNotes,
       extraLine: input.extraTelegramLine ?? null,
-      consoleUrl: `${cfg.consoleOrigin.replace(/\/$/, '')}/reservations`,
+      consoleUrl: `${cfg.consoleOrigin.replace(/\/$/, '')}/reservations/${reservation.id}`,
     });
 
-    const eventType = input.emailTemplate ?? 'BOOKING_UPDATED';
+    const eventType = input.telegramEventType ?? input.emailTemplate ?? 'BOOKING_UPDATED';
+    const targets = input.telegramTargets ?? ['BRANCH', 'HQ'];
     const channels = await db.select().from(telegramChannels);
     const hqChatId = channels.find((c) => c.code === 'HQ')?.chatId ?? null;
 
-    if (branch.telegramChatId) {
+    if (branch.telegramChatId && targets.includes('BRANCH')) {
       await enqueueOutboxJob(db, {
         jobType: 'TELEGRAM_SEND',
         reservationId: reservation.id,
@@ -148,7 +151,7 @@ export async function enqueueReservationEventNotifications(
         },
       });
     }
-    if (hqChatId) {
+    if (hqChatId && targets.includes('HQ')) {
       await enqueueOutboxJob(db, {
         jobType: 'TELEGRAM_SEND',
         reservationId: reservation.id,
@@ -584,7 +587,7 @@ export async function resendTelegramNotification(
     depositStatus: row.reservation.depositStatus,
     notes: row.reservation.notes,
     internalNotes: row.reservation.internalNotes,
-    consoleUrl: `${consoleOrigin.replace(/\/$/, '')}/reservations`,
+    consoleUrl: `${consoleOrigin.replace(/\/$/, '')}/reservations/${reservationId}`,
   });
 
   const results: Array<{

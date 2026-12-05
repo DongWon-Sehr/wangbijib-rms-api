@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.18  
-**최근작성일:** 2026.12.05 15:27:13  
+**버전:** Draft 0.19  
+**최근작성일:** 2026.12.05 15:48:47  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -36,7 +36,7 @@
   - **다음 세션 우선 구현 대상 (4단계 매입·보증금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
     - **매입(Capture) 미연동:** `PAYPAL_CAPTURE` Outbox 작업을 만드는 곳이 없다(핸들러 `payments/outbox-handler.ts`와 Adapter `captureAuthorization`은 있으나 생산자 없음). `PATCH /admin/reservations/:id/status`의 `depositAction`은 활동 로그 기록만 하므로(`command-service.ts`) 노쇼·늦은 취소 위약금 매입이 불가능하고, `POST /admin/reservations/:id/deposit/refund`는 `CAPTURED` 결제를 요구해(`payments/service.ts`) 사실상 사용할 수 없다. → 상태 변경 시 `depositAction`에 따라 `PAYPAL_CAPTURE`(50%/100%) 또는 `PAYPAL_VOID` Outbox 생성, 이후 환불 검증.
     - **관리자 취소·노쇼 예약의 보증금 미해제:** 자동 Void 배치(`auto-void-visited-deposits`, `payments/jobs.ts`)는 `reservations.status = CONFIRMED`만 대상이라, 관리자가 `CANCELLED`·`NO_SHOW`로 바꾼 예약의 `AUTHORIZED` 보증금은 자동 Void되지 않는다(현재는 직원이 `/deposit/void` 수동 호출). 위 `depositAction` 연동 또는 배치 대상 확장으로 해결.
-    - **관리자 작업 알림 누락:** `admin-reservations/routes.ts`의 생성 · 수정(`PATCH`) · 상태 변경(취소·노쇼) · 지점 이동이 모두 SSE만 발행하고 `enqueueReservationEventNotifications`(고객 메일 + 지점/본사 텔레그램)를 호출하지 않는다. [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 68·75·76·77행 기준으로 네 경로 모두 메일 + 텔레그램 연동 필요(지점 이동은 `BOOKING_TRANSFERRED` 메일 1통 + 양쪽 지점 채널 + 본사 `[지점 이동]`).
+    - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 커밋 직후 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 흐름과 동일하게 트랜잭션 밖 enqueue — 3.1절 "같은 트랜잭션" 원칙과의 차이는 전 흐름 공통 후속 과제)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` — **`console`에 `/reservations/:id` 딥링크 라우트 필요**.
     - `manage-service.ts`: `nextPax >= 9` 셀프 수정(기존 9인+ 날짜·시간 변경 및 증원 `INCREMENTAL` 또는 신규 가승인 후 기존 홀드 Void)과 `depositStatus === 'AUTHORIZED'` 고객 셀프 취소(위약금 구간별 Void/Capture 아웃박스)가 현재 `501 NOT_IMPLEMENTED` 상태.
     - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패, 8인 이하도 영향), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요.
     - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
@@ -111,7 +111,8 @@
 - [x] 텔레그램 Adapter + `DevGuardTelegramAdapter`, `BRANCH`·`HQ`·`ALERT` 발송, `telegram_logs`, 수동 재발송
 - [x] Brevo 바운스 Webhook (9절) — 배포 후 Brevo에 URL 등록 (setup-checklist)
 - [x] SSE `GET /admin/events` (backend-architecture 5.5절)
-- [ ] 관리자 생성·수정·상태 변경(취소·노쇼)·지점 이동 시 고객 메일 + 텔레그램 알림 연동 (현재 SSE만 발행, notification-and-template-policy 68·75·76·77행)
+- [x] 관리자 생성·수정·상태 변경(취소·노쇼)·지점 이동 시 고객 메일 + 텔레그램 알림 연동 (notification-and-template-policy 2절)
+- [x] 텔레그램 `예약 상세보기` 링크 예약 단위 딥링크(`{CONSOLE_ORIGIN}/reservations/<id>`)
 
 ## 4. 9인 이상 보증금 (PayPal)
 

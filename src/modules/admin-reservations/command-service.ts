@@ -20,6 +20,10 @@ import { writeActivityLog } from '../audit/activity-log.js';
 import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import {
+  enqueueReservationEventNotifications,
+  type NotificationRuntimeConfig,
+} from '../notifications/service.js';
+import {
   deriveGuestCountryCode,
   generateReservationCode,
   normalizeGuestEmail,
@@ -33,6 +37,28 @@ import {
   toHHMM,
 } from '../slots/policy.js';
 import { getAdminReservationDetail } from './query-service.js';
+
+type NotifyInput = Omit<
+  Parameters<typeof enqueueReservationEventNotifications>[2],
+  'reservation' | 'branch'
+>;
+
+// Runs after commit, matching the public/manage flows (notification-and-template-policy.md 2).
+async function notifyReservation(
+  db: Db,
+  cfg: NotificationRuntimeConfig | undefined,
+  reservationId: string,
+  input: NotifyInput,
+): Promise<void> {
+  if (!cfg) return;
+  const [row] = await db
+    .select({ reservation: reservations, branch: branches })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+  if (row) await enqueueReservationEventNotifications(db, cfg, { ...row, ...input });
+}
 
 function normalizeAdminGuestName(raw: string): string {
   const normalized = raw.trim().replace(/\s+/g, ' ');
@@ -168,6 +194,7 @@ export async function createAdminReservation(
     reason?: string | null | undefined;
   },
   ip?: string | null,
+  notifications?: NotificationRuntimeConfig,
 ) {
   assertBranchAccess(principal, body.branchId);
   assertOverbookingReason(body.allowOverbooking, body.reason);
@@ -254,6 +281,10 @@ export async function createAdminReservation(
     return inserted.id;
   });
 
+  await notifyReservation(db, notifications, createdId, {
+    emailTemplate: 'BOOKING_CONFIRMED',
+    telegramTag: '[신규]',
+  });
   return getAdminReservationDetail(db, principal, createdId);
 }
 
@@ -277,6 +308,7 @@ export async function updateAdminReservation(
     notes?: unknown;
   },
   ip?: string | null,
+  notifications?: NotificationRuntimeConfig,
 ) {
   if (body.branchId !== undefined) {
     throw new ValidationError('Use POST /admin/reservations/:id/transfer to change branch.', {
@@ -292,7 +324,7 @@ export async function updateAdminReservation(
 
   const now = clock.now();
 
-  await db.transaction(async (tx) => {
+  const changes = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
       .from(reservations)
@@ -410,8 +442,25 @@ export async function updateAdminReservation(
       changes,
       details: body.reason ?? null,
     });
+    return changes;
   });
 
+  // Memo-only edits (internal/private notes) notify nobody; telegram only for date/time/pax.
+  const customerVisible = ['reservedDate', 'slotTime', 'pax', 'guestName', 'guestPhone'].some(
+    (k) => k in changes,
+  );
+  if (customerVisible) {
+    const labels: Record<string, string> = { reservedDate: '날짜', slotTime: '시간', pax: '인원' };
+    const diff = Object.keys(labels)
+      .filter((k) => k in changes)
+      .map((k) => `${labels[k]} ${String(changes[k]!.before)} → ${String(changes[k]!.after)}`);
+    await notifyReservation(db, notifications, reservationId, {
+      emailTemplate: 'BOOKING_MODIFIED',
+      telegramTag: '[변경]',
+      sendTelegram: diff.length > 0,
+      extraTelegramLine: diff.length ? `변경 내역: ${diff.join(', ')}` : null,
+    });
+  }
   return getAdminReservationDetail(db, principal, reservationId);
 }
 
@@ -427,6 +476,7 @@ export async function changeAdminReservationStatus(
     reason?: string | null | undefined;
   },
   ip?: string | null,
+  notifications?: NotificationRuntimeConfig,
 ) {
   const now = clock.now();
   const todayKst = formatKstDate(now);
@@ -519,6 +569,18 @@ export async function changeAdminReservationStatus(
     });
   });
 
+  if (body.status === 'CANCELLED') {
+    await notifyReservation(db, notifications, reservationId, {
+      emailTemplate: 'BOOKING_CANCELLED',
+      telegramTag: '[취소]',
+    });
+  } else if (body.status === 'NO_SHOW') {
+    // No customer mail for no-show itself (deposit capture mail is separate); staff channels only.
+    await notifyReservation(db, notifications, reservationId, {
+      telegramTag: '[노쇼]',
+      telegramEventType: 'BOOKING_NO_SHOW',
+    });
+  }
   return getAdminReservationDetail(db, principal, reservationId);
 }
 
@@ -537,11 +599,12 @@ export async function transferAdminReservation(
     reason: string;
   },
   ip?: string | null,
+  notifications?: NotificationRuntimeConfig,
 ) {
   assertBranchAccess(principal, body.targetBranchId);
   const now = clock.now();
 
-  const newReservationId = await db.transaction(async (tx) => {
+  const moved = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
       .from(reservations)
@@ -683,8 +746,50 @@ export async function transferAdminReservation(
       details: body.reason,
     });
 
-    return created.id;
+    const [fromBranch] = await tx
+      .select()
+      .from(branches)
+      .where(eq(branches.id, existing.branchId))
+      .limit(1);
+    return { id: created.id, existing, fromBranch: fromBranch!, targetBranch, diff };
   });
 
-  return getAdminReservationDetail(db, principal, newReservationId);
+  // One customer mail (new reservation), [취소]/[신규] to each branch channel, one HQ [지점 이동].
+  const from = moved.fromBranch.nameI18n.ko;
+  const to = moved.targetBranch.nameI18n.ko;
+  const telegramEventType = 'BOOKING_TRANSFERRED';
+  await notifyReservation(db, notifications, moved.id, {
+    emailTemplate: 'BOOKING_TRANSFERRED',
+    sendTelegram: false,
+  });
+  await notifyReservation(db, notifications, moved.existing.id, {
+    telegramTag: '[취소]',
+    telegramTargets: ['BRANCH'],
+    telegramEventType,
+    extraTelegramLine: `사유: ${to}으로 이동`,
+  });
+  await notifyReservation(db, notifications, moved.id, {
+    telegramTag: '[신규]',
+    telegramTargets: ['BRANCH'],
+    telegramEventType,
+    extraTelegramLine: `${from}에서 이동`,
+  });
+  const d = moved.diff;
+  const hqChanges = [
+    `지점 ${from} → ${to}`,
+    `이전 예약번호 ${moved.existing.reservationCode}`,
+    ...(d.reservedDate.before !== d.reservedDate.after
+      ? [`날짜 ${d.reservedDate.before} → ${d.reservedDate.after}`]
+      : []),
+    ...(d.slotTime.before !== d.slotTime.after ? [`시간 ${d.slotTime.before} → ${d.slotTime.after}`] : []),
+    ...(d.pax.before !== d.pax.after ? [`인원 ${d.pax.before} → ${d.pax.after}`] : []),
+  ];
+  await notifyReservation(db, notifications, moved.id, {
+    telegramTag: '[지점 이동]',
+    telegramTargets: ['HQ'],
+    telegramEventType,
+    extraTelegramLine: `변경 내역: ${hqChanges.join(', ')}`,
+  });
+
+  return getAdminReservationDetail(db, principal, moved.id);
 }
