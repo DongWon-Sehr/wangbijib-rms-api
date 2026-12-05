@@ -114,6 +114,22 @@ describe('Stage 5 Admin Operations APIs (PostgreSQL integration)', () => {
     });
     expect(bPatch.statusCode).toBe(200);
 
+    // Branch PATCH is schema-validated: non-https links and out-of-range values are rejected (security review S-9)
+    for (const payload of [
+      { googleMapLink: 'javascript:alert(1)' },
+      { googleMapEmbedUrl: 'http://maps.google.com/embed' },
+      { maxPax: 500 },
+      { nameI18n: 'not-an-object' },
+    ]) {
+      const bad = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/branches/${branchId}`,
+        headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
+        payload,
+      });
+      expect(bad.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+
     // 2. Slot defaults & overrides
     const putSlots = await app.inject({
       method: 'PUT',
