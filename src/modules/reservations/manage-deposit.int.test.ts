@@ -613,7 +613,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
       .filter((j) => j.jobType === 'EMAIL_SEND')
       .map((j) => j.payloadJson as { systemTemplateCode: string; html: string });
     const mail = mailCodes.find((m) => m.systemTemplateCode === 'BOOKING_CANCELLED');
-    expect(mail?.html).toContain(`Penalty ${rate}%`);
+    expect(mail?.html).toContain(rate === 0 ? 'You have not been charged.' : `Cancellation fee ${rate}%`);
     // notification policy: a capture also sends DEPOSIT_CAPTURED; a void with cancellation sends no DEPOSIT_VOIDED.
     expect(mailCodes.map((m) => m.systemTemplateCode).sort()).toEqual(
       rate === 0 ? ['BOOKING_CANCELLED'] : ['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED'],

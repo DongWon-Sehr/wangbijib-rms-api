@@ -108,7 +108,7 @@ describe('system batch jobs (PostgreSQL)', () => {
     expect(telegram.sent[0]!.parseMode).toBe('HTML');
     expect(telegram.sent[0]!.text).toContain('[업무]');
     expect(telegram.sent[0]!.text).toContain('Pending8 &lt;b&gt;&amp;');
-    expect(telegram.sent[0]!.text).toContain('<a href="https://console.example.com/settings?tab=users">승인 페이지 열기</a>');
+    expect(telegram.sent[0]!.text).toContain('<a href="https://console.example.com/settings?tab=users&amp;status=PENDING">승인 페이지 열기</a>');
     expect(telegram.sent[0]!.text).not.toContain('Pending2');
 
     const [rejected] = await db.select().from(adminUsers).where(eq(adminUsers.id, p31!.id));
