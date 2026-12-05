@@ -1,3 +1,4 @@
+import { PAYMENT_TTL_MINUTES } from '../../config/constants.js';
 import { maskPhone } from '../auth/pii-masking.js';
 import { getKstDayOfWeek } from '../slots/policy.js';
 
@@ -287,7 +288,7 @@ function copyEn(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
     case 'DEPOSIT_REFUNDED':
       return { subject: `[Wangbijib] Deposit Refunded (${ctx.reservationCode})`, heading: 'Deposit Refunded', intro: `Dear ${name}, a refund of ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)} has been processed for reservation ${rc}.` };
     case 'PAYMENT_EXPIRED_VOIDED':
-      return { subject: `[Wangbijib] Card Hold Released (${ctx.reservationCode})`, heading: 'Card Hold Released', intro: `Dear ${name}, because the 15-minute checkout window expired before your reservation was confirmed, the temporary hold on your card (${formatUsd(ctx.depositAmountUsd)}) was automatically released. You have not been charged.` };
+      return { subject: `[Wangbijib] Card Hold Released (${ctx.reservationCode})`, heading: 'Card Hold Released', intro: `Dear ${name}, because the ${PAYMENT_TTL_MINUTES}-minute checkout window expired before your reservation was confirmed, the temporary hold on your card (${formatUsd(ctx.depositAmountUsd)}) was automatically released. You have not been charged.` };
   }
 }
 
@@ -321,7 +322,7 @@ function copyKo(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
     case 'DEPOSIT_REFUNDED':
       return { subject: `[왕비집] 보증금이 환불되었습니다 (${ctx.reservationCode})`, heading: '보증금 환불', intro: `${name}님, 예약 ${rc}에 대해 ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}이 환불 처리되었습니다.` };
     case 'PAYMENT_EXPIRED_VOIDED':
-      return { subject: `[왕비집] 만료된 가승인이 자동 해제되었습니다 (${ctx.reservationCode})`, heading: '만료된 결제 가승인 해제', intro: `${name}님, 15분 결제 시간이 확정 전에 만료되어 가승인(${formatUsd(ctx.depositAmountUsd)})이 자동 해제되었습니다(청구 $0).` };
+      return { subject: `[왕비집] 만료된 가승인이 자동 해제되었습니다 (${ctx.reservationCode})`, heading: '만료된 결제 가승인 해제', intro: `${name}님, ${PAYMENT_TTL_MINUTES}분 결제 시간이 확정 전에 만료되어 가승인(${formatUsd(ctx.depositAmountUsd)})이 자동 해제되었습니다(청구 $0).` };
   }
 }
 

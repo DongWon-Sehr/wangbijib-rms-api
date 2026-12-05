@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.16  
-**최근작성일:** 2026.12.05 19:06:16  
+**버전:** Draft 0.17  
+**최근작성일:** 2026.12.05 22:27:10  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -86,7 +86,7 @@ flowchart LR
 | `TelegramNotifierPort` | 지점·본사 예약·본사 알림 채널 발송 | `TelegramBotAdapter` | `DevGuardTelegramAdapter` (`TELEGRAM_CHAT_ID_TEST` 강제 리다이렉트) | `FakeTelegramAdapter` (발송 내역 기록) |
 | `OAuthProviderPort` | Google / Kakao 인가 코드 교환 및 사용자 프로필 조회 | `GoogleKakaoOAuthAdapter` | `GoogleKakaoOAuthAdapter` (개발용 OAuth 앱 자격증명) | `FakeOAuthAdapter` |
 | `BotProtectionPort` | Cloudflare Turnstile 토큰 서버 검증 | `TurnstileAdapter` | `TurnstileAdapter` (테스트 키 또는 `local` 전용 `BypassBotProtectionAdapter`) | `FakeBotProtectionAdapter` |
-| `ClockPort` | 현재 UTC/KST 시각 제공 | `SystemClockAdapter` | `SystemClockAdapter` | `FixedClockAdapter` (마감 6시간/30분/1분, 15분 TTL, 1년 마스킹 결정적 검증) |
+| `ClockPort` | 현재 UTC/KST 시각 제공 | `SystemClockAdapter` | `SystemClockAdapter` | `FixedClockAdapter` (마감 6시간/30분/1분, 10분 TTL, 1년 마스킹 결정적 검증) |
 
 ### 2.3 `local`/`dev` 오발송 원천 차단 DI 전략
 
@@ -113,7 +113,7 @@ src/
 ├── server.ts                    # 엔트리포인트 (listen, 스케줄러 시작, Graceful Shutdown)
 ├── config/
 │   ├── env.ts                   # Zod 환경변수 스키마 검증 및 Fail-Fast 가드
-│   └── constants.ts             # 정책 상수 (보증금 구간, TTL 15분, 최대 79인 등)
+│   └── constants.ts             # 정책 상수 (보증금 구간, TTL 10분, 최대 79인 등)
 ├── infra/
 │   ├── db/
 │   │   ├── client.ts            # postgres/pg 풀 + Drizzle 인스턴스 + withTransaction()
@@ -225,7 +225,7 @@ sequenceDiagram
     Client->>API: POST /api/v1/public/reservations (9인+, Idempotency-Key)
     Note over API: Turnstile 검증 (TX 밖)
     API->>PG: BEGIN TX + pg_advisory_xact_lock(slotKey·cust-email·cust-phone 정렬)
-    API->>PG: 고객 활성 예약 검사(있으면 409 ACTIVE_RESERVATION_EXISTS) + 잔여 슬롯 확인 + INSERT PENDING_PAYMENT (TTL 15분)
+    API->>PG: 고객 활성 예약 검사(있으면 409 ACTIVE_RESERVATION_EXISTS) + 잔여 슬롯 확인 + INSERT PENDING_PAYMENT (TTL 10분)
     API->>PG: COMMIT (락 즉시 해제)
     API->>PayPal: Create Order (intent=AUTHORIZE, TX 밖)
     PayPal-->>API: orderId
@@ -234,21 +234,22 @@ sequenceDiagram
 
     Client->>PayPal: 카드 입력 및 승인 (JS SDK)
     Client->>API: POST /api/v1/public/reservations/:code/paypal/authorize (Idempotency-Key)
-    API->>PG: 상태·TTL 사전 검증 (TX 밖 호출 전 확인)
-    API->>PayPal: Authorize Order (TX 밖)
-    PayPal-->>API: authorizationId, expiresAt(+29d)
-    API->>PG: BEGIN TX + version 낙관적 락 확인
+    API->>PG: 상태·TTL 사전 검증 (PayPal 호출 전)
 
-    alt 15분 TTL 내 정상 상태
+    alt 10분 TTL 내 정상 상태
+        API->>PayPal: Authorize Order (TX 밖)
+        PayPal-->>API: authorizationId, expiresAt(+29d)
+        API->>PG: BEGIN TX + version 낙관적 락 확인
         API->>PG: UPDATE reservations(CONFIRMED, AUTHORIZED, pending_expires_at=NULL)
         API->>PG: UPDATE reservation_payments(AUTHORIZED) + audit + outbox_jobs(확정 메일·텔레그램)
         API->>PG: COMMIT
         API--)Notify: process-outbox가 확정 이메일 + 직원 텔레그램 발송 (실패 시 재시도, 비롤백)
         API-->>Client: 200 OK
-    else 15분 TTL 만료 직후 지연 가승인 도착
-        API->>PG: 짧은 TX: outbox_jobs(PAYPAL_VOID) + audit 기록 (예약 확정 불가)
-        API--)PayPal: process-outbox가 보상 Void Authorization 실행
+    else 10분 TTL 만료 후 승인 요청 도착
+        Note over API,PayPal: PayPal Authorize 호출 안 함 (승인만 된 주문은 홀드 없음)
+        API->>PG: 예약·결제 행 EXPIRED 정리 + audit(PAYMENT_EXPIRE)
         API-->>Client: 409 Conflict (PAYMENT_TTL_EXPIRED)
+        Note over API,PayPal: 뒤늦은 PAYMENT.AUTHORIZATION.CREATED Webhook은 안전망으로 PAYPAL_VOID
     end
 ```
 

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.05 22:02:18  
+**버전:** Draft 0.22  
+**최근작성일:** 2026.12.05 22:27:10  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -67,9 +67,9 @@
 |---|:---:|:---:|:---:|:---:|---|
 | **신규 예약 확정 (1~8인)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CONFIRMED` (관리 링크 포함) |
 | **관리자 수동 예약 생성** (`POST /admin/reservations`) | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CONFIRMED` (관리 링크 포함, 보증금 미적용) |
-| **단체 예약 생성 (`PENDING_PAYMENT`)** | 미발송 | 미발송 | 미발송 | 미발송 | 15분 내 결제 완료 후 확정 시점에 발송 |
+| **단체 예약 생성 (`PENDING_PAYMENT`)** | 미발송 | 미발송 | 미발송 | 미발송 | 10분 내 결제 완료 후 확정 시점에 발송 |
 | **단체 보증금 가승인 & 확정** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CONFIRMED` (보증금 홀드 금액·만료 안내 포함) |
-| **15분 TTL 만료 (`EXPIRED`)** | 미발송 *(단, 지연 승인 자동 `Void` 발생 시 발송)* | 미발송 | 미발송 | 지연 승인 `Void` 시만 **발송** `[업무]` | 지연 승인 자동 해제 시 `PAYMENT_EXPIRED_VOIDED` |
+| **10분 TTL 만료 (`EXPIRED`)** | 미발송 *(단, Webhook 안전망의 지연 승인 자동 `Void` 시 발송)* | 미발송 | 미발송 | 지연 승인 `Void` 시만 **발송** `[업무]` | 만료 후 `authorize` 요청은 PayPal authorize 없이 `409`(홀드·메일 없음). `PAYMENT_EXPIRED_VOIDED` 는 `PAYMENT.AUTHORIZATION.CREATED` Webhook 안전망으로 지연 가승인을 해제했을 때만 |
 | **보증금 해제 (`Void` — 정상 방문)** | **발송** | **발송** | **발송** | 미발송 | `DEPOSIT_VOIDED` (청구 `$0`·전액 해제 안내, 카드사 반영 3~7영업일 소요 가능) |
 | **보증금 승인 (`Capture` — 노쇼 확정 / 늦은 취소 / 관리자 취소 승인)** | **발송** | **발송** | **발송** | 미발송 *(승인 거절 시 `[업무]` 발송)* | `DEPOSIT_CAPTURED` (위약금 승인 금액·사유 안내) |
 | **보증금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 태그 `[보증금]`, 예: `보증금 승인 $100.00 (50%)`). 취소와 함께 처리되는 `Void`는 `BOOKING_CANCELLED` 의 위약금 0% 안내로 갈음하고 `DEPOSIT_VOIDED` 를 별도 발송하지 않는다. 증원 교체로 해제되는 기존 가승인도 미발송 |

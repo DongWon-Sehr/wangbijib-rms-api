@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
+import { PAYMENT_TTL_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import {
@@ -437,7 +438,7 @@ async function createReauthorizationOrder(
     );
   }
 
-  const paymentExpiresAt = new Date(now.getTime() + 15 * 60_000);
+  const paymentExpiresAt = new Date(now.getTime() + PAYMENT_TTL_MS);
   await deps.db.transaction(async (tx) => {
     // policy 3.4: at most one pending replacement order per reservation (unique partial index).
     // Row lock serializes concurrent PATCHes so the later one replaces the earlier pending order.
