@@ -28,6 +28,7 @@ import { normalizeGuestEmail } from '../reservations/policy.js';
 import { toHHMM } from '../slots/policy.js';
 import {
   enqueueOutboxJob,
+  loadFirstTelegramJobAt,
   providerErrorText,
   sendSystemAlertTelegram,
   type OutboxDeps,
@@ -200,9 +201,10 @@ export async function getNotificationCounts(db: Db, principal: AdminPrincipal, c
 
     if (recentRes.length) {
       const ids = recentRes.map((r) => r.id);
-      const [eLogs, tLogs] = await Promise.all([
+      const [eLogs, tLogs, tgJobAt] = await Promise.all([
         db.select().from(emailLogs).where(inArray(emailLogs.reservationId, ids)),
         db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, ids)),
+        loadFirstTelegramJobAt(db, ids),
       ]);
 
       const eByRes = new Map<string, typeof eLogs>();
@@ -225,7 +227,7 @@ export async function getNotificationCounts(db: Db, principal: AdminPrincipal, c
         if (deriveEmailBounceStatus(r.guestEmail, eByRes.get(r.id) ?? []) === 'BOUNCED') {
           bouncedEmails += 1;
         }
-        const tg = deriveTelegramStatus(tByRes.get(r.id) ?? [], r.createdAt, now);
+        const tg = deriveTelegramStatus(tByRes.get(r.id) ?? [], tgJobAt.get(r.id) ?? null, now);
         if (tg.status === 'FAILED' || tg.status === 'PARTIAL_FAILED') {
           failedTelegram += 1;
         }
@@ -313,13 +315,13 @@ export async function listNotificationItems(
 
       const ids = resRows.map((r) => r.reservation.id);
       if (ids.length) {
-        const [eLogs, tLogs] = await Promise.all([
+        const wantTg = !opts.category || opts.category === 'failedTelegram';
+        const [eLogs, tLogs, tgJobAt] = await Promise.all([
           !opts.category || opts.category === 'bouncedEmails'
             ? db.select().from(emailLogs).where(inArray(emailLogs.reservationId, ids))
             : Promise.resolve([]),
-          !opts.category || opts.category === 'failedTelegram'
-            ? db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, ids))
-            : Promise.resolve([]),
+          wantTg ? db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, ids)) : Promise.resolve([]),
+          wantTg ? loadFirstTelegramJobAt(db, ids) : Promise.resolve(new Map<string, Date>()),
         ]);
 
         for (const r of resRows) {
@@ -342,7 +344,7 @@ export async function listNotificationItems(
           }
           if (!opts.category || opts.category === 'failedTelegram') {
             const logs = tLogs.filter((l) => l.reservationId === r.reservation.id);
-            const tg = deriveTelegramStatus(logs, r.reservation.createdAt, now);
+            const tg = deriveTelegramStatus(logs, tgJobAt.get(r.reservation.id) ?? null, now);
             if (tg.status === 'FAILED' || tg.status === 'PARTIAL_FAILED') {
               const latest = logs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
               items.push({
@@ -684,7 +686,7 @@ export async function resendTelegramNotification(
     .select()
     .from(telegramLogs)
     .where(eq(telegramLogs.reservationId, reservationId));
-  const derived = deriveTelegramStatus(allLogs, row.reservation.createdAt, now);
+  const derived = deriveTelegramStatus(allLogs, null, now); // resend always writes logs first
 
   return {
     reservationId,

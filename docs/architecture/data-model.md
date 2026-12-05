@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.05 16:54:31  
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.05 17:59:38  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -601,7 +601,7 @@ CREATE INDEX idx_webhook_events_status_created
 ```
 
 > **파생 알림·바운스 상태 계산 (요약 컬럼 없음):** `reservations`에 집계 컬럼을 두지 않고 조회 시점에 로그에서 계산한다. 관리자 목록의 `telegramStatus`·`emailBounceStatus` 필터는 `EXISTS`/`LATERAL` 서브쿼리로 구현하며 `idx_telegram_logs_reservation`·`idx_email_logs_reservation_recipient`를 사용한다.
-> - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 가장 최근 이벤트 발송 묶음(`telegram_logs`의 최신 `event_type` 1회 발송분)을 기준으로 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 발송 대상 채널이 없을 때 `SKIPPED`, 대상이 있으면 이벤트 발생 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주).
+> - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 가장 최근 이벤트 발송 묶음(`telegram_logs`의 최신 `event_type` 1회 발송분)을 기준으로 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정, 수동 재발송 시 지점 채널 미설정) `SKIPPED`이며 실패로 세지 않는다.
 > - **`telegramLastSentAt`:** `MAX(telegram_logs.sent_at)` (발송 성공 이력 없으면 `NULL`).
 > - **`emailBounceStatus`:** 현재 `guest_email`로 보낸 최신 `email_logs` 행이 `BOUNCED`이면 `BOUNCED`, 다른(이전) 주소로 보낸 `BOUNCED` 행이 있고 현재 주소에는 바운스가 없으면 `CORRECTED`, 그 외 `NONE`.
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, min, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../../infra/db/client.js';
 import {
@@ -309,4 +309,18 @@ export function triggerOutboxImmediate(deps: OutboxDeps): void {
   void processOutboxBatch(deps, 10).catch((err) => {
     deps.logger?.error({ err }, 'immediate outbox processing failed');
   });
+}
+
+// Earliest TELEGRAM_SEND job per reservation, input for deriveTelegramStatus() (policy 3.2).
+export async function loadFirstTelegramJobAt(
+  db: Pick<Db, 'select'>,
+  reservationIds: string[],
+): Promise<Map<string, Date>> {
+  if (!reservationIds.length) return new Map();
+  const rows = await db
+    .select({ reservationId: outboxJobs.reservationId, at: min(outboxJobs.createdAt) })
+    .from(outboxJobs)
+    .where(and(eq(outboxJobs.jobType, 'TELEGRAM_SEND'), inArray(outboxJobs.reservationId, reservationIds)))
+    .groupBy(outboxJobs.reservationId);
+  return new Map(rows.flatMap((r) => (r.reservationId && r.at ? [[r.reservationId, r.at] as const] : [])));
 }

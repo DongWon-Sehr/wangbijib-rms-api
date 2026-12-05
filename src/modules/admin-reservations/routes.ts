@@ -87,6 +87,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         ...(req.query.branchIds ? { branchIds: req.query.branchIds } : {}),
         ...(req.query.branchId ? { branchId: req.query.branchId } : {}),
         ...(req.query.status ? { status: req.query.status } : {}),
+        now: cfg.clock.now(),
       });
       return { data };
     },

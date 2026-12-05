@@ -19,6 +19,7 @@ import {
   emailLogs,
   reservationPayments,
   reservations,
+  publicHolidays,
   slotOverrides,
   userBranchPermissions,
   type AdminRole,
@@ -669,6 +670,53 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       });
       expect(forbidden.statusCode).toBe(403);
       expect(forbidden.json().error.code).toBe('FORBIDDEN_BRANCH');
+    });
+  });
+
+  describe('GET /admin/calendar (view=month)', () => {
+    it('returns every day per branch with effective slotCapacity (override, closed, holiday, empty day)', async () => {
+      const b = await createBranch('calendar-cap', { holidayUsesSundayHours: true });
+      const hours = [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+        dayOfWeek,
+        isClosed: dayOfWeek === 0,
+        openTime: '11:30',
+        closeTime: '21:00',
+        breakStartTime: '15:00',
+        breakEndTime: '17:00',
+      }));
+      const put = await app.inject({
+        method: 'PUT',
+        url: `/api/v1/admin/branches/${b.id}/operating-hours`,
+        headers: mutate(adminCookie),
+        payload: { hours },
+      });
+      expect(put.statusCode).toBe(200);
+      // Tue: one open slot overridden to 0 + one booking; Wed: holiday on Sunday (closed) hours; Sun: closed.
+      await db.insert(slotOverrides).values({ branchId: b.id, overrideDate: '2027-03-02', slotTime: '18:00:00', capacity: 0, reason: '대관' });
+      await db.insert(publicHolidays).values({ holidayDate: '2027-03-03', name: 'Test holiday', source: 'MANUAL' });
+      await insertReservation(b.id, { reservedDate: '2027-03-02', slotTime: '12:00:00' });
+
+      const range = `branchId=${b.id}&dateFrom=2027-03-02&dateTo=2027-03-08`;
+      const cal = await app.inject({ method: 'GET', url: `/api/v1/admin/calendar?view=month&${range}`, headers: { cookie: adminCookie } });
+      expect(cal.statusCode).toBe(200);
+      type Day = { date: string; totalReservations: number; byBranch: Array<{ branchId: string; bookedTeams: number; slotCapacity: number; hasSlotOverride: boolean }> };
+      const days = cal.json().data.days as Day[];
+      expect(days.map((d) => d.date)).toEqual(['2027-03-02', '2027-03-03', '2027-03-04', '2027-03-05', '2027-03-06', '2027-03-07', '2027-03-08']);
+      expect(days.every((d) => d.byBranch.length === 1 && d.byBranch[0]!.branchId === b.id)).toBe(true);
+      const cap = new Map(days.map((d) => [d.date, d.byBranch[0]!]));
+
+      const base = cap.get('2027-03-04')!; // Thursday, no reservations
+      expect(base.slotCapacity).toBeGreaterThan(0);
+      expect(base).toMatchObject({ bookedTeams: 0, hasSlotOverride: false });
+      expect(cap.get('2027-03-02')).toMatchObject({ slotCapacity: base.slotCapacity - 1, bookedTeams: 1, hasSlotOverride: true });
+      expect(cap.get('2027-03-03')!.slotCapacity).toBe(0); // holiday → Sunday hours (closed)
+      expect(cap.get('2027-03-07')!.slotCapacity).toBe(0); // closed Sunday
+
+      // Same numbers as GET /admin/slots/effective.
+      const eff = await app.inject({ method: 'GET', url: `/api/v1/admin/slots/effective?${range}`, headers: { cookie: adminCookie } });
+      for (const d of eff.json().data as Array<{ date: string; slots: Array<{ effectiveCapacity: number }> }>) {
+        expect(cap.get(d.date)!.slotCapacity).toBe(d.slots.reduce((s, x) => s + x.effectiveCapacity, 0));
+      }
     });
   });
 

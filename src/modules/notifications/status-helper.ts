@@ -36,18 +36,20 @@ export function deriveEmailBounceStatus(
 }
 
 // Derived telegram status from latest BRANCH/HQ logs (notification-and-template-policy.md 3.2).
+// firstTelegramJobAt: earliest TELEGRAM_SEND outbox job of the reservation (null = no target was ever enqueued).
 export function deriveTelegramStatus(
   logs: TelegramLogLite[],
-  reservationCreatedAt: Date,
+  firstTelegramJobAt: Date | null,
   now: Date,
 ): { status: DerivedTelegramStatus; lastSentAt: string | null } {
   const relevant = logs.filter((l) => l.targetType === 'BRANCH' || l.targetType === 'HQ');
   if (!relevant.length) {
-    const elapsedMs = now.getTime() - reservationCreatedAt.getTime();
-    return {
-      status: elapsedMs <= 60_000 ? 'PENDING' : 'SKIPPED',
-      lastSentAt: null,
-    };
+    // No logs: no enqueued target → SKIPPED; enqueued but unprocessed → PENDING for 1 minute, then FAILED.
+    let status: DerivedTelegramStatus = 'SKIPPED';
+    if (firstTelegramJobAt) {
+      status = now.getTime() - firstTelegramJobAt.getTime() <= 60_000 ? 'PENDING' : 'FAILED';
+    }
+    return { status, lastSentAt: null };
   }
 
   let latestSent: Date | null = null;

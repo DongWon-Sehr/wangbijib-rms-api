@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.16  
-**최근작성일:** 2026.12.05 17:11:39  
+**버전:** Draft 0.17  
+**최근작성일:** 2026.12.05 17:59:38  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -111,7 +111,8 @@
 
 - **이메일 실패:** `email_logs` 테이블에 `status = 'FAILED'` 또는 `'BOUNCED'`와 `error_message`를 기록하고, `GET /admin/reservations/:id`의 `emailLogs` 배열(`providerMessageId` 포함)로 반환한다. `error_message`(`telegram_logs`·`outbox_jobs.last_error` 동일)는 제공사 응답 본문을 포함한 전체 오류를 저장하되 8KB(8,192자)를 넘으면 잘라 끝에 `…[truncated N chars]`를 붙인다. `[시스템]` 경보 본문에는 앞 500자만 싣는다(텔레그램 4,096자 제한).
 - **텔레그램 이력 (`telegram_logs`) 및 요약 상태:** 텔레그램 발송 이력은 전용 테이블 **`telegram_logs`** (`target_type`: `'BRANCH' | 'HQ' | 'ALERT'`, `status`: `'SENT' | 'FAILED' | 'SKIPPED'`, `error_message`, `sent_at`)에 채널별 건 단위로 기록한다. `reservations`에는 요약 컬럼을 두지 않으며, API 응답의 요약 상태는 조회 시 `telegram_logs`에서 산출한다.
-  - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 최신 이벤트 발송 묶음 기준(`ALERT` 로그는 `telegramLogs[]`에만 표시하고 요약 상태·수동 재발송 대상에서 제외) — 전부 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전부 `FAILED` → `FAILED`, 로그 없음 → 발송 대상이 없으면 `SKIPPED`, 대상이 있으면 이벤트 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주).
+  - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 최신 이벤트 발송 묶음 기준(`ALERT` 로그는 `telegramLogs[]`에만 표시하고 요약 상태·수동 재발송 대상에서 제외) — 전부 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전부 `FAILED` → `FAILED`, 최신 로그가 모두 `SKIPPED` → `SKIPPED`(`SKIPPED` 타깃은 다른 타깃 판정에 영향 없음). 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주).
+  - **`SKIPPED`는 정상 상태:** 비운영 환경에서 `TELEGRAM_CHAT_ID_TEST`가 비어 있거나(`telegram_logs.status = 'SKIPPED'`) 지점·본사 채널을 의도적으로 두지 않은 경우(작업 미생성)이며, 실패 알림(`failedTelegram`)·`텔레그램 실패` 필터 대상이 아니다. 발송 대상이 있었는데 처리되지 않은 경우만 1분 뒤 `FAILED`로 드러난다(outbox는 도메인 트랜잭션에서 기록되므로 작업 유무가 곧 발송 대상 유무다).
   - **`telegramLastSentAt`:** `MAX(telegram_logs.sent_at)`.
   - `GET /admin/reservations`의 `telegramStatus` 필터는 `EXISTS`/`LATERAL` 서브쿼리로 처리한다.
 - **권한 가시성 보장:** `GET /admin/reservations/:id` 응답에 `telegramLogs` 배열과 요약 상태(`telegramStatus`, `telegramLastSentAt`)를 포함하므로, `ADMIN` 전용 감사 로그에 접근할 수 없는 **할당 지점의 `MANAGER`와 `VIEWER`도 예약 상세 화면에서 실패 여부를 즉시 인지할 수 있으며, 재발송은 `MANAGER` 이상만 실행한다.**

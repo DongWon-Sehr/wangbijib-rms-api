@@ -17,12 +17,14 @@ import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
 import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { suggestEmailCorrection } from '../notifications/email-typo.js';
+import { loadFirstTelegramJobAt } from '../notifications/outbox.js';
 import {
   deriveEmailBounceStatus,
   deriveTelegramStatus,
   type DerivedEmailBounceStatus,
   type DerivedTelegramStatus,
 } from '../notifications/status-helper.js';
+import { loadEffectiveSlots } from '../slots/effective.js';
 import { toHHMM } from '../slots/policy.js';
 
 const TELEGRAM_FILTER_STATUSES = ['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED'] as const;
@@ -92,9 +94,15 @@ function buildDuplicateSuspectExpr(branchIds: string[]): SQL {
 function buildTelegramStatusExpr(now: Date): SQL {
   return sql`(
     SELECT CASE
-      WHEN count(*) = 0 THEN
-        CASE WHEN ${now.toISOString()}::timestamptz - ${reservations.createdAt} <= interval '60 seconds'
-          THEN 'PENDING' ELSE 'SKIPPED' END
+      WHEN count(*) = 0 THEN (
+        SELECT CASE
+          WHEN min(oj.created_at) IS NULL THEN 'SKIPPED'
+          WHEN ${now.toISOString()}::timestamptz - min(oj.created_at) <= interval '60 seconds' THEN 'PENDING'
+          ELSE 'FAILED'
+        END
+        FROM outbox_jobs oj
+        WHERE oj.reservation_id = ${reservations.id} AND oj.job_type = 'TELEGRAM_SEND'
+      )
       WHEN bool_or(latest.status = 'FAILED') AND bool_or(latest.status = 'SENT') THEN 'PARTIAL_FAILED'
       WHEN bool_or(latest.status = 'FAILED') THEN 'FAILED'
       WHEN bool_or(latest.status = 'SENT') THEN 'SENT'
@@ -328,9 +336,10 @@ export async function listAdminReservations(
   const readSet = new Set<string>();
   const emailLogsByRes = new Map<string, Array<typeof emailLogs.$inferSelect>>();
   const tgLogsByRes = new Map<string, Array<typeof telegramLogs.$inferSelect>>();
+  let tgJobAt = new Map<string, Date>();
   if (rows.length) {
     const rowIds = rows.map((r) => r.reservation.id);
-    const [reads, eLogs, tLogs] = await Promise.all([
+    const [reads, eLogs, tLogs, jobAt] = await Promise.all([
       db
         .select({ reservationId: reservationReads.reservationId })
         .from(reservationReads)
@@ -342,7 +351,9 @@ export async function listAdminReservations(
         ),
       db.select().from(emailLogs).where(inArray(emailLogs.reservationId, rowIds)),
       db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, rowIds)),
+      loadFirstTelegramJobAt(db, rowIds),
     ]);
+    tgJobAt = jobAt;
     for (const r of reads) readSet.add(r.reservationId);
     for (const e of eLogs) {
       if (!e.reservationId) continue;
@@ -366,7 +377,7 @@ export async function listAdminReservations(
       );
       const tg = deriveTelegramStatus(
         tgLogsByRes.get(r.reservation.id) ?? [],
-        r.reservation.createdAt,
+        tgJobAt.get(r.reservation.id) ?? null,
         now,
       );
       return {
@@ -454,7 +465,7 @@ export async function getAdminReservationDetail(
     }
   }
 
-  const [eLogs, tLogs, pLogs, depositJobs] = await Promise.all([
+  const [eLogs, tLogs, pLogs, depositJobs, tgJobAt] = await Promise.all([
     db
       .select()
       .from(emailLogs)
@@ -480,10 +491,11 @@ export async function getAdminReservationDetail(
         ),
       )
       .orderBy(desc(outboxJobs.createdAt)),
+    loadFirstTelegramJobAt(db, [row.reservation.id]),
   ]);
 
   const eStatus = deriveEmailBounceStatus(row.reservation.guestEmail, eLogs);
-  const tg = deriveTelegramStatus(tLogs, row.reservation.createdAt, new Date());
+  const tg = deriveTelegramStatus(tLogs, tgJobAt.get(row.reservation.id) ?? null, new Date());
   const activePayment = pLogs.find((p) => p.status === 'AUTHORIZED');
 
   const base = formatAdminSummary(
@@ -623,6 +635,7 @@ export async function getAdminCalendar(
     branchIds?: string;
     branchId?: string;
     status?: string;
+    now: Date;
   },
 ) {
   const daysSpan = diffDaysInclusive(query.dateFrom, query.dateTo);
@@ -698,10 +711,6 @@ export async function getAdminCalendar(
   const branchNameMap = new Map(branchRows.map((b) => [b.id, b.nameI18n.ko ?? b.nameI18n.en]));
 
   if (query.view === 'month') {
-    const capByBranch = new Map<string, number>();
-    for (const d of defaultRows) {
-      capByBranch.set(d.branchId, (capByBranch.get(d.branchId) ?? 0) + d.capacity);
-    }
     const overrideSet = new Set(overrideRows.map((o) => `${o.overrideDate}:${o.branchId}`));
 
     const byDate = new Map<
@@ -729,32 +738,35 @@ export async function getAdminCalendar(
       }
     >();
 
-    for (const { reservation: r } of resRows) {
-      let day = byDate.get(r.reservedDate);
+    // Every date x branch in range, capacity = sum of effective slots (hours, holidays, overrides).
+    const effective = await loadEffectiveSlots(db, allowedBranches, query.dateFrom, query.dateTo, query.now);
+    for (const e of effective) {
+      let day = byDate.get(e.date);
       if (!day) {
-        day = { date: r.reservedDate, totalReservations: 0, totalPax: 0, branches: new Map() };
-        byDate.set(r.reservedDate, day);
+        day = { date: e.date, totalReservations: 0, totalPax: 0, branches: new Map() };
+        byDate.set(e.date, day);
       }
+      day.branches.set(e.branchId, {
+        branchId: e.branchId,
+        branchNameKo: branchNameMap.get(e.branchId) ?? '',
+        confirmedCount: 0,
+        pendingPaymentCount: 0,
+        noShowCount: 0,
+        cancelledCount: 0,
+        totalPax: 0,
+        authorizedDepositCount: 0,
+        bookedTeams: 0,
+        slotCapacity: e.slots.reduce((sum, x) => sum + x.effectiveCapacity, 0),
+        hasSlotOverride: overrideSet.has(`${e.date}:${e.branchId}`),
+      });
+    }
+
+    for (const { reservation: r } of resRows) {
+      const day = byDate.get(r.reservedDate);
+      const b = day?.branches.get(r.branchId);
+      if (!day || !b) continue;
       day.totalReservations += 1;
       day.totalPax += r.pax;
-
-      let b = day.branches.get(r.branchId);
-      if (!b) {
-        b = {
-          branchId: r.branchId,
-          branchNameKo: branchNameMap.get(r.branchId) ?? '',
-          confirmedCount: 0,
-          pendingPaymentCount: 0,
-          noShowCount: 0,
-          cancelledCount: 0,
-          totalPax: 0,
-          authorizedDepositCount: 0,
-          bookedTeams: 0,
-          slotCapacity: capByBranch.get(r.branchId) ?? 0,
-          hasSlotOverride: overrideSet.has(`${r.reservedDate}:${r.branchId}`),
-        };
-        day.branches.set(r.branchId, b);
-      }
       if (r.status === 'CONFIRMED') b.confirmedCount += 1;
       else if (r.status === 'PENDING_PAYMENT') b.pendingPaymentCount += 1;
       else if (r.status === 'NO_SHOW') b.noShowCount += 1;

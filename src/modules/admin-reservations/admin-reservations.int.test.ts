@@ -310,6 +310,51 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     await db.delete(outboxJobs).where(eq(outboxJobs.requestKey, `test-mail-${resId}`));
   });
 
+  it('derives telegramStatus without logs from the TELEGRAM_SEND outbox job (none → SKIPPED, ≤1m → PENDING, >1m → FAILED)', async () => {
+    const now = Date.now(); // list derivation uses wall-clock time, not the injected clock
+    const mk = async (code: string) => {
+      const [r] = await db
+        .insert(reservations)
+        .values({
+          reservationCode: code,
+          branchId: jongnoId,
+          reservedDate: '2026-12-28',
+          slotTime: '12:00:00',
+          reservedAt: new Date('2026-12-28T12:00:00+09:00'),
+          pax: 2,
+          guestName: `Tg Probe ${code}`,
+          guestEmail: `${code.toLowerCase()}@example.com`,
+          guestPhone: '+14155550000',
+          status: 'CONFIRMED',
+        })
+        .returning();
+      return r!.id;
+    };
+    const none = await mk('WBJ-TGNONE');
+    const fresh = await mk('WBJ-TGFRSH');
+    const stale = await mk('WBJ-TGSTAL');
+    await db.insert(outboxJobs).values([
+      { jobType: 'TELEGRAM_SEND', reservationId: fresh, payloadJson: {}, requestKey: `tg-${fresh}`, createdAt: new Date(now - 30_000) },
+      { jobType: 'TELEGRAM_SEND', reservationId: stale, payloadJson: {}, requestKey: `tg-${stale}`, createdAt: new Date(now - 5 * 60_000) },
+    ]);
+
+    const statusOf = async (filter?: string) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/reservations?search=Tg%20Probe${filter ? `&telegramStatus=${filter}` : ''}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      return new Map((res.json().data as Array<{ id: string; telegramStatus: string }>).map((r) => [r.id, r.telegramStatus]));
+    };
+    const all = await statusOf();
+    expect([all.get(none), all.get(fresh), all.get(stale)]).toEqual(['SKIPPED', 'PENDING', 'FAILED']);
+    // SQL filter mirrors the row derivation.
+    expect([...(await statusOf('SKIPPED')).keys()]).toEqual([none]);
+    expect([...(await statusOf('PENDING')).keys()]).toEqual([fresh]);
+    expect([...(await statusOf('FAILED')).keys()]).toEqual([stale]);
+  });
+
   it('updates reservation with optimistic lock, enforces NO_SHOW window & ADMIN restore, and transfers branch', async () => {
     const createRes = await app.inject({
       method: 'POST',

@@ -1,0 +1,1 @@
+CREATE INDEX "idx_outbox_jobs_reservation" ON "outbox_jobs" USING btree ("reservation_id","created_at" DESC NULLS LAST);

@@ -132,5 +132,9 @@ export const outboxJobs = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('idx_outbox_jobs_status_next').on(t.status, t.nextAttemptAt)],
+  (t) => [
+    index('idx_outbox_jobs_status_next').on(t.status, t.nextAttemptAt),
+    // data-model.md 3.5: per-reservation lookups (telegramStatus derivation, deposit job state).
+    index('idx_outbox_jobs_reservation').on(t.reservationId, t.createdAt.desc()),
+  ],
 );
