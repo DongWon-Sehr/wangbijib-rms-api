@@ -1,0 +1,314 @@
+import { ExternalProviderError } from '../../ports/email.port.js';
+import type {
+  AuthorizeOrderResult,
+  CaptureAuthorizationResult,
+  CreateOrderResult,
+  PaymentProviderPort,
+  RefundCaptureResult,
+} from '../../ports/payment.port.js';
+
+export class PayPalPaymentAdapter implements PaymentProviderPort {
+  private readonly baseUrl: string;
+  private cachedToken: { token: string; expiresAtMs: number } | null = null;
+
+  constructor(
+    env: 'sandbox' | 'live',
+    private readonly clientId: string,
+    private readonly clientSecret: string,
+  ) {
+    this.baseUrl =
+      env === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+  }
+
+  private async getAccessToken(): Promise<string> {
+    if (this.cachedToken && Date.now() < this.cachedToken.expiresAtMs - 60_000) {
+      return this.cachedToken.token;
+    }
+    const creds = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64');
+    const res = await fetch(`${this.baseUrl}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${creds}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials',
+    });
+    if (!res.ok) {
+      throw new ExternalProviderError(`PayPal OAuth failed (${res.status})`, res.status, false);
+    }
+    const data = (await res.json()) as { access_token: string; expires_in: number };
+    this.cachedToken = {
+      token: data.access_token,
+      expiresAtMs: Date.now() + data.expires_in * 1000,
+    };
+    return data.access_token;
+  }
+
+  private async call<T>(
+    method: string,
+    path: string,
+    body?: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<T> {
+    const token = await this.getAccessToken();
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        ...(requestId ? { 'PayPal-Request-Id': requestId } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+
+    if (res.status === 204) return {} as T;
+    const text = await res.text();
+    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    if (!res.ok) {
+      const permanent = res.status >= 400 && res.status < 500 && res.status !== 429;
+      throw new ExternalProviderError(
+        `PayPal ${method} ${path} failed (${res.status}): ${text.slice(0, 300)}`,
+        res.status,
+        permanent,
+      );
+    }
+    return parsed as T;
+  }
+
+  async createOrder(input: {
+    amountUsd: number;
+    referenceId: string;
+    description: string;
+    requestId: string;
+  }): Promise<CreateOrderResult> {
+    const data = await this.call<{
+      id: string;
+      links?: Array<{ rel: string; href: string }>;
+    }>(
+      'POST',
+      '/v2/checkout/orders',
+      {
+        intent: 'AUTHORIZE',
+        purchase_units: [
+          {
+            reference_id: input.referenceId,
+            description: input.description,
+            amount: { currency_code: 'USD', value: input.amountUsd.toFixed(2) },
+          },
+        ],
+      },
+      input.requestId,
+    );
+    const approve = data.links?.find((l) => l.rel === 'approve')?.href ?? null;
+    return { orderId: data.id, approvalUrl: approve, raw: data as unknown as Record<string, unknown> };
+  }
+
+  async authorizeOrder(input: {
+    orderId: string;
+    requestId: string;
+  }): Promise<AuthorizeOrderResult> {
+    const data = await this.call<Record<string, unknown>>(
+      'POST',
+      `/v2/checkout/orders/${encodeURIComponent(input.orderId)}/authorize`,
+      {},
+      input.requestId,
+    );
+    const units = data.purchase_units as Array<{
+      payments?: {
+        authorizations?: Array<{
+          id: string;
+          amount: { value: string; currency_code: string };
+          expiration_time?: string;
+        }>;
+      };
+    }>;
+    const auth = units?.[0]?.payments?.authorizations?.[0];
+    if (!auth) {
+      throw new ExternalProviderError('PayPal authorize response missing authorization', 502, false);
+    }
+    return {
+      authorizationId: auth.id,
+      amountUsd: Number(auth.amount.value),
+      currency: auth.amount.currency_code,
+      expiresAt: auth.expiration_time ?? null,
+      raw: data,
+    };
+  }
+
+  async voidAuthorization(input: { authorizationId: string; requestId: string }): Promise<void> {
+    await this.call(
+      'POST',
+      `/v2/payments/authorizations/${encodeURIComponent(input.authorizationId)}/void`,
+      undefined,
+      input.requestId,
+    );
+  }
+
+  async captureAuthorization(input: {
+    authorizationId: string;
+    amountUsd: number;
+    finalCapture: boolean;
+    requestId: string;
+  }): Promise<CaptureAuthorizationResult> {
+    const data = await this.call<{
+      id: string;
+      status?: string;
+      amount?: { value: string };
+      seller_receivable_breakdown?: {
+        paypal_fee?: { value: string };
+        net_amount?: { value: string };
+      };
+    }>(
+      'POST',
+      `/v2/payments/authorizations/${encodeURIComponent(input.authorizationId)}/capture`,
+      {
+        amount: { currency_code: 'USD', value: input.amountUsd.toFixed(2) },
+        final_capture: input.finalCapture,
+      },
+      input.requestId,
+    );
+    return {
+      captureId: data.id,
+      capturedAmountUsd: Number(data.amount?.value ?? input.amountUsd),
+      paypalFeeUsd: data.seller_receivable_breakdown?.paypal_fee
+        ? Number(data.seller_receivable_breakdown.paypal_fee.value)
+        : null,
+      netAmountUsd: data.seller_receivable_breakdown?.net_amount
+        ? Number(data.seller_receivable_breakdown.net_amount.value)
+        : null,
+      declined: data.status === 'DECLINED',
+      raw: data as unknown as Record<string, unknown>,
+    };
+  }
+
+  async refundCapture(input: {
+    captureId: string;
+    amountUsd: number;
+    note?: string;
+    requestId: string;
+  }): Promise<RefundCaptureResult> {
+    const data = await this.call<{ id: string; amount?: { value: string } }>(
+      'POST',
+      `/v2/payments/captures/${encodeURIComponent(input.captureId)}/refund`,
+      {
+        amount: { currency_code: 'USD', value: input.amountUsd.toFixed(2) },
+        ...(input.note ? { note_to_payer: input.note.slice(0, 255) } : {}),
+      },
+      input.requestId,
+    );
+    return {
+      refundId: data.id,
+      refundedAmountUsd: Number(data.amount?.value ?? input.amountUsd),
+      raw: data as unknown as Record<string, unknown>,
+    };
+  }
+
+  async verifyWebhookSignature(input: {
+    headers: Record<string, string | string[] | undefined>;
+    body: Record<string, unknown>;
+    webhookId: string;
+  }): Promise<boolean> {
+    const h = (k: string) => {
+      const v = input.headers[k];
+      return Array.isArray(v) ? v[0] : v;
+    };
+    const data = await this.call<{ verification_status?: string }>(
+      'POST',
+      '/v1/notifications/verify-webhook-signature',
+      {
+        auth_algo: h('paypal-auth-algo'),
+        cert_url: h('paypal-cert-url'),
+        transmission_id: h('paypal-transmission-id'),
+        transmission_sig: h('paypal-transmission-sig'),
+        transmission_time: h('paypal-transmission-time'),
+        webhook_id: input.webhookId,
+        webhook_event: input.body,
+      },
+    );
+    return data.verification_status === 'SUCCESS';
+  }
+}
+
+export class FakePaymentAdapter implements PaymentProviderPort {
+  public orders = new Map<string, { amountUsd: number; referenceId: string }>();
+  public voidedIds: string[] = [];
+  public capturedIds: Array<{ authorizationId: string; amountUsd: number }> = [];
+  public refundedIds: Array<{ captureId: string; amountUsd: number }> = [];
+  public failNext: Error | null = null;
+  public webhookValid = true;
+  private seq = 0;
+
+  async createOrder(input: {
+    amountUsd: number;
+    referenceId: string;
+    description: string;
+    requestId: string;
+  }): Promise<CreateOrderResult> {
+    if (this.failNext) {
+      const err = this.failNext;
+      this.failNext = null;
+      throw err;
+    }
+    this.seq += 1;
+    const orderId = `FAKE-ORDER-${this.seq}`;
+    this.orders.set(orderId, { amountUsd: input.amountUsd, referenceId: input.referenceId });
+    return {
+      orderId,
+      approvalUrl: `https://www.sandbox.paypal.com/checkoutnow?token=${orderId}`,
+    };
+  }
+
+  async authorizeOrder(input: { orderId: string; requestId: string }): Promise<AuthorizeOrderResult> {
+    if (this.failNext) {
+      const err = this.failNext;
+      this.failNext = null;
+      throw err;
+    }
+    const ord = this.orders.get(input.orderId);
+    this.seq += 1;
+    return {
+      authorizationId: `FAKE-AUTH-${this.seq}`,
+      amountUsd: ord?.amountUsd ?? 100,
+      currency: 'USD',
+      expiresAt: new Date(Date.now() + 29 * 86_400_000).toISOString(),
+    };
+  }
+
+  async voidAuthorization(input: { authorizationId: string }): Promise<void> {
+    this.voidedIds.push(input.authorizationId);
+  }
+
+  async captureAuthorization(input: {
+    authorizationId: string;
+    amountUsd: number;
+  }): Promise<CaptureAuthorizationResult> {
+    this.capturedIds.push({
+      authorizationId: input.authorizationId,
+      amountUsd: input.amountUsd,
+    });
+    this.seq += 1;
+    const fee = Number((input.amountUsd * 0.044 + 0.3).toFixed(2));
+    return {
+      captureId: `FAKE-CAP-${this.seq}`,
+      capturedAmountUsd: input.amountUsd,
+      paypalFeeUsd: fee,
+      netAmountUsd: Number((input.amountUsd - fee).toFixed(2)),
+    };
+  }
+
+  async refundCapture(input: {
+    captureId: string;
+    amountUsd: number;
+  }): Promise<RefundCaptureResult> {
+    this.refundedIds.push({ captureId: input.captureId, amountUsd: input.amountUsd });
+    this.seq += 1;
+    return {
+      refundId: `FAKE-REF-${this.seq}`,
+      refundedAmountUsd: input.amountUsd,
+    };
+  }
+
+  async verifyWebhookSignature(): Promise<boolean> {
+    return this.webhookValid;
+  }
+}

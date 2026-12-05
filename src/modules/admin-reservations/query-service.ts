@@ -3,6 +3,7 @@ import type { Db } from '../../infra/db/client.js';
 import {
   branches,
   emailLogs,
+  reservationPayments,
   reservationReads,
   reservations,
   slotDefaults,
@@ -408,7 +409,7 @@ export async function getAdminReservationDetail(
     }
   }
 
-  const [eLogs, tLogs] = await Promise.all([
+  const [eLogs, tLogs, pLogs] = await Promise.all([
     db
       .select()
       .from(emailLogs)
@@ -419,10 +420,16 @@ export async function getAdminReservationDetail(
       .from(telegramLogs)
       .where(eq(telegramLogs.reservationId, row.reservation.id))
       .orderBy(desc(telegramLogs.createdAt)),
+    db
+      .select()
+      .from(reservationPayments)
+      .where(eq(reservationPayments.reservationId, row.reservation.id))
+      .orderBy(desc(reservationPayments.createdAt)),
   ]);
 
   const eStatus = deriveEmailBounceStatus(row.reservation.guestEmail, eLogs);
   const tg = deriveTelegramStatus(tLogs, row.reservation.createdAt, new Date());
+  const activePayment = pLogs.find((p) => p.status === 'AUTHORIZED');
 
   const base = formatAdminSummary(
     row.reservation,
@@ -438,6 +445,7 @@ export async function getAdminReservationDetail(
 
   return {
     ...base,
+    depositExpiresAt: activePayment?.expiresAt ? activePayment.expiresAt.toISOString() : null,
     suggestedEmail: suggestEmailCorrection(row.reservation.guestEmail),
     transferredFrom: row.reservation.transferredFromReservationId
       ? (linkedMap.get(row.reservation.transferredFromReservationId) ?? null)
@@ -445,8 +453,30 @@ export async function getAdminReservationDetail(
     transferredTo: row.reservation.transferredToReservationId
       ? (linkedMap.get(row.reservation.transferredToReservationId) ?? null)
       : null,
-    // shortcut: payments table is introduced in stage 4.
-    payments: [] as Record<string, unknown>[],
+    payments: pLogs.map((p) => ({
+      id: p.id,
+      provider: p.provider,
+      paymentKind: p.paymentKind,
+      orderId: p.orderId,
+      authorizationId: p.authorizationId,
+      captureId: p.captureId,
+      refundId: p.refundId,
+      authorizedAmountUsd: Number(p.authorizedAmount),
+      capturedAmountUsd: p.capturedAmount != null ? Number(p.capturedAmount) : null,
+      refundedAmountUsd: p.refundedAmount != null ? Number(p.refundedAmount) : null,
+      paypalFeeUsd: p.paypalFee != null ? Number(p.paypalFee) : null,
+      netAmountUsd: p.netAmount != null ? Number(p.netAmount) : null,
+      penaltyRate: p.penaltyRate,
+      captureReason: p.captureReason,
+      currency: p.currency,
+      status: p.status,
+      authorizedAt: p.authorizedAt ? p.authorizedAt.toISOString() : null,
+      expiresAt: p.expiresAt ? p.expiresAt.toISOString() : null,
+      capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,
+      voidedAt: p.voidedAt ? p.voidedAt.toISOString() : null,
+      refundedAt: p.refundedAt ? p.refundedAt.toISOString() : null,
+      createdAt: p.createdAt.toISOString(),
+    })),
     emailLogs: eLogs.map((l) => ({
       id: l.id,
       templateId: l.templateId,

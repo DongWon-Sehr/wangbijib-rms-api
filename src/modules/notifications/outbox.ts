@@ -59,6 +59,7 @@ export async function enqueueOutboxJob(
     paymentId?: string | null;
     payload: Record<string, unknown>;
     requestKey?: string;
+    nextAttemptAt?: Date;
   },
 ): Promise<string> {
   const id = randomUUID();
@@ -73,6 +74,7 @@ export async function enqueueOutboxJob(
       payloadJson: input.payload,
       requestKey,
       status: 'PENDING',
+      ...(input.nextAttemptAt ? { nextAttemptAt: input.nextAttemptAt } : {}),
     })
     .onConflictDoNothing({ target: outboxJobs.requestKey });
   return id;

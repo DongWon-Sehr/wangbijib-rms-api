@@ -3,10 +3,12 @@ import type { BotProtectionPort } from '../ports/bot-protection.port.js';
 import type { ClockPort } from '../ports/clock.port.js';
 import type { EmailProviderPort } from '../ports/email.port.js';
 import type { OAuthPort } from '../ports/oauth.port.js';
+import type { PaymentProviderPort } from '../ports/payment.port.js';
 import type { TelegramNotifierPort } from '../ports/telegram.port.js';
 import { SystemClockAdapter } from './clock/system-clock.adapter.js';
 import { BrevoEmailAdapter, DevGuardEmailAdapter } from './email/brevo.adapter.js';
 import { HttpOAuthAdapter } from './oauth/oauth.adapter.js';
+import { FakePaymentAdapter, PayPalPaymentAdapter } from './paypal/paypal.adapter.js';
 import { DevGuardTelegramAdapter, TelegramBotAdapter } from './telegram/telegram.adapter.js';
 import { BypassBotProtectionAdapter, TurnstileAdapter } from './turnstile/turnstile.adapter.js';
 
@@ -16,6 +18,7 @@ export interface AppAdapters {
   oauth: OAuthPort;
   email: EmailProviderPort;
   telegram: TelegramNotifierPort;
+  payment: PaymentProviderPort;
 }
 
 // Fail-closed adapter for dev/prod if TURNSTILE_SECRET_KEY is unset.
@@ -60,5 +63,10 @@ export function createAdapters(env: Env): AppAdapters {
           env.APP_ENV === 'dev' ? 'dev' : 'local',
         );
 
-  return { clock, botProtection, oauth, email, telegram };
+  const payment: PaymentProviderPort =
+    env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET
+      ? new PayPalPaymentAdapter(env.PAYPAL_ENV, env.PAYPAL_CLIENT_ID, env.PAYPAL_CLIENT_SECRET)
+      : new FakePaymentAdapter();
+
+  return { clock, botProtection, oauth, email, telegram, payment };
 }

@@ -23,6 +23,9 @@ import { processOutboxBatch } from './modules/notifications/outbox.js';
 import { notificationRoutes } from './modules/notifications/routes.js';
 import { BatchScheduler } from './modules/notifications/scheduler.js';
 import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
+import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './modules/payments/jobs.js';
+import { createPayPalOutboxHandler } from './modules/payments/outbox-handler.js';
+import { paymentRoutes } from './modules/payments/routes.js';
 import { publicManageRoutes } from './modules/reservations/manage-routes.js';
 import { publicReservationRoutes } from './modules/reservations/routes.js';
 import { publicSlotRoutes } from './modules/slots/routes.js';
@@ -82,6 +85,13 @@ export async function buildApp(deps: AppDeps) {
           eventBus,
           clock: adapters.clock,
           logger: app.log,
+          paypalJobHandler: createPayPalOutboxHandler(
+            deps.db,
+            adapters.payment,
+            eventBus,
+            adapters.clock,
+            { db: deps.db, telegram: adapters.telegram, clock: adapters.clock },
+          ),
         },
       }
     : undefined;
@@ -97,6 +107,26 @@ export async function buildApp(deps: AppDeps) {
         },
       },
       true,
+    );
+    scheduler.register(
+      {
+        name: 'expire-pending-payments',
+        intervalMs: 60_000,
+        run: async () => {
+          await expirePendingPaymentsJob(deps.db!, adapters.clock, eventBus);
+        },
+      },
+      true,
+    );
+    scheduler.register(
+      {
+        name: 'auto-void-visited-deposits',
+        intervalMs: 3_600_000,
+        run: async () => {
+          await autoVoidVisitedDepositsJob(deps.db!, adapters.clock, notificationConfig.outbox);
+        },
+      },
+      false,
     );
     app.addHook('onClose', async () => {
       await scheduler.stop();
@@ -121,6 +151,7 @@ export async function buildApp(deps: AppDeps) {
     clock: adapters.clock,
     botProtection: adapters.botProtection,
     rateLimiter,
+    payment: adapters.payment,
     ...(notificationConfig ? { notifications: notificationConfig } : {}),
   });
   await app.register(publicManageRoutes, {
@@ -159,6 +190,16 @@ export async function buildApp(deps: AppDeps) {
     consoleOrigin: env.CONSOLE_ORIGIN,
     ...(env.EMAIL_WEBHOOK_SECRET ? { emailWebhookSecret: env.EMAIL_WEBHOOK_SECRET } : {}),
     ...(notificationConfig ? { runtimeConfig: notificationConfig } : {}),
+  });
+  await app.register(paymentRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    payment: adapters.payment,
+    manageTokenSecret: env.MANAGE_TOKEN_SECRET,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    ...(env.PAYPAL_WEBHOOK_ID ? { paypalWebhookId: env.PAYPAL_WEBHOOK_ID } : {}),
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
   });
 
   return app;
