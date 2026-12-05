@@ -117,6 +117,37 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
     expect(tl).toMatchObject({ targetType: 'ALERT', chatId: '-100HQ', eventType: 'OUTBOX_JOB_DEAD' });
   });
 
+  it('a DEAD TELEGRAM_SEND also raises a [시스템] alert; a failing alert is logged once and never re-enqueued', async () => {
+    await h.db.insert(telegramChannels).values({ code: 'ALERT', chatId: '-100ALERT' });
+    const id = await enqueueOutboxJob(h.db, {
+      jobType: 'TELEGRAM_SEND',
+      payload: { targetType: 'BRANCH', chatId: '-100BRANCH', eventType: 'BOOKING_CONFIRMED', text: 'x' },
+      nextAttemptAt: h.clock.now(),
+    });
+    h.telegram.failForChatId = '-100BRANCH';
+    await processOutboxBatch(deps);
+    expect((await job(id)).status).toBe('DEAD');
+    expect(h.telegram.sent).toMatchObject([{ chatId: '-100ALERT' }]);
+    expect(h.telegram.sent[0]!.text).toContain('작업: TELEGRAM_SEND');
+
+    // Bot broken for the alert chat too: alert failure is recorded, nothing new is queued, nothing throws.
+    h.telegram.sent.length = 0;
+    const id2 = await enqueueOutboxJob(h.db, {
+      jobType: 'TELEGRAM_SEND',
+      payload: { targetType: 'BRANCH', chatId: '-100ALERT', eventType: 'BOOKING_CONFIRMED', text: 'y' },
+      nextAttemptAt: h.clock.now(),
+    });
+    h.telegram.failForChatId = '-100ALERT';
+    await expect(processOutboxBatch(deps)).resolves.toBe(1);
+    expect((await job(id2)).status).toBe('DEAD');
+    expect(h.telegram.sent).toHaveLength(0);
+    expect(await h.db.select().from(outboxJobs)).toHaveLength(2);
+    expect(await processOutboxBatch(deps)).toBe(0);
+    const alertLogs = (await h.db.select().from(telegramLogs)).filter((l) => l.targetType === 'ALERT');
+    expect(alertLogs.map((l) => l.status)).toEqual(['SENT', 'FAILED']);
+    h.telegram.failForChatId = null;
+  });
+
   it('DEAD without any HQ/ALERT channel configured is silent and never throws', async () => {
     const id = await enqueueEmail();
     h.email.failNext = new ExternalProviderError('Brevo error 401', 401, true);

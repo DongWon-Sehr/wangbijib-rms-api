@@ -46,13 +46,12 @@ export class DevGuardTelegramAdapter implements TelegramNotifierPort {
   ) {}
 
   async sendMessage(input: SendTelegramInput): Promise<SendTelegramResult> {
-    if (!this.inner) {
+    // Non-prod never reaches real branch/HQ chats: without TELEGRAM_CHAT_ID_TEST the send is skipped
+    // (recorded as SKIPPED in telegram_logs).
+    if (!this.inner || !this.testChatId) {
       return { messageId: null, skipped: true };
     }
-    const chatId = this.testChatId || input.chatId;
-    if (!chatId) {
-      return { messageId: null, skipped: true };
-    }
+    const chatId = this.testChatId;
     const text = input.text.startsWith('[DEV]') ? input.text : `[DEV] ${input.text}`;
     return this.inner.sendMessage({
       chatId,

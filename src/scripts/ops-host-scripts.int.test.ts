@@ -103,6 +103,18 @@ describe('ops/backup-db.sh + ops/restore-db.sh', () => {
     expect(tar.stdout.split('\n').sort()).toEqual(['', '.env', 'compose.yml']);
   }, 180_000);
 
+  it('restore exits non-zero when postgres is not ready within the wait', async () => {
+    const out = join(dir, 'out');
+    const [dump] = await readdir(join(out, 'db'));
+    const err = (await script('restore-db.sh', { RESTORE_WAIT_SECONDS: '0' }, [
+      '--identity',
+      join(dir, 'key.txt'),
+      join(out, 'db', dump!),
+    ]).catch((e: unknown) => e)) as { code?: number; stderr?: string };
+    expect(err.code).toBe(1);
+    expect(err.stderr).toContain('not ready within 0s');
+  }, 60_000);
+
   it('alerts with the failed step when pg_dump fails', async () => {
     const err = await script('backup-db.sh', { BACKUP_LOCAL_DIR: join(dir, 'out2'), PG_SERVICE: 'missing' }).catch(
       (e: unknown) => e,

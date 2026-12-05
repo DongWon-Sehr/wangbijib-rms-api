@@ -13,6 +13,8 @@ export type SystemEmailTemplateCode =
   | 'PAYMENT_EXPIRED_VOIDED';
 
 export interface TemplateContext {
+  /** reservations.locale; automatic mail renders `ko`, everything else falls back to `en`. */
+  locale?: string | null;
   customerName: string;
   pax: number;
   reservationCode: string;
@@ -106,9 +108,44 @@ export function renderVariables(template: string, ctx: TemplateContext, isHtml: 
   return template.replace(/\[\[([a-z0-9_]+)\]\]/gi, (_, key: string) => map[key.toLowerCase()] ?? '');
 }
 
-export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string): string {
+// notification-and-template-policy.md 4.1: automatic mail locales en (default) + ko; anything else falls back to en.
+type MailLocale = 'en' | 'ko';
+const mailLocale = (locale?: string | null): MailLocale => (locale === 'ko' ? 'ko' : 'en');
+
+const LABELS = {
+  en: {
+    code: 'Reservation Code',
+    branch: 'Branch',
+    when: 'Date & Time (KST)',
+    guests: 'Guests',
+    address: 'Address',
+    deposit: 'Deposit Hold',
+    notes: 'Special Request',
+    manage: 'Manage / Modify Reservation',
+    openManage: 'Open Manage Page',
+    tagline: 'Premium Korean BBQ Reservation',
+    footer: 'All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.',
+  },
+  ko: {
+    code: '예약번호',
+    branch: '지점',
+    when: '방문 일시 (KST)',
+    guests: '인원',
+    address: '주소',
+    deposit: '보증금 가승인',
+    notes: '요청사항',
+    manage: '예약 확인 / 변경하기',
+    openManage: '예약 관리 페이지 열기',
+    tagline: '프리미엄 한식 BBQ 예약',
+    footer: '모든 예약 시간은 한국 표준시(KST, UTC+9) 기준입니다. 문의는 wangbijib@gmail.com 으로 회신해 주세요.',
+  },
+} as const;
+
+export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, locale?: string | null): string {
+  const lang = mailLocale(locale);
+  const L = LABELS[lang];
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${lang}">
 <head><meta charset="utf-8" /><title>${escapeHtml(title)}</title></head>
 <body style="margin:0;padding:0;background:#f8f7f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1c1917;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
@@ -118,7 +155,7 @@ export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string): string
           <tr>
             <td style="background:#8b2635;padding:18px 24px;color:#ffffff;">
               <div style="font-size:16px;font-weight:700;letter-spacing:0.3px;">WANGBIJIB · 왕비집</div>
-              <div style="font-size:12px;opacity:0.88;margin-top:2px;">Premium Korean BBQ Reservation</div>
+              <div style="font-size:12px;opacity:0.88;margin-top:2px;">${L.tagline}</div>
             </td>
           </tr>
           <tr>
@@ -128,7 +165,7 @@ export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string): string
           </tr>
           <tr>
             <td style="padding:14px 24px;background:#faf8f5;border-top:1px solid #e7e2da;font-size:11px;color:#78716c;">
-              All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.
+              ${L.footer}
             </td>
           </tr>
         </table>
@@ -139,27 +176,32 @@ export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string): string
 </html>`;
 }
 
-function reservationDetailsTable(ctx: TemplateContext): string {
+function reservationDetailsTable(ctx: TemplateContext, lang: MailLocale): string {
+  const L = LABELS[lang];
   const mapLink = sanitizeHttpsUrl(ctx.branchGoogleLink);
+  const branch =
+    lang === 'ko' && ctx.branchNameKo
+      ? escapeHtml(ctx.branchNameKo)
+      : `${escapeHtml(ctx.branchNameEn)} (${escapeHtml(ctx.branchNameKo)})`;
   const rows: Array<[string, string]> = [
-    ['Reservation Code', `<strong>${escapeHtml(ctx.reservationCode)}</strong>`],
-    ['Branch', `${escapeHtml(ctx.branchNameEn)} (${escapeHtml(ctx.branchNameKo)})`],
-    ['Date & Time (KST)', `${escapeHtml(ctx.reservationDate)} · ${escapeHtml(ctx.reservationTime)}`],
-    ['Guests', `${ctx.pax}`],
+    [L.code, `<strong>${escapeHtml(ctx.reservationCode)}</strong>`],
+    [L.branch, branch],
+    [L.when, `${escapeHtml(ctx.reservationDate)} · ${escapeHtml(ctx.reservationTime)}`],
+    [L.guests, `${ctx.pax}`],
   ];
   if (ctx.branchAddress) {
     rows.push([
-      'Address',
+      L.address,
       mapLink
         ? `${escapeHtml(ctx.branchAddress)} (<a href="${mapLink}" style="color:#8b2635;">Google Maps</a>)`
         : escapeHtml(ctx.branchAddress),
     ]);
   }
   if ((ctx.depositAmountUsd ?? 0) > 0) {
-    rows.push(['Deposit Hold', formatUsd(ctx.depositAmountUsd)]);
+    rows.push([L.deposit, formatUsd(ctx.depositAmountUsd)]);
   }
   if (ctx.notes) {
-    rows.push(['Special Request', escapeHtml(ctx.notes).replaceAll('\n', '<br>')]);
+    rows.push([L.notes, escapeHtml(ctx.notes).replaceAll('\n', '<br>')]);
   }
   return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;border:1px solid #e7e2da;border-radius:10px;border-collapse:separate;">
     ${rows
@@ -171,127 +213,120 @@ function reservationDetailsTable(ctx: TemplateContext): string {
   </table>`;
 }
 
-function manageButton(url?: string): string {
+function manageButton(url: string | undefined, lang: MailLocale): string {
   const safe = sanitizeHttpsUrl(url);
   if (!safe) return '';
-  return `<p style="margin:20px 0;"><a href="${safe}" style="display:inline-block;background:#8b2635;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px;font-size:13px;">Manage / Modify Reservation</a></p>`;
+  return `<p style="margin:20px 0;"><a href="${safe}" style="display:inline-block;background:#8b2635;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px;font-size:13px;">${LABELS[lang].manage}</a></p>`;
+}
+
+interface MailCopy {
+  subject: string;
+  heading: string;
+  intro: string; // HTML, user values already escaped
+  extra?: string; // HTML placed after the details table
+  details?: boolean; // default true
+  manage?: boolean; // default false
+}
+
+function resendList(ctx: TemplateContext, lang: MailLocale): string {
+  const open = LABELS[lang].openManage;
+  const guests = (n: number) => (lang === 'ko' ? `${n}명` : `${n} guests`);
+  return ctx.extraReservations?.length
+    ? ctx.extraReservations
+        .map(
+          (r) =>
+            `<li style="margin-bottom:10px;"><strong>${escapeHtml(r.reservationCode)}</strong> · ${escapeHtml(r.branchNameEn)} · ${escapeHtml(r.reservationDate)} ${escapeHtml(r.reservationTime)} (${guests(r.pax)})<br><a href="${sanitizeHttpsUrl(r.manageUrl)}" style="color:#8b2635;">${open}</a></li>`,
+        )
+        .join('')
+    : `<li>${escapeHtml(ctx.reservationCode)} — <a href="${sanitizeHttpsUrl(ctx.manageUrl)}" style="color:#8b2635;">${open}</a></li>`;
+}
+
+function copyEn(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
+  const name = escapeHtml(ctx.customerName);
+  const rc = escapeHtml(ctx.reservationCode);
+  switch (code) {
+    case 'BOOKING_CONFIRMED':
+      return { subject: `[Wangbijib] Reservation Confirmed (${ctx.reservationCode})`, heading: 'Reservation Confirmed', intro: `Dear ${name}, your reservation at Wangbijib has been confirmed.`, manage: true };
+    case 'BOOKING_MODIFIED':
+      return { subject: `[Wangbijib] Reservation Updated (${ctx.reservationCode})`, heading: 'Reservation Updated', intro: `Dear ${name}, your reservation details have been updated.`, manage: true };
+    case 'BOOKING_TRANSFERRED':
+      return { subject: `[Wangbijib] Reservation Moved to ${ctx.branchNameEn} (${ctx.reservationCode})`, heading: 'Reservation Branch Updated', intro: `Dear ${name}, your reservation has been moved to <strong>${escapeHtml(ctx.branchNameEn)}</strong>. Please note your new reservation code and link below.`, manage: true };
+    case 'BOOKING_CANCELLED':
+      return {
+        subject: `[Wangbijib] Reservation Cancelled (${ctx.reservationCode})`,
+        heading: 'Reservation Cancelled',
+        intro: `Dear ${name}, your reservation (${rc}) has been cancelled.`,
+        extra:
+          (ctx.depositAmountUsd ?? 0) > 0
+            ? `<strong>Deposit Summary:</strong> Penalty ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}), Released ${formatUsd(ctx.releaseAmountUsd)}. Card issuer reflection may take 3–7 business days.`
+            : '',
+      };
+    case 'MANAGE_LINK_RESEND':
+      return { subject: `[Wangbijib] Your Upcoming Reservation Link(s)`, heading: 'Manage Your Reservation', intro: 'Here are your active upcoming reservations at Wangbijib:', details: false };
+    case 'DEPOSIT_VOIDED':
+      return { subject: `[Wangbijib] Deposit Hold Released (${ctx.reservationCode})`, heading: 'Deposit Hold Released', intro: `Dear ${name}, your deposit hold (${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}) has been fully released ($0 charged). Reflection on your card statement may take 3–7 business days.` };
+    case 'DEPOSIT_CAPTURED':
+      return { subject: `[Wangbijib] Deposit Penalty Charged (${ctx.reservationCode})`, heading: 'Deposit Penalty Charged', intro: `Dear ${name}, a deposit penalty of ${formatUsd(ctx.penaltyAmountUsd)} (${ctx.penaltyRate ?? 100}%) has been captured for reservation ${rc}.` };
+    case 'DEPOSIT_REFUNDED':
+      return { subject: `[Wangbijib] Deposit Refunded (${ctx.reservationCode})`, heading: 'Deposit Refunded', intro: `Dear ${name}, a refund of ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)} has been processed for reservation ${rc}.` };
+    case 'PAYMENT_EXPIRED_VOIDED':
+      return { subject: `[Wangbijib] Expired Hold Automatically Released (${ctx.reservationCode})`, heading: 'Expired Payment Hold Released', intro: `Dear ${name}, because the 15-minute checkout window expired before confirmation, your authorization hold (${formatUsd(ctx.depositAmountUsd)}) was automatically voided ($0 charged).` };
+  }
+}
+
+function copyKo(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
+  const name = escapeHtml(ctx.customerName);
+  const rc = escapeHtml(ctx.reservationCode);
+  const branchKo = escapeHtml(ctx.branchNameKo || ctx.branchNameEn);
+  switch (code) {
+    case 'BOOKING_CONFIRMED':
+      return { subject: `[왕비집] 예약이 확정되었습니다 (${ctx.reservationCode})`, heading: '예약 확정', intro: `${name}님, 왕비집 예약이 확정되었습니다.`, manage: true };
+    case 'BOOKING_MODIFIED':
+      return { subject: `[왕비집] 예약이 변경되었습니다 (${ctx.reservationCode})`, heading: '예약 변경', intro: `${name}님, 예약 내용이 변경되었습니다.`, manage: true };
+    case 'BOOKING_TRANSFERRED':
+      return { subject: `[왕비집] 예약 지점이 ${ctx.branchNameKo || ctx.branchNameEn}(으)로 변경되었습니다 (${ctx.reservationCode})`, heading: '예약 지점 변경', intro: `${name}님, 예약이 <strong>${branchKo}</strong>(으)로 이동되었습니다. 아래 새 예약번호와 관리 링크를 확인해 주세요.`, manage: true };
+    case 'BOOKING_CANCELLED':
+      return {
+        subject: `[왕비집] 예약이 취소되었습니다 (${ctx.reservationCode})`,
+        heading: '예약 취소',
+        intro: `${name}님, 예약(${rc})이 취소되었습니다.`,
+        extra:
+          (ctx.depositAmountUsd ?? 0) > 0
+            ? `<strong>보증금 처리:</strong> 위약금 ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}), 해제 ${formatUsd(ctx.releaseAmountUsd)}. 카드사 반영까지 영업일 기준 3–7일이 걸릴 수 있습니다.`
+            : '',
+      };
+    case 'MANAGE_LINK_RESEND':
+      return { subject: `[왕비집] 예정된 예약 관리 링크`, heading: '예약 관리', intro: '왕비집에 예정된 예약 목록입니다:', details: false };
+    case 'DEPOSIT_VOIDED':
+      return { subject: `[왕비집] 보증금 가승인이 해제되었습니다 (${ctx.reservationCode})`, heading: '보증금 가승인 해제', intro: `${name}님, 보증금 가승인(${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)})이 전액 해제되었습니다(청구 $0). 카드 명세서 반영까지 영업일 기준 3–7일이 걸릴 수 있습니다.` };
+    case 'DEPOSIT_CAPTURED':
+      return { subject: `[왕비집] 보증금 위약금이 청구되었습니다 (${ctx.reservationCode})`, heading: '보증금 위약금 청구', intro: `${name}님, 예약 ${rc}에 대해 보증금 위약금 ${formatUsd(ctx.penaltyAmountUsd)} (${ctx.penaltyRate ?? 100}%)이 청구되었습니다.` };
+    case 'DEPOSIT_REFUNDED':
+      return { subject: `[왕비집] 보증금이 환불되었습니다 (${ctx.reservationCode})`, heading: '보증금 환불', intro: `${name}님, 예약 ${rc}에 대해 ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}이 환불 처리되었습니다.` };
+    case 'PAYMENT_EXPIRED_VOIDED':
+      return { subject: `[왕비집] 만료된 가승인이 자동 해제되었습니다 (${ctx.reservationCode})`, heading: '만료된 결제 가승인 해제', intro: `${name}님, 15분 결제 시간이 확정 전에 만료되어 가승인(${formatUsd(ctx.depositAmountUsd)})이 자동 해제되었습니다(청구 $0).` };
+  }
 }
 
 export function renderSystemEmail(
   code: SystemEmailTemplateCode,
   ctx: TemplateContext,
 ): { subject: string; html: string } {
-  const name = escapeHtml(ctx.customerName);
-  switch (code) {
-    case 'BOOKING_CONFIRMED': {
-      const subject = `[Wangbijib] Reservation Confirmed (${ctx.reservationCode})`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Reservation Confirmed</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, your reservation at Wangbijib has been confirmed.</p>
-         ${reservationDetailsTable(ctx)}
-         ${manageButton(ctx.manageUrl)}`,
-      );
-      return { subject, html };
-    }
-    case 'BOOKING_MODIFIED': {
-      const subject = `[Wangbijib] Reservation Updated (${ctx.reservationCode})`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Reservation Updated</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, your reservation details have been updated.</p>
-         ${reservationDetailsTable(ctx)}
-         ${manageButton(ctx.manageUrl)}`,
-      );
-      return { subject, html };
-    }
-    case 'BOOKING_TRANSFERRED': {
-      const subject = `[Wangbijib] Reservation Moved to ${ctx.branchNameEn} (${ctx.reservationCode})`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Reservation Branch Updated</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, your reservation has been moved to <strong>${escapeHtml(ctx.branchNameEn)}</strong>. Please note your new reservation code and link below.</p>
-         ${reservationDetailsTable(ctx)}
-         ${manageButton(ctx.manageUrl)}`,
-      );
-      return { subject, html };
-    }
-    case 'BOOKING_CANCELLED': {
-      const subject = `[Wangbijib] Reservation Cancelled (${ctx.reservationCode})`;
-      const penaltyHtml =
-        (ctx.depositAmountUsd ?? 0) > 0
-          ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">
-              <strong>Deposit Summary:</strong> Penalty ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}), Released ${formatUsd(ctx.releaseAmountUsd)}. Card issuer reflection may take 3–7 business days.
-            </p>`
-          : '';
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Reservation Cancelled</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, your reservation (${escapeHtml(ctx.reservationCode)}) has been cancelled.</p>
-         ${reservationDetailsTable(ctx)}
-         ${penaltyHtml}`,
-      );
-      return { subject, html };
-    }
-    case 'MANAGE_LINK_RESEND': {
-      const subject = `[Wangbijib] Your Upcoming Reservation Link(s)`;
-      const items = ctx.extraReservations?.length
-        ? ctx.extraReservations
-            .map(
-              (r) =>
-                `<li style="margin-bottom:10px;"><strong>${escapeHtml(r.reservationCode)}</strong> · ${escapeHtml(r.branchNameEn)} · ${escapeHtml(r.reservationDate)} ${escapeHtml(r.reservationTime)} (${r.pax} guests)<br><a href="${sanitizeHttpsUrl(r.manageUrl)}" style="color:#8b2635;">Open Manage Page</a></li>`,
-            )
-            .join('')
-        : `<li>${escapeHtml(ctx.reservationCode)} — <a href="${sanitizeHttpsUrl(ctx.manageUrl)}" style="color:#8b2635;">Open Manage Page</a></li>`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Manage Your Reservation</h2>
-         <p style="margin:0 0 12px;">Here are your active upcoming reservations at Wangbijib:</p>
-         <ul style="padding-left:18px;">${items}</ul>`,
-      );
-      return { subject, html };
-    }
-    case 'DEPOSIT_VOIDED': {
-      const subject = `[Wangbijib] Deposit Hold Released (${ctx.reservationCode})`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Deposit Hold Released</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, your deposit hold (${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}) has been fully released ($0 charged). Reflection on your card statement may take 3–7 business days.</p>
-         ${reservationDetailsTable(ctx)}`,
-      );
-      return { subject, html };
-    }
-    case 'DEPOSIT_CAPTURED': {
-      const subject = `[Wangbijib] Deposit Penalty Charged (${ctx.reservationCode})`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Deposit Penalty Charged</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, a deposit penalty of ${formatUsd(ctx.penaltyAmountUsd)} (${ctx.penaltyRate ?? 100}%) has been captured for reservation ${escapeHtml(ctx.reservationCode)}.</p>
-         ${reservationDetailsTable(ctx)}`,
-      );
-      return { subject, html };
-    }
-    case 'DEPOSIT_REFUNDED': {
-      const subject = `[Wangbijib] Deposit Refunded (${ctx.reservationCode})`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Deposit Refunded</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, a refund of ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)} has been processed for reservation ${escapeHtml(ctx.reservationCode)}.</p>
-         ${reservationDetailsTable(ctx)}`,
-      );
-      return { subject, html };
-    }
-    case 'PAYMENT_EXPIRED_VOIDED': {
-      const subject = `[Wangbijib] Expired Hold Automatically Released (${ctx.reservationCode})`;
-      const html = wrapBrandEmailHtml(
-        subject,
-        `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">Expired Payment Hold Released</h2>
-         <p style="margin:0 0 12px;">Dear ${name}, because the 15-minute checkout window expired before confirmation, your authorization hold (${formatUsd(ctx.depositAmountUsd)}) was automatically voided ($0 charged).</p>
-         ${reservationDetailsTable(ctx)}`,
-      );
-      return { subject, html };
-    }
-  }
+  const lang = mailLocale(ctx.locale);
+  const c = (lang === 'ko' ? copyKo : copyEn)(code, ctx);
+  const list = code === 'MANAGE_LINK_RESEND' ? `<ul style="padding-left:18px;">${resendList(ctx, lang)}</ul>` : '';
+  const extra = c.extra
+    ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${c.extra}</p>`
+    : '';
+  const html = wrapBrandEmailHtml(
+    c.subject,
+    `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">${c.heading}</h2>
+         <p style="margin:0 0 12px;">${c.intro}</p>
+         ${list}${c.details === false ? '' : reservationDetailsTable(ctx, lang)}
+         ${extra}${c.manage ? manageButton(ctx.manageUrl, lang) : ''}`,
+    lang,
+  );
+  return { subject: c.subject, html };
 }
 
 export interface TelegramReservationMessageInput {

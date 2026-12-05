@@ -677,6 +677,7 @@ export async function resendManageLinks(
     const first = upcoming[0]!;
     const base = deps.bookingOrigin.replace(/\/$/, '');
     const rendered = renderSystemEmail('MANAGE_LINK_RESEND', {
+      locale: first.locale,
       customerName: first.guestName,
       pax: first.pax,
       reservationCode: first.reservationCode,
