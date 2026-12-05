@@ -126,6 +126,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         ...(req.query.emailBounceStatus
           ? { emailBounceStatus: req.query.emailBounceStatus }
           : {}),
+        ...(req.query.telegramStatus ? { telegramStatus: req.query.telegramStatus } : {}),
       });
     },
   );

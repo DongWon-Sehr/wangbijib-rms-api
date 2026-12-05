@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.33  
-**최근작성일:** 2026.12.05 16:58:24  
+**버전:** Draft 0.34  
+**최근작성일:** 2026.12.05 17:08:26  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -906,7 +906,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `status`: 콤마 구분 다중 필터 (예: `CONFIRMED,PENDING_PAYMENT,NO_SHOW`)
   - `depositStatus`: 콤마 구분 다중 필터
   - `emailBounceStatus`: `NONE` | `BOUNCED` | `CORRECTED`
-  - `telegramStatus`: 콤마 구분 다중 필터 (예: `FAILED,PARTIAL_FAILED` — 콘솔 `텔레그램 실패` 칩)
+  - `telegramStatus`: 콤마 구분 다중 필터 `PENDING` | `SENT` | `PARTIAL_FAILED` | `FAILED` | `SKIPPED` (예: `FAILED,PARTIAL_FAILED` — 콘솔 `텔레그램 실패` 칩). 응답 행의 `telegramStatus`와 같은 규칙으로 판정하며, 허용 외 값은 `400 VALIDATION_ERROR`
   - `search`: 예약번호, 고객명, 이메일, 전화번호, 메모 부분 일치 검색
   - `unreadOnly`: `true` | `false` (로그인 사용자 개인 `reservation_reads` 기준 미열람 예약만 필터)
   - `sortBy`: `reservedAt` (기본) | `createdAt` | `pax`
@@ -956,10 +956,10 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **파생 상태 (DB 요약 컬럼 없음):** `telegramStatus`·`telegramLastSentAt`·`emailBounceStatus`는 `reservations`에 저장하지 않고 조회 시점에 로그에서 계산한다([data-model.md](../architecture/data-model.md) 4장 파생 상태 계산 규칙).
   - `telegramStatus`: 해당 예약의 최신 이벤트 발송 묶음(`telegram_logs`) 기준 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 발송 대상 채널이 없을 때 `SKIPPED`, 대상이 있으면 이벤트 발생 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주).
   - `emailBounceStatus`: 현재 `guestEmail`로 보낸 최신 `email_logs` 행이 `BOUNCED`이면 `BOUNCED`, 이전(다른) 주소에만 바운스가 있고 현재 주소에는 없으면 `CORRECTED`, 그 외 `NONE`.
-  - `telegramStatus`·`emailBounceStatus` 필터는 `EXISTS`/`LATERAL` 서브쿼리로 구현한다(`email_logs (reservation_id, recipient_email, created_at DESC)` 인덱스 사용).
+  - `telegramStatus`·`emailBounceStatus` 필터는 상관 서브쿼리로 구현한다 — `telegramStatus`는 `BRANCH`·`HQ` 타깃별 최신 `telegram_logs` 행(`DISTINCT ON (target_type)`, `idx_telegram_logs_res_created`)으로 위 파생 규칙을 SQL에서 그대로 계산하고, `emailBounceStatus`는 `email_logs (reservation_id, recipient_email, created_at DESC)` 인덱스를 사용한다.
 
 ### 6.5 `GET /admin/reservations/:id`
-예약 본체와 함께 결제 이력(`payments[]`) 및 단일 활성 가승인 필드(`totalAuthorizedAmountUsd`, `depositExpiresAt`), 발송/바운스 이력(`emailLogs[]`), 텔레그램 발송 이력(`telegramLogs[]`)을 한 번에 반환한다. `isRead`는 로그인 사용자의 `reservation_reads` 기준으로 산출되며, `privateNotes`는 권한 등급 구분 없이 `ADMIN`·`MANAGER`·`VIEWER` 모두 열람 가능하다.
+예약 본체와 함께 결제 이력(`payments[]`) 및 단일 활성 가승인 필드(`totalAuthorizedAmountUsd`, `depositExpiresAt`), 보증금 결제 작업 상태(`depositJobs[]`), 발송/바운스 이력(`emailLogs[]`), 텔레그램 발송 이력(`telegramLogs[]`)을 한 번에 반환한다. `isRead`는 로그인 사용자의 `reservation_reads` 기준으로 산출되며, `privateNotes`는 권한 등급 구분 없이 `ADMIN`·`MANAGER`·`VIEWER` 모두 열람 가능하다.
 
 **Response `200 OK`**
 ```json
@@ -1035,6 +1035,19 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
         "pendingExpiresAt": null
       }
     ],
+    "depositJobs": [
+      {
+        "id": "66666666-6666-4666-8666-666666666601",
+        "paymentId": "44444444-4444-4444-8444-444444444401",
+        "jobType": "PAYPAL_VOID",
+        "status": "DONE",
+        "attempts": 1,
+        "nextAttemptAt": "2026-12-01T03:00:00.000Z",
+        "lastError": null,
+        "createdAt": "2026-12-01T03:00:00.000Z",
+        "updatedAt": "2026-12-01T03:00:01.000Z"
+      }
+    ],
     "emailLogs": [
       {
         "id": "55555555-5555-4555-8555-555555555501",
@@ -1078,6 +1091,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - `emailLogs[].templateId` / `emailLogs[].systemTemplateCode`: 직원 수동 템플릿 발송은 `templateId`, 자동 발송 메일은 코드 템플릿 코드(`systemTemplateCode`)를 반환하며 나머지는 `null`이다.
 - `emailLogs[].providerMessageId`: Brevo 메시지 ID(바운스 Webhook 매칭 키, 발송 실패 건은 `null`). `emailLogs[].errorMessage` / `telegramLogs[].errorMessage`: 제공사 응답 본문을 포함한 전체 오류(8KB 초과 시 `…[truncated N chars]`로 절단).
 - `payments[].refundedAmountUsd`: 매입 완료(`CAPTURED`) 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액(USD, 미환불 시 `null`).
+- `depositJobs[]`: 이 예약의 보증금 결제 작업(`outbox_jobs` 중 `PAYPAL_VOID` / `PAYPAL_CAPTURE` / `PAYPAL_REFUND`, 최신순). `status`는 `PENDING`(대기·재시도 대기, `nextAttemptAt`에 다음 시도) / `RUNNING` / `DONE` / `DEAD`(재시도 한도 초과·영구 오류), `attempts`는 시도 횟수, `lastError`는 마지막 오류(8KB 상한, 성공 시 `null`). 콘솔은 `status = "DEAD"`인 작업이 있을 때만 `[재시도]`(`POST .../deposit/retry`)를 노출하고, `PENDING`이면서 `attempts > 0`이면 `재시도 중`(다음 시도 시각·오류)을 표시한다. 메일·텔레그램 작업은 포함하지 않는다.
 - `payments[].refundId`: PayPal 환불 ID(`reservation_payments.refund_id`, 미환불 시 `null`).
 - `payments[].paypalFeeUsd` / `payments[].netAmountUsd`: PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 결제 수수료(지점 부담) 및 본사 계정 순수령액(`capturedAmountUsd - paypalFeeUsd`, 본사→지점 정산 기준액). `Capture` 이전(`AUTHORIZED`·`VOIDED` 등)에는 `null`을 반환한다.
 - `telegramStatus` / `telegramLastSentAt` / `emailBounceStatus`: 6.4절과 동일하게 로그에서 계산한 파생 값. `telegramLogs[]`는 `telegram_logs` 테이블의 타깃별(`BRANCH` / `HQ` / `ALERT`) 발송 이력(`ALERT` 로그는 `telegramStatus` 산출·수동 재발송 대상에서 제외).
