@@ -1244,7 +1244,6 @@ interface AnalyticsCounter {
   pastNoShow: number;
   captured: number;
   net: number;
-  authorized: number;
   slotCapacity: number;
 }
 
@@ -1293,7 +1292,7 @@ export async function getAdminAnalytics(
     : [[], [], []];
 
   // Net captured = captured - refunded; net settlement = net_amount - refunded (negative on full refund).
-  const paymentsByRes = new Map<string, { captured: number; net: number; authorized: number }>();
+  const paymentsByRes = new Map<string, { captured: number; net: number }>();
   if (resRows.length) {
     const payRows = await db
       .select()
@@ -1305,8 +1304,7 @@ export async function getAdminAnalytics(
         ),
       );
     for (const p of payRows) {
-      const agg = paymentsByRes.get(p.reservationId) ?? { captured: 0, net: 0, authorized: 0 };
-      if (p.status === 'AUTHORIZED') agg.authorized += Number(p.authorizedAmount);
+      const agg = paymentsByRes.get(p.reservationId) ?? { captured: 0, net: 0 };
       if (p.capturedAmount != null && p.status !== 'CAPTURE_DECLINED') {
         const refunded = Number(p.refundedAmount ?? 0);
         agg.captured += Number(p.capturedAmount) - refunded;
@@ -1326,7 +1324,6 @@ export async function getAdminAnalytics(
     pastNoShow: 0,
     captured: 0,
     net: 0,
-    authorized: 0,
     slotCapacity: 0,
   });
   const at = (m: Map<string, AnalyticsCounter>, k: string) => {
@@ -1371,7 +1368,6 @@ export async function getAdminAnalytics(
       if (pay) {
         c.captured += pay.captured;
         c.net += pay.net;
-        c.authorized += pay.authorized;
       }
     }
   }
@@ -1394,7 +1390,6 @@ export async function getAdminAnalytics(
       cancelRate: ratio(total.cancelled, total.reservations),
       depositCapturedUsd: usd(total.captured),
       depositNetSettlementUsd: usd(total.net),
-      depositAuthorizedUsd: usd(total.authorized), // legacy console field (active holds)
     },
     byBranch: branchRows.map((b) => {
       const c = at(byBranch, b.id);
@@ -1407,8 +1402,6 @@ export async function getAdminAnalytics(
         noShowRate: noShowRate(c),
         depositCapturedUsd: usd(c.captured),
         depositNetSettlementUsd: usd(c.net),
-        count: c.reservations, // legacy console field
-        pax: c.pax, // legacy console field
       };
     }),
     bySlotTime: [...bySlot.entries()]
@@ -1425,7 +1418,6 @@ export async function getAdminAnalytics(
         reservations: c.reservations,
         pax: c.pax,
         share: ratio(c.reservations, total.reservations),
-        count: c.reservations, // legacy console field
       }))
       .sort((a, b) => b.reservations - a.reservations),
     trend: [...byBucket.entries()]

@@ -721,9 +721,9 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         params: userIdParams,
         body: z.object({
           role: roleSchema.optional(),
-          approvalStatus: approvalStatusSchema.optional(),
+          // Approve/reject/reopen use their own endpoints; PATCH only disables or reactivates.
+          approvalStatus: z.enum(['APPROVED', 'DISABLED']).optional(),
           reason: z.string().trim().max(500).nullable().optional(),
-          rejectedReason: z.string().max(500).nullable().optional().describe('Deprecated: use reason'),
           branchIds: z.array(uuidSchema).optional(),
           allBranches: z.boolean().optional(),
         }),
@@ -731,7 +731,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     },
     async (req) => {
       const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
-      // shortcut: reason is optional on PATCH because the current console approves/rejects here without one; require it once the console moves to /approve, /reject, /reopen.
       const data = await changeAdminUser(
         opts.db!,
         principal,
@@ -741,7 +740,11 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
           ...(req.body.approvalStatus ? { approvalStatus: req.body.approvalStatus } : {}),
           ...(req.body.branchIds ? { branchIds: req.body.branchIds } : {}),
           ...(req.body.allBranches ? { allBranches: true } : {}),
-          reason: req.body.reason ?? req.body.rejectedReason ?? null,
+          reason: req.body.reason ?? null,
+          // APPROVED here only means reactivation (DISABLED -> APPROVED), which needs a reason.
+          ...(req.body.approvalStatus === 'APPROVED' ? { allowedFrom: ['DISABLED' as const] } : {}),
+          ...(req.body.approvalStatus === 'DISABLED' ? { allowedFrom: ['APPROVED' as const] } : {}),
+          reasonRequiredFor: ['DISABLED->APPROVED'],
         },
         opts.clock,
         opts.eventBus,
@@ -780,18 +783,14 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     },
   );
 
-  // 8.5 Analytics — `/admin/analytics` stays as a deprecated alias for the pre-8.5 console.
-  for (const url of ['/api/v1/admin/analytics/overview', '/api/v1/admin/analytics']) {
-    const isAlias = !url.endsWith('/overview');
+  // 8.5 Analytics
+  {
     app.get(
-      url,
+      '/api/v1/admin/analytics/overview',
       {
         schema: {
           tags: ['Admin Operations'],
-          summary: isAlias
-            ? 'Deprecated alias of /admin/analytics/overview'
-            : 'Reservation analytics overview: booking/no-show/cancel rates, trend (max 366 days)',
-          ...(isAlias ? { deprecated: true } : {}),
+          summary: 'Reservation analytics overview: booking/no-show/cancel rates, trend (max 366 days)',
           querystring: z.object({
             ...branchFilterSchema,
             dateFrom: ymdSchema,

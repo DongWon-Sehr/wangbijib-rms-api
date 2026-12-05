@@ -168,7 +168,6 @@ const ROUTES: Record<string, RouteSpec> = {
   },
   'POST /api/v1/admin/users/{id}/reject': { min: 'ADMIN', doc: '사용자·권한·승인', params: rid, payload: () => ({ reason: 'matrix test' }) },
   'POST /api/v1/admin/users/{id}/reopen': { min: 'ADMIN', doc: '사용자·권한·승인', params: rid, payload: () => ({ reason: 'matrix test' }) },
-  'GET /api/v1/admin/analytics': { min: 'VIEWER', doc: '예약 통계', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
 };
 
 // Public OAuth login callbacks/start: no session, not cookie-authenticated.
@@ -435,7 +434,7 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
       const cookie = await sessionCookie(h, users.MANAGER);
       const res = await h.app.inject({
         method: 'GET',
-        url: `/api/v1/admin/analytics?dateFrom=2026-12-01&dateTo=2026-12-31&branchIds=${ctx.branchB}`,
+        url: `/api/v1/admin/analytics/overview?dateFrom=2026-12-01&dateTo=2026-12-31&branchIds=${ctx.branchB}`,
         headers: { cookie },
       });
       expect(res.statusCode === 403 || res.json().data.summary.totalReservations === 0).toBe(true);
@@ -446,7 +445,7 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
       for (const q of [`branchIds=${ctx.branchB}`, `branchIds=${ctx.branchA},${ctx.branchB}`]) {
         const res = await h.app.inject({
           method: 'GET',
-          url: `/api/v1/admin/analytics?dateFrom=2026-12-01&dateTo=2026-12-31&${q}`,
+          url: `/api/v1/admin/analytics/overview?dateFrom=2026-12-01&dateTo=2026-12-31&${q}`,
           headers: { cookie },
         });
         expect(res.statusCode).toBe(403);
@@ -457,7 +456,7 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
       const cookie = await sessionCookie(h, users.MANAGER);
       const res = await h.app.inject({
         method: 'GET',
-        url: `/api/v1/admin/analytics?dateFrom=2026-12-01&dateTo=2026-12-31&branchId=${ctx.branchB}`,
+        url: `/api/v1/admin/analytics/overview?dateFrom=2026-12-01&dateTo=2026-12-31&branchId=${ctx.branchB}`,
         headers: { cookie },
       });
       expect(res.statusCode).toBe(403);

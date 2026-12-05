@@ -218,7 +218,7 @@ describe('Stage 5 Admin Operations APIs (PostgreSQL integration)', () => {
 
     const analytics = await app.inject({
       method: 'GET',
-      url: '/api/v1/admin/analytics?dateFrom=2026-12-01&dateTo=2026-12-31',
+      url: '/api/v1/admin/analytics/overview?dateFrom=2026-12-01&dateTo=2026-12-31',
       headers: { cookie: adminCookie },
     });
     expect(analytics.statusCode).toBe(200);
