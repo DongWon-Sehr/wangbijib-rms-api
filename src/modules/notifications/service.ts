@@ -40,6 +40,7 @@ import {
   renderSystemEmail,
   renderVariables,
   wrapBrandEmailHtml,
+  brandLogoUrl,
   type SystemEmailTemplateCode,
   type TemplateContext,
 } from './templates.js';
@@ -102,6 +103,7 @@ export async function enqueueReservationEventNotifications(
       ...(input.penaltyAmountUsd !== undefined ? { penaltyAmountUsd: input.penaltyAmountUsd } : {}),
       ...(input.releaseAmountUsd !== undefined ? { releaseAmountUsd: input.releaseAmountUsd } : {}),
       manageUrl,
+      logoUrl: brandLogoUrl(cfg.bookingOrigin),
       notes: reservation.notes,
     };
     const rendered = renderSystemEmail(input.emailTemplate, ctx);
@@ -753,6 +755,7 @@ export async function correctEmailAndResend(
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
     manageUrl,
+    logoUrl: brandLogoUrl(cfg.bookingOrigin),
     notes: row.reservation.notes,
   });
 
@@ -881,6 +884,7 @@ export async function sendManualTemplateEmail(
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
     manageUrl,
+    logoUrl: brandLogoUrl(cfg.bookingOrigin),
     notes: row.reservation.notes,
     altBranchNameEn: altBranch?.nameI18n.en ?? null,
     altBranchAddress: altBranch?.address ?? null,
@@ -910,7 +914,7 @@ export async function sendManualTemplateEmail(
     }
     subject = renderVariables(tpl.subject, ctx, false);
     const body = renderVariables(tpl.bodyHtml, ctx, true);
-    html = wrapBrandEmailHtml(subject, body, tpl.locale);
+    html = wrapBrandEmailHtml(subject, body, tpl.locale, ctx.logoUrl);
     templateId = tpl.id;
   }
 

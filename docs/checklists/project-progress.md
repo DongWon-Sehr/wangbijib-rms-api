@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.06 08:14:19
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.06 08:27:56
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -57,6 +57,7 @@
 - ✅ api #65 (결제 단계 재제출 시 같은 홀드 재사용 `resumePendingToken`, 이탈 해제 `POST /public/reservations/:code/release`, 30일 후 미결제 홀드 삭제 `purge-abandoned-holds`, 가승인 경합 가드) — `dev` 머지·배포 완료
 - ✅ api #64 · console #39 (결제 대기·미완료 예약 직원 화면 숨김 `STAFF_VISIBLE_STATUSES`, 텔레그램 배지 `TG` 제거) · console #40 (모바일 팝업 잘림 수정, 알림 신규·변경·취소 배지·KST 시각) — `dev` 머지·배포 완료
 - ✅ console 파비콘·apple-touch-icon 추가 (booking과 같은 로고)
+- ✅ 고객 메일 헤더에 왕비집 로고 (booking 호스팅 이미지, 자동·수동 템플릿 공통)
 
 ## 2. 배포 환경 현황
 
@@ -106,6 +107,7 @@
 - [ ] DNS `dev-admin.` CNAME 정리 및 Google·Kakao OAuth 실제 로그인 확인
 - [ ] prod 서버 `/opt/wangbijib/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`)
 - [ ] dev 실브라우저 확인: booking 탭 잔여 수 미표시, Step 4 → 뒤로 → 재제출 시 홀드 재사용(타이머 이어짐), Sandbox 실결제, 콘솔 iOS Safari 모바일 팝업
+- [ ] (선택) 메일 발신자 프로필 사진: BIMI — 벡터(SVG Tiny PS) 로고, DMARC `p=quarantine` 강화, `default._bimi` 레코드, Gmail·Apple Mail은 VMC/CMC 인증서 (setup-checklist)
 - [ ] Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (운영 오픈 전; 로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용)
 - [ ] 레거시 스프레드시트 CSV 전달 → 드라이런 → 이관
 - [ ] 한국어 고객 메일 문구 검토

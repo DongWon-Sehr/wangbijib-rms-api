@@ -31,6 +31,8 @@ export interface TemplateContext {
   penaltyAmountUsd?: number;
   releaseAmountUsd?: number;
   manageUrl?: string;
+  /** Absolute https URL of the header logo (booking origin); omitted → text-only header. */
+  logoUrl?: string;
   notes?: string | null;
   altBranchNameEn?: string | null;
   altBranchAddress?: string | null;
@@ -150,9 +152,17 @@ const LABELS = {
   },
 } as const;
 
-export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, locale?: string | null): string {
+// Logo is hosted by the booking app (public/brand); email clients fetch it remotely, alt text covers blocked images.
+export function brandLogoUrl(bookingOrigin: string): string {
+  return `${bookingOrigin.replace(/\/$/, '')}/brand/wangbijib-logo.png`;
+}
+
+export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, locale?: string | null, logoUrl?: string): string {
   const lang = mailLocale(locale);
   const L = LABELS[lang];
+  const logo = logoUrl
+    ? `<img src="${escapeHtml(logoUrl)}" width="126" height="48" alt="WANGBIJIB · 왕비집" style="display:block;margin:0 auto 8px;border:0;outline:none;text-decoration:none;height:48px;width:126px;" />`
+    : '';
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head><meta charset="utf-8" /><title>${escapeHtml(title)}</title></head>
@@ -162,9 +172,9 @@ export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, locale?
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #e7e2da;border-radius:14px;overflow:hidden;">
           <tr>
-            <td style="background:#8b2635;padding:18px 24px;color:#ffffff;">
-              <div style="font-size:16px;font-weight:700;letter-spacing:0.3px;">WANGBIJIB · 왕비집</div>
-              <div style="font-size:12px;opacity:0.88;margin-top:2px;">${L.tagline}</div>
+            <td align="center" style="background:#ffffff;padding:20px 24px 16px;border-bottom:3px solid #8b2635;text-align:center;">
+              ${logo}<div style="font-size:16px;font-weight:700;letter-spacing:0.3px;color:#8b2635;">WANGBIJIB · 왕비집</div>
+              <div style="font-size:12px;color:#78716c;margin-top:2px;">${L.tagline}</div>
             </td>
           </tr>
           <tr>
@@ -343,6 +353,7 @@ export function renderSystemEmail(
          ${list}${c.details === false ? '' : reservationDetailsTable(ctx, lang)}
          ${extra}${c.manage ? manageButton(ctx.manageUrl, lang) : ''}`,
     lang,
+    ctx.logoUrl,
   );
   return { subject: c.subject, html };
 }

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.05 22:27:10  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.06 08:27:56
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -193,6 +193,8 @@
    - **허용 태그:** `p`, `br`, `strong`, `b`, `em`, `i`, `u`, `s`, `h1`, `h2`, `h3`, `h4`, `ul`, `ol`, `li`, `blockquote`, `hr`, `a`, `span`, `div`, `table`, `thead`, `tbody`, `tr`, `th`, `td`, `img`.
    - **허용 속성 제한:** `a`는 `href` (`https://`, `mailto:`, `[[...]]` 치환자만 허용), `target`, `rel`; `img`는 `src` (`https://`만 허용), `alt`, `width`, `height`. 모든 `on*` 이벤트 핸들러, `<script>`, `<iframe>`, `<form>`, `<style>` 내 위험 표현식은 무조건 제거한다.
 4. **이메일 인라인 CSS 변환:** Gmail·Apple Mail·Outlook은 외부/head `<style>`을 제거하는 경우가 많으므로, 이메일 발송 직전 표준 브랜드 레이아웃(헤더/푸터/KST 기준 안내)으로 래핑하고 CSS 스타일을 **인라인 `style="..."` 속성으로 변환(Inlining)** 하여 발송한다.
+5. **브랜드 헤더 로고:** 모든 고객 메일(자동·수동 템플릿) 헤더는 흰 배경 가운데에 왕비집 공식 로고(`{BOOKING_ORIGIN}/brand/wangbijib-logo.png`, booking 저장소 `public/brand/`가 호스팅, 126×48px 표시)와 `WANGBIJIB · 왕비집`·태그라인을 두고 하단에 브랜드색(`#8B2635`) 3px 선을 긋는다. 이미지를 차단하는 메일 앱에서는 `alt` 텍스트로 대체된다. booking의 로고 파일 경로를 바꾸면 메일 로고가 깨지므로 api `brandLogoUrl()`을 함께 수정한다.
+6. **발신자 프로필 사진(받은편지함 아바타):** 메일 본문이 아니라 수신 측(Gmail·Apple Mail·Yahoo 등)이 표시하며 Brevo 설정으로는 지정할 수 없다. BIMI(DMARC 강제 정책 + SVG Tiny PS 로고 + DNS 레코드, Gmail·Apple Mail은 VMC/CMC 인증서 필요)로 설정한다. 절차는 setup-checklist 참고.
 
 ---
 
