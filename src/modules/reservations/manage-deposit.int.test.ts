@@ -537,4 +537,122 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
       'CREATED:GUEST',
     ]);
   });
+
+  const cancel = (token: string, key = randomUUID(), reason?: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/v1/public/manage/${token}/cancel`,
+      headers: { 'idempotency-key': key },
+      payload: reason ? { reason } : {},
+    });
+  const jobsOf = (reservationId: string) =>
+    db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, reservationId));
+
+  // Visit 2026-12-10 18:00 KST (09:00Z), hold $200, cancel cutoff 1 minute.
+  it.each([
+    { label: 'D-3 23:59 KST -> 0% Void', at: '2026-12-07T14:59:00Z', tier: 'D3_OR_EARLIER', rate: 0 },
+    { label: 'D-2 00:00 KST -> 50% partial capture', at: '2026-12-07T15:00:00Z', tier: 'D2', rate: 50 },
+    { label: 'D-2 23:59 KST -> 50% partial capture', at: '2026-12-08T14:59:00Z', tier: 'D2', rate: 50 },
+    { label: 'D-1 00:00 KST -> 100% capture', at: '2026-12-08T15:00:00Z', tier: 'D1', rate: 100 },
+    { label: 'same day, 1 min before cutoff -> 100% capture', at: '2026-12-10T08:59:00Z', tier: 'SAME_DAY', rate: 100 },
+  ])('self-cancel with deposit: $label', async ({ at, tier, rate }) => {
+    const s = await seed({ reservedDate: '2026-12-10', pax: 22, depositUsd: 200 });
+    clock.set(at);
+
+    const preview = (await getManage(s.token)).json().data.cancellationPreview;
+    expect(preview).toMatchObject({ tier, penaltyRate: rate, penaltyAmountUsd: rate * 2, releaseAmountUsd: 200 - rate * 2 });
+
+    const key = randomUUID();
+    const res = await cancel(s.token, key, 'Trip cancelled');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({
+      status: 'CANCELLED',
+      depositStatus: rate === 0 ? 'VOIDED' : 'CAPTURED',
+      penaltyRate: rate,
+      capturedAmountUsd: preview.penaltyAmountUsd,
+      releasedAmountUsd: preview.releaseAmountUsd,
+      depositProcessing: 'COMPLETED',
+    });
+
+    const pay = (await paymentsOf(s.id)).find((p) => p.id === s.paymentId)!;
+    const jobs = await jobsOf(s.id);
+    if (rate === 0) {
+      expect(pay.status).toBe('VOIDED');
+      expect(payment.voidedIds).toContain(pay.authorizationId);
+      expect(jobs.filter((j) => j.jobType === 'PAYPAL_VOID')).toHaveLength(1);
+      expect(jobs.filter((j) => j.jobType === 'PAYPAL_CAPTURE')).toHaveLength(0);
+    } else {
+      expect(pay).toMatchObject({
+        status: 'CAPTURED',
+        capturedAmount: (rate * 2).toFixed(2),
+        penaltyRate: rate,
+        captureReason: rate === 50 ? 'LATE_CANCEL_50' : 'LATE_CANCEL_100',
+      });
+      expect(payment.capturedIds).toContainEqual({ authorizationId: pay.authorizationId, amountUsd: rate * 2 });
+      const capture = jobs.filter((j) => j.jobType === 'PAYPAL_CAPTURE');
+      expect(capture).toHaveLength(1);
+      expect(capture[0]!).toMatchObject({ status: 'DONE', requestKey: `capture:${s.paymentId}` });
+    }
+    expect((await reservationRow(s.id)).status).toBe('CANCELLED');
+
+    const mailCodes = (await jobsOf(s.id))
+      .filter((j) => j.jobType === 'EMAIL_SEND')
+      .map((j) => j.payloadJson as { systemTemplateCode: string; html: string });
+    const mail = mailCodes.find((m) => m.systemTemplateCode === 'BOOKING_CANCELLED');
+    expect(mail?.html).toContain(`Penalty ${rate}%`);
+    // notification policy: a capture also sends DEPOSIT_CAPTURED; a void with cancellation sends no DEPOSIT_VOIDED.
+    expect(mailCodes.map((m) => m.systemTemplateCode).sort()).toEqual(
+      rate === 0 ? ['BOOKING_CANCELLED'] : ['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED'],
+    );
+
+    const logs = await guestLogs(s.id, 'RESERVATION_CANCEL');
+    expect(logs).toHaveLength(1);
+    expect(logs[0]!.changesJson).toMatchObject({
+      deposit: { penaltyRate: rate, capturedAmountUsd: rate * 2, releasedAmountUsd: 200 - rate * 2 },
+    });
+
+    // Idempotent replay returns the cached body without a second PayPal job; a new key is rejected.
+    const replay = await cancel(s.token, key, 'Trip cancelled');
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(res.json());
+    expect((await jobsOf(s.id)).filter((j) => j.jobType.startsWith('PAYPAL_'))).toHaveLength(1);
+    const again = await cancel(s.token);
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error.code).toBe('ALREADY_CANCELLED');
+  });
+
+  it('self-cancel with deposit: cutoff exceeded keeps the hold untouched', async () => {
+    const s = await seed({ reservedDate: '2026-12-10', pax: 22, depositUsd: 200 });
+    clock.set('2026-12-10T08:59:01Z');
+    const res = await cancel(s.token);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('CUTOFF_EXCEEDED');
+    expect((await paymentsOf(s.id))[0]!.status).toBe('AUTHORIZED');
+    expect((await jobsOf(s.id)).filter((j) => j.jobType.startsWith('PAYPAL_'))).toHaveLength(0);
+  });
+
+  it('self-cancel with deposit: PayPal failure still cancels, reports RETRYING and expires pending replacement orders', async () => {
+    const s = await seed({ reservedDate: '2026-12-10', pax: 12, depositUsd: 100 });
+    clock.set('2026-12-08T03:00:00Z'); // D-2 -> 50%
+    const pending = (await patch(s.token, { version: 1, pax: 22 })).json().data;
+    const spy = vi.spyOn(payment, 'captureAuthorization').mockRejectedValueOnce(new Error('PayPal 503'));
+
+    const res = await cancel(s.token);
+    spy.mockRestore();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data).toMatchObject({
+      status: 'CANCELLED',
+      depositStatus: 'AUTHORIZED',
+      penaltyRate: 50,
+      capturedAmountUsd: 50,
+      releasedAmountUsd: 50,
+      depositProcessing: 'RETRYING',
+    });
+    const pays = await paymentsOf(s.id);
+    expect(pays.find((p) => p.id === s.paymentId)!.status).toBe('AUTHORIZED');
+    expect(pays.find((p) => p.orderId === pending.paypal.orderId)!.status).toBe('EXPIRED');
+    const capture = (await jobsOf(s.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!;
+    expect(capture.status).not.toBe('DONE');
+    expect(capture.attempts).toBeGreaterThanOrEqual(1);
+  });
 });

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.05 16:08:15  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.05 16:11:34  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -45,7 +45,7 @@
 | 1 | 고객 예약 (보증금 없는 8인 이하) | ✅ | 🔄 | ➖ | api 2026.12.04 완료. booking은 관리 링크 직접 진입(새 탭·메일 링크) 시 가짜 Turnstile로 슬롯 조회 `422 TURNSTILE_FAILED` — 8인 이하도 영향 |
 | 2 | 관리자 로그인 · 예약 관리 | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 |
 | 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | 🔄 | 관리자 생성·수정·취소·노쇼·지점 이동 메일·텔레그램 연동 완료. 텔레그램 `예약 상세보기`가 `/reservations/<id>`로 열리므로 `console` 딥링크 라우트 필요 |
-| 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | `dev` Sandbox 가승인·Void 검증 완료. `api` 관리자 매입·환불·`depositAction`·지점 이동 가승인 이전 완료(Fake 어댑터 검증, Sandbox 매입·환불 실검증 남음). 남음: 9인+ 셀프 수정/취소(`501`), `console` 보증금 API `Idempotency-Key` 필수 반영 · `booking` 증원 모달 · `console` 위약금 `depositAction` UI, `409 REAUTHORIZATION_REQUIRED` 처리, 환불 UI(서버 매입 의존) |
+| 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | `dev` Sandbox 가승인·Void 검증 완료. `api` 관리자 매입·환불·`depositAction`·지점 이동 가승인 이전 완료(Fake 어댑터 검증, Sandbox 매입·환불 실검증 남음). `api` 9인+ 셀프 수정·보증금 셀프 취소 완료. 남음: `console` 보증금 API `Idempotency-Key` 필수 반영 · `booking` 증원 모달 · `console` 위약금 `depositAction` UI, `409 REAUTHORIZATION_REQUIRED` 처리, 환불 UI(서버 매입 의존) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | ⬜ | ⬜ | api 호스트 스크립트(백업·복구 검증·호스트 점검·systemd)·레거시 이관 스크립트(합성 CSV 검증) 작성 완료 — 서버 타이머 설치·R2 실업로드·실제 CSV 이관은 prod 배포 시 |
 | 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | 🔄 | 🔄 | 🔄 | 기준선 점검 진행 중 — 결과·수정 현황은 [dev-checklist.md](dev-checklist.md) "보안 취약점 점검" 절 |

@@ -15,7 +15,8 @@ import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { enqueueOutboxJob, triggerOutboxImmediate } from '../notifications/outbox.js';
+import { defaultDepositAction, enqueueDepositAction } from '../payments/deposit-actions.js';
+import { enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
@@ -519,14 +520,12 @@ export async function cancelManageReservation(
           );
         }
 
-        // shortcut: PayPal deposit cancellation penalty (Void/Capture outbox) is implemented in stage 4.
-        if (r.depositStatus === 'AUTHORIZED') {
-          throw new DomainError(
-            501,
-            'NOT_IMPLEMENTED',
-            'Deposit cancellation processing is not enabled yet.',
-          );
-        }
+        // payment-and-deposit-policy.md 4.1: KST calendar-day penalty on the single active hold.
+        const active = r.depositStatus === 'AUTHORIZED' ? activeAuthorization(loaded.payments) : null;
+        const authorizedUsd = active ? Number(active.authorizedAmount) : 0;
+        const penaltyRate = active ? calcCancelPenaltyRate(r.reservedDate, formatKstDate(now)) : 0;
+        const capturedAmountUsd = Number(((authorizedUsd * penaltyRate) / 100).toFixed(2));
+        const releasedAmountUsd = Number((authorizedUsd - capturedAmountUsd).toFixed(2));
 
         const [updated] = await tx
           .update(reservations)
@@ -543,6 +542,21 @@ export async function cancelManageReservation(
         if (!updated) {
           throw new ConflictError('ALREADY_CANCELLED', 'This reservation is already cancelled.');
         }
+
+        // Cancellation and the PayPal outbox job commit together; PayPal runs right after commit.
+        if (active?.authorizationId) {
+          await expirePendingReplacementOrders(tx, r.id, now);
+          // Void with a cancellation sends no DEPOSIT_VOIDED (BOOKING_CANCELLED covers it); capture sends DEPOSIT_CAPTURED.
+          await enqueueDepositAction(tx, {
+            reservationId: r.id,
+            branchId: r.branchId,
+            payment: active,
+            action: defaultDepositAction(penaltyRate),
+            captureReason: penaltyRate === 50 ? 'LATE_CANCEL_50' : 'LATE_CANCEL_100',
+            now,
+          });
+        }
+
         await writeActivityLog(tx, {
           actorType: 'GUEST',
           actorEmail: updated.guestEmail,
@@ -551,11 +565,40 @@ export async function cancelManageReservation(
           targetType: 'RESERVATION',
           targetId: updated.id,
           targetSummary: reservationSummary(updated),
-          changes: { status: { before: r.status, after: 'CANCELLED' } },
+          changes: {
+            status: { before: r.status, after: 'CANCELLED' },
+            ...(active ? { deposit: { penaltyRate, capturedAmountUsd, releasedAmountUsd } } : {}),
+          },
           details: normalizedReason ?? 'Guest self-service cancellation',
         });
-        return { updated, branch: b };
+        return {
+          updated,
+          branch: b,
+          paymentId: active?.authorizationId ? active.id : null,
+          penaltyRate,
+          capturedAmountUsd,
+          releasedAmountUsd,
+        };
       });
+
+      // Run PayPal before the notification enqueue (which also triggers the outbox).
+      // Customer always gets 200; a failed PayPal call stays queued for process-outbox (RETRYING).
+      let depositStatus = cancelled.updated.depositStatus;
+      let depositProcessing: 'COMPLETED' | 'RETRYING' = 'COMPLETED';
+      if (cancelled.paymentId) {
+        if (deps.notifications) {
+          await processOutboxBatch(deps.notifications.outbox, 10).catch(() => undefined);
+        }
+        const [after] = await deps.db
+          .select({ payStatus: reservationPayments.status, depositStatus: reservations.depositStatus })
+          .from(reservationPayments)
+          .innerJoin(reservations, eq(reservations.id, reservationPayments.reservationId))
+          .where(eq(reservationPayments.id, cancelled.paymentId))
+          .limit(1);
+        depositStatus = after?.depositStatus ?? depositStatus;
+        depositProcessing =
+          after && ['VOIDED', 'CAPTURED', 'CAPTURE_DECLINED'].includes(after.payStatus) ? 'COMPLETED' : 'RETRYING';
+      }
 
       if (deps.notifications) {
         await enqueueReservationEventNotifications(deps.db, deps.notifications, {
@@ -563,6 +606,9 @@ export async function cancelManageReservation(
           branch: cancelled.branch,
           emailTemplate: 'BOOKING_CANCELLED',
           telegramTag: '[취소]',
+          penaltyRate: cancelled.penaltyRate,
+          penaltyAmountUsd: cancelled.capturedAmountUsd,
+          releaseAmountUsd: cancelled.releasedAmountUsd,
         });
         deps.notifications.outbox.eventBus.emit({
           type: 'RESERVATION_CHANGED',
@@ -579,11 +625,11 @@ export async function cancelManageReservation(
           data: {
             reservationCode: cancelled.updated.reservationCode,
             status: 'CANCELLED',
-            depositStatus: cancelled.updated.depositStatus,
-            penaltyRate: 0,
-            capturedAmountUsd: 0,
-            releasedAmountUsd: 0,
-            depositProcessing: 'COMPLETED',
+            depositStatus,
+            penaltyRate: cancelled.penaltyRate,
+            capturedAmountUsd: cancelled.capturedAmountUsd,
+            releasedAmountUsd: cancelled.releasedAmountUsd,
+            depositProcessing,
             cancelledAt: (cancelled.updated.cancelledAt ?? now).toISOString(),
           },
         },
