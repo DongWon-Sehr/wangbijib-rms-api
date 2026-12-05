@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.38  
-**최근작성일:** 2026.12.05 17:27:42  
+**버전:** Draft 0.39  
+**최근작성일:** 2026.12.05 17:50:58  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -158,6 +158,7 @@
 - [x] PayPal Webhook + `webhook_events` 멱등성 (9절, 5.3절) — 배포 후 PayPal 앱에 URL 등록 (setup-checklist)
 - [x] Webhook 이벤트 처리 확장: `AUTHORIZATION.CREATED`(TTL 경과 지연 승인 Void), `CAPTURE.COMPLETED`/`DENIED`/`REFUNDED`, `AUTHORIZATION.EXPIRED` 활성 가승인만 `deposit_status` 반영 (api 9.1절)
 - [x] `paypal/authorize` 금액·통화 불일치 응답을 문서대로 `422 PAYMENT_AUTHORIZATION_FAILED`로 정정(기존 `400`), 동시 재가승인 `PATCH`의 대기 주문 유니크 충돌(`500`)을 예약 행 잠금으로 직렬화
+- [x] QA 실스택 E2E 발견 수정: 관리자 예약 생성·수정 `guestName` 영문 규칙 적용(1장, 이름이 바뀌는 요청만 검증 — 기존 레거시 이름은 그대로 저장), 관리자 목록 `depositExpiresAt`이 항상 `null`이던 문제(활성 가승인 만료 시각 반환), 공휴일 즉시 동기화 외부 실패 `500` → `502 HOLIDAY_SYNC_FAILED`(7.4절, 요청 본문 `{ year }` 문서 정정)
 - [x] 로컬 `FakePaymentAdapter` 주문·가승인·매입·환불 ID에 프로세스별 접두어 추가(`FAKE-ORDER-<run>-<seq>`) — API 재시작 후 첫 9인+ 예약이 `reservation_payments` 유니크 충돌로 `502 PAYMENT_PROVIDER_ERROR`가 되던 문제(QA 실스택 E2E에서 발견)
 - [x] Outbox Split-brain 정합화: 재시도 작업은 PayPal 호출 전 `getAuthorization`/`getCapture`로 실제 상태 조회 후 DB만 수렴(`PAYMENT_RECONCILE`), 불일치는 `[시스템]` `PG_DB_MISMATCH` (결제 정책 6.4절)
   - [ ] *(보류 — Sandbox)* PayPal Sandbox 웹훅 시뮬레이터로 `PAYMENT.CAPTURE.*`·`AUTHORIZATION.CREATED` 실제 payload 필드(`supplementary_data.related_ids`, 환불 `links[rel=up]`, `seller_payable_breakdown.total_refunded_amount`) 확인. 웹훅 구독 목록에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED`·`DENIED`·`REFUNDED` 포함 여부 확인 (setup-checklist)

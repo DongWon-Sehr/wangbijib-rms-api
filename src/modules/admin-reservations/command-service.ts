@@ -28,6 +28,7 @@ import { triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   deriveGuestCountryCode,
   generateReservationCode,
+  normalizeAndValidateGuestName,
   normalizeGuestEmail,
   validateE164Phone,
 } from '../reservations/policy.js';
@@ -73,14 +74,6 @@ async function notifyReservation(
 
 function triggerOutbox(cfg: NotificationRuntimeConfig | undefined): void {
   if (cfg) triggerOutboxImmediate(cfg.outbox);
-}
-
-function normalizeAdminGuestName(raw: string): string {
-  const normalized = raw.trim().replace(/\s+/g, ' ');
-  if (normalized.length < 2 || normalized.length > 80) {
-    throw new ValidationError('Guest name must be 2 to 80 characters.', { field: 'guestName' });
-  }
-  return normalized;
 }
 
 function assertOverbookingReason(allowOverbooking: boolean, reason?: string | null): void {
@@ -214,7 +207,7 @@ export async function createAdminReservation(
   assertBranchAccess(principal, body.branchId);
   assertOverbookingReason(body.allowOverbooking, body.reason);
 
-  const guestName = normalizeAdminGuestName(body.guestName);
+  const guestName = normalizeAndValidateGuestName(body.guestName);
   const guestEmail = normalizeGuestEmail(body.guestEmail);
   const guestPhone = validateE164Phone(body.guestPhone);
   const guestCountryCode = deriveGuestCountryCode(guestPhone);
@@ -359,8 +352,11 @@ export async function updateAdminReservation(
     const nextDate = body.reservedDate ?? existing.reservedDate;
     const nextSlotSql = body.slotTime ? `${body.slotTime}:00` : existing.slotTime;
     const nextPax = body.pax ?? existing.pax;
+    // reservation-api.md 1: only a new/changed name is validated, so unchanged legacy (non-English) names still save.
     const nextGuestName =
-      body.guestName !== undefined ? normalizeAdminGuestName(body.guestName) : existing.guestName;
+      body.guestName === undefined || body.guestName.trim().replace(/\s+/g, ' ') === existing.guestName
+        ? existing.guestName
+        : normalizeAndValidateGuestName(body.guestName);
     const nextGuestPhone =
       body.guestPhone !== undefined ? validateE164Phone(body.guestPhone) : existing.guestPhone;
     const nextCountryCode =

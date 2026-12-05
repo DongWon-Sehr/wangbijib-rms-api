@@ -254,7 +254,7 @@ describe('system batch jobs (PostgreSQL)', () => {
         'fetch',
         vi.fn(async () => new Response(JSON.stringify({ response: { header: { resultCode: '30', resultMsg: 'SERVICE KEY IS NOT REGISTERED' } } }))),
       );
-      await expect(syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus)).rejects.toThrow(/30/);
+      await expect(syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus)).rejects.toMatchObject({ statusCode: 502, code: 'HOLIDAY_SYNC_FAILED', message: expect.stringMatching(/30/) });
       respond('');
       await syncPublicHolidaysFromApi(db, 'key', 2031, clock, bus);
       // Empty source (items === '') deactivates every non-overridden API row.

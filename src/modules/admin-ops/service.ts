@@ -23,6 +23,7 @@ import {
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import {
   ConflictError,
+  DomainError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
@@ -505,10 +506,14 @@ export async function syncPublicHolidaysFromApi(
   }
   type HolidayItem = { locdate: number; dateName: string; isHoliday: string };
   const items: HolidayItem[] = [];
+  // reservation-api.md 7.4: provider failures surface as 502 HOLIDAY_SYNC_FAILED (rows untouched).
+  const syncFailed = (msg: string) => new DomainError(502, 'HOLIDAY_SYNC_FAILED', `Holiday sync failed: ${msg}`);
   for (let pageNo = 1; ; pageNo++) {
     const url = `https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService/getRestDeInfo?solYear=${year}&numOfRows=100&pageNo=${pageNo}&_type=json&ServiceKey=${encodeURIComponent(serviceKey)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Holiday API returned ${res.status}`);
+    const res = await fetch(url).catch((err: unknown) => {
+      throw syncFailed(err instanceof Error ? err.message : String(err));
+    });
+    if (!res.ok) throw syncFailed(`Holiday API returned ${res.status}`);
     const data = (await res.json().catch(() => null)) as {
       response?: {
         header?: { resultCode?: string; resultMsg?: string };
@@ -518,7 +523,7 @@ export async function syncPublicHolidaysFromApi(
     // Anything but a "00" result must fail before the deactivation pass below wipes the year.
     const header = data?.response?.header;
     if (header?.resultCode !== '00') {
-      throw new Error(`Holiday API error: ${header?.resultCode ?? 'invalid response'} ${header?.resultMsg ?? ''}`.trim());
+      throw syncFailed(`Holiday API error: ${header?.resultCode ?? 'invalid response'} ${header?.resultMsg ?? ''}`.trim());
     }
     const body = data!.response!.body;
     const rawItem = body?.items ? body.items.item : undefined;

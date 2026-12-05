@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.35  
-**최근작성일:** 2026.12.05 17:11:39  
+**버전:** Draft 0.36  
+**최근작성일:** 2026.12.05 17:50:58  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1371,7 +1371,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `POST` | `/admin/holidays` | `ADMIN` | 수동(`MANUAL`) 공휴일 추가 |
 | `PATCH` | `/admin/holidays/:date` | `ADMIN` | 공휴일 수정 (`MANUAL` 행: 이름·활성 여부, `API` 행: `isActive` 비활성화·재활성화만) |
 | `DELETE` | `/admin/holidays/:date` | `ADMIN` | 수동(`MANUAL`) 공휴일 삭제 (`API` 행은 삭제 불가, 비활성화로 대체) |
-| `POST` | `/admin/holidays/sync` | `ADMIN` | 공공데이터포털 특일정보 즉시 동기화 ("지금 동기화", `?year=YYYY`) |
+| `POST` | `/admin/holidays/sync` | `ADMIN` | 공공데이터포털 특일정보 즉시 동기화 ("지금 동기화", 본문 `{ "year": YYYY }`, 생략 시 올해) |
 | `GET` | `/admin/telegram-channels` | `ADMIN` | 본사 텔레그램 채널(`HQ` 예약·`ALERT` 알림) Chat ID 조회 (7.5절) |
 | `PATCH` | `/admin/telegram-channels/:code` | `ADMIN` | 본사 텔레그램 채널 Chat ID 수정 (`code`: `HQ` \| `ALERT`, 7.5절) |
 
@@ -1486,7 +1486,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **`source`:** `API`(자동 동기화) | `MANUAL`(관리자 수동 추가). 동기화는 `API` 행만 UPSERT하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않는다. 원본에서 사라진 `API` 행은 `isActive = false`로 전환하고 다시 나타나면 재활성화한다. 관리자가 `API` 행의 `isActive`를 바꾸면 `adminOverride = true`가 되어 이후 동기화가 그 값을 유지한다.
 - **변경 규칙:** `POST`는 `source = 'MANUAL'` 행을 만든다(같은 날짜 행이 이미 있으면 `409 CONFLICT`). `PATCH`는 `MANUAL` 행의 `name`·`isActive`, `API` 행의 `isActive`(비활성화·재활성화)만 수정한다(`API` 행 `name` 수정 시 `400 VALIDATION_ERROR`). `DELETE`는 `MANUAL` 행만 허용하며 `API` 행은 `409 CONFLICT`(비활성화로 대체).
 - **감사·실시간:** 추가·수정은 `HOLIDAY_UPSERT`, 삭제는 `HOLIDAY_DELETE`, 동기화(수동·배치)는 `HOLIDAY_SYNC` 액션으로 `targetType = HOLIDAY` 감사 로그를 남기고, 변경 시 `SLOT_CHANGED` SSE 이벤트를 발행한다.
-- **동기화 실패:** `POST /admin/holidays/sync` 실패 시 `502 HOLIDAY_SYNC_FAILED`를 반환하고 기존 행은 변경하지 않는다(배치 실패는 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도).
+- **동기화 실패:** `POST /admin/holidays/sync`에서 공공데이터포털 호출이 실패(네트워크 오류·HTTP 오류·`resultCode` ≠ `00`)하면 `502 HOLIDAY_SYNC_FAILED`(메시지에 원인 포함)를 반환하고 기존 행은 변경하지 않는다(배치 실패는 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도). 서버에 `DATA_GO_KR_SERVICE_KEY`가 없으면 외부 호출 없이 `400 VALIDATION_ERROR`("not configured")를 반환한다.
 
 **`GET /admin/holidays?year=2026` Response `200 OK`**
 ```json
@@ -1503,7 +1503,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 { "date": "2026-12-31", "name": "회사 지정 휴일" }
 ```
 
-**`POST /admin/holidays/sync?year=2027` Response `200 OK`**
+**`POST /admin/holidays/sync` (본문 `{ "year": 2027 }`, 생략 시 올해) Response `200 OK`**
 ```json
 { "data": { "syncedCount": 15, "deactivatedCount": 0 } }
 ```

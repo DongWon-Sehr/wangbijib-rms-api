@@ -312,6 +312,11 @@ export async function listAdminReservations(
       reservation: reservations,
       branchNameI18n: branches.nameI18n,
       isDuplicateSuspect: sql<boolean>`${dupExpr}`,
+      depositExpiresAt: sql<Date | string | null>`(
+        SELECT rp.expires_at FROM reservation_payments rp
+        WHERE rp.reservation_id = ${reservations.id} AND rp.status = 'AUTHORIZED'
+        LIMIT 1
+      )`,
     })
     .from(reservations)
     .innerJoin(branches, eq(branches.id, reservations.branchId))
@@ -364,17 +369,20 @@ export async function listAdminReservations(
         r.reservation.createdAt,
         now,
       );
-      return formatAdminSummary(
-        r.reservation,
-        r.branchNameI18n.ko ?? r.branchNameI18n.en,
-        readSet.has(r.reservation.id),
-        Boolean(r.isDuplicateSuspect),
-        {
-          emailBounceStatus: eStatus,
-          telegramStatus: tg.status,
-          telegramLastSentAt: tg.lastSentAt,
-        },
-      );
+      return {
+        ...formatAdminSummary(
+          r.reservation,
+          r.branchNameI18n.ko ?? r.branchNameI18n.en,
+          readSet.has(r.reservation.id),
+          Boolean(r.isDuplicateSuspect),
+          {
+            emailBounceStatus: eStatus,
+            telegramStatus: tg.status,
+            telegramLastSentAt: tg.lastSentAt,
+          },
+        ),
+        depositExpiresAt: r.depositExpiresAt ? new Date(r.depositExpiresAt).toISOString() : null,
+      };
     }),
     meta: {
       page: query.page,
