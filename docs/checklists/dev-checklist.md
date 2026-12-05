@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.12.05 08:34:40  
+**버전:** Draft 0.11  
+**최근작성일:** 2026.12.05 09:55:20  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -97,11 +97,11 @@
 
 ## 3. 알림 (Brevo 메일 · 텔레그램 · SSE)
 
-- [ ] `outbox_jobs` 및 배치 스케줄러 리더 락 (backend-architecture 6절)
-- [ ] Brevo Adapter + `DevGuardEmailAdapter`, 예약 확정·변경·취소 메일 ([notification-and-template-policy.md](../policies/notification-and-template-policy.md))
-- [ ] 텔레그램 Adapter + `DevGuardTelegramAdapter`, `BRANCH`·`HQ`·`ALERT` 발송, `telegram_logs`, 수동 재발송
-- [ ] Brevo 바운스 Webhook (9절) — 배포 후 Brevo에 URL 등록 (setup-checklist)
-- [ ] SSE `GET /admin/events` (backend-architecture 5.5절)
+- [x] `outbox_jobs` 및 배치 스케줄러 리더 락 (backend-architecture 6절)
+- [x] Brevo Adapter + `DevGuardEmailAdapter`, 예약 확정·변경·취소 메일 ([notification-and-template-policy.md](../policies/notification-and-template-policy.md))
+- [x] 텔레그램 Adapter + `DevGuardTelegramAdapter`, `BRANCH`·`HQ`·`ALERT` 발송, `telegram_logs`, 수동 재발송
+- [x] Brevo 바운스 Webhook (9절) — 배포 후 Brevo에 URL 등록 (setup-checklist)
+- [x] SSE `GET /admin/events` (backend-architecture 5.5절)
 
 ## 4. 9인 이상 보증금 (PayPal)
 

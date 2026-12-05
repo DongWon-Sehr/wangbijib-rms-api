@@ -5,6 +5,7 @@ import { ValidationError } from '../../infra/http/errors.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import {
   createPublicReservationBodySchema,
   createPublicReservationHeadersSchema,
@@ -20,6 +21,7 @@ export interface PublicReservationRoutesOptions {
   clock: ClockPort;
   botProtection: BotProtectionPort;
   rateLimiter: RateLimiter;
+  notifications?: NotificationRuntimeConfig;
 }
 
 export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRoutesOptions> = async (
@@ -60,6 +62,7 @@ export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRou
           db: opts.db,
           clock: opts.clock,
           botProtection: opts.botProtection,
+          ...(opts.notifications ? { notifications: opts.notifications } : {}),
         },
         {
           idempotencyKey,

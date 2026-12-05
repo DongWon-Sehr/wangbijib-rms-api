@@ -4,6 +4,7 @@ import { ValidationError } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { authenticateAdminRequest } from '../auth/guard.js';
+import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import {
   changeAdminReservationStatus,
   createAdminReservation,
@@ -36,6 +37,7 @@ export interface AdminReservationRoutesOptions {
   clock: ClockPort;
   sessionCookieName: string;
   consoleOrigin: string;
+  notifications?: NotificationRuntimeConfig;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -118,6 +120,12 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         ...(req.query.depositStatus ? { depositStatus: req.query.depositStatus } : {}),
         ...(req.query.search ? { search: req.query.search } : {}),
         ...(req.query.unreadOnly !== undefined ? { unreadOnly: req.query.unreadOnly } : {}),
+        ...(req.query.duplicatesOnly !== undefined
+          ? { duplicatesOnly: req.query.duplicatesOnly }
+          : {}),
+        ...(req.query.emailBounceStatus
+          ? { emailBounceStatus: req.query.emailBounceStatus }
+          : {}),
       });
     },
   );
@@ -183,6 +191,13 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         now: cfg.clock.now(),
         run: async () => {
           const data = await createAdminReservation(cfg.db, cfg.clock, principal, req.body, req.ip);
+          opts.notifications?.outbox.eventBus.emit({
+            type: 'RESERVATION_CHANGED',
+            branchId: data.branchId,
+            reservationId: data.id,
+            changeType: 'CREATED',
+            occurredAt: cfg.clock.now().toISOString(),
+          });
           return { status: 201, body: { data } };
         },
       });
@@ -214,6 +229,13 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         req.body,
         req.ip,
       );
+      opts.notifications?.outbox.eventBus.emit({
+        type: 'RESERVATION_CHANGED',
+        branchId: data.branchId,
+        reservationId: data.id,
+        changeType: 'UPDATED',
+        occurredAt: cfg.clock.now().toISOString(),
+      });
       return { data };
     },
   );
@@ -241,6 +263,13 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         req.body,
         req.ip,
       );
+      opts.notifications?.outbox.eventBus.emit({
+        type: 'RESERVATION_CHANGED',
+        branchId: data.branchId,
+        reservationId: data.id,
+        changeType: req.body.status === 'CANCELLED' ? 'CANCELLED' : 'UPDATED',
+        occurredAt: cfg.clock.now().toISOString(),
+      });
       return { data };
     },
   );
@@ -276,6 +305,25 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
             req.body,
             req.ip,
           );
+          if (opts.notifications) {
+            const occurredAt = cfg.clock.now().toISOString();
+            if (data.transferredFrom) {
+              opts.notifications.outbox.eventBus.emit({
+                type: 'RESERVATION_CHANGED',
+                branchId: data.transferredFrom.branchId,
+                reservationId: data.transferredFrom.id,
+                changeType: 'CANCELLED',
+                occurredAt,
+              });
+            }
+            opts.notifications.outbox.eventBus.emit({
+              type: 'RESERVATION_CHANGED',
+              branchId: data.branchId,
+              reservationId: data.id,
+              changeType: 'CREATED',
+              occurredAt,
+            });
+          }
           return { status: 201, body: { data } };
         },
       });

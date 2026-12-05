@@ -1,15 +1,21 @@
 import type { Env } from '../config/env.js';
 import type { BotProtectionPort } from '../ports/bot-protection.port.js';
 import type { ClockPort } from '../ports/clock.port.js';
+import type { EmailProviderPort } from '../ports/email.port.js';
 import type { OAuthPort } from '../ports/oauth.port.js';
+import type { TelegramNotifierPort } from '../ports/telegram.port.js';
 import { SystemClockAdapter } from './clock/system-clock.adapter.js';
+import { BrevoEmailAdapter, DevGuardEmailAdapter } from './email/brevo.adapter.js';
 import { HttpOAuthAdapter } from './oauth/oauth.adapter.js';
+import { DevGuardTelegramAdapter, TelegramBotAdapter } from './telegram/telegram.adapter.js';
 import { BypassBotProtectionAdapter, TurnstileAdapter } from './turnstile/turnstile.adapter.js';
 
 export interface AppAdapters {
   clock: ClockPort;
   botProtection: BotProtectionPort;
   oauth: OAuthPort;
+  email: EmailProviderPort;
+  telegram: TelegramNotifierPort;
 }
 
 // Fail-closed adapter for dev/prod if TURNSTILE_SECRET_KEY is unset.
@@ -29,5 +35,30 @@ export function createAdapters(env: Env): AppAdapters {
 
   const oauth: OAuthPort = new HttpOAuthAdapter(env);
 
-  return { clock, botProtection, oauth };
+  const rawEmail = env.EMAIL_API_KEY
+    ? new BrevoEmailAdapter(env.EMAIL_API_KEY, env.EMAIL_FROM, env.EMAIL_REPLY_TO)
+    : null;
+  const email: EmailProviderPort =
+    env.APP_ENV === 'prod' && rawEmail
+      ? rawEmail
+      : new DevGuardEmailAdapter(
+          rawEmail,
+          env.EMAIL_DRY_RUN,
+          env.EMAIL_ALLOWLIST,
+          env.EMAIL_WHITELIST_DOMAINS,
+        );
+
+  const rawTelegram = env.TELEGRAM_BOT_TOKEN
+    ? new TelegramBotAdapter(env.TELEGRAM_BOT_TOKEN)
+    : null;
+  const telegram: TelegramNotifierPort =
+    env.APP_ENV === 'prod' && rawTelegram
+      ? rawTelegram
+      : new DevGuardTelegramAdapter(
+          rawTelegram,
+          env.TELEGRAM_CHAT_ID_TEST,
+          env.APP_ENV === 'dev' ? 'dev' : 'local',
+        );
+
+  return { clock, botProtection, oauth, email, telegram };
 }
