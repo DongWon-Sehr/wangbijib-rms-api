@@ -89,7 +89,7 @@ describe('Stage 3 notification unit logic', () => {
     );
 
     const nine = formatReservationTelegramText({ ...base, pax: 9, depositStatus: 'AUTHORIZED' });
-    expect(nine).toContain('- 보증금: AUTHORIZED');
+    expect(nine).toContain('- 보증금: 가승인');
 
     const noLink = formatReservationTelegramText({
       ...base,

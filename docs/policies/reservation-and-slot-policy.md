@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.12.05 16:54:31  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.05 19:06:16  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -30,7 +30,7 @@
 |---|---|---|---|
 | `PENDING_PAYMENT` | 9인 이상 단체 예약 생성 후 PayPal 보증금 가승인 대기 | 유효 TTL 내 점유 (`pending_expires_at > NOW()`) | `pending_expires_at IS NOT NULL` 필수 (생성 시각 + 15분) |
 | `CONFIRMED` | 예약 확정 (1~8인 즉시 확정, 9인 이상 가승인 완료) | 점유 | `pending_expires_at IS NULL`. **정상 방문 시에도 `CONFIRMED` 유지** |
-| `NO_SHOW` | 미방문(노쇼) 확정 | 미점유(과거 집계 대상) | 매장이 수동으로만 마킹. 9인 이상은 보증금 매입(`Capture`) 연계 가능 |
+| `NO_SHOW` | 미방문(노쇼) 확정 | 미점유(과거 집계 대상) | 매장이 수동으로만 마킹. 9인 이상은 보증금 승인(`Capture`) 연계 가능 |
 | `CANCELLED` | 고객 셀프 취소, 관리자 취소 또는 관리자 지점 이동(`cancel_reason = 'BRANCH_TRANSFER'`)의 원래 예약 | 미점유 | 확정 이후 취소된 건만 해당 (`EXPIRED`와 분리). 지점 이동 원래 예약은 취소율에서 제외(7.2절) |
 | `EXPIRED` | 9인 이상 결제 대기 15분 TTL 만료 | 미점유 | 미결제 자동 만료 전용 상태. 취소율(`cancelRate`) 모수에서 제외 |
 
@@ -70,7 +70,7 @@
 | **신규 예약 마감** | `branches.booking_cutoff_hours` | **6시간 전** | 현재 시각(KST) 기준 `NOW() <= reserved_at - INTERVAL '6 hours'`인 슬롯만 신규 예약 가능. 고객이 날짜/시간을 변경할 때 **새로 선택하는 대상 슬롯(`new_reserved_at`)에도 동일 적용** (`NOW() + 6 hours` 이후만 가능, **마감 우회 방지** ) |
 | **고객 셀프 변경 마감** | `branches.modify_cutoff_minutes` | **30분 전** | 고객이 기존 예약을 셀프 변경(요청사항·인원 증감·일시)할 수 있는 한계는 **기존 `reserved_at` 30분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '30 minutes'`). 보증금 구간 상승 증원은 증원 재가승인(교체 — 새 인원 기준 보증금 전액 가승인 후 기존 가승인 해제)으로 셀프 가능, 인원 축소는 원래 가승인을 유지한 채 D-2 이후에도 허용. 단, 보증금(`AUTHORIZED`) 예약의 D-2 이후 **날짜 변경(연기)** 은 아래 우회 차단 규칙 적용 |
 | **고객 셀프 취소 마감** | `branches.cancel_cutoff_minutes` | **1분 전** | 고객이 기존 예약을 셀프 취소할 수 있는 한계는 **기존 `reserved_at` 1분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '1 minute'`). 보증금(`AUTHORIZED`) 예약 취소 시 KST 달력 일수(`daysUntilVisit = reserved_date_kst - today_kst`) 기준 원래 총 가승인액에 4단계 위약금 정책(D-3 이전 0% `Void` / D-2 50% `Partial Capture` / D-1·당일 100% `Full Capture`) 적용 |
-| **최대 사전 예약 일수** | `branches.max_advance_days` | **21일 (3주)** | 전 인원(1~79인) 통일. KST 오늘 자정 기준 `reserved_date <= today_kst + 21 days` (`CHECK 1..26` — 승인일 기준 29일 만료 안에 방문일+D+2 노쇼 매입 구간이 들어가도록 상한 26일) |
+| **최대 사전 예약 일수** | `branches.max_advance_days` | **21일 (3주)** | 전 인원(1~79인) 통일. KST 오늘 자정 기준 `reserved_date <= today_kst + 21 days` (`CHECK 1..26` — 승인일 기준 29일 만료 안에 방문일+D+2 노쇼 승인 구간이 들어가도록 상한 26일) |
 | **보증금 예약 위약금 구간 날짜 연기 차단** | 정책 규칙 (`daysUntilVisit <= 2`, KST) | **D-2 00:00 KST 이후** | 보증금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간에 진입하면 **고객 셀프 날짜 변경(연기)을 차단** (`409 MODIFY_RESTRICTED_PENALTY_WINDOW`). 인원 축소는 보증금 감액·자동 `Void` 없이 원래 가승인이 그대로 유지되어 우회가 불가능하므로 D-2 이후에도 변경 마감(30분 전)까지 허용되며, 동일 날짜 내 시간 변경(새 슬롯 6시간 전 충족 시)·요청사항(`notes`) 수정·인원 증가(구간 상승 시 증원 재가승인(교체))도 허용. 날짜 연기는 매장 직접 문의(`wangbijib@gmail.com`) 안내 *(D-3 이전 `daysUntilVisit >= 3`에는 날짜 변경 허용)* |
 | **보증금 예약 날짜 연기 재가승인 기준** | 활성 `reservation_payments.expires_at` | **새 방문일 + 3일 <= 활성 홀드 만료** | D-3 이전(`daysUntilVisit >= 3`) 보증금(`AUTHORIZED`) 보유 예약의 날짜 연기는 `new reserved_date + 3일 <= expires_at`(노쇼 처리 D+0~D+2와 D+3 자동 `Void`가 만료 전에 끝남)이면 그대로 반영하고, 초과하면 고객 셀프 변경은 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 재가승인(교체) 후 반영(인원 축소 시 감액 없음), 관리자 변경은 `409 REAUTHORIZATION_REQUIRED`. 새 가승인은 29일 만료 기간을 새로 시작한다 |
 | **지각 / 노쇼 기준** | 운영 약관 기준 | **10분 지각** | 예약 시각으로부터 **10분 이상 미도착** 시 매장 현장 판단으로 `NO_SHOW` 마킹(및 보증금 원래 총 가승인액 100% `Full Capture`) 가능. 마킹 가능 구간은 **방문 시각 +10분 ~ 방문일 D+2 23:59 KST** 로 서버가 강제하며(`409 NO_SHOW_WINDOW_INVALID`), D+3 `04:00 KST` 자동 `Void` 배치와 겹치지 않는다 |

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.18  
-**최근작성일:** 2026.12.05 18:12:59  
+**버전:** Draft 0.19  
+**최근작성일:** 2026.12.05 19:07:15  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -27,10 +27,10 @@
 | 채널 | 설정 위치 | `telegram_logs.target_type` | 수신 내용 |
 |---|---|:---:|---|
 | **지점 채널** | DB `branches.telegram_chat_id` (지점별, `ADMIN` 전용 조회·수정, 미설정 시 생략) | `BRANCH` | 해당 지점의 예약 이벤트(생성·변경·취소) 및 보증금 결과 |
-| **예약 채널** (본사) | DB `telegram_channels.code = 'HQ'` (`ADMIN` 전용 조회·수정) | `HQ` | 전 지점 예약 이벤트(생성·변경·취소) 및 정상 보증금 결과(해제 `Void`·매입 `Capture` 완료) — 확인만 하면 되는 흐름성 알림 |
+| **예약 채널** (본사) | DB `telegram_channels.code = 'HQ'` (`ADMIN` 전용 조회·수정) | `HQ` | 전 지점 예약 이벤트(생성·변경·취소) 및 정상 보증금 결과(해제 `Void`·승인 `Capture` 완료) — 확인만 하면 되는 흐름성 알림 |
 | **알림 채널** (본사) | DB `telegram_channels.code = 'ALERT'` (`ADMIN` 전용 조회·수정) | `ALERT` | 누군가의 확인·조치가 필요한 경보. 본문 첫 줄에 태그를 붙인다 |
 
-- **`[업무]` 태그 (직원 조치 필요):** 관리자 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 이메일 반송(바운스), 위약금 매입 거절(`CAPTURE_DECLINED`), 보증금 환불(`Refund`) 실행, 지연 승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`).
+- **`[업무]` 태그 (직원 조치 필요):** 관리자 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 이메일 반송(바운스), 위약금 승인 거절(`CAPTURE_DECLINED`), 보증금 환불(`Refund`) 실행, 지연 승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`).
   - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users`)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
 - **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, 배치 실패, PayPal 가승인 만료(`PAYMENT.AUTHORIZATION.EXPIRED` — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
@@ -71,18 +71,18 @@
 | **단체 보증금 가승인 & 확정** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CONFIRMED` (보증금 홀드 금액·만료 안내 포함) |
 | **15분 TTL 만료 (`EXPIRED`)** | 미발송 *(단, 지연 승인 자동 `Void` 발생 시 발송)* | 미발송 | 미발송 | 지연 승인 `Void` 시만 **발송** `[업무]` | 지연 승인 자동 해제 시 `PAYMENT_EXPIRED_VOIDED` |
 | **보증금 해제 (`Void` — 정상 방문)** | **발송** | **발송** | **발송** | 미발송 | `DEPOSIT_VOIDED` (청구 `$0`·전액 해제 안내, 카드사 반영 3~7영업일 소요 가능) |
-| **보증금 매입 (`Capture` — 노쇼 확정 / 늦은 취소 / 관리자 취소 매입)** | **발송** | **발송** | **발송** | 미발송 *(매입 거절 시 `[업무]` 발송)* | `DEPOSIT_CAPTURED` (위약금 매입 금액·사유 안내) |
-| **보증금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 태그 `[보증금]`, 예: `보증금 매입 $100.00 (50%)`). 취소와 함께 처리되는 `Void`는 `BOOKING_CANCELLED` 의 위약금 0% 안내로 갈음하고 `DEPOSIT_VOIDED` 를 별도 발송하지 않는다. 증원 교체로 해제되는 기존 가승인도 미발송 |
+| **보증금 승인 (`Capture` — 노쇼 확정 / 늦은 취소 / 관리자 취소 승인)** | **발송** | **발송** | **발송** | 미발송 *(승인 거절 시 `[업무]` 발송)* | `DEPOSIT_CAPTURED` (위약금 승인 금액·사유 안내) |
+| **보증금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 태그 `[보증금]`, 예: `보증금 승인 $100.00 (50%)`). 취소와 함께 처리되는 `Void`는 `BOOKING_CANCELLED` 의 위약금 0% 안내로 갈음하고 `DEPOSIT_VOIDED` 를 별도 발송하지 않는다. 증원 교체로 해제되는 기존 가승인도 미발송 |
 | **보증금 환불 (`Refund` — `MANAGER` 이상 사후 환불: 오조작 복구·위약금 감면)** | **발송** | **발송** | 미발송 | **발송** `[업무]` | `DEPOSIT_REFUNDED` (환불 완료 안내) |
 | **예약 변경 (고객 셀프 / 관리자 수정)** | **발송** *(관리자 메모만 수정 시 미발송)* | **발송** *(일시·인원·요청 변경 시)* | **발송** | 미발송 | `BOOKING_MODIFIED` (증원 재가승인(교체) 시 기존 홀드 해제 반영 3~7영업일·일시적 홀드 2건 안내 포함) |
 | **관리자 지점 이동** (`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성) | **1통만 발송** (`BOOKING_TRANSFERRED`, `email_logs.reservation_id`는 새 예약) — `BOOKING_CANCELLED`/`BOOKING_CONFIRMED` 별도 발송 안 함 | **원래 지점 + 대상 지점 모두 발송** — 원래 지점 `[취소]` (사유: {새 지점}으로 이동), 대상 지점 `[신규]` ({원래 지점}에서 이동, 전체 예약 정보) | **1건 발송** `[지점 이동] {원래} → {새}` (원래·새 예약번호, 변경 항목) | 미발송 | 고객 메일: "Your reservation has been moved to {branch}" + 새 예약번호 + 새 관리 링크. 지점 채널 미설정 지점은 생략 |
-| **관리자 노쇼 처리** (`PATCH .../status` → `NO_SHOW`) | 미발송 *(보증금 매입 시 `DEPOSIT_CAPTURED`만)* | **발송** `[노쇼]` | **발송** `[노쇼]` | 미발송 | 텔레그램 `event_type = BOOKING_NO_SHOW`. `ADMIN`의 노쇼 → `CONFIRMED` 복구는 알림 없음 |
-| **예약 취소 (고객 셀프 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (9인+ 보증금 4단계 위약금 결과 포함: **0% 전액 해제(`Void`) / 50% 위약금 매입 + 잔여 50% 홀드 해제(`Partial Capture`) / 100% 위약금 전액 매입(`Full Capture`)** 금액 명시) |
+| **관리자 노쇼 처리** (`PATCH .../status` → `NO_SHOW`) | 미발송 *(보증금 승인 시 `DEPOSIT_CAPTURED`만)* | **발송** `[노쇼]` | **발송** `[노쇼]` | 미발송 | 텔레그램 `event_type = BOOKING_NO_SHOW`. `ADMIN`의 노쇼 → `CONFIRMED` 복구는 알림 없음 |
+| **예약 취소 (고객 셀프 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (9인+ 보증금 4단계 위약금 결과 포함: **0% 전액 해제(`Void`) / 50% 위약금 승인 + 잔여 50% 홀드 해제(`Partial Capture`) / 100% 위약금 전액 승인(`Full Capture`)** 금액 명시) |
 | **비회원 관리 링크 재발송** (`resend-link`, 이메일만 입력) | **발송** | 미발송 | 미발송 | 미발송 | `MANAGE_LINK_RESEND` (요청 이메일의 예정된 활성 예약 **목록** — 각 예약번호와 현재 유효한 관리 링크 — 을 그 주소로만 발송, 기존 링크 무효화 없음) |
 | **이메일 오타 교정 및 재발송** (`correct-and-resend`) | **발송** | 미발송 | **발송** *(교정 이력)* | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화) |
 | **고객 이메일 셀프 교정** (`PATCH /public/manage/:token`의 `guestEmail`) | **발송** *(새 주소)* | 미발송 | 미발송 | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화) |
 | **수동 템플릿 메일 발송** (`email/send-template`) | **발송** | 미발송 | 미발송 | 미발송 | 관리자 선택 DB 수동 템플릿(`templateId`, 예: 대체 지점 안내) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
-| **업무 경보** (이메일 바운스, 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 위약금 매입 거절 `CAPTURE_DECLINED`) | 미발송 | 미발송 | 미발송 | **발송** `[업무]` | 알림 채널(`telegram_channels.ALERT`, 미설정 시 예약 채널 폴백) 단독 발송 (예약과 무관한 경보는 `telegram_logs.reservation_id = NULL`로 기록). 관리자 가입 거절·비활성화는 신청자에게 이메일을 발송하지 않는다(콘솔 `/denied` 안내만) |
+| **업무 경보** (이메일 바운스, 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 위약금 승인 거절 `CAPTURE_DECLINED`) | 미발송 | 미발송 | 미발송 | **발송** `[업무]` | 알림 채널(`telegram_channels.ALERT`, 미설정 시 예약 채널 폴백) 단독 발송 (예약과 무관한 경보는 `telegram_logs.reservation_id = NULL`로 기록). 관리자 가입 거절·비활성화는 신청자에게 이메일을 발송하지 않는다(콘솔 `/denied` 안내만) |
 | **시스템 경보** (outbox `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, PayPal 가승인 만료(이상 상황), 공휴일 동기화(`sync-public-holidays`) 실패, 배치 실패, 백업 실패·헬스체크·디스크·컨테이너 재시작 경고) | 미발송 | 미발송 | 미발송 | **발송** `[시스템]` | 알림 채널 단독 발송 (인프라 스크립트 경보는 Bot API 직접 발송, 1.2절) |
 
 > **취소 확인 메일(`BOOKING_CANCELLED`) 9인+ 보증금 위약금 표기 규칙:**
@@ -93,6 +93,8 @@
 > **변경 알림 본문 자동 생성 (수동 메모 대체):** 예약 변경 알림(고객 셀프·관리자 수정)과 본사 `[지점 이동]` 알림은 감사 로그 `changes_json`의 변경 전·후 값으로 "변경 내역"을 자동 생성한다(대상: 지점, 날짜, 시간, 인원, 고객 요청사항, 보증금 상태 — 예: `지점: 명동 중앙점 → 시청점`). 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다. 메시지 세부 포맷(태그 `[신규]`/`[변경]`/`[취소]`/`[노쇼]`/`[지점 이동]`, 변경 항목 `이전 → 이후` 나열 + 현재 상태 1줄 요약 + 콘솔 링크)은 초안이며 구현 단계에서 확정한다.
 >
 > **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} {태그} {지점} 예약알림` ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 보증금: {상태}` — **단체(9인+) 보증금 예약만** 표시하고 보증금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역·고객메모·관리자메모(있을 때) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약).
+
+> **직원 알림 용어 (확정):** 텔레그램 등 직원 알림에는 DB·PayPal 용어(`CAPTURED`, `CAPTURE_DECLINED`, `PARTIALLY_REFUNDED` 등)를 쓰지 않고 비개발자가 이해할 수 있는 한국어로 표시한다. 보증금 상태는 `가승인` / `승인`(capture, "매입" 표기 사용 안 함) / `가승인 해제` / `만료` / `부분 환불` / `전액 환불` / `승인 거절` / `다른 예약으로 이전` 으로 표기한다(`DEPOSIT_STATUS_KO`). `[보증금]` 결과 줄은 `보증금 $50.00 승인 (위약금 50%, 나머지 자동 해제)` · `보증금 $100.00 승인 (위약금 100%)` · `보증금 가승인 $100.00 해제 (청구 없음)` · `보증금 $50.00 환불` 형식이며, `[업무]` 승인 거절·환불 완료 알림은 예약 UUID 대신 `예약: WBJ-XXXXXX (지점명)` 을 표시한다. "환불"은 승인된 금액을 실제로 돌려준 경우에만 쓴다.
 >
 > **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 `변경 내역: 인원 4 → 5` 줄과 함께 보낸다. 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `local`/`dev`의 `[DEV]` 접두어는 그대로 유지된다.
 >
@@ -172,7 +174,7 @@
 | `[[deposit_amount]]` | 보증금 금액 (예: `$100 USD`) | `reservations.deposit_amount` | 포맷 문자열 |
 | `[[deposit_status]]` | 보증금 상태 라벨 | `reservations.deposit_status` | 시스템 상수 |
 | `[[penalty_rate]]` | 취소 위약금 비율 (`0%`, `50%`, `100%`) | `reservation_payments.penalty_rate` | 정수·퍼센트 포맷 (`BOOKING_CANCELLED`) |
-| `[[penalty_amount]]` | 취소 위약금 청구(매입) 금액 (예: `$0 USD`, `$50 USD`, `$100 USD`) | `reservation_payments.captured_amount` (미매입 시 `$0 USD`) | 포맷 문자열 (`BOOKING_CANCELLED`) |
+| `[[penalty_amount]]` | 취소 위약금 청구(승인) 금액 (예: `$0 USD`, `$50 USD`, `$100 USD`) | `reservation_payments.captured_amount` (미승인 시 `$0 USD`) | 포맷 문자열 (`BOOKING_CANCELLED`) |
 | `[[release_amount]]` | 가승인 해제(반환) 금액 (예: `$100 USD`, `$50 USD`, `$0 USD`) | `authorized_amount - captured_amount` (전액 `Void` 시 `authorized_amount`) | 포맷 문자열 (`BOOKING_CANCELLED`) |
 | `[[manage_url]]` | 비회원 셀프 관리 URL (`/r/:token`) | 서버 생성 보안 URL | **`https://` 화이트리스트 + URL 인코딩 보호** |
 | `[[notes]]` | 고객 요청사항 | `reservations.notes` | **HTML 이스케이프 필수** (줄바꿈은 이스케이프 후 `<br>`) |

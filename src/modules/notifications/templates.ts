@@ -363,6 +363,19 @@ const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
   '[재발송]': '🔁',
 };
 
+// Staff-facing Korean deposit labels (no DB enums in telegram; capture is shown as '승인').
+export const DEPOSIT_STATUS_KO: Record<string, string> = {
+  PENDING: '결제 대기',
+  AUTHORIZED: '가승인',
+  CAPTURED: '승인',
+  VOIDED: '가승인 해제',
+  EXPIRED: '만료',
+  PARTIALLY_REFUNDED: '부분 환불',
+  REFUNDED: '전액 환불',
+  CAPTURE_DECLINED: '승인 거절',
+  TRANSFERRED: '다른 예약으로 이전',
+};
+
 const KO_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 // "2026-12-07", "18:30" -> "2026-12-07 (월) 6:30 PM" (reservedDate is already a KST calendar date).
@@ -386,7 +399,7 @@ export function formatReservationTelegramText(input: TelegramReservationMessageI
     `- 연락처: ${escapeHtml(maskPhone(input.guestPhone))}`,
   ];
   // Deposit only exists for 9+ group bookings; 'NA' means no deposit, so omit the line.
-  if (input.depositStatus !== 'NA') lines.push(`- 보증금: ${escapeHtml(input.depositStatus)}`);
+  if (input.depositStatus !== 'NA') lines.push(`- 보증금: ${escapeHtml(DEPOSIT_STATUS_KO[input.depositStatus] ?? input.depositStatus)}`);
   if (input.extraLine) lines.push(`- ${escapeHtml(input.extraLine)}`);
   if (input.notes) lines.push(`- 고객메모:\n${escapeHtml(input.notes)}`);
   if (input.internalNotes) lines.push(`- 관리자메모:\n${escapeHtml(input.internalNotes)}`);
