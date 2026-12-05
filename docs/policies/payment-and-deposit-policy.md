@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.05 16:19:43  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.05 16:32:09  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -325,7 +325,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
 
 ### 6.3 PayPal Webhook 검증 및 멱등성 (`webhook_events`)
 
-- **서명 검증:** `POST /webhooks/paypal`은 PayPal 전송 헤더(`PAYPAL-TRANSMISSION-ID`, `PAYPAL-TRANSMISSION-TIME`, `PAYPAL-CERT-URL`, `PAYPAL-AUTH-ALGO`, `PAYPAL-TRANSMISSION-SIG`)와 환경변수 `PAYPAL_WEBHOOK_ID`를 이용해 PayPal Verify Webhook Signature 검증을 필수로 수행한다. 검증 실패 시 **`401 UNAUTHORIZED`** 를 반환한다.
+- **서명 검증:** `POST /api/v1/webhooks/paypal`은 PayPal 전송 헤더(`PAYPAL-TRANSMISSION-ID`, `PAYPAL-TRANSMISSION-TIME`, `PAYPAL-CERT-URL`, `PAYPAL-AUTH-ALGO`, `PAYPAL-TRANSMISSION-SIG`)와 환경변수 `PAYPAL_WEBHOOK_ID`를 이용해 PayPal Verify Webhook Signature 검증을 필수로 수행한다. 검증 실패 시 **`401 UNAUTHORIZED`** 를 반환한다.
 - **이벤트 멱등성:** 수신한 `event.id`를 `webhook_events(provider, external_event_id)` (`UNIQUE (provider, external_event_id)`)에 먼저 기록한다. 이미 처리된 `external_event_id`가 재수신되면 비즈니스 로직을 건너뛰고 즉시 **`200 OK`** 를 반환한다.
 - **처리 대상 이벤트:**
   - `CHECKOUT.ORDER.APPROVED` (고객 승인 후 `authorize` 호출이 유실된 주문을 TTL 내에서 서버가 직접 `authorize`·확정 — 3.1절 Step 4'. TTL 경과 시 승인하지 않고 무시)

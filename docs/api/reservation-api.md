@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.30  
-**최근작성일:** 2026.12.05 16:14:45  
+**버전:** Draft 0.31  
+**최근작성일:** 2026.12.05 16:30:13  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -17,7 +17,7 @@
 |---|---|---|
 | 비즈니스 API | `https://api.wangbijib-restaurant.com/api/v1` | 고객 예약(`/public/*`) 및 관리자 콘솔(`/admin/*`) |
 | 시스템 헬스체크 | `https://api.wangbijib-restaurant.com/health` | 업타임 모니터링 및 배포 검증 |
-| 외부 Webhook | `https://api.wangbijib-restaurant.com/webhooks/*` | PayPal · 이메일(Brevo) 비동기 콜백 |
+| 외부 Webhook | `https://api.wangbijib-restaurant.com/api/v1/webhooks/*` | PayPal · 이메일(Brevo) 비동기 콜백 |
 
 ### 1.2 데이터 및 시간 포맷
 
@@ -71,7 +71,7 @@
 
 - **API 스택:** **Fastify + Zod (`fastify-type-provider-zod` + `@fastify/swagger`)** 기반으로 요청·응답 스키마 검증과 **OpenAPI 3.1 스펙(`openapi.json`)** 자동 생성을 단일 소스(SSOT)로 결합한다.
 - **프론트엔드 계약 동기화:** `wangbijib-rms-booking`과 `wangbijib-rms-console`은 `wangbijib-rms-api`가 생성한 OpenAPI 3.1 스펙에서 TypeScript 타입을 자동 생성한다.
-- **트랜잭션 이메일 제공사:** **Brevo** (API 발송 + `/webhooks/brevo` 도달·바운스 연동).
+- **트랜잭션 이메일 제공사:** **Brevo** (API 발송 + `/api/v1/webhooks/brevo` 도달·바운스 연동).
 
 ### 1.5 `Idempotency-Key` 공통 규약
 
@@ -725,6 +725,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 관리자 콘솔의 예약 목록·캘린더·알림 배지·슬롯 현황을 실시간 동기화하기 위한 **Fastify SSE (`text/event-stream`)** 엔드포인트다.
 - **인증 및 스코프:** `HttpOnly` Admin 세션 쿠키 기반 인증(`VIEWER` 이상). `ADMIN`은 전 지점 이벤트와 `USER_APPROVAL_CHANGED`를 수신하며, `MANAGER`/`VIEWER`는 본인에게 할당된 지점(`user_branch_permissions`) 관련 이벤트만 필터링해 수신한다.
 - **전송 형식:** 응답 헤더 `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache`, `Connection: keep-alive`. 연결 유지를 위해 30초마다 `: keep-alive` 주석 프레임을 전송한다.
+- **스트림 종료·연결 제한:** 서버는 keep-alive 주기(30초)마다, 그리고 `USER_APPROVAL_CHANGED`·로그아웃 직후 즉시 세션 유효성(`revoked_at`, 만료, 계정 `APPROVED`)을 다시 확인해 무효면 스트림을 닫는다(콘솔은 재연결 시 `401`을 받아 로그인으로 이동). 세션당 동시 연결은 5개까지이며 초과 시 `429 RATE_LIMITED`.
 - **발행 이벤트 (Invalidation Signal, PII 미포함):**
   - `RESERVATION_CHANGED`: 예약 생성·수정·상태 변경·취소·만료. payload에 `changeType: CREATED | UPDATED | CANCELLED`를 포함해 콘솔 하이라이트 색상(신규 초록·변경 주황·취소 빨강)과 "예약 알림" 피드 갱신에 사용한다. 지점 이동은 원래 예약(`CANCELLED`)·새 예약(`CREATED`) 2건을 각각 발행한다.
   - `PAYMENT_CHANGED`: 보증금 가승인·증원 재가승인(교체)·해제(`Void`)·매입(`Capture`)·환불(`Refund`)·만료
@@ -1725,21 +1726,21 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ---
 
-## 9. 외부 Webhook API (`/webhooks/...`)
+## 9. 외부 Webhook API (`/api/v1/webhooks/...`)
 
 Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 **이벤트 ID 기준 멱등성(Idempotency)** 을 보장한다.
 
 | Method | Path | 검증 방식 | 처리 내용 |
 |---|---|---|---|
-| `POST` | `/webhooks/paypal` | PayPal Webhook 서명 헤더 검증 (`PAYPAL-TRANSMISSION-SIG` 등 + `PAYPAL_WEBHOOK_ID`) | 결제 상태 비동기 동기화 |
-| `POST` | `/webhooks/brevo` | Brevo Webhook Secret / IP 화이트리스트 검증 | 이메일 도달/바운스 상태 반영 |
+| `POST` | `/api/v1/webhooks/paypal` | PayPal Webhook 서명 헤더 검증 (`PAYPAL-TRANSMISSION-SIG` 등 + `PAYPAL_WEBHOOK_ID`) | 결제 상태 비동기 동기화 |
+| `POST` | `/api/v1/webhooks/brevo` | Brevo Webhook Secret / IP 화이트리스트 검증 | 이메일 도달/바운스 상태 반영 |
 
 > **매장 직원 텔레그램 자동 알림 (Outbound Bot API):** 백엔드에서 Telegram Bot API(`sendMessage`)로 매장·본사 직원 채널에 비동기 자동 발송하고 모든 시도를 `telegram_logs`에 기록한다.
 > - **예약 이벤트 (신규 확정·변경·취소·정상 보증금 해제·매입):** 해당 지점 채널(`branches.telegram_chat_id`) + 본사 예약 채널(`telegram_channels.HQ`) **2곳 동시 발송** (지점 채널 미설정 시 예약 채널 단독 발송)
 > - **조치 필요 경보:** 본사 알림 채널(`telegram_channels.ALERT`, 미설정 시 예약 채널 폴백)로 `[업무]`(이메일 바운스·가입 승인 대기·매입 거절·환불 실행 등) / `[시스템]`(outbox `DEAD`·PG-DB 불일치·배치 실패·가승인 만료 이상 등) 태그를 붙여 발송 — 정본: [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2·2절
 > - 알림 발송 실패가 예약 트랜잭션을 롤백하지 않으며, 실패 시 `telegram_logs`(→ 파생 `telegramStatus`) 및 `activity_logs`에 기록 후 콘솔에서 `POST /admin/reservations/:id/notify/telegram`으로 재발송할 수 있다.
 
-### 9.1 `POST /webhooks/paypal`
+### 9.1 `POST /api/v1/webhooks/paypal`
 처리 대상 이벤트 (구독 필수: `CHECKOUT.ORDER.APPROVED` 및 아래 `PAYMENT.*` 이벤트; 해당 `reservation_payments` 행을 갱신한 뒤 예약의 단일 활성 결제 건 상태에 따라 `reservations.deposit_status`를 동기화하며, 증원 재가승인(교체)으로 이미 대체된 기존 결제 건의 이벤트는 그 행만 갱신하고 예약 상태는 바꾸지 않음):
 - `CHECKOUT.ORDER.APPROVED` → 고객이 승인했으나 `authorize` 호출이 도착하지 않은 주문을 서버가 직접 완결한다. 대상 예약이 `PENDING_PAYMENT`(또는 `INCREMENTAL` 주문이 `CREATED`)이고 TTL 이내이면 4.4절(또는 4.7절)과 동일한 authorize·검증·확정·확정 메일 발송을 수행한다. 이미 확정되었거나 TTL이 지난 주문은 아무 처리 없이 `200 OK`를 반환한다.
 - `PAYMENT.AUTHORIZATION.CREATED` → 대상 예약(`PENDING_PAYMENT`) 또는 증원 재가승인 주문(`INCREMENTAL`)이 이미 TTL 만료(`EXPIRED`)·취소(`CANCELLED`)된 경우 카드 홀드 방치 방지를 위해 `PAYPAL_VOID` outbox 작업으로 해제하고 감사 로그 기록(재가승인 주문 지연 승인 해제 시 기존 확정 예약·기존 가승인 영향 없음)
@@ -1757,8 +1758,10 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 - `CAPTURE.REFUNDED`: `resource`는 환불 객체이며 `links[rel="up"]`의 마지막 경로가 `capture_id`다. 누적 환불액은 `seller_payable_breakdown.total_refunded_amount`(없으면 기존 `refunded_amount` + 이번 금액, 같은 `refund_id`는 중복 가산하지 않음).
 - `AUTHORIZATION.EXPIRED`: 결제 행이 직전까지 `AUTHORIZED`(활성 가승인)였을 때만 예약 `deposit_status = "EXPIRED"`, `PAYMENT_EXPIRE` 감사 로그.
 
-### 9.2 `POST /webhooks/brevo`
+### 9.2 `POST /api/v1/webhooks/brevo`
 **Brevo** 의 `delivered`, `hard_bounce`, `soft_bounce`, `blocked` 이벤트를 수신해 **`email_logs`만 갱신** 한다(`reservations`는 갱신하지 않음). 예약의 `emailBounceStatus`는 `email_logs`에서 조회 시 계산되므로(6.4절) 바운스는 관리자 콘솔 바운스 목록 및 상단 알림(Bell)에 즉시 반영되고, 이벤트 도착 순서가 뒤바뀌어도 수신 주소·시각 기준으로 자연스럽게 정합성이 유지된다.
+
+- **인증:** `EMAIL_WEBHOOK_SECRET`이 설정되어 있으면 `X-Brevo-Webhook-Secret: <secret>` 또는 `Authorization: Bearer <secret>` 헤더가 일치해야 하며(상수 시간 비교), 없거나 다르면 `401 UNAUTHORIZED`. `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않고, 라우트도 prod에서 시크릿이 없으면 모든 요청을 거부한다. `local`/`dev`에서 시크릿을 비우면 검증 없이 수신한다.
 
 ---
 
@@ -1805,7 +1808,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 
 ### 11.1 보안 원칙
 
-- **CORS:** 운영 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발 `dev-booking.`·`dev-admin.`) Origin만 명시적으로 허용하며, 커스텀 요청 헤더 `Idempotency-Key`, `X-Booking-Session`을 허용 헤더에 포함한다.
+- **CORS:** 운영 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발 `dev-booking.`·`dev-admin.`) Origin만 명시적으로 허용하며, 커스텀 요청 헤더 `Idempotency-Key`, `X-Booking-Session`을 허용 헤더에 포함한다. 허용 Origin 응답에는 `Access-Control-Expose-Headers: Date`를 붙여 Booking이 서버 `Date` 헤더로 PayPal 15분 결제 카운트다운의 클라이언트 시계 오차를 보정할 수 있게 한다. SSE(`GET /admin/events`) 응답도 같은 CORS 헤더(`Access-Control-Allow-Origin`·`Access-Control-Allow-Credentials`)를 포함한다.
 - **비회원 관리 토큰:** `HMAC-SHA256(MANAGE_TOKEN_SECRET, id:manage_token_version)` 기반 무상태 토큰으로 DB에 저장하지 않는다. 링크 재발송(이메일 기준 목록 발송)과 예약 조회(예약번호 + 이메일 또는 전화번호)는 같은 토큰을 다시 전달하고, 관리자 이메일 교정·고객 이메일 수정·1년 PII 마스킹 시에만 버전을 올려 기존 링크를 무효화하며, 예약번호 단독 또는 이메일·전화번호 단독으로 토큰을 얻거나 조회·변경·취소할 수 없다.
 - **동시성 제어:** 예약 생성·변경 시 PostgreSQL 트랜잭션과 슬롯 단위 Advisory Lock(`pg_advisory_xact_lock`)으로 오버부킹을 원천 차단하고(고객 예약 생성은 고객 이메일·전화번호 Advisory Lock을 함께 잡아 고객당 활성 예약 1건 제한을 보장), 관리자 동시 수정은 `version` 낙관적 락으로 보호한다.
 - **감사 추적:** 관리자 변경 요청(예약 수정, 상태/보증금 변경, 슬롯/지점/사용자 설정, 메일·텔레그램 발송)은 `activity_logs`에 수행자(`actor_id`)와 변경 diff(`changesJson`)를 함께 기록한다.
@@ -1825,5 +1828,5 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `POST /public/manage/lookup` | 5 req / 15분 (IP 및 예약번호 기준) | Cloudflare Turnstile + 불일치 시 동일 `404 RESERVATION_LOOKUP_FAILED` |
 | `GET /admin/auth/oauth/:provider/start` | 30 req / 5분 | `redirectUri` `.env` 화이트리스트 검증 |
 | `POST /admin/reservations/:id/notify/telegram` | 예약당 1 req / 60초 쿨다운 (`telegram_logs` 기준) | Admin 세션 + RBAC |
-| `GET /admin/events` | 세션당 동시 SSE 연결 제한 | Admin 세션 + 지점 스코프 필터링 |
-| `/api/v1/admin/*` | 300 req / 1분 (세션 기준) | Google·Kakao OAuth + RBAC |
+| `GET /admin/events` | 세션당 동시 SSE 연결 **5개** (초과 시 `429 RATE_LIMITED`, `details.maxConnections`) | Admin 세션 + 지점 스코프 필터링 |
+| `/api/v1/admin/*` | 300 req / 1분 (세션 쿠키 기준, 세션 없는 요청은 IP 기준; 초과 시 `429 RATE_LIMITED` + `Retry-After`) | Google·Kakao OAuth + RBAC |

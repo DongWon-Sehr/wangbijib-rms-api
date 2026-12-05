@@ -84,7 +84,7 @@ describe('openapi.json', () => {
     expect(local.json().paths).toHaveProperty('/health');
     await app?.close();
     const prod = await (
-      await make(async () => true, { APP_ENV: 'prod', PAYPAL_WEBHOOK_ID: 'w', EMAIL_API_KEY: 'k', TELEGRAM_BOT_TOKEN: 't' })
+      await make(async () => true, { APP_ENV: 'prod', PAYPAL_WEBHOOK_ID: 'w', EMAIL_API_KEY: 'k', EMAIL_WEBHOOK_SECRET: 's', TELEGRAM_BOT_TOKEN: 't' })
     ).inject({ method: 'GET', url: '/openapi.json' });
     expect(prod.statusCode).toBe(404);
   });

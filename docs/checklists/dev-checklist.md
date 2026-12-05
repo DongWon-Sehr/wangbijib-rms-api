@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.31  
-**최근작성일:** 2026.12.05 16:29:04  
+**버전:** Draft 0.32  
+**최근작성일:** 2026.12.05 16:39:31  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -51,6 +51,8 @@
   - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
   - **console 이전 필요 (API 준비 완료):** 사용자 탭은 `PATCH /admin/users/:id`(`approvalStatus`) 대신 `/approve`·`/reject`·`/reopen`으로 옮긴다 — 현재 `PATCH`는 호환을 위해 사유 없이도 승인·거절을 허용하며(`reason` 선택, 거절 기본 사유 `관리자 거절`), 이전 후 `DISABLED` → `APPROVED` 사유 필수로 좁힌다. 통계 화면은 `/admin/analytics/overview`로 옮기고 `count`·`depositAuthorizedUsd` 등 레거시 필드 사용을 걷어낸 뒤 별칭 `/admin/analytics`를 제거한다. 신규 지점(`POST /admin/branches`)은 기본 `bookingMode = HIDDEN`으로 생성된다.
   - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 CSV를 아직 받지 못해 합성 CSV로만 검증했으므로, 수령 후 드라이런 리포트로 날짜 표시 형식(로캘)·`Responses` 컬럼 위치를 먼저 확인한다(data-model.md 8.4절).
+  - **prod `.env` 필수값 추가:** `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않는다(Brevo 바운스 Webhook 시크릿 헤더 검증). dev 서버는 이미 설정되어 있다. `DEV_LOGIN_ENABLED`는 로컬 QA·E2E 전용이며 `dev`·`prod`에서 켜면 부팅 실패(README 7절).
+  - **console 후속:** `/api/v1/admin/*` 429(`RATE_LIMITED`, `Retry-After`) 처리, SSE 재연결 시 `401`이면 로그인으로 이동·`429`면 탭 중복 안내.
   - **공휴일 동기화 보완 필요:** `syncPublicHolidaysFromApi`(`admin-ops/service.ts`)는 원본에서 사라진 `API` 행을 `is_active = false`로 바꾸지 않고, 재동기화 시 `API` 행을 `is_active = true`로 덮어써 관리자가 비활성화한 공휴일이 되살아난다(backend-architecture 6.2 `sync-public-holidays`). 월 1회 자동 실행이 붙었으므로 우선 수정 대상.
 
 ---
@@ -128,6 +130,7 @@
 - [x] 텔레그램 Adapter + `DevGuardTelegramAdapter`, `BRANCH`·`HQ`·`ALERT` 발송, `telegram_logs`, 수동 재발송
 - [x] Brevo 바운스 Webhook (9절) — 배포 후 Brevo에 URL 등록 (setup-checklist)
 - [x] SSE `GET /admin/events` (backend-architecture 5.5절)
+- [x] 보안 보강: SSE 응답 CORS 헤더 유지, 로그아웃·계정 비활성·세션 폐기 시 스트림 종료, 세션당 동시 SSE 5개, `/api/v1/admin/*` 세션당 300회/분, Brevo Webhook 시크릿 검증(prod 필수), `Access-Control-Expose-Headers: Date`, 로컬 전용 dev-login (`security.int.test.ts`)
 - [x] 관리자 생성·수정·상태 변경(취소·노쇼)·지점 이동 시 고객 메일 + 텔레그램 알림 연동 (notification-and-template-policy 2절)
 - [x] 텔레그램 `예약 상세보기` 링크 예약 단위 딥링크(`{CONSOLE_ORIGIN}/reservations/<id>`)
 

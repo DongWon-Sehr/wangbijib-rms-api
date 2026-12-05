@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.36  
-**최근작성일:** 2026.12.05 16:14:25  
+**버전:** Draft 0.37  
+**최근작성일:** 2026.12.05 16:30:13  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -237,7 +237,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
   - 모든 상시 컨테이너에 `restart: unless-stopped` 적용.
   - **타임존 정책:** PostgreSQL 컨테이너(`postgres-prod`, `postgres-dev`)는 `TIMESTAMPTZ` 일관성과 로그·백업 기준 통일을 위해 **`TZ: UTC`를 권장** 한다. 애플리케이션(`api-prod`, `api-dev`)은 모든 비즈니스 날짜·마감 계산 시 명시적으로 `Asia/Seoul`(KST)을 적용한다.
   - **구조화 로그 및 로테이션:** API는 Fastify 내장 **Pino JSON 구조화 로깅** 을 출력하며 고객 이메일·전화번호·이름·세션 쿠키·관리 토큰 등 **PII 자동 레닥션** 을 적용한다. Docker Compose에는 YAML 앵커(`x-logging: &logging-default`)로 전 컨테이너 로그 로테이션(`json-file`, `max-size: "10m"`, `max-file: "5"`)을 강제해 디스크 고갈을 방지한다.
-  - **Webhook 서명 검증:** PayPal Webhook(`POST /webhooks/paypal`) 및 Brevo 바운스 Webhook(`POST /webhooks/brevo`)은 원문 바디 서명 검증과 `webhook_events` 멱등성 테이블을 필수로 통과한다.
+  - **Webhook 서명 검증:** PayPal Webhook(`POST /api/v1/webhooks/paypal`) 및 Brevo 바운스 Webhook(`POST /api/v1/webhooks/brevo`)은 원문 바디 서명 검증과 `webhook_events` 멱등성 테이블을 필수로 통과한다.
 
 ### 4.5 백그라운드 배치 스케줄러 (Advisory Lock 리더 락 기반)
 
@@ -405,10 +405,10 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 - [ ] GitHub Actions용 Tailscale OAuth client 발급 (CI 작업 시)
 - [x] Cloudflare R2 버킷 생성, 30일 Lifecycle Rule 설정, R2 API 토큰 및 `age` 암호화 키 발급(비밀키 오프라인 보관)
 - [x] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화
-- [ ] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)
+- [ ] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)
 - [ ] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
 - [ ] `prod` VM `/opt/wangbijib/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 `ops/systemd` 타이머 설치·활성화 확인
 - [x] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
 - [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)
-- [ ] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/brevo`) 등록
+- [ ] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/brevo`) 등록
 - [ ] `admin.wangbijib-restaurant.com` 추가 보호 필요 여부 검토 (기본 로그인 외 IP 제한 또는 Cloudflare Access 적용 여부)

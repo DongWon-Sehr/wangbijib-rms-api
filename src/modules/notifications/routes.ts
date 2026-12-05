@@ -3,7 +3,10 @@ import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
 import type { AppEventBus, AppEventPayload } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { DomainError, UnauthorizedError } from '../../infra/http/errors.js';
 import { authenticateAdminRequest } from '../auth/guard.js';
+import { isAdminSessionActive } from '../auth/session.js';
 import type { NotificationRuntimeConfig } from './service.js';
 import {
   correctEmailAndResend,
@@ -23,10 +26,18 @@ export interface NotificationRoutesOptions {
   sessionCookieName: string;
   consoleOrigin: string;
   emailWebhookSecret?: string;
+  appEnv?: 'local' | 'dev' | 'prod';
   runtimeConfig?: NotificationRuntimeConfig;
 }
 
 const uuidSchema = z.uuid();
+const sha = (v: string) => createHash('sha256').update(v).digest();
+const secretMatches = (given: string | undefined, expected: string) =>
+  given !== undefined && timingSafeEqual(sha(given), sha(expected));
+export const SSE_MAX_CONNECTIONS_PER_SESSION = 5;
+const SSE_KEEPALIVE_MS = 30_000;
+// shortcut: per-process connection count; move to shared state only if the API runs as multiple instances.
+const sseConnections = new Map<string, number>();
 
 export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions> = async (
   app,
@@ -55,16 +66,50 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
       const allowedSet = new Set(principal.branchIds);
 
+      // reservation-api.md 11.2: cap concurrent SSE connections per session.
+      const open = sseConnections.get(principal.sessionId) ?? 0;
+      if (open >= SSE_MAX_CONNECTIONS_PER_SESSION) {
+        throw new DomainError(429, 'RATE_LIMITED', 'Too many concurrent event streams for this session.', {
+          maxConnections: SSE_MAX_CONNECTIONS_PER_SESSION,
+        });
+      }
+      sseConnections.set(principal.sessionId, open + 1);
+
       reply.hijack();
+      // hijack() bypasses Fastify's header serialization, so carry over CORS/security headers set by hooks.
       reply.raw.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
+        ...(reply.getHeaders() as Record<string, string | number | string[]>),
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
       });
       reply.raw.write(': connected\n\n');
 
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(keepAlive);
+        unsubscribe();
+        const n = (sseConnections.get(principal.sessionId) ?? 1) - 1;
+        if (n > 0) sseConnections.set(principal.sessionId, n);
+        else sseConnections.delete(principal.sessionId);
+        reply.raw.end();
+      };
+      // security policy 1.3: end the stream once the session is revoked or the account is no longer APPROVED.
+      const recheck = async () => {
+        const active = await isAdminSessionActive(opts.db!, principal.sessionId, opts.clock.now()).catch(
+          () => true,
+        );
+        if (!active) close();
+        return active;
+      };
+
       const unsubscribe = opts.eventBus.subscribe((event: AppEventPayload) => {
+        if (closed) return;
+        if (event.type === 'USER_APPROVAL_CHANGED' || event.type === 'SESSION_REVOKED') void recheck();
+        if (event.type === 'SESSION_REVOKED') return;
         if (event.type === 'USER_APPROVAL_CHANGED' && principal.role !== 'ADMIN') return;
         if (event.branchId && principal.role !== 'ADMIN' && !allowedSet.has(event.branchId)) {
           return;
@@ -79,14 +124,13 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       });
 
       const keepAlive = setInterval(() => {
-        reply.raw.write(': keep-alive\n\n');
-      }, 30_000);
+        void recheck().then((active) => {
+          if (active && !closed) reply.raw.write(': keep-alive\n\n');
+        });
+      }, SSE_KEEPALIVE_MS);
       keepAlive.unref();
 
-      req.raw.on('close', () => {
-        clearInterval(keepAlive);
-        unsubscribe();
-      });
+      req.raw.on('close', close);
     },
   );
 
@@ -369,6 +413,11 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       const secretHeader =
         (req.headers['x-brevo-webhook-secret'] as string | undefined) ??
         (req.headers['authorization']?.replace(/^Bearer\s+/i, '') as string | undefined);
+      // Signed requests only when a secret is configured; prod never accepts unsigned calls (env also requires it).
+      const expected = opts.emailWebhookSecret;
+      if (expected ? !secretMatches(secretHeader, expected) : opts.appEnv === 'prod') {
+        throw new UnauthorizedError('Invalid Brevo webhook secret.');
+      }
       const res = await handleBrevoWebhook(
         opts.db!,
         secretHeader,

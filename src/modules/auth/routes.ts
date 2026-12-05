@@ -1,7 +1,12 @@
+import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
 import type { OAuthProvider } from '../../infra/db/schema/admin.js';
+import { adminUsers, branches, userBranchPermissions } from '../../infra/db/schema/index.js';
+import type { AppEventBus } from '../../infra/events/event-bus.js';
 import { parseCookies, serializeCookie } from '../../infra/http/cookies.js';
+import { ForbiddenError } from '../../infra/http/errors.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { OAuthPort } from '../../ports/oauth.port.js';
@@ -17,7 +22,7 @@ import {
   oauthStartResponseSchema,
 } from './schemas.js';
 import { completeOAuthLogin, startOAuthFlow } from './service.js';
-import { revokeAdminSession } from './session.js';
+import { createAdminSession, loadAdminPrincipalBySessionToken, revokeAdminSession } from './session.js';
 
 export interface AdminAuthRoutesOptions {
   db?: Db;
@@ -31,6 +36,9 @@ export interface AdminAuthRoutesOptions {
   sessionCookieName: string;
   bootstrapAdminEmail?: string;
   telegram?: TelegramNotifierPort;
+  eventBus?: AppEventBus;
+  /** DEV_LOGIN_ENABLED (only honoured with appEnv=local). */
+  devLoginEnabled?: boolean;
 }
 
 export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = async (app, opts) => {
@@ -155,6 +163,87 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
   registerOAuthCallback('google');
   registerOAuthCallback('kakao');
 
+  // QA/E2E-only login without OAuth. Exists only when APP_ENV=local AND DEV_LOGIN_ENABLED=true
+  // (env validation rejects the flag elsewhere), so it can never be reachable on dev/prod.
+  if (opts.devLoginEnabled && opts.appEnv === 'local') {
+    app.post(
+      '/api/v1/admin/auth/dev-login',
+      {
+        schema: {
+          hide: true,
+          body: z.object({
+            email: z.email(),
+            name: z.string().trim().min(1).max(100).optional(),
+            role: z.enum(['ADMIN', 'MANAGER', 'VIEWER']).default('ADMIN'),
+            branchIds: z.array(z.uuid()).optional(),
+          }),
+          response: { 200: adminMeResponseSchema },
+        },
+      },
+      async (req, reply) => {
+        if (!opts.db) throw new Error('Database not configured');
+        const db = opts.db;
+        const now = opts.clock.now();
+        const email = req.body.email.trim().toLowerCase();
+        let [user] = await db.select().from(adminUsers).where(eq(adminUsers.email, email)).limit(1);
+        if (!user) {
+          [user] = await db
+            .insert(adminUsers)
+            .values({
+              email,
+              name: req.body.name ?? email.split('@')[0]!,
+              role: req.body.role,
+              approvalStatus: 'APPROVED',
+              approvedAt: now,
+            })
+            .returning();
+          const branchIds =
+            req.body.branchIds ?? (await db.select({ id: branches.id }).from(branches)).map((b) => b.id);
+          if (req.body.role !== 'ADMIN' && branchIds.length) {
+            await db.insert(userBranchPermissions).values(branchIds.map((branchId) => ({ userId: user!.id, branchId })));
+          }
+        }
+        if (user!.approvalStatus !== 'APPROVED') {
+          throw new ForbiddenError('Account is not approved.', user!.approvalStatus === 'PENDING' ? 'ACCOUNT_PENDING_APPROVAL' : `ACCOUNT_${user!.approvalStatus}`);
+        }
+        const session = await createAdminSession(db, {
+          userId: user!.id,
+          ip: req.ip,
+          userAgent: req.headers['user-agent'] ?? null,
+          now,
+        });
+        await writeActivityLog(db, {
+          actorType: 'ADMIN',
+          actorId: user!.id,
+          actorEmail: user!.email,
+          actorName: user!.name,
+          action: 'AUTH_LOGIN',
+          targetType: 'ADMIN_USER',
+          targetId: user!.id,
+          targetSummary: `${user!.name} (${email})`,
+          changes: { provider: 'dev-login' },
+        });
+        const principal = await loadAdminPrincipalBySessionToken(db, session.rawToken, now);
+        reply.header('Cache-Control', 'no-store');
+        reply.header(
+          'Set-Cookie',
+          serializeCookie(opts.sessionCookieName, session.rawToken, { ...cookieAttrs, maxAge: session.maxAgeSec }),
+        );
+        return {
+          data: {
+            id: principal!.id,
+            email: principal!.email,
+            name: principal!.name,
+            role: principal!.role,
+            approvalStatus: principal!.approvalStatus,
+            providers: principal!.providers,
+            branchIds: principal!.branchIds,
+          },
+        };
+      },
+    );
+  }
+
   app.get(
     '/api/v1/admin/auth/me',
     {
@@ -205,6 +294,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
         consoleOrigin: opts.consoleOrigin,
       });
       await revokeAdminSession(opts.db, principal.sessionId, opts.clock.now());
+      opts.eventBus?.emit({ type: 'SESSION_REVOKED', occurredAt: opts.clock.now().toISOString() });
       await writeActivityLog(opts.db, {
         actorType: 'ADMIN',
         actorId: principal.id,

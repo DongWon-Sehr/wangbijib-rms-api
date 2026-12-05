@@ -281,9 +281,7 @@ describe('Route rate limits (reservation-api.md 11.2, PostgreSQL integration)', 
     expect429(last);
   });
 
-  // BUG (not implemented): reservation-api.md 11.2 `/api/v1/admin/*` = 300 req / 1 min per session; no limiter exists
-  // on admin routes (src/modules/*/routes.ts). Flip to `it` when fixed.
-  it.fails('admin API: 300 req / 1 min per session (reservation-api.md 11.2)', async () => {
+  it('admin API: 300 req / 1 min per session (reservation-api.md 11.2)', async () => {
     const adminId = await createAdmin(h, 'ADMIN');
     const cookie = await sessionCookie(h, adminId);
     const { last } = await burst(h, 301, () => ({
@@ -292,5 +290,5 @@ describe('Route rate limits (reservation-api.md 11.2, PostgreSQL integration)', 
       headers: { cookie, origin: CONSOLE_ORIGIN },
     }));
     expect429(last);
-  });
+  }, 30_000);
 });

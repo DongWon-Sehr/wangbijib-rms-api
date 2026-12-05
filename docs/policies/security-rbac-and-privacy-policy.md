@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.12.05 16:14:50  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.05 16:30:13  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -61,7 +61,7 @@
   - **슬라이딩 만료 (`expires_at`):** 마지막 유효 요청 시각으로부터 **7일** 연장.
   - **절대 만료 (`absolute_expires_at TIMESTAMPTZ NOT NULL`):** 세션 생성 시 `created_at + 30 days`로 고정 저장하며, 슬라이딩 갱신 때마다 `expires_at = LEAST(NOW() + INTERVAL '7 days', absolute_expires_at)`로 계산한다. 30일 도래 시 반드시 재인증한다.
 - **즉시 전 세션 무효화:** 관리자의 `role` 변경, `user_branch_permissions` 변경, 또는 `approval_status = 'DISABLED'` 전환 시 동일 트랜잭션 내에서 해당 `user_id`의 모든 활성 `admin_sessions`를 **`revoked_at = NOW()`** 로 즉시 무효화한다.
-- **SSE 실시간 스트림 인증 및 종료 (`GET /api/v1/admin/events`):** 활성 세션 쿠키 인증을 필수로 요구하며, 세션 사용자의 허용 지점(`branchIds`)에 속한 이벤트만 필터링해 전송한다. 세션 무효화(`revoked_at IS NOT NULL`) 또는 계정 `DISABLED` 전환 시 열려 있는 SSE 스트림을 즉시 종료한다.
+- **SSE 실시간 스트림 인증 및 종료 (`GET /api/v1/admin/events`):** 활성 세션 쿠키 인증을 필수로 요구하며, 세션 사용자의 허용 지점(`branchIds`)에 속한 이벤트만 필터링해 전송한다. 세션 무효화(`revoked_at IS NOT NULL`) 또는 계정 `DISABLED` 전환 시 열려 있는 SSE 스트림을 즉시 종료한다(사용자 상태 변경·로그아웃 이벤트 시 즉시, 그 외 30초 keep-alive 주기마다 세션 재검증). 세션당 동시 SSE 연결은 5개로 제한한다(초과 `429 RATE_LIMITED`).
 - **CSRF 방어:** 세션 쿠키 인증이 필요한 모든 상태 변경 요청(`POST`, `PATCH`, `PUT`, `DELETE`)은 `Origin` / `Referer` 헤더를 허용 콘솔 Origin 화이트리스트와 대조 검증한다.
 - **마지막 `ADMIN` 보호 불변식:** 시스템에 승인 완료(`APPROVED`) 상태인 `ADMIN` 계정이 **1명뿐** 인 경우, 해당 계정을 `DISABLED` 처리하거나 `MANAGER`/`VIEWER`로 강등하는 요청을 API 및 DB 트랜잭션(행 잠금/집계 검증)에서 원천 차단하고 **`409 LAST_ADMIN_PROTECTED`** 를 반환한다.
 

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.12.05 16:14:14  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.05 16:30:13  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -40,7 +40,7 @@
 flowchart LR
     subgraph IN["Inbound (HTTP / SSE / Webhook / Scheduler)"]
         Routes["Fastify Routes & SSE (GET /api/v1/admin/events)"]
-        Webhooks["Webhook Endpoints (POST /webhooks/paypal · /webhooks/brevo)"]
+        Webhooks["Webhook Endpoints (POST /api/v1/webhooks/paypal · /api/v1/webhooks/brevo)"]
         Jobs["Internal Cron Scheduler (Advisory Leader Lock)"]
     end
 
@@ -160,7 +160,7 @@ src/
 │   ├── admin-users/             # 가입 승인·거절·재심사(허용 상태 전이표 검증, 그 외 409), RBAC, 지점 권한
 │   ├── analytics/               # 예약율·노쇼율·국가별 통계 읽기 전용 집계
 │   ├── audit/                   # activity_logs(changes_json) 기록 및 조회
-│   └── webhooks/                # PayPal(POST /webhooks/paypal) / Brevo(POST /webhooks/brevo) Webhook 수신·서명 검증·멱등 처리
+│   └── webhooks/                # PayPal(POST /api/v1/webhooks/paypal) / Brevo(POST /api/v1/webhooks/brevo) Webhook 수신·서명 검증·멱등 처리
 ├── jobs/                        # 내장 배치 스케줄러 (Advisory Leader Lock)
 │   ├── scheduler.ts
 │   ├── expire-pending-payments.job.ts
@@ -311,7 +311,7 @@ sequenceDiagram
 
 ### 5.3 `webhook_events` 기반 Webhook 멱등성
 
-PayPal(`POST /webhooks/paypal`) 및 Brevo(`POST /webhooks/brevo`) Webhook은 네트워크 재전송으로 동일 이벤트가 여러 번 도착할 수 있다.
+PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) Webhook은 네트워크 재전송으로 동일 이벤트가 여러 번 도착할 수 있다.
 
 1. 원문 바디(`rawBody`) 기반으로 제공사 서명 헤더를 우선 검증한다(실패 시 `401`/`400` 즉시 반환).
 2. `INSERT INTO webhook_events (provider, external_event_id, event_type, payload_json, status) VALUES (...) ON CONFLICT (provider, external_event_id) DO NOTHING`.
