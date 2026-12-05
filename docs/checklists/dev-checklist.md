@@ -2,13 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.05 15:17:30  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.05 15:27:13  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
-> - 고객 예약 화면: [booking dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-booking/blob/main/docs/checklists/dev-checklist.md)
-> - 관리자 콘솔: [console dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/main/docs/checklists/dev-checklist.md)
+> - 고객 예약 화면: [booking dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-booking/blob/dev/docs/checklists/dev-checklist.md)
+> - 관리자 콘솔: [console dev-checklist](https://github.com/DongWon-Sehr/wangbijib-rms-console/blob/dev/docs/checklists/dev-checklist.md)
 > - 외부 계정·인프라 세팅: [setup-checklist.md](setup-checklist.md)
 > - 3개 레포 통합 진행 현황: [project-progress.md](project-progress.md)
 >
@@ -16,12 +16,12 @@
 
 ---
 
-## 현재 상태 및 인수인계 (2026.12.05 기준)
+## 현재 상태 및 인수인계 (2026.12.05 코드 점검 기준)
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** `dev` 브랜치 PR #27(API) · PR #8(Booking)까지 머지 및 배포 완료. **다음 세션에서는 4단계 셀프 관리 잔여 + 관리자 취소 알림 + 테스트 보강 완료 후 6단계(레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** 로 진행.
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
+- **진행 단계:** `dev` 브랜치 PR #27(API) · PR #8(Booking)까지 머지 및 배포 완료. `main`은 아직 배포하지 않았고 `dev`만 배포되어 있다. **다음 세션에서는 4단계 매입·보증금 처리 잔여 + 3단계 관리자 작업 알림 + 4단계 셀프 관리 잔여 + 테스트 보강 완료 후 6단계(호스트 스크립트 · 레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** 로 진행.
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). 단, Sandbox 검증 범위는 가승인(Authorize)·Void까지이며 매입(Capture)·환불은 미구현이라 검증하지 못했다. 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
   - `console`: `wangbijib-rms-console-dev.pages.dev` 배포 완료 — 단, DNS가 `dev-console.`로 등록되어 있어 `dev-admin.`으로 CNAME 변경 필요(OAuth·CORS는 `dev-admin.` 기준).
@@ -32,12 +32,14 @@
 - **열린 결정·후속 메모:**
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
-  - 관리자 상태 변경(`PATCH /admin/reservations/:id/status`) 내 `depositAction` 자동 Outbox 연동은 현재 `/deposit/void` · `/deposit/refund` 별도 API로 분리 구현되어 있음 — 필요 시 상태 변경 시점과 통합.
-  - **다음 세션 우선 구현 대상 (4단계 셀프 관리 잔여 · 알림 누락 · 테스트 보강):**
+  - 관리자 상태 변경(`PATCH /admin/reservations/:id/status`)의 `depositAction`(`VOID` · `CAPTURE_50` · `CAPTURE_100`)은 활동 로그에만 기록되고 Outbox 작업을 만들지 않는다. Void는 `/deposit/void` 별도 API로 가능하지만 매입은 경로가 없다(아래 우선 구현 대상 1번).
+  - **다음 세션 우선 구현 대상 (4단계 매입·보증금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
+    - **매입(Capture) 미연동:** `PAYPAL_CAPTURE` Outbox 작업을 만드는 곳이 없다(핸들러 `payments/outbox-handler.ts`와 Adapter `captureAuthorization`은 있으나 생산자 없음). `PATCH /admin/reservations/:id/status`의 `depositAction`은 활동 로그 기록만 하므로(`command-service.ts`) 노쇼·늦은 취소 위약금 매입이 불가능하고, `POST /admin/reservations/:id/deposit/refund`는 `CAPTURED` 결제를 요구해(`payments/service.ts`) 사실상 사용할 수 없다. → 상태 변경 시 `depositAction`에 따라 `PAYPAL_CAPTURE`(50%/100%) 또는 `PAYPAL_VOID` Outbox 생성, 이후 환불 검증.
+    - **관리자 취소·노쇼 예약의 보증금 미해제:** 자동 Void 배치(`auto-void-visited-deposits`, `payments/jobs.ts`)는 `reservations.status = CONFIRMED`만 대상이라, 관리자가 `CANCELLED`·`NO_SHOW`로 바꾼 예약의 `AUTHORIZED` 보증금은 자동 Void되지 않는다(현재는 직원이 `/deposit/void` 수동 호출). 위 `depositAction` 연동 또는 배치 대상 확장으로 해결.
+    - **관리자 작업 알림 누락:** `admin-reservations/routes.ts`의 생성 · 수정(`PATCH`) · 상태 변경(취소·노쇼) · 지점 이동이 모두 SSE만 발행하고 `enqueueReservationEventNotifications`(고객 메일 + 지점/본사 텔레그램)를 호출하지 않는다. [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 68·75·76·77행 기준으로 네 경로 모두 메일 + 텔레그램 연동 필요(지점 이동은 `BOOKING_TRANSFERRED` 메일 1통 + 양쪽 지점 채널 + 본사 `[지점 이동]`).
     - `manage-service.ts`: `nextPax >= 9` 셀프 수정(기존 9인+ 날짜·시간 변경 및 증원 `INCREMENTAL` 또는 신규 가승인 후 기존 홀드 Void)과 `depositStatus === 'AUTHORIZED'` 고객 셀프 취소(위약금 구간별 Void/Capture 아웃박스)가 현재 `501 NOT_IMPLEMENTED` 상태.
-    - `admin-reservations/routes.ts` (`PATCH /admin/reservations/:id/status`) 및 `command-service.ts`: 어드민 예약 취소(`CANCELLED`) 시 SSE 이벤트만 발행되고 `enqueueReservationEventNotifications`(고객 메일 + 매장/본사 텔레그램 알림) 호출이 누락되어 있음 — 어드민 수정·이관 포함 알림 연동 보완 필요.
-    - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요.
-    - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 어드민 취소 시 `outbox_jobs`(메일/텔레그램) 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
+    - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패, 8인 이하도 영향), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요.
+    - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
   - 이관 전용 compose `migration` 서비스는 6단계(레거시 Google Sheets CSV 수령 후 이관 스크립트 작성 시) 추가.
 
@@ -109,13 +111,18 @@
 - [x] 텔레그램 Adapter + `DevGuardTelegramAdapter`, `BRANCH`·`HQ`·`ALERT` 발송, `telegram_logs`, 수동 재발송
 - [x] Brevo 바운스 Webhook (9절) — 배포 후 Brevo에 URL 등록 (setup-checklist)
 - [x] SSE `GET /admin/events` (backend-architecture 5.5절)
+- [ ] 관리자 생성·수정·상태 변경(취소·노쇼)·지점 이동 시 고객 메일 + 텔레그램 알림 연동 (현재 SSE만 발행, notification-and-template-policy 68·75·76·77행)
 
 ## 4. 9인 이상 보증금 (PayPal)
 
 - [x] PayPal Adapter (Orders v2 `AUTHORIZE`), 15분 TTL ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md))
 - [x] `POST /public/reservations/:code/paypal/authorize` (4.4절)
 - [x] 재승인 `authorize-additional` — 증원·날짜 연기, `MAX(새 보증금, 현재 가승인액)`, 기존 건 `VOID_PENDING` → `VOIDED` (4.7절)
-- [x] 관리자 보증금 처리: Void · 매입 · 환불, `details.reason` (6.7·6.9절)
+- [x] 관리자 보증금 Void(`/deposit/void`), `details.reason` (6.7·6.9절)
+- [ ] 관리자 보증금 매입: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금)
+- [ ] 관리자 보증금 환불 (매입 구현 후 검증, 현재 `CAPTURED` 결제가 없어 사용 불가)
+- [ ] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) · 보증금 보유 셀프 취소(위약금 Void/Capture) — 현재 `501`
+- [ ] 관리자 취소·노쇼 예약의 보증금 해제 (자동 Void 배치는 `CONFIRMED`만 대상)
 - [x] 방문일 +3일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
 - [x] PayPal Webhook + `webhook_events` 멱등성 (9절, 5.3절) — 배포 후 PayPal 앱에 URL 등록 (setup-checklist)
 
@@ -125,10 +132,10 @@
 - [x] 공휴일: 특일정보 API 동기화 배치·수동 동기화, 수동 공휴일 ([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 4.1절)
 - [x] 메일 템플릿·바운스·사용자 관리·감사 로그·통계 API (8절)
 - [x] 텔레그램 채널 설정 API(`ADMIN`)
-- [ ] 호스트 스크립트: `ops/backup-db.sh`, `ops/check-host.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
+- [ ] 호스트 스크립트: `ops/backup-db.sh`, `ops/check-host.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절) — 5단계에서 이동, 현재 `ops/`에는 `setup-host.sh`만 있음
 - [ ] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8절)
 - [ ] prod 서버 `/opt/wangbijib/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
