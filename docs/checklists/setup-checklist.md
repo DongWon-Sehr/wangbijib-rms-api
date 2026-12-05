@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.05 14:20:10  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.05 15:51:47  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -91,7 +91,8 @@
   - [x] age 비밀키 2차 보관 *(2026.12.04 완료)* — 유실 시 기존 백업 복구 불가
 - [ ] **호스트 스크립트용 값 (서버 `.env`에 함께 입력)** ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
   - [ ] `prod` 서버 `.env`: `R2_ENDPOINT`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일). `dev` 서버 `.env`: `TELEGRAM_CHAT_ID_ALERT`만
-  - [ ] 첫 배포 후 `/opt/wangbijib/ops/`에 스크립트·systemd 유닛이 복사되었는지, 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머가 활성화되었는지 확인(`systemctl list-timers`)
+  - [ ] 첫 배포 후 `/opt/wangbijib/ops/`에 스크립트·systemd 유닛이 복사되었는지 확인 → 운영자가 SSH로 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`, 호스트 점검만) 실행 → 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머 활성화 확인(`systemctl list-timers 'wangbijib-*'`). 배포는 `ops/`를 복사만 하므로 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행
+  - [ ] `prod` 타이머 설치 직후 수동 1회 실행(`sudo systemctl start wangbijib-backup.service` → `journalctl -u wangbijib-backup -n 20`)으로 R2 `db/`·`dr-config/` 객체 생성 확인, 운영자 맥에서 `ops/restore-db.sh --identity <age 비밀키> <내려받은 .dump.age>`로 복구 검증(최초 오픈 전 필수, 이후 분기 1회 — [infrastructure.md](../architecture/infrastructure.md) 5.2절)
   - [ ] 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`도 함께 갱신
 - [x] **트랜잭션 이메일 서비스 가입 (Brevo 확정)** *(2026.12.02 완료)*
   - `wangbijib@gmail.com` Free 플랜 (일 300통 무료)

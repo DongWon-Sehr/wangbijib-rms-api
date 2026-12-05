@@ -15,6 +15,9 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # ops/ host scripts: lint + `age` for src/scripts/ops-host-scripts.int.test.ts
+      - run: sudo apt-get update -q && sudo apt-get install -yq age shellcheck
+      - run: shellcheck -x -S warning ops/*.sh
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm openapi:check

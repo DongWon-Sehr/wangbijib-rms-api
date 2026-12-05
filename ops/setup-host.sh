@@ -33,7 +33,7 @@ if [[ -d /etc/cloud/cloud.cfg.d ]]; then
   echo "preserve_hostname: true" > /etc/cloud/cloud.cfg.d/99-hostname.cfg
 fi
 
-if swapon --show=NAME --noheadings | grep -q .; then
+if grep -q . <<<"$(swapon --show=NAME --noheadings)"; then
   log "swap: already enabled, skip"
 else
   log "swap: $SWAP_SIZE /swapfile"
@@ -115,7 +115,7 @@ else
     [[ -n "$TS_IP" ]] || { echo "Tailscale is not up — refusing to close public SSH" >&2; exit 1; }
     ufw delete allow OpenSSH >/dev/null 2>&1 || true
     ufw delete allow 22/tcp >/dev/null 2>&1 || true
-  elif ! ufw status | grep -q 'Status: active'; then
+  elif ! grep -q 'Status: active' <<<"$(ufw status)"; then
     ufw allow OpenSSH
   fi
   ufw --force enable

@@ -3,8 +3,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **프로젝트 유형:** 음식점 예약 및 관리 시스템  
-**버전:** Draft 0.36  
-**최근작성일:** 2026.12.04 12:03:28  
+**버전:** Draft 0.37  
+**최근작성일:** 2026.12.05 15:51:47  
 **상태:** 아키텍처 및 상세설계 완료
 
 ---
@@ -197,7 +197,7 @@ flowchart LR
 
 | 구분 | 문서 | 주요 내용 |
 |---|---|---|
-| 인프라 | [infrastructure.md](docs/architecture/infrastructure.md) | 도메인/DNS, Cloudflare Pages, Oracle Cloud 서버, 백업·호스트 스크립트(`ops/`), Brevo·PayPal 연동 상세 (서버 초기 설정 `ops/setup-host.sh`는 존재, 백업·점검 스크립트는 구현 단계에서 작성·커밋 예정) |
+| 인프라 | [infrastructure.md](docs/architecture/infrastructure.md) | 도메인/DNS, Cloudflare Pages, Oracle Cloud 서버, 백업·호스트 스크립트(`ops/`), Brevo·PayPal 연동 상세 (서버 초기 설정 `ops/setup-host.sh`, 암호화 백업 `ops/backup-db.sh`, 복구 검증 `ops/restore-db.sh`, 호스트 점검 `ops/check-host.sh`, systemd 타이머 설치 `ops/install-systemd.sh`) |
 | 백엔드 아키텍처 | [backend-architecture.md](docs/architecture/backend-architecture.md) | Fastify + Zod + Drizzle ORM 모듈 구조, 선택적 Ports & Adapters, 트랜잭션·에러·배치 설계 |
 | 데이터 모델 | [data-model.md](docs/architecture/data-model.md) | PostgreSQL 테이블 구조(`branch_operating_hours`, `public_holidays`, `booking_mode`, `telegram_logs`, `telegram_channels`, `reservation_reads`), 슬롯 동시성 제어, 9개 지점 시드, 과거 데이터 1회 이관 매핑 |
 | 백엔드 API | [reservation-api.md](docs/api/reservation-api.md) | 고객·관리자 REST API, Fastify SSE 실시간 이벤트, 월·주·일 캘린더·통계 API, PayPal·Brevo Webhook, `telegram_logs`, 에러 코드 |

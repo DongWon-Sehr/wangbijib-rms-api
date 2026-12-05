@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.13  
-**최근작성일:** 2026.12.05 15:48:47  
+**버전:** Draft 0.14  
+**최근작성일:** 2026.12.05 15:53:04  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -47,7 +47,7 @@
 | 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | 🔄 | 관리자 생성·수정·취소·노쇼·지점 이동 메일·텔레그램 연동 완료. 텔레그램 `예약 상세보기`가 `/reservations/<id>`로 열리므로 `console` 딥링크 라우트 필요 |
 | 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | `dev` Sandbox 가승인·Void 검증 완료. 남음: `api` 매입(`PAYPAL_CAPTURE`) 미연동(노쇼·늦은 취소 위약금·환불 불가), 관리자 취소·노쇼 보증금 자동 Void 제외, 9인+ 셀프 수정/취소(`501`) · `booking` 증원 모달 · `console` 위약금 `depositAction` UI, `409 REAUTHORIZATION_REQUIRED` 처리, 환불 UI(서버 매입 의존) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
-| 6 | 데이터 이관 · 운영 배포 · 전환 | ⬜ | ⬜ | ⬜ | |
+| 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | ⬜ | ⬜ | api 호스트 스크립트(백업·복구 검증·호스트 점검·systemd) 작성 완료 — 서버 타이머 설치·R2 실업로드 확인은 prod 배포 시 |
 
 ## 2. 배포 환경 현황
 
@@ -69,7 +69,7 @@
 | GitHub (브랜치 규칙 · Environments · 배포 시크릿) | ✅ | — |
 | Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | dev 바운스 Webhook 완료, prod Webhook 대기 |
 | PayPal | 🔄 | Sandbox Webhook·`VITE_PAYPAL_CLIENT_ID` 완료, Live Webhook(6단계) 대기 |
-| Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트(6단계) |
+| Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트 작성 완료, prod `.env` 입력·타이머 설치·실업로드·복구 검증(6단계) |
 | Cloudflare Pages · DNS(`booking.`·`admin.` 등) | 🔄 | `dev-booking.` 완료, `dev-admin.` DNS CNAME 수정 및 운영 도메인 대기 |
 | UptimeRobot | 🔄 | prod 감시, 텔레그램 연동(선택) |
 | 운영 정책 · 약관 · 전환 준비 | ⬜ | setup-checklist 3절 |

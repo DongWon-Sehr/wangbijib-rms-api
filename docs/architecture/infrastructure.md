@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.33  
-**최근작성일:** 2026.12.05 15:30:34  
+**버전:** Draft 0.34  
+**최근작성일:** 2026.12.05 15:51:47  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -298,26 +298,29 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 - **백업 주기:** 매일 새벽 `04:00 KST` (호스트 `systemd timer` — `ops/systemd/`, 5.3절)
 - **DB 백업 및 암호화 방식:**
   1. `docker compose exec -T postgres-prod pg_dump -U $DB_USERNAME -d $DB_DATABASE --format=custom`으로 덤프 생성
-  2. **`age` 공개키 암호화** (`age -r "$BACKUP_AGE_PUBLIC_KEY"`, 대안 `gpg`) 적용 → 암호문(`.dump.age`)을 `rclone` / AWS CLI(S3 호환)로 Cloudflare R2 업로드
-  3. 로컬 임시 파일 즉시 삭제 (`shred` / `rm -f`)
-- **DR 설정 백업 대상:** DB 덤프 외에 VM 재구축 시 즉시 복구할 수 있도록 **`/opt/wangbijib/.env`(암호화), `Caddyfile`, `compose.prod.yml`** 변경 시점 스냅샷을 동일하게 `age` 암호화해 R2 `dr-config/` 경로에 버전 보관한다.
+  2. 덤프를 파이프로 바로 **`age` 공개키 암호화** (`age -r "$BACKUP_AGE_PUBLIC_KEY"`) → 암호문(`db/wangbijib-<UTC 시각>.dump.age`)만 임시 디렉터리에 쓴다(평문은 디스크에 남지 않음) → `rclone` 공식 이미지(`rclone/rclone:1`, 호스트 설치 불필요, 원격 설정은 `RCLONE_CONFIG_R2_*` 환경변수로만 전달)로 Cloudflare R2 업로드
+  3. 로컬 임시 디렉터리 즉시 삭제 (`trap … EXIT`)
+- **DR 설정 백업 대상:** DB 덤프 외에 VM 재구축 시 즉시 복구할 수 있도록 **`/opt/wangbijib/.env`, `Caddyfile`, `COMPOSE_FILE`(`compose.prod.yml`)** 을 `tar`로 묶어 동일하게 `age` 암호화해 R2 `dr-config/wangbijib-config-<UTC 시각>.tar.age`로 보관한다. 30일 Lifecycle Rule이 모든 객체를 지우므로 변경 시점만 올리면 30일 뒤 사본이 사라진다 — 그래서 DB 백업과 함께 **매일** 올린다(크기가 작아 비용 영향 없음).
 - **보관 정책:** Cloudflare R2 Lifecycle Rule로 최근 **30일** 보관 후 자동 삭제.
 - **백업 실패 텔레그램 즉시 알림:** 백업 스크립트(`ops/backup-db.sh`, `set -euo pipefail` + `trap` 에러 핸들러)에서 `pg_dump`, 암호화, R2 업로드 중 어느 단계라도 실패하면 **텔레그램 봇 API로 본사 알림 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`, 4.6절)에 `[시스템]` 태그와 실패 원인·시각을 즉시 발송** 한다.
-- **복구 검증:** 분기 1회(최초 오픈 전 1회 필수) 임시 PostgreSQL 컨테이너에 R2 암호화 덤프를 복호화·복원(`pg_restore`)해 무결성과 RTO를 검증한다.
+- **복구 검증:** 분기 1회(최초 오픈 전 1회 필수) 임시 PostgreSQL 컨테이너에 R2 암호화 덤프를 복호화·복원(`pg_restore`)해 무결성과 RTO를 검증한다. age 비밀키가 있는 운영자 맥에서 `ops/restore-db.sh`로 수행한다(5.3절). 덤프 내려받기 예: `docker run --rm -v "$PWD:/data" -e RCLONE_CONFIG_R2_TYPE=s3 -e RCLONE_CONFIG_R2_PROVIDER=Cloudflare -e RCLONE_CONFIG_R2_ENDPOINT=… -e RCLONE_CONFIG_R2_ACCESS_KEY_ID=… -e RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=… rclone/rclone:1 copy r2:<버킷>/db/<파일> /data` → `ops/restore-db.sh --identity <비밀키 파일> <파일>`이 테이블별 행 수와 소요 시간(RTO)을 출력한다.
 
 ### 5.3 호스트 스크립트 (`ops/`, Git 커밋)
 
-백업·호스트 점검 스크립트와 systemd 유닛은 `wangbijib-rms-api` 저장소의 `ops/` 디렉터리에 커밋해 변경 이력을 관리한다. **현재 저장소에는 `ops/setup-host.sh`(서버 초기 설정)만 존재하며**, 나머지 스크립트·유닛(`ops/backup-db.sh`, `ops/check-host.sh`, `ops/systemd/*`)은 구현 단계에서 작성·커밋 예정이다.
+백업·호스트 점검 스크립트와 systemd 유닛은 `wangbijib-rms-api` 저장소의 `ops/` 디렉터리에 커밋해 변경 이력을 관리한다. 모든 스크립트는 `shellcheck -S warning` 통과가 CI 조건이며, 백업→복원·경보 동작은 `src/scripts/ops-host-scripts.int.test.ts`(Docker + `age`, 업로드는 `BACKUP_LOCAL_DIR`, 텔레그램은 로컬 스텁)로 검증한다.
 
 | 경로 | 역할 |
 |---|---|
-| `ops/setup-host.sh` *(현재 존재)* | 새 Ubuntu 24.04 VM 초기 설정(재실행 안전): 호스트명(`wangbijib-rms-<env>-api`, `preserve_hostname`), 스왑 2GB(`swappiness=10`), `apt upgrade`·`Asia/Seoul`, Docker 공식 저장소 설치, Tailscale 설치·로그인(`TS_AUTHKEY` 지정 시 비대화식), 방화벽 80·443 허용(OCI 이미지는 `/etc/iptables/rules.v4` 수정, 그 외는 `ufw`), `/opt/wangbijib/.env`의 `COMPOSE_FILE`. `--close-public-ssh`는 Tailscale 연결이 확인될 때만 공인 22번을 닫는다. 사용: `sudo ./setup-host.sh --env prod\|dev [--close-public-ssh]` — Tailscale 키 만료 비활성화·클라우드 방화벽·DNS·`.env.*`는 수동 |
-| `ops/backup-db.sh` *(구현 단계 작성 예정)* | `pg_dump`(`postgres-prod`, `--format=custom`) → `age` 공개키 암호화 → Cloudflare R2 업로드 → 로컬 임시 파일 삭제. 어느 단계든 실패하면 알림 채널에 `[시스템]` 텔레그램 경보 |
-| `ops/check-host.sh` *(구현 단계 작성 예정)* | 디스크 사용률 **80% 이상**, 컨테이너 비정상 재시작(재시작 횟수 증가) 감지 시 알림 채널에 `[시스템]` 텔레그램 경보 |
-| `ops/systemd/*.service`, `ops/systemd/*.timer` *(구현 단계 작성 예정)* | 백업 매일 `04:00 KST`(`prod` VM만 활성화), 호스트 점검 **5분** 간격(`prod`·`dev` VM 모두) 실행 유닛 |
+| `ops/setup-host.sh` | 새 Ubuntu 24.04 VM 초기 설정(재실행 안전): 호스트명(`wangbijib-rms-<env>-api`, `preserve_hostname`), 스왑 2GB(`swappiness=10`), `apt upgrade`·`Asia/Seoul`, Docker 공식 저장소 설치, Tailscale 설치·로그인(`TS_AUTHKEY` 지정 시 비대화식), 방화벽 80·443 허용(OCI 이미지는 `/etc/iptables/rules.v4` 수정, 그 외는 `ufw`), `/opt/wangbijib/.env`의 `COMPOSE_FILE`. `--close-public-ssh`는 Tailscale 연결이 확인될 때만 공인 22번을 닫는다. 사용: `sudo ./setup-host.sh --env prod\|dev [--close-public-ssh]` — Tailscale 키 만료 비활성화·클라우드 방화벽·DNS·`.env.*`는 수동 |
+| `ops/backup-db.sh` | `pg_dump`(`postgres-prod`, `--format=custom`) → `age` 공개키 암호화 → R2 `db/` 업로드, `.env`·`Caddyfile`·compose 파일 → `age` → R2 `dr-config/` 업로드 → 임시 디렉터리 삭제 (5.2절). 어느 단계든 실패하면 알림 채널에 `[시스템] 일일 백업 실패 (단계: config\|pg_dump\|dr-config\|upload, 종료 코드 N)` 경보. 환경변수 `BACKUP_LOCAL_DIR`를 주면 R2 대신 해당 디렉터리로 복사(테스트·수동 점검), `PG_SERVICE`로 대상 서비스 변경 가능 |
+| `ops/restore-db.sh` | 복구 검증 전용(운영자 맥, age 비밀키 필요): `--identity <비밀키> [--keep] <*.dump.age>` → 임시 `postgres:16-alpine` 컨테이너에 복호화·`pg_restore` → 테이블별 정확한 행 수·소요 시간 출력 → 컨테이너 삭제(`--keep`이면 유지). macOS 기본 bash 3.2 호환 |
+| `ops/check-host.sh` | 루트(`/`) 디스크 사용률 **80% 이상**, 메모리 사용률 **90% 이상** (`MemAvailable` 기준), compose 컨테이너 비정상 재시작(`RestartCount` 증가), `unhealthy` 컨테이너 감지 시 알림 채널에 `[시스템] 호스트 경고` 텔레그램 경보. 디스크·메모리·unhealthy는 상태에 **진입할 때 1회만** 보내고(해소 후 재진입 시 다시 발송) 재시작은 횟수가 늘 때마다 보낸다. 상태 파일은 `/opt/wangbijib/.state/check-host.state`, 기준값은 환경변수 `DISK_ALERT_PERCENT`·`MEM_ALERT_PERCENT`로 변경 가능 |
+| `ops/lib.sh` | 공통 함수: `.env`에서 필요한 키만 읽기(파일을 `source`하지 않음), 텔레그램 `[시스템]` 경보 발송(`TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID_ALERT` 미설정 시 표준 오류에만 기록) |
+| `ops/install-systemd.sh` | `sudo /opt/wangbijib/ops/install-systemd.sh --env prod\|dev`: 유닛을 `/etc/systemd/system/`에 복사(`User=`는 sudo 사용자로 치환) → `daemon-reload` → 타이머 `enable --now`. `prod`는 백업 + 호스트 점검(없으면 `age` 설치), `dev`는 호스트 점검만. 재실행 안전 |
+| `ops/systemd/wangbijib-backup.{service,timer}`, `ops/systemd/wangbijib-check-host.{service,timer}` | 백업 매일 `04:00 Asia/Seoul`(`Persistent=true`, `prod` VM만 활성화), 호스트 점검 부팅 2분 후부터 **5분** 간격(`prod`·`dev` VM 모두). `Type=oneshot`, `User=ubuntu`(앱 사용자, docker 그룹) |
 
 - **시크릿 분리:** 스크립트에는 시크릿이 없으며 앱과 같은 VM 환경 파일(`/opt/wangbijib/.env`, `chmod 600`, Git 미추적)에서 `R2_*` 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`를 읽는다(템플릿은 `.env.example` 하나). `dev` VM은 백업을 하지 않으므로 `R2_*`·`BACKUP_AGE_PUBLIC_KEY`를 비운다.
-- **배포:** CI 배포 잡이 `ops/`를 VM의 `/opt/wangbijib/ops/`로 복사하고, 변경된 유닛이 있으면 `systemctl daemon-reload` 후 해당 타이머를 재시작(`enable --now`)한다. `/opt/wangbijib/.env`는 배포 대상이 아니다.
+- **배포:** CI 배포 잡은 `ops/`를 VM의 `/opt/wangbijib/ops/`로 **복사만** 한다(유닛 설치·시작 없음, 배포 계정은 sudo를 쓰지 않음). 타이머는 운영자가 최초 1회 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 설치하며, 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행한다. 스크립트 본문 변경은 유닛이 `/opt/wangbijib/ops/*.sh`를 직접 실행하므로 다음 실행부터 자동 반영된다. `/opt/wangbijib/.env`는 배포 대상이 아니다.
 - **공개 저장소 보안 규칙:** 저장소가 Public이므로 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 버킷명·키 등 환경 고유 값은 VM의 `/opt/wangbijib/.env`에만 둔다.
 
 ---
@@ -364,7 +367,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 
 - **구현 파일:** `.github/workflows/ci.yml`(PR 검증), `.github/workflows/deploy.yml`(배포·롤백), `Dockerfile`, `compose.dev.yml` / `compose.prod.yml`(VM `/opt/wangbijib/`로 복사), `deploy/caddy/Caddyfile.{dev,prod}`(VM `/opt/wangbijib/Caddyfile`로 복사). 서버 DB 접속 주소는 compose가 `DB_*` 값으로 조립하므로(`postgres-<env>` 호스트) 서버 `.env`의 `DB_PASSWORD`는 URL에 그대로 쓸 수 있는 문자(영숫자·hex)로 만든다. GitHub Environments `dev`/`prod`에 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`·`TELEGRAM_BOT_TOKEN`·`TELEGRAM_DEPLOY_CHAT_ID`, Variables `DEPLOY_HOST`·`PUBLIC_HOST`를 둔다.
 - **배포 결과 텔레그램 알림:** `deploy.yml`의 `notify` 작업이 테스트·배포 결과(성공 / 테스트 실패 / 배포 실패·롤백)를 `[Github]` 출처 태그로 발송한다(테스트 채널 공통 형식, [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절). 메시지(HTML)에는 커밋·실행자·Actions 실행 링크와 함께 PR 링크 `(#번호)`를 넣는다. PR 번호는 GitHub API(`commits/<sha>/pulls`)로 찾고, 없으면 커밋 제목의 `(#번호)`를 쓰며, 둘 다 없으면(수동 실행 등) PR 줄을 생략한다. 수신 채널은 환경별 시크릿 `TELEGRAM_DEPLOY_CHAT_ID`로 정하며, 현재는 `dev`·`prod` 모두 테스트 채널(`TELEGRAM_CHAT_ID_TEST`)이다(추후 개발자 전용 개발 알림 채널로 교체 예정, 매장·본사 채널로는 보내지 않음). 시크릿이 없으면 발송을 건너뛴다.
-- **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `/opt/wangbijib/ops/`로 복사하고 변경된 systemd 유닛이 있으면 `systemctl daemon-reload` 및 타이머 재시작을 수행한다(5.3절). 서버 전용 `/opt/wangbijib/.env`는 덮어쓰지 않는다.
+- **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `/opt/wangbijib/ops/`로 복사만 하고, systemd 유닛 설치·갱신은 운영자가 `ops/install-systemd.sh`로 수동 실행한다(5.3절). 서버 전용 `/opt/wangbijib/.env`는 덮어쓰지 않는다.
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.
   - 구버전 컨테이너 교체 완료 및 안정화 확인 후 후속 배포에서 **Contract(구 컬럼 제거, `NOT NULL` 제약 강화)** 를 수행한다. 이로써 배포 실패 시 이전 이미지 태그로 즉시 롤백해도 스키마 호환성이 유지된다.
@@ -398,7 +401,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 - [x] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화
 - [ ] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)
 - [ ] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
-- [ ] `prod` VM `/opt/wangbijib/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `ops/systemd` 타이머 활성화 확인
+- [ ] `prod` VM `/opt/wangbijib/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 `ops/systemd` 타이머 설치·활성화 확인
 - [x] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
 - [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)
 - [ ] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/webhooks/brevo`) 등록
