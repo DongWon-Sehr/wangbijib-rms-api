@@ -161,7 +161,7 @@ export async function buildApp(deps: AppDeps) {
     const hourly = (name: string, run: () => Promise<unknown>) =>
       scheduler.register({ name, intervalMs: 3_600_000, run: async () => void (await run()) }, true);
     hourly('cleanup-expired-sessions', () => cleanupExpiredSessionsJob(db, adapters.clock));
-    hourly('purge-rejected-users', () => purgeRejectedUsersJob(db, adapters.clock, adapters.telegram));
+    hourly('purge-rejected-users', () => purgeRejectedUsersJob(db, adapters.clock, adapters.telegram, env.CONSOLE_ORIGIN));
     hourly('anonymize-old-pii', () => anonymizeOldPiiJob(db, adapters.clock));
     hourly('sync-public-holidays', () =>
       syncPublicHolidaysJob(db, env.DATA_GO_KR_SERVICE_KEY, adapters.clock, eventBus),

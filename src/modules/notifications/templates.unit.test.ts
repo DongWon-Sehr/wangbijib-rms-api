@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  consoleUserApprovalLine,
   escapeHtml,
   formatReservationTelegramText,
   renderSystemEmail,
@@ -179,5 +180,25 @@ describe('Telegram reservation text (policy 3 예약 텔레그램 메시지 포�
     expect(text).not.toContain('<b>종로</b>');
     expect(text).not.toContain('javascript:');
     expect(text).not.toContain('보증금'); // NA → line omitted
+  });
+});
+
+describe('consoleUserApprovalLine (admin signup pending alerts)', () => {
+  it('links the console users tab for an https origin (trailing slash tolerated)', () => {
+    expect(consoleUserApprovalLine('https://console.example.com/')).toBe(
+      '<a href="https://console.example.com/settings?tab=users">승인 페이지 열기</a>',
+    );
+  });
+
+  it('falls back to plain text for http/local, non-URL or missing origins', () => {
+    for (const origin of ['http://localhost:5173', 'http://console.example.com', 'javascript:alert(1)', undefined]) {
+      const line = consoleUserApprovalLine(origin);
+      expect(line).toBe('콘솔 설정 &gt; 사용자에서 승인·거절해 주세요.');
+      expect(line).not.toContain('<a');
+    }
+  });
+
+  it('escapes quotes in the origin so the href attribute cannot break out', () => {
+    expect(consoleUserApprovalLine('https://c.example.com/"><b>x')).not.toContain('"><b>');
   });
 });
