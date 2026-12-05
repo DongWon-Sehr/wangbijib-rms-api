@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ExternalProviderError } from '../../ports/email.port.js';
 import type {
   AuthorizeOrderResult,
@@ -260,6 +261,8 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   public captureStatus = new Map<string, string>();
   public webhookValid = true;
   private seq = 0;
+  // Per-instance prefix: provider IDs are UNIQUE in reservation_payments, so a restarted local API must not reuse FAKE-ORDER-1.
+  private readonly run = randomUUID().slice(0, 8);
 
   private throwIfFailNext(): void {
     if (!this.failNext) return;
@@ -280,7 +283,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
       throw err;
     }
     this.seq += 1;
-    const orderId = `FAKE-ORDER-${this.seq}`;
+    const orderId = `FAKE-ORDER-${this.run}-${this.seq}`;
     this.orders.set(orderId, { amountUsd: input.amountUsd, referenceId: input.referenceId });
     return {
       orderId,
@@ -297,7 +300,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     const ord = this.orders.get(input.orderId);
     this.seq += 1;
     return {
-      authorizationId: `FAKE-AUTH-${this.seq}`,
+      authorizationId: `FAKE-AUTH-${this.run}-${this.seq}`,
       amountUsd: ord?.amountUsd ?? 100,
       currency: 'USD',
       expiresAt: new Date(Date.now() + 29 * 86_400_000).toISOString(),
@@ -326,9 +329,9 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     this.seq += 1;
     const fee = Number((input.amountUsd * 0.044 + 0.3).toFixed(2));
     this.authStatus.set(input.authorizationId, 'CAPTURED');
-    this.captureStatus.set(`FAKE-CAP-${this.seq}`, 'COMPLETED');
+    this.captureStatus.set(`FAKE-CAP-${this.run}-${this.seq}`, 'COMPLETED');
     return {
-      captureId: `FAKE-CAP-${this.seq}`,
+      captureId: `FAKE-CAP-${this.run}-${this.seq}`,
       capturedAmountUsd: input.amountUsd,
       paypalFeeUsd: fee,
       netAmountUsd: Number((input.amountUsd - fee).toFixed(2)),
@@ -344,7 +347,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     this.captureStatus.set(input.captureId, 'REFUNDED');
     this.seq += 1;
     return {
-      refundId: `FAKE-REF-${this.seq}`,
+      refundId: `FAKE-REF-${this.run}-${this.seq}`,
       refundedAmountUsd: input.amountUsd,
     };
   }

@@ -196,6 +196,15 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
 });
 
 // notification-and-template-policy.md 6 (Brevo transactional email).
+describe('FakePaymentAdapter', () => {
+  it('does not reuse provider IDs across instances (API restart)', async () => {
+    const input = { amountUsd: 100, referenceId: 'r', description: 'd', requestId: 'q' };
+    const a = await new FakePaymentAdapter().createOrder(input);
+    const b = await new FakePaymentAdapter().createOrder(input);
+    expect(a.orderId).not.toBe(b.orderId);
+  });
+});
+
 describe('BrevoEmailAdapter (mocked fetch)', () => {
   it('posts sender (parsed "Name <email>"), replyTo, recipient, html and tags with the api-key header', async () => {
     const brevo = new BrevoEmailAdapter('KEY', '"Wangbijib" <noreply@wangbijib.com>', 'reply@wangbijib.com');
