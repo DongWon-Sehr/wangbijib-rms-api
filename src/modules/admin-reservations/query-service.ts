@@ -3,6 +3,7 @@ import type { Db } from '../../infra/db/client.js';
 import {
   branches,
   emailLogs,
+  outboxJobs,
   reservationPayments,
   reservationReads,
   reservations,
@@ -23,6 +24,9 @@ import {
   type DerivedTelegramStatus,
 } from '../notifications/status-helper.js';
 import { toHHMM } from '../slots/policy.js';
+
+const TELEGRAM_FILTER_STATUSES = ['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED'] as const;
+const DEPOSIT_JOB_TYPES = ['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND'] as const;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -82,6 +86,28 @@ function buildDuplicateSuspectExpr(branchIds: string[]): SQL {
         OR r2.guest_phone = ${reservations.guestPhone}
       )
   ))`;
+}
+
+// SQL mirror of deriveTelegramStatus() (status-helper.ts): latest BRANCH/HQ log per target.
+function buildTelegramStatusExpr(now: Date): SQL {
+  return sql`(
+    SELECT CASE
+      WHEN count(*) = 0 THEN
+        CASE WHEN ${now.toISOString()}::timestamptz - ${reservations.createdAt} <= interval '60 seconds'
+          THEN 'PENDING' ELSE 'SKIPPED' END
+      WHEN bool_or(latest.status = 'FAILED') AND bool_or(latest.status = 'SENT') THEN 'PARTIAL_FAILED'
+      WHEN bool_or(latest.status = 'FAILED') THEN 'FAILED'
+      WHEN bool_or(latest.status = 'SENT') THEN 'SENT'
+      ELSE 'SKIPPED'
+    END
+    FROM (
+      SELECT DISTINCT ON (tl.target_type) tl.status
+      FROM telegram_logs tl
+      WHERE tl.reservation_id = ${reservations.id}
+        AND tl.target_type IN ('BRANCH', 'HQ')
+      ORDER BY tl.target_type, tl.created_at DESC
+    ) latest
+  )`;
 }
 
 function buildBouncedExpr(): SQL {
@@ -152,6 +178,7 @@ export async function listAdminReservations(
     unreadOnly?: boolean;
     duplicatesOnly?: boolean;
     emailBounceStatus?: 'BOUNCED' | 'CORRECTED' | 'NONE';
+    telegramStatus?: string;
     sortBy: 'reservedAt' | 'createdAt' | 'pax';
     sortOrder: 'asc' | 'desc';
     page: number;
@@ -213,6 +240,17 @@ export async function listAdminReservations(
   const trimmedSearch = query.search?.trim();
   if (trimmedSearch) {
     conditions.push(ilike(reservations.searchText, `%${trimmedSearch}%`));
+  }
+
+  const now = new Date();
+  const telegramStatuses = parseCsvEnum(query.telegramStatus, TELEGRAM_FILTER_STATUSES);
+  if (telegramStatuses.length) {
+    conditions.push(
+      sql`${buildTelegramStatusExpr(now)} IN (${sql.join(
+        telegramStatuses.map((v) => sql`${v}`),
+        sql`, `,
+      )})`,
+    );
   }
 
   if (query.unreadOnly) {
@@ -315,7 +353,6 @@ export async function listAdminReservations(
     }
   }
 
-  const now = new Date();
   return {
     data: rows.map((r) => {
       const eStatus = deriveEmailBounceStatus(
@@ -409,7 +446,7 @@ export async function getAdminReservationDetail(
     }
   }
 
-  const [eLogs, tLogs, pLogs] = await Promise.all([
+  const [eLogs, tLogs, pLogs, depositJobs] = await Promise.all([
     db
       .select()
       .from(emailLogs)
@@ -425,6 +462,16 @@ export async function getAdminReservationDetail(
       .from(reservationPayments)
       .where(eq(reservationPayments.reservationId, row.reservation.id))
       .orderBy(desc(reservationPayments.createdAt)),
+    db
+      .select()
+      .from(outboxJobs)
+      .where(
+        and(
+          eq(outboxJobs.reservationId, row.reservation.id),
+          inArray(outboxJobs.jobType, [...DEPOSIT_JOB_TYPES]),
+        ),
+      )
+      .orderBy(desc(outboxJobs.createdAt)),
   ]);
 
   const eStatus = deriveEmailBounceStatus(row.reservation.guestEmail, eLogs);
@@ -476,6 +523,17 @@ export async function getAdminReservationDetail(
       voidedAt: p.voidedAt ? p.voidedAt.toISOString() : null,
       refundedAt: p.refundedAt ? p.refundedAt.toISOString() : null,
       createdAt: p.createdAt.toISOString(),
+    })),
+    depositJobs: depositJobs.map((j) => ({
+      id: j.id,
+      paymentId: j.paymentId,
+      jobType: j.jobType as (typeof DEPOSIT_JOB_TYPES)[number],
+      status: j.status,
+      attempts: j.attempts,
+      nextAttemptAt: j.nextAttemptAt.toISOString(),
+      lastError: j.lastError,
+      createdAt: j.createdAt.toISOString(),
+      updatedAt: j.updatedAt.toISOString(),
     })),
     emailLogs: eLogs.map((l) => ({
       id: l.id,

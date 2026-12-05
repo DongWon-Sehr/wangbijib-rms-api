@@ -15,6 +15,7 @@ import {
   branches,
   outboxJobs,
   telegramChannels,
+  telegramLogs,
   userBranchPermissions,
 } from '../../infra/db/schema/index.js';
 import { createAdminSession } from '../auth/session.js';
@@ -221,6 +222,91 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     });
     expect(weekCal.statusCode).toBe(200);
     expect(weekCal.json().data.days[0].slots[0].reservations[0].guestName).toBe('ABC Travel Group');
+  });
+
+  it('filters by derived telegramStatus and exposes deposit outbox job state on detail', async () => {
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/reservations?search=ABC%20Travel',
+      headers: { cookie: adminCookie },
+    });
+    const resId = list.json().data[0].id as string;
+    const t0 = new Date('2026-12-24T00:00:00.000Z');
+    const t1 = new Date('2026-12-24T00:01:00.000Z');
+    // BRANCH: SENT then FAILED (latest wins), HQ: SENT -> PARTIAL_FAILED
+    await db.insert(telegramLogs).values([
+      { reservationId: resId, targetType: 'BRANCH', chatId: 'b', eventType: 'X', status: 'SENT', sentAt: t0, createdAt: t0 },
+      { reservationId: resId, targetType: 'BRANCH', chatId: 'b', eventType: 'X', status: 'FAILED', createdAt: t1 },
+      { reservationId: resId, targetType: 'HQ', chatId: 'h', eventType: 'X', status: 'SENT', sentAt: t0, createdAt: t0 },
+    ]);
+
+    const failed = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/reservations?telegramStatus=FAILED,PARTIAL_FAILED',
+      headers: { cookie: adminCookie },
+    });
+    expect(failed.statusCode).toBe(200);
+    expect(failed.json().data.map((r: { id: string }) => r.id)).toEqual([resId]);
+    expect(failed.json().data[0].telegramStatus).toBe('PARTIAL_FAILED');
+
+    const onlyFailed = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/reservations?telegramStatus=FAILED',
+      headers: { cookie: adminCookie },
+    });
+    expect(onlyFailed.json().data).toHaveLength(0);
+
+    const skipped = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/reservations?telegramStatus=SKIPPED,PENDING,SENT',
+      headers: { cookie: adminCookie },
+    });
+    expect(skipped.json().data.some((r: { id: string }) => r.id === resId)).toBe(false);
+
+    const bad = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/reservations?telegramStatus=NOPE',
+      headers: { cookie: adminCookie },
+    });
+    expect(bad.statusCode).toBe(400);
+
+    await db.insert(outboxJobs).values([
+      {
+        jobType: 'PAYPAL_VOID',
+        reservationId: resId,
+        payloadJson: {},
+        requestKey: `test-void-${resId}`,
+        status: 'DEAD',
+        attempts: 8,
+        lastError: 'PAYPAL 500',
+        createdAt: t0,
+      },
+      {
+        jobType: 'EMAIL_SEND',
+        reservationId: resId,
+        payloadJson: {},
+        requestKey: `test-mail-${resId}`,
+        status: 'DONE',
+        createdAt: t1,
+      },
+    ]);
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/reservations/${resId}`,
+      headers: { cookie: viewerCookie },
+    });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().data.depositJobs).toEqual([
+      expect.objectContaining({
+        jobType: 'PAYPAL_VOID',
+        status: 'DEAD',
+        attempts: 8,
+        lastError: 'PAYPAL 500',
+        paymentId: null,
+      }),
+    ]);
+    await db.delete(outboxJobs).where(eq(outboxJobs.requestKey, `test-void-${resId}`));
+    await db.delete(outboxJobs).where(eq(outboxJobs.requestKey, `test-mail-${resId}`));
   });
 
   it('updates reservation with optimistic lock, enforces NO_SHOW window & ADMIN restore, and transfers branch', async () => {

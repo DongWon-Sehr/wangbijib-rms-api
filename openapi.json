@@ -2724,6 +2724,14 @@
           },
           {
             "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "telegramStatus",
+            "required": false
+          },
+          {
+            "schema": {
               "default": "reservedAt",
               "type": "string",
               "enum": [
@@ -3352,6 +3360,72 @@
                             "additionalProperties": {}
                           }
                         },
+                        "depositJobs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "paymentId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "jobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYPAL_VOID",
+                                  "PAYPAL_CAPTURE",
+                                  "PAYPAL_REFUND"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING",
+                                  "RUNNING",
+                                  "DONE",
+                                  "DEAD"
+                                ]
+                              },
+                              "attempts": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAttemptAt": {
+                                "type": "string"
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "paymentId",
+                              "jobType",
+                              "status",
+                              "attempts",
+                              "nextAttemptAt",
+                              "lastError",
+                              "createdAt",
+                              "updatedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -3524,6 +3598,7 @@
                         "transferredFrom",
                         "transferredTo",
                         "payments",
+                        "depositJobs",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -3793,6 +3868,72 @@
                             "additionalProperties": {}
                           }
                         },
+                        "depositJobs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "paymentId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "jobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYPAL_VOID",
+                                  "PAYPAL_CAPTURE",
+                                  "PAYPAL_REFUND"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING",
+                                  "RUNNING",
+                                  "DONE",
+                                  "DEAD"
+                                ]
+                              },
+                              "attempts": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAttemptAt": {
+                                "type": "string"
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "paymentId",
+                              "jobType",
+                              "status",
+                              "attempts",
+                              "nextAttemptAt",
+                              "lastError",
+                              "createdAt",
+                              "updatedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -3965,6 +4106,7 @@
                         "transferredFrom",
                         "transferredTo",
                         "payments",
+                        "depositJobs",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -4315,6 +4457,72 @@
                             "additionalProperties": {}
                           }
                         },
+                        "depositJobs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "paymentId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "jobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYPAL_VOID",
+                                  "PAYPAL_CAPTURE",
+                                  "PAYPAL_REFUND"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING",
+                                  "RUNNING",
+                                  "DONE",
+                                  "DEAD"
+                                ]
+                              },
+                              "attempts": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAttemptAt": {
+                                "type": "string"
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "paymentId",
+                              "jobType",
+                              "status",
+                              "attempts",
+                              "nextAttemptAt",
+                              "lastError",
+                              "createdAt",
+                              "updatedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -4487,6 +4695,7 @@
                         "transferredFrom",
                         "transferredTo",
                         "payments",
+                        "depositJobs",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -4867,6 +5076,72 @@
                             "additionalProperties": {}
                           }
                         },
+                        "depositJobs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "paymentId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "jobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYPAL_VOID",
+                                  "PAYPAL_CAPTURE",
+                                  "PAYPAL_REFUND"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING",
+                                  "RUNNING",
+                                  "DONE",
+                                  "DEAD"
+                                ]
+                              },
+                              "attempts": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAttemptAt": {
+                                "type": "string"
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "paymentId",
+                              "jobType",
+                              "status",
+                              "attempts",
+                              "nextAttemptAt",
+                              "lastError",
+                              "createdAt",
+                              "updatedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -5046,6 +5321,7 @@
                         "transferredFrom",
                         "transferredTo",
                         "payments",
+                        "depositJobs",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -5364,6 +5640,72 @@
                             "additionalProperties": {}
                           }
                         },
+                        "depositJobs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "paymentId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "jobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYPAL_VOID",
+                                  "PAYPAL_CAPTURE",
+                                  "PAYPAL_REFUND"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING",
+                                  "RUNNING",
+                                  "DONE",
+                                  "DEAD"
+                                ]
+                              },
+                              "attempts": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAttemptAt": {
+                                "type": "string"
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "paymentId",
+                              "jobType",
+                              "status",
+                              "attempts",
+                              "nextAttemptAt",
+                              "lastError",
+                              "createdAt",
+                              "updatedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -5536,6 +5878,7 @@
                         "transferredFrom",
                         "transferredTo",
                         "payments",
+                        "depositJobs",
                         "emailLogs",
                         "telegramLogs"
                       ],

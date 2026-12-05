@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.36  
-**최근작성일:** 2026.12.05 17:06:19  
+**버전:** Draft 0.37  
+**최근작성일:** 2026.12.05 17:11:39  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -55,6 +55,7 @@
   - **prod `.env` 필수값 추가:** `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않는다(Brevo 바운스 Webhook 시크릿 헤더 검증). dev 서버는 이미 설정되어 있다. `DEV_LOGIN_ENABLED`는 로컬 QA·E2E 전용이며 `dev`·`prod`에서 켜면 부팅 실패(README 7절).
   - **console 후속:** `/api/v1/admin/*` 429(`RATE_LIMITED`, `Retry-After`) 처리, SSE 재연결 시 `401`이면 로그인으로 이동·`429`면 탭 중복 안내.
   - ~~공휴일 동기화 보완 필요~~ — 해결: 원본에서 사라진 `API` 행은 `is_active = false`, 다시 나타나면 재활성화. 관리자가 `API` 행 `is_active`를 바꾸면 `public_holidays.admin_override = true`(마이그레이션 `0006`)로 이후 동기화가 유지한다. `resultCode !== "00"`이면 기존 행을 건드리지 않고 실패, 페이지네이션(`totalCount`) 처리. 동기화 응답 `{ syncedCount, deactivatedCount }`, 목록에 `adminOverride` 추가(`jobs.int.test.ts`).
+  - **예약 상세 결제 작업 상태 · 텔레그램 실패 필터:** `GET /admin/reservations/:id`에 `depositJobs[]`(보증금 `PAYPAL_*` outbox 작업의 `jobType`·`status`(`DEAD` 포함)·`attempts`·`nextAttemptAt`·`lastError`, 최신순), `GET /admin/reservations`에 `telegramStatus` 콤마 다중 필터(행 `telegramStatus`와 같은 파생 규칙) 추가(`admin-reservations.int.test.ts`) — **`console` `[재시도]` `DEAD` 한정 노출·`텔레그램 실패 (N)` 칩 반영 가능**.
   - **알림 로그 오류 전문:** `email_logs`·`telegram_logs.error_message`와 `outbox_jobs.last_error`가 500자 절단 대신 제공사 응답 본문 전체(8KB 상한, `…[truncated N chars]`)를 저장한다. 예약 상세 `emailLogs[]`에 `providerMessageId` 추가, `emailLogs[]`·`telegramLogs[]` OpenAPI 스키마 명시 — **`console` 반영 가능**.
 
 ---
