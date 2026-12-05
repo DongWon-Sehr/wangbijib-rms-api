@@ -16,6 +16,7 @@ import { registerCors } from './infra/http/cors.js';
 import { registerErrorHandlers } from './infra/http/errors.js';
 import { RateLimiter } from './infra/http/rate-limit.js';
 import { loggerOptions } from './infra/logger/pino.js';
+import { adminOpsRoutes } from './modules/admin-ops/routes.js';
 import { adminReservationRoutes } from './modules/admin-reservations/routes.js';
 import { adminAuthRoutes } from './modules/auth/routes.js';
 import { publicBranchRoutes } from './modules/branches/routes.js';
@@ -200,6 +201,14 @@ export async function buildApp(deps: AppDeps) {
     consoleOrigin: env.CONSOLE_ORIGIN,
     ...(env.PAYPAL_WEBHOOK_ID ? { paypalWebhookId: env.PAYPAL_WEBHOOK_ID } : {}),
     ...(notificationConfig ? { notifications: notificationConfig } : {}),
+  });
+  await app.register(adminOpsRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    eventBus,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    ...(env.DATA_GO_KR_SERVICE_KEY ? { dataGoKrServiceKey: env.DATA_GO_KR_SERVICE_KEY } : {}),
   });
 
   return app;

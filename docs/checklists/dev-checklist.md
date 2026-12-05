@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.12.05 10:06:10  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.05 10:13:40  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -114,10 +114,10 @@
 
 ## 5. 운영 기능
 
-- [ ] 지점·운영시간·슬롯 오버라이드 API (7절)
-- [ ] 공휴일: 특일정보 API 동기화 배치·수동 동기화, 수동 공휴일 ([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 4.1절)
-- [ ] 메일 템플릿·바운스·사용자 관리·감사 로그·통계 API (8절)
-- [ ] 텔레그램 채널 설정 API(`ADMIN`)
+- [x] 지점·운영시간·슬롯 오버라이드 API (7절)
+- [x] 공휴일: 특일정보 API 동기화 배치·수동 동기화, 수동 공휴일 ([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 4.1절)
+- [x] 메일 템플릿·바운스·사용자 관리·감사 로그·통계 API (8절)
+- [x] 텔레그램 채널 설정 API(`ADMIN`)
 - [ ] 호스트 스크립트: `ops/backup-db.sh`, `ops/check-host.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
