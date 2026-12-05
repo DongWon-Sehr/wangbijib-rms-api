@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.05 15:59:34  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.05 16:03:40  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -150,3 +150,24 @@
 - [ ] prod 서버 `/opt/wangbijib/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
 - [ ] 전환 절차는 [setup-checklist.md](setup-checklist.md) 3절
+
+## 보안 취약점 점검 (전 단계 공통)
+
+3개 레포(`api` · `booking` · `console`)를 [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) · [infrastructure.md](../architecture/infrastructure.md) 및 OWASP ASVS · Top 10 기준으로 점검한다. 기능 코드가 바뀌는 중에는 기준선 점검 결과를 아래 "보안 점검 결과"에 기록하고, 기능 PR 머지 후 재점검·수정한다. dev 환경 점검은 비파괴·저속(헤더·TLS·CORS 확인)으로만 하며 운영(`prod`) 대상 점검은 하지 않는다.
+
+- [ ] 의존성: `pnpm audit`(prod·전체), GitHub Dependabot 알림 — 3개 레포
+- [ ] 시크릿: git 히스토리 시크릿 스캔, `.gitignore`(`.env`, `seed/*.local.*`) 점검
+- [ ] 인증·세션: 쿠키 플래그(`HttpOnly` · `Secure` · `SameSite`), 슬라이딩·절대 만료, OAuth `state`(·PKCE)
+- [ ] CSRF: 모든 상태 변경 라우트 보호 여부
+- [ ] 권한: 관리자 라우트 RBAC · 지점 범위(IDOR)
+- [ ] 관리 링크 토큰: HMAC 강도, 타이밍 안전 비교
+- [ ] 입력 검증(Zod) 전 라우트, SQL 인젝션(raw `sql` 사용처), 메일·텔레그램 템플릿 HTML 인젝션, SSRF
+- [ ] Webhook 서명 검증(PayPal verify API, Brevo 시크릿), Rate Limit, 멱등성 키 남용
+- [ ] 로그 PII 레닥션(Pino), 에러 메시지 노출, CORS, API 보안 헤더
+- [ ] 인프라: Docker(비루트·이미지), Caddy TLS·헤더, GitHub Actions(액션 고정·권한·시크릿 노출·`pull_request_target`), 배포 스크립트 인젝션(커밋 메시지 → 셸·텔레그램)
+- [ ] 프론트(`booking` · `console`): XSS 싱크(`dangerouslySetInnerHTML`, 템플릿 미리보기 sanitize), `public/_headers` CSP · `frame-ancestors`, 토큰 저장 위치, 오픈 리다이렉트, 서드파티 스크립트(Turnstile · PayPal SDK)
+- [ ] dev 환경 HTTP 보안 헤더 · TLS · CORS (`dev-api.` · `dev-booking.` · `dev-admin.`)
+
+### 보안 점검 결과
+
+기준선 점검 후 심각도(High · Medium · Low)·위치·권장 수정·상태(수정 PR / 2차 수정 예정 / 위험 수용)를 기록한다.
