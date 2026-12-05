@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.13  
-**최근작성일:** 2026.12.05 16:12:06  
+**버전:** Draft 0.14  
+**최근작성일:** 2026.12.05 16:19:43  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -129,7 +129,7 @@ sequenceDiagram
    - **고객 안내:** 기존 홀드 해제가 카드사에 반영되기까지 3~7영업일이 걸릴 수 있어 고객 카드에 일시적으로 홀드 2건(기존 + 신규)이 보일 수 있다. 관리 화면 결과 안내와 `BOOKING_MODIFIED` 메일에 이를 명시한다.
    - 고객이 재가승인 결제 중 이탈하거나 15분 TTL이 경과하거나 승인이 실패하면 교체 주문만 `EXPIRED` 처리되며 **기존 확정 예약(원래 인원)과 기존 가승인은 전혀 훼손되지 않고 유지** 된다. (대기 중 대상 슬롯이 마감되었거나 TTL 경과 직후 지연 승인이 도착한 경우, 방금 승인된 새 `authorizationId`를 즉시 자동 `Void`하고 기존 확정 예약·기존 가승인을 유지한 채 `409 SLOT_FULL` 또는 `409 PAYMENT_TTL_EXPIRED`를 반환한다.)
    - **대기 주문 1건 원칙 및 버전 고정 (경합 방지):**
-     - 예약당 결제 대기(`CREATED`) `INCREMENTAL` 주문은 최대 1건이다(부분 유니크 인덱스 `uq_reservation_payments_one_pending_incremental`). 대기 중 새 `PATCH`가 오면 기존 대기 주문을 `EXPIRED`로 대체한 뒤 처리한다(미승인 주문이므로 카드 홀드 없음).
+     - 예약당 결제 대기(`CREATED`) `INCREMENTAL` 주문은 최대 1건이다(부분 유니크 인덱스 `uq_reservation_payments_one_pending_incremental`). 대기 중 새 `PATCH`가 오면 기존 대기 주문을 `EXPIRED`로 대체한 뒤 처리한다(미승인 주문이므로 카드 홀드 없음). 동시에 도착한 여러 `PATCH`는 대기 주문 기록 트랜잭션에서 예약 행 잠금(`SELECT … FOR UPDATE`)으로 직렬화되어 모두 `200 OK`를 받고, 마지막에 기록된 주문만 `CREATED`로 남는다(유니크 인덱스 충돌로 `500`이 나지 않음).
      - 교체 주문 생성 시 현재 `reservations.version`을 `base_version`에 저장한다. 대기 중 고객·관리자의 다른 변경으로 `version`이 바뀌면 그 대기 주문은 즉시 `EXPIRED` 처리된다.
      - `authorize-additional` 처리 시 같은 `orderId`의 결제 행이 `CHECKOUT.ORDER.APPROVED` Webhook(3.1절 Step 4')으로 이미 `AUTHORIZED` 확정·반영되었으면 PayPal을 재호출하지 않고 확정 결과를 `200 OK`로 그대로 반환한다. 요청 주문이 현재 대기 주문과 다르거나(대체되어 `EXPIRED`된 주문 등) `base_version`이 현재 `version`과 다르면 PayPal `Authorize`를 호출하지 않고 `409 VERSION_CONFLICT`를 반환한다. `Authorize` 호출 후 확정 트랜잭션에서 버전 불일치가 발견되면 방금 승인된 새 가승인을 `PAYPAL_VOID` outbox 작업으로 해제하고(기존 가승인은 유지) 동일하게 `409 VERSION_CONFLICT`를 반환한다. 이로써 오래된 `pending_changes_json`이 이후 변경(예: `notes` 수정)을 덮어쓰지 않는다.
 3. **단일 활성 가승인 원칙:**

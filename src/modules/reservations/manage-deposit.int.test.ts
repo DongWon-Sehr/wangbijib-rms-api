@@ -343,6 +343,20 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     expect(logs[0]!.changesJson).toMatchObject({ pax: { before: 12, after: 25 }, deposit: { before: 100, after: 200 } });
   });
 
+  it('concurrent re-authorization PATCHes are serialized: both succeed, exactly one pending order remains', async () => {
+    const s = await seed({ reservedDate: '2026-12-10', pax: 12, depositUsd: 100 });
+    const results = await Promise.all([
+      patch(s.token, { version: 1, pax: 22 }),
+      patch(s.token, { version: 1, pax: 25 }),
+      patch(s.token, { version: 1, pax: 28 }),
+    ]);
+    expect(results.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+    const incremental = (await paymentsOf(s.id)).filter((p) => p.paymentKind === 'INCREMENTAL');
+    expect(incremental).toHaveLength(3);
+    expect(incremental.filter((p) => p.status === 'CREATED')).toHaveLength(1);
+    expect(incremental.filter((p) => p.status === 'EXPIRED')).toHaveLength(2);
+  });
+
   it('8 -> 9+ increase on a no-deposit booking requires a first authorization', async () => {
     const s = await seed({ reservedDate: '2026-12-11', pax: 6 });
     const res = await patch(s.token, { version: 1, pax: 10 });

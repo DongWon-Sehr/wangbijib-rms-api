@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.29  
-**최근작성일:** 2026.12.05 16:21:09  
+**버전:** Draft 0.30  
+**최근작성일:** 2026.12.05 16:26:03  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -138,6 +138,7 @@
 - [x] 정기 배치 7종 완비: `cleanup-expired-sessions`(+만료 `idempotency_keys`), `purge-rejected-users`(7일 리마인더·30일 자동 거절·90일 마스킹 삭제), `anonymize-old-pii`(1년), `sync-public-holidays`(월 1회 자동), 만료 배치 `version + 1`·`INCREMENTAL` 만료 감사 로그, 리더 락 누수 수정(트랜잭션 범위 락), 배치 실패 `[시스템]` 경보, 관리자 가입 대기 `[업무]` 알림
 - [x] PayPal Webhook + `webhook_events` 멱등성 (9절, 5.3절) — 배포 후 PayPal 앱에 URL 등록 (setup-checklist)
 - [x] Webhook 이벤트 처리 확장: `AUTHORIZATION.CREATED`(TTL 경과 지연 승인 Void), `CAPTURE.COMPLETED`/`DENIED`/`REFUNDED`, `AUTHORIZATION.EXPIRED` 활성 가승인만 `deposit_status` 반영 (api 9.1절)
+- [x] `paypal/authorize` 금액·통화 불일치 응답을 문서대로 `422 PAYMENT_AUTHORIZATION_FAILED`로 정정(기존 `400`), 동시 재가승인 `PATCH`의 대기 주문 유니크 충돌(`500`)을 예약 행 잠금으로 직렬화
 - [x] Outbox Split-brain 정합화: 재시도 작업은 PayPal 호출 전 `getAuthorization`/`getCapture`로 실제 상태 조회 후 DB만 수렴(`PAYMENT_RECONCILE`), 불일치는 `[시스템]` `PG_DB_MISMATCH` (결제 정책 6.4절)
   - [ ] *(보류 — Sandbox)* PayPal Sandbox 웹훅 시뮬레이터로 `PAYMENT.CAPTURE.*`·`AUTHORIZATION.CREATED` 실제 payload 필드(`supplementary_data.related_ids`, 환불 `links[rel=up]`, `seller_payable_breakdown.total_refunded_amount`) 확인. 웹훅 구독 목록에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED`·`DENIED`·`REFUNDED` 포함 여부 확인 (setup-checklist)
 

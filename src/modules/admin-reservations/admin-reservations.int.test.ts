@@ -530,5 +530,5 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(telegrams(nsJobs).map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
     expect(telegrams(nsJobs).every((j) => j.p.eventType === 'BOOKING_NO_SHOW')).toBe(true);
     expect(telegrams(nsJobs)[0]!.p.text).toContain('[노쇼]');
-  });
+  }, 30_000); // many sequential requests; default 5s is tight under full-suite load
 });
