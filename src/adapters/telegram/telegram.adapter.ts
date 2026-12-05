@@ -15,6 +15,7 @@ export class TelegramBotAdapter implements TelegramNotifierPort {
       body: JSON.stringify({
         chat_id: input.chatId,
         text: input.text,
+        ...(input.parseMode ? { parse_mode: input.parseMode } : {}),
         disable_web_page_preview: true,
       }),
     });
@@ -53,7 +54,11 @@ export class DevGuardTelegramAdapter implements TelegramNotifierPort {
       return { messageId: null, skipped: true };
     }
     const text = input.text.startsWith('[DEV]') ? input.text : `[DEV] ${input.text}`;
-    return this.inner.sendMessage({ chatId, text });
+    return this.inner.sendMessage({
+      chatId,
+      text,
+      ...(input.parseMode ? { parseMode: input.parseMode } : {}),
+    });
   }
 }
 

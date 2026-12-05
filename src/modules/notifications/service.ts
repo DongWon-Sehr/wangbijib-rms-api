@@ -143,6 +143,7 @@ export async function enqueueReservationEventNotifications(
           targetLabel: `BRANCH(${branch.nameI18n.ko})`,
           eventType,
           text,
+          parseMode: 'HTML',
           branchId: reservation.branchId,
         },
       });
@@ -157,6 +158,7 @@ export async function enqueueReservationEventNotifications(
           targetLabel: 'HQ',
           eventType,
           text,
+          parseMode: 'HTML',
           branchId: reservation.branchId,
         },
       });
@@ -620,6 +622,7 @@ export async function resendTelegramNotification(
       const res = await outboxDeps.telegram.sendMessage({
         chatId,
         text,
+        parseMode: 'HTML',
         targetLabel: target === 'BRANCH' ? `BRANCH(${row.branch.nameI18n.ko})` : 'HQ',
       });
       const status = res.skipped ? 'SKIPPED' : 'SENT';

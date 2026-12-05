@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.9  
-**최근작성일:** 2026.12.04 11:51:50  
+**버전:** Draft 0.10  
+**최근작성일:** 2026.12.05 15:31:36  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -88,6 +88,8 @@
 > - **위약금 100% (`Full Capture`, D-1·당일 취소):** 위약금 비율(`100%`), 전액 청구 금액(`[[penalty_amount]]`), 해제 금액 `$0 USD` (환불 불가)를 명확히 안내한다.
 >
 > **변경 알림 본문 자동 생성 (수동 메모 대체):** 예약 변경 알림(고객 셀프·관리자 수정)과 본사 `[지점 이동]` 알림은 감사 로그 `changes_json`의 변경 전·후 값으로 "변경 내역"을 자동 생성한다(대상: 지점, 날짜, 시간, 인원, 고객 요청사항, 보증금 상태 — 예: `지점: 명동 중앙점 → 시청점`). 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다. 메시지 세부 포맷(태그 `[신규]`/`[변경]`/`[취소]`/`[노쇼]`/`[지점 이동]`, 변경 항목 `이전 → 이후` 나열 + 현재 상태 1줄 요약 + 콘솔 링크)은 초안이며 구현 단계에서 확정한다.
+>
+> **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} {태그} {지점} 예약알림` ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 보증금: {상태}` — **단체(9인+) 보증금 예약만** 표시하고 보증금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역·고객메모·관리자메모(있을 때) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시한다. `local`/`dev`의 `[DEV]` 접두어는 그대로 유지된다.
 >
 > **텔레그램 메시지 본문 보안 원칙:** 텔레그램 알림에는 예약번호, 지점명, 일시, 인원, 고객명, 연락처, 보증금 상태, `notes`(고객 요청사항), `internal_notes`(직원 공유 메모)를 포함할 수 있으나, **`private_notes`(내부 전용 비공개 메모)와 비회원 관리 링크 원본 토큰(`manage_url`)은 절대 포함하지 않는다.**
 

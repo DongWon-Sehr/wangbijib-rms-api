@@ -1,4 +1,5 @@
 import { maskPhone } from '../auth/pii-masking.js';
+import { getKstDayOfWeek } from '../slots/policy.js';
 
 export type SystemEmailTemplateCode =
   | 'BOOKING_CONFIRMED'
@@ -318,22 +319,34 @@ const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
   '[재발송]': '🔁',
 };
 
+const KO_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+// "2026-12-07", "18:30" -> "2026-12-07 (월) 6:30 PM" (reservedDate is already a KST calendar date).
+export function formatKoVisitDateTime(reservedDate: string, slotTime: string): string {
+  const [h = 0, m = 0] = slotTime.split(':').map(Number);
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${reservedDate} (${KO_WEEKDAYS[getKstDayOfWeek(reservedDate)]}) ${hour12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+// Output is Telegram HTML (send with parseMode 'HTML'): every interpolated value is escaped.
 // Never includes privateNotes or customer manageUrl (notification-and-template-policy.md 2).
 export function formatReservationTelegramText(input: TelegramReservationMessageInput): string {
   const shortBranch = input.branchNameKo.replace('왕비집', '').trim() || input.branchNameKo;
   const emoji = TAG_EMOJI[input.tag] ?? 'ℹ️';
   const lines = [
-    `${emoji} ${input.tag} ${shortBranch} 예약알림`,
-    `- 방문일: ${input.reservedDate} ${input.slotTime} (KST)`,
-    `- 이름: ${input.guestName}`,
+    `${emoji} ${escapeHtml(input.tag)} ${escapeHtml(shortBranch)} 예약알림`,
+    `- 예약번호: ${escapeHtml(input.reservationCode)}`,
+    `- 방문일: ${escapeHtml(formatKoVisitDateTime(input.reservedDate, input.slotTime))}`,
+    `- 이름: ${escapeHtml(input.guestName)}`,
     `- 인원: ${input.pax}명`,
-    `- 연락처: ${maskPhone(input.guestPhone)}`,
-    `- 보증금: ${input.depositStatus}`,
+    `- 연락처: ${escapeHtml(maskPhone(input.guestPhone))}`,
   ];
-  if (input.extraLine) lines.push(`- ${input.extraLine}`);
-  if (input.notes) lines.push(`- 고객메모:\n${input.notes}`);
-  if (input.internalNotes) lines.push(`- 관리자메모:\n${input.internalNotes}`);
-  lines.push(`\n- 예약번호: ${input.reservationCode}`);
-  if (input.consoleUrl) lines.push(input.consoleUrl);
+  // Deposit only exists for 9+ group bookings; 'NA' means no deposit, so omit the line.
+  if (input.depositStatus !== 'NA') lines.push(`- 보증금: ${escapeHtml(input.depositStatus)}`);
+  if (input.extraLine) lines.push(`- ${escapeHtml(input.extraLine)}`);
+  if (input.notes) lines.push(`- 고객메모:\n${escapeHtml(input.notes)}`);
+  if (input.internalNotes) lines.push(`- 관리자메모:\n${escapeHtml(input.internalNotes)}`);
+  const href = sanitizeHttpsUrl(input.consoleUrl);
+  if (href) lines.push(`\n<a href="${href}">예약 상세보기</a>`);
   return lines.join('\n');
 }
