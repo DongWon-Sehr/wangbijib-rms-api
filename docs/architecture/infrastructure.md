@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.35  
-**최근작성일:** 2026.12.05 16:01:15  
+**버전:** Draft 0.36  
+**최근작성일:** 2026.12.05 16:14:25  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -171,6 +171,8 @@ api.wangbijib-restaurant.com {
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
         -Server
     }
 
@@ -188,8 +190,11 @@ api.wangbijib-restaurant.com {
 
 dev-api.wangbijib-restaurant.com {
     header {
+        Strict-Transport-Security "max-age=31536000"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
         -Server
     }
 
@@ -206,6 +211,7 @@ dev-api.wangbijib-restaurant.com {
 }
 ```
 
+- **보안 응답 헤더:** API는 JSON만 반환하므로 `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, HSTS(`dev`·`prod` 공통)를 Caddy에서 일괄 부여한다. Caddy는 bind mount된 `Caddyfile` 변경을 감지하지 않으므로 배포 스크립트가 동기화 후 `caddy reload`를 실행한다.
 - **실시간 SSE 스트리밍 버퍼링 방지:** `/api/v1/admin/events`(`text/event-stream`) 경로는 `encode gzip zstd` 압축 버퍼링 대상에서 제외하고 `reverse_proxy`에 `flush_interval -1`을 설정해 관리자 콘솔 실시간 무효화 이벤트와 하트비트(30초 간격 `: keep-alive` 주석 프레임)가 지연 없이 즉시 전달되도록 보장한다.
 - **신뢰 프록시(`TRUST_PROXY=true`):** Fastify에서 `trustProxy: true`를 활성화해 Caddy가 전달하는 `X-Forwarded-For` 기반 실제 클라이언트 IP를 Rate Limiting 및 감사 로그(`activity_logs.ip`)에 정확히 기록한다.
 - **CORS 및 봇 방어:** 허용 Origin은 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발은 `dev-booking.`·`dev-admin.`)만 명시적으로 허용하며, API 애플리케이션 Rate Limiting과 Cloudflare Turnstile을 조합한다. API는 Cloudflare 프록시 뒤에 있지 않으므로(Squarespace DNS → OCI 직결) Cloudflare 봇 차단 기능 대신, 예약 흐름 진입 시 Turnstile로 발급하는 30분 예약 세션 토큰(`X-Booking-Session`)으로 슬롯 조회·예약 생성을 보호한다([reservation-api.md](../api/reservation-api.md) 4.1.1절).
