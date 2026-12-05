@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.20  
-**최근작성일:** 2026.12.05 19:33:31  
+**버전:** Draft 0.21  
+**최근작성일:** 2026.12.05 22:02:18  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -31,7 +31,7 @@
 | **알림 채널** (본사) | DB `telegram_channels.code = 'ALERT'` (`ADMIN` 전용 조회·수정) | `ALERT` | 누군가의 확인·조치가 필요한 경보. 본문 첫 줄에 태그를 붙인다 |
 
 - **`[업무]` 태그 (직원 조치 필요):** 관리자 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 이메일 반송(바운스), 위약금 승인 거절(`CAPTURE_DECLINED`), 보증금 환불(`Refund`) 실행, 지연 승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`).
-  - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users`)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
+  - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users&status=PENDING` — 콘솔이 `status`를 읽어 승인 대기 목록을 연다)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
 - **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, 배치 실패, PayPal 가승인 만료(`PAYMENT.AUTHORIZATION.EXPIRED` — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 생략하고 구조화 에러 로그를 남기며, 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
@@ -140,6 +140,7 @@
 
 - **자동 메일 (코드 관리):** 시스템이 자동 발송하는 메일은 API 코드베이스의 버전 관리 템플릿(로케일별 i18n 파일)으로 렌더링한다. DB에 저장하지 않으며 콘솔에서 조회·수정할 수 없고, 문구 변경은 코드 수정 후 배포로만 반영한다.
   - **자동 메일 코드:** `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED` (관리자 지점 이동 안내 — 새 지점·일시·인원, 새 예약번호, 새 관리 링크, 보증금 보유 시 "가승인은 새 예약으로 그대로 이전됨" 안내. 기존 관리 링크는 이동된 원래 예약 안내 화면만 표시)
+  - **고객 문구 원칙 (영문):** 결제 업계 용어·enum을 쓰지 않는다 — captured → "charged to your card", voided → "released", authorization hold → "temporary hold on your card". 결제되지 않은 가승인 해제에는 "refund"를 쓰지 않고 "You have not been charged."로 안내하며, "refund"는 청구된 금액을 돌려줄 때(`DEPOSIT_REFUNDED`)만 쓴다. `DEPOSIT_CAPTURED`는 "a cancellation fee of $50 USD (50% of your $100 USD deposit) has been charged to your card for reservation {code}. The remaining $50 USD hold has been released and will not be charged."(100%면 둘째 문장 생략; 템플릿 컨텍스트에 취소/노쇼 구분이 없어 노쇼도 "cancellation fee"로 안내). 상세 표의 보증금 라벨은 `Deposit`.
   - **발송 이력:** `email_logs.system_template_code`에 코드를 기록하고 `email_logs.template_id`는 `NULL`로 둔다.
 - **직원 수동 템플릿 (DB):** `mail_templates` 테이블은 지점 운영·고객 응대 목적의 직원 수동 템플릿만 저장한다(구분 컬럼·시스템 코드 없음). 수동 발송 이력은 `email_logs.template_id`로 연결한다.
 - **대체 지점 필요 여부 명시 (`requires_alt_branch BOOLEAN`):** 대체 지점 선택 필수 여부는 명시적 DB 컬럼 **`requires_alt_branch BOOLEAN NOT NULL DEFAULT false`** 로 선언한다. `requires_alt_branch = true`인 템플릿 발송 시 `altBranchId`가 누락되면 `400 VALIDATION_ERROR`를 반환한다.

@@ -144,7 +144,7 @@ export async function authorizePublicReservation(
     triggerOutboxImmediate(deps.notifications.outbox);
     throw new ConflictError(
       'PAYMENT_TTL_EXPIRED',
-      'Payment checkout window (15 minutes) expired. Any authorization hold has been automatically voided.',
+      'Payment checkout window (15 minutes) expired. Any temporary hold on your card has been automatically released, and you have not been charged.',
     );
   }
 

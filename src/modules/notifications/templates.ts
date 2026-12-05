@@ -66,7 +66,7 @@ export function sanitizeHttpsUrl(url: string | null | undefined): string {
 /** Telegram HTML line linking the console users tab (approve/reject). https only: local/http origins get plain text (">" pre-escaped). */
 export function consoleUserApprovalLine(consoleOrigin: string | undefined): string {
   const href = consoleOrigin?.startsWith('https://')
-    ? sanitizeHttpsUrl(`${consoleOrigin.replace(/\/$/, '')}/settings?tab=users`)
+    ? sanitizeHttpsUrl(`${consoleOrigin.replace(/\/$/, '')}/settings?tab=users&status=PENDING`)
     : '';
   return href ? `<a href="${href}">승인 페이지 열기</a>` : '콘솔 설정 &gt; 사용자에서 승인·거절해 주세요.';
 }
@@ -127,7 +127,7 @@ const LABELS = {
     when: 'Date & Time (KST)',
     guests: 'Guests',
     address: 'Address',
-    deposit: 'Deposit Hold',
+    deposit: 'Deposit',
     notes: 'Special Request',
     manage: 'Manage / Modify Reservation',
     openManage: 'Open Manage Page',
@@ -266,19 +266,28 @@ function copyEn(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
         intro: `Dear ${name}, your reservation (${rc}) has been cancelled.`,
         extra:
           (ctx.depositAmountUsd ?? 0) > 0
-            ? `<strong>Deposit Summary:</strong> Penalty ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}), Released ${formatUsd(ctx.releaseAmountUsd)}. Card issuer reflection may take 3–7 business days.`
+            ? `<strong>Deposit:</strong> ${
+                (ctx.penaltyAmountUsd ?? 0) > 0
+                  ? `Cancellation fee ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}) charged to your card.${(ctx.releaseAmountUsd ?? 0) > 0 ? ` The remaining ${formatUsd(ctx.releaseAmountUsd)} hold has been released and will not be charged.` : ''}`
+                  : `The temporary hold on your card (${formatUsd(ctx.releaseAmountUsd)}) has been released. You have not been charged.`
+              } Your card statement may take 3–7 business days to update.`
             : '',
       };
     case 'MANAGE_LINK_RESEND':
       return { subject: `[Wangbijib] Your Upcoming Reservation Link(s)`, heading: 'Manage Your Reservation', intro: 'Here are your active upcoming reservations at Wangbijib:', details: false };
     case 'DEPOSIT_VOIDED':
-      return { subject: `[Wangbijib] Deposit Hold Released (${ctx.reservationCode})`, heading: 'Deposit Hold Released', intro: `Dear ${name}, your deposit hold (${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}) has been fully released ($0 charged). Reflection on your card statement may take 3–7 business days.` };
-    case 'DEPOSIT_CAPTURED':
-      return { subject: `[Wangbijib] Deposit Penalty Charged (${ctx.reservationCode})`, heading: 'Deposit Penalty Charged', intro: `Dear ${name}, a deposit penalty of ${formatUsd(ctx.penaltyAmountUsd)} (${ctx.penaltyRate ?? 100}%) has been captured for reservation ${rc}.` };
+      return { subject: `[Wangbijib] Deposit Hold Released (${ctx.reservationCode})`, heading: 'Deposit Hold Released', intro: `Dear ${name}, the temporary hold on your card (${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}) has been fully released. You have not been charged. Your card statement may take 3–7 business days to update.` };
+    case 'DEPOSIT_CAPTURED': {
+      // Context has no capture reason (cancel vs no-show), so the fee name stays neutral.
+      const rate = ctx.penaltyRate ?? 100;
+      const remaining = (ctx.depositAmountUsd ?? 0) - (ctx.penaltyAmountUsd ?? 0);
+      const released = rate < 100 && remaining > 0 ? ` The remaining ${formatUsd(remaining)} hold has been released and will not be charged.` : '';
+      return { subject: `[Wangbijib] Cancellation Fee Charged (${ctx.reservationCode})`, heading: 'Cancellation Fee Charged', intro: `Dear ${name}, a cancellation fee of ${formatUsd(ctx.penaltyAmountUsd)} (${rate}% of your ${formatUsd(ctx.depositAmountUsd)} deposit) has been charged to your card for reservation ${rc}.${released}` };
+    }
     case 'DEPOSIT_REFUNDED':
       return { subject: `[Wangbijib] Deposit Refunded (${ctx.reservationCode})`, heading: 'Deposit Refunded', intro: `Dear ${name}, a refund of ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)} has been processed for reservation ${rc}.` };
     case 'PAYMENT_EXPIRED_VOIDED':
-      return { subject: `[Wangbijib] Expired Hold Automatically Released (${ctx.reservationCode})`, heading: 'Expired Payment Hold Released', intro: `Dear ${name}, because the 15-minute checkout window expired before confirmation, your authorization hold (${formatUsd(ctx.depositAmountUsd)}) was automatically voided ($0 charged).` };
+      return { subject: `[Wangbijib] Card Hold Released (${ctx.reservationCode})`, heading: 'Card Hold Released', intro: `Dear ${name}, because the 15-minute checkout window expired before your reservation was confirmed, the temporary hold on your card (${formatUsd(ctx.depositAmountUsd)}) was automatically released. You have not been charged.` };
   }
 }
 

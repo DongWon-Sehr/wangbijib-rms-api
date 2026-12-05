@@ -219,7 +219,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     const cancelMail = all.find(
       (j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'BOOKING_CANCELLED',
     )!;
-    expect((cancelMail.payloadJson as { html: string }).html).toContain('Penalty 0%');
+    expect((cancelMail.payloadJson as { html: string }).html).toContain('You have not been charged.');
     // Cancel-time void is covered by the cancel mail: no separate DEPOSIT_VOIDED mail.
     expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED']);
 

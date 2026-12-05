@@ -85,17 +85,20 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
   });
 
   it('deposit-bearing templates show the right amounts (payment-and-deposit-policy.md 4 notifications)', () => {
-    expect(renderSystemEmail('DEPOSIT_VOIDED', base).html).toContain('($75 USD) has been fully released ($0 charged)');
+    expect(renderSystemEmail('DEPOSIT_VOIDED', base).html).toContain('($75 USD) has been fully released. You have not been charged.');
     const { releaseAmountUsd: _r, ...noRelease } = base;
     expect(renderSystemEmail('DEPOSIT_VOIDED', noRelease).html).toContain('$150 USD');
-    expect(renderSystemEmail('DEPOSIT_CAPTURED', base).html).toContain('deposit penalty of $75 USD (50%)');
+    expect(renderSystemEmail('DEPOSIT_CAPTURED', base).html).toContain('a cancellation fee of $75 USD (50% of your $150 USD deposit) has been charged to your card');
+    expect(renderSystemEmail('DEPOSIT_CAPTURED', base).html).toContain('The remaining $75 USD hold has been released and will not be charged.');
+    expect(renderSystemEmail('DEPOSIT_CAPTURED', { ...base, penaltyRate: 100, penaltyAmountUsd: 150 }).html).not.toContain('remaining');
     expect(renderSystemEmail('DEPOSIT_REFUNDED', base).html).toContain('a refund of $75 USD');
-    expect(renderSystemEmail('PAYMENT_EXPIRED_VOIDED', base).html).toContain('($150 USD) was automatically voided ($0 charged)');
+    expect(renderSystemEmail('PAYMENT_EXPIRED_VOIDED', base).html).toContain('($150 USD) was automatically released. You have not been charged.');
     const cancelled = renderSystemEmail('BOOKING_CANCELLED', base).html;
-    expect(cancelled).toContain('Penalty 50% ($75 USD), Released $75 USD');
-    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, depositAmountUsd: 0 }).html).not.toContain('Deposit Summary');
-    expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).toContain('Deposit Hold');
-    expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, depositAmountUsd: 0 }).html).not.toContain('Deposit Hold');
+    expect(cancelled).toContain('Cancellation fee 50% ($75 USD) charged to your card. The remaining $75 USD hold has been released');
+    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, penaltyRate: 0, penaltyAmountUsd: 0, releaseAmountUsd: 150 }).html).toContain('($150 USD) has been released. You have not been charged.');
+    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, depositAmountUsd: 0 }).html).not.toContain('Deposit:');
+    expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).toContain('>Deposit<');
+    expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, depositAmountUsd: 0 }).html).not.toContain('>Deposit<');
   });
 
   it('manage link button only for https/localhost URLs; notes keep line breaks after escaping', () => {
@@ -186,7 +189,7 @@ describe('Telegram reservation text (policy 3 예약 텔레그램 메시지 포�
 describe('consoleUserApprovalLine (admin signup pending alerts)', () => {
   it('links the console users tab for an https origin (trailing slash tolerated)', () => {
     expect(consoleUserApprovalLine('https://console.example.com/')).toBe(
-      '<a href="https://console.example.com/settings?tab=users">승인 페이지 열기</a>',
+      '<a href="https://console.example.com/settings?tab=users&amp;status=PENDING">승인 페이지 열기</a>',
     );
   });
 
