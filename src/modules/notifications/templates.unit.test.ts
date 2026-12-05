@@ -116,9 +116,30 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(html).toContain('href="https://b/r/2"');
   });
 
-  // Gap: policy 4.1 lists `ko` as 1차 지원 locale for automatic mail, but renderSystemEmail has no locale parameter
-  // (English only = the documented fallback). Owned by the notifications feature area.
-  it.todo('renders ko locale automatic mails and falls back to en for ja/zh (policy 4.1 지원 언어)');
+  it.each(ALL_CODES)('renders %s in ko for locale=ko and falls back to en for ja/zh (policy 4.1 지원 언어)', (code) => {
+    const ko = renderSystemEmail(code, { ...base, locale: 'ko' });
+    expect(ko.subject.startsWith('[왕비집] ')).toBe(true);
+    expect(ko.html).toContain('<html lang="ko">');
+    expect(ko.html).toContain('한국 표준시');
+    expect(ko.html).not.toContain('Dear ');
+    expect(ko.html).not.toContain('undefined');
+    expect(renderSystemEmail(code, { ...hostile, locale: 'ko' }).html).not.toContain('<script>');
+    if (code !== 'MANAGE_LINK_RESEND') {
+      expect(ko.subject).toContain(base.reservationCode);
+      expect(ko.html).toContain('Alice Kim님');
+      expect(ko.html).toContain('예약번호');
+    }
+    for (const locale of ['ja', 'zh', 'en', null]) {
+      expect(renderSystemEmail(code, { ...base, locale })).toEqual(renderSystemEmail(code, base));
+    }
+  });
+
+  it('ko amounts and deposit summary', () => {
+    const ko = { ...base, locale: 'ko' };
+    expect(renderSystemEmail('BOOKING_CANCELLED', ko).html).toContain('위약금 50% ($75 USD), 해제 $75 USD');
+    expect(renderSystemEmail('DEPOSIT_CAPTURED', ko).html).toContain('보증금 위약금 $75 USD (50%)');
+    expect(renderSystemEmail('BOOKING_CONFIRMED', ko).html).toContain('예약 확인 / 변경하기');
+  });
 });
 
 describe('manual template variables (policy 5 치환 변수)', () => {

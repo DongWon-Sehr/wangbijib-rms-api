@@ -26,12 +26,14 @@ NAME="wangbijib-restore-$$"
 docker run -d --rm --name "$NAME" -e POSTGRES_PASSWORD=restore -e POSTGRES_DB=restore postgres:16-alpine >/dev/null
 [[ $KEEP -eq 1 ]] || trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 
-# pg_isready passes during the image's init restart; wait for the final server
-for _ in $(seq 1 60); do
-  if grep -q 'PostgreSQL init process complete' <<<"$(docker logs "$NAME" 2>&1)" \
-    && docker exec "$NAME" pg_isready -U postgres -d restore >/dev/null 2>&1; then break; fi
+# TCP check: the image's init-phase temp server is socket-only, so only the final server answers on 127.0.0.1.
+WAIT="${RESTORE_WAIT_SECONDS:-60}"
+ready=0
+for _ in $(seq 1 "$WAIT"); do
+  if docker exec "$NAME" pg_isready -h 127.0.0.1 -U postgres -d restore >/dev/null 2>&1; then ready=1; break; fi
   sleep 1
 done
+[[ $ready -eq 1 ]] || { echo "restore postgres not ready within ${WAIT}s" >&2; exit 1; }
 
 age -d -i "$IDENTITY" "$FILE" \
   | docker exec -i "$NAME" pg_restore -U postgres -d restore --no-owner --no-privileges --exit-on-error

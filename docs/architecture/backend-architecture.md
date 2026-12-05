@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.13  
-**최근작성일:** 2026.12.05 16:30:13  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.05 17:11:39  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -96,10 +96,10 @@ flowchart LR
    - `APP_ENV !== 'prod'`인데 `PAYPAL_ENV === 'live'`이면 프로세스 즉시 종료.
    - `APP_ENV === 'prod'`인데 필수 시크릿(`APP_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_API_KEY`, `TELEGRAM_BOT_TOKEN`)이 누락되면 부팅 실패. 텔레그램 채널 chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`) 값이므로 기동 검증 대상이 아니다. 런타임에 `ALERT`가 `NULL`이면 알림 채널 메시지를 태그 유지한 채 `HQ`로 폴백 발송하고, `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
 2. **이메일 가드레일 (`DevGuardEmailAdapter`):**
-   - `EMAIL_DRY_RUN=true`이거나 수신자 이메일이 `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS`에 포함되지 않으면 Brevo API를 호출하지 않고 `[DRY-RUN]` 구조화 로그 및 `email_logs` 기록만 수행한다. 허용 목록에 포함된 수신자에게는 제목에 `[DEV]` 접두사를 붙여 실제 발송한다.
+   - `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 Dry-Run(로그·`email_logs` 기록만), `false`이면 제목에 `[DEV]` 접두사를 붙여 실제 발송한다(수신자 허용 목록은 두지 않음 — PR #24 결정, 실발송 점검 시에만 `false`로 잠시 전환).
 3. **텔레그램 가드레일 (`DevGuardTelegramAdapter`):**
-   - `APP_ENV !== 'prod'`에서는 호출자가 어떤 `chatId`(본사 `telegram_channels`의 `HQ`·`ALERT` 또는 지점별 `branches.telegram_chat_id` — 모두 환경변수 없이 DB에서만 관리)를 전달하더라도 **무조건 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트** 하며, 메시지를 테스트 채널 공통 형식(`[API]` 출처 태그, `원래 대상:`·`환경: dev|local` 줄 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절)으로 감싸서 보낸다.
-   - `TELEGRAM_CHAT_ID_TEST`가 비어 있으면 발송을 생략하고 Dry-Run 로그만 출력한다.
+   - `APP_ENV !== 'prod'`에서는 호출자가 어떤 `chatId`(본사 `telegram_channels`의 `HQ`·`ALERT` 또는 지점별 `branches.telegram_chat_id` — 모두 환경변수 없이 DB에서만 관리)를 전달하더라도 **무조건 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트** 하며, 원본 메시지 앞에 `[DEV]` 접두어만 붙여 보낸다(원래 대상·환경 줄 없음 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절).
+   - `TELEGRAM_CHAT_ID_TEST`가 비어 있으면 발송을 생략하고(`telegram_logs.status = 'SKIPPED'`) 원래 대상 chat으로 폴백하지 않는다.
 
 ---
 

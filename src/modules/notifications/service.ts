@@ -84,6 +84,7 @@ export async function enqueueReservationEventNotifications(
 
   if (input.emailTemplate) {
     const ctx: TemplateContext = {
+      locale: reservation.locale,
       customerName: reservation.guestName,
       pax: reservation.pax,
       reservationCode: reservation.reservationCode,
@@ -732,6 +733,7 @@ export async function correctEmailAndResend(
     nextTokenVersion,
   );
   const rendered = renderSystemEmail('BOOKING_CONFIRMED', {
+    locale: row.reservation.locale,
     customerName: row.reservation.guestName,
     pax: row.reservation.pax,
     reservationCode: row.reservation.reservationCode,
@@ -859,6 +861,7 @@ export async function sendManualTemplateEmail(
   }
 
   const ctx: TemplateContext = {
+    locale: row.reservation.locale,
     customerName: row.reservation.guestName,
     pax: row.reservation.pax,
     reservationCode: row.reservation.reservationCode,
@@ -900,7 +903,7 @@ export async function sendManualTemplateEmail(
     }
     subject = renderVariables(tpl.subject, ctx, false);
     const body = renderVariables(tpl.bodyHtml, ctx, true);
-    html = wrapBrandEmailHtml(subject, body);
+    html = wrapBrandEmailHtml(subject, body, tpl.locale);
     templateId = tpl.id;
   }
 

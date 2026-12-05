@@ -65,6 +65,7 @@ export async function findUpcomingActiveReservationsByEmail(
       slotTime: reservations.slotTime,
       pax: reservations.pax,
       guestName: reservations.guestName,
+      locale: reservations.locale,
       branchNameEn: sql<string>`${branches.nameI18n}->>'en'`,
       branchNameKo: sql<string>`${branches.nameI18n}->>'ko'`,
       branchAddress: branches.address,
