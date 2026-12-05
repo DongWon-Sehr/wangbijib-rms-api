@@ -931,7 +931,7 @@ export async function sendManualTemplateEmail(
     actorId: principal.id,
     actorEmail: principal.email,
     actorName: principal.name,
-    action: 'EMAIL_MANUAL_SEND',
+    action: 'EMAIL_SEND_TEMPLATE',
     targetType: 'RESERVATION',
     targetId: reservationId,
     targetSummary: `${row.reservation.reservationCode} / ${row.reservation.guestName}`,

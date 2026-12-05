@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.05 15:56:18  
+**버전:** Draft 0.22  
+**최근작성일:** 2026.12.05 15:59:34  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -42,6 +42,7 @@
     - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
   - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
+  - **console 이전 필요 (API 준비 완료):** 사용자 탭은 `PATCH /admin/users/:id`(`approvalStatus`) 대신 `/approve`·`/reject`·`/reopen`으로 옮긴다 — 현재 `PATCH`는 호환을 위해 사유 없이도 승인·거절을 허용하며(`reason` 선택, 거절 기본 사유 `관리자 거절`), 이전 후 `DISABLED` → `APPROVED` 사유 필수로 좁힌다. 통계 화면은 `/admin/analytics/overview`로 옮기고 `count`·`depositAuthorizedUsd` 등 레거시 필드 사용을 걷어낸 뒤 별칭 `/admin/analytics`를 제거한다. 신규 지점(`POST /admin/branches`)은 기본 `bookingMode = HIDDEN`으로 생성된다.
   - 이관 전용 compose `migration` 서비스는 6단계(레거시 Google Sheets CSV 수령 후 이관 스크립트 작성 시) 추가.
 
 ---
@@ -135,6 +136,10 @@
 - [x] 지점·운영시간·슬롯 오버라이드 API (7절)
 - [x] 공휴일: 특일정보 API 동기화 배치·수동 동기화, 수동 공휴일 ([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 4.1절)
 - [x] 메일 템플릿·바운스·사용자 관리·감사 로그·통계 API (8절)
+- [x] 사용자 관리 상태 머신: `POST /admin/users`, `/approve`, `/reject`(사유 5자+), `/reopen`, 승인 시 역할·지점 선택(미지정 시 `VIEWER`, `branchIds` 또는 `allBranches`), 미존재 지점 `400`, `409 INVALID_ACCOUNT_STATE`, 역할·지점 변경(`PATCH`) 시 세션 무효화·감사 로그 before→after, 마지막 `ADMIN` 행 잠금 보호, 감사 로그 `USER_CREATE`·`USER_APPROVE`·`USER_REJECT`·`USER_REOPEN`·`USER_DISABLE` (8.3절)
+- [x] 통계 `GET /admin/analytics/overview`(구 `/admin/analytics` 별칭 유지): 예약율·노쇼율·취소율, `groupBy` 추이, 366일 상한, `403 FORBIDDEN_BRANCH`, 레거시 결제 제외·순정산액 (8.5절)
+- [x] 활동 로그 필터(`actorId`·`targetType`·`targetId`·`status`·`search`·`dateFrom`·`dateTo`) 및 응답 `actorId`·`ip`·`changesJson` (8.4절), 감사 `action` 이름 정본(4.4절) 정렬, 모든 HTTP 요청 감사 로그에 `ip` 자동 기록
+- [x] `POST /admin/branches`, `GET /admin/slots/effective`, `GET /admin/emails/bounced` (7·8.2절)
 - [x] 텔레그램 채널 설정 API(`ADMIN`)
 
 ## 6. 데이터 이관 · 운영 배포 · 전환

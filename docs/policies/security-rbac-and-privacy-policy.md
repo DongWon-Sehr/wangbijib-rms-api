@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.12.05 15:53:52  
+**버전:** Draft 0.11  
+**최근작성일:** 2026.12.05 15:59:34  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -37,16 +37,16 @@
 
 | 전이 | 엔드포인트 / 주체 | 필수 입력 | 감사 로그 `action` |
 |---|---|---|---|
-| `PENDING` → `APPROVED` | `POST /admin/users/:id/approve` (`ADMIN`) | `role`, `branchIds` | `USER_APPROVE` |
+| `PENDING` → `APPROVED` | `POST /admin/users/:id/approve` (`ADMIN`) | `role`(미지정 시 `VIEWER`), `branchIds` 또는 `allBranches` | `USER_APPROVE` |
 | `PENDING` → `REJECTED` | `POST /admin/users/:id/reject` (`ADMIN`) / 30일 미승인 자동 거절 (`SYSTEM`) | `reason` (5자 이상) | `USER_REJECT` |
 | `APPROVED` → `DISABLED` | `PATCH /admin/users/:id` (`ADMIN`) | — | `USER_DISABLE` |
 | `DISABLED` → `APPROVED` | `PATCH /admin/users/:id` (`ADMIN`, 재활성화) | `reason` | `USER_UPDATE` |
 | `REJECTED` → `PENDING` | `POST /admin/users/:id/reopen` (`ADMIN`, 재심사) | `reason` | `USER_REOPEN` |
-| `REJECTED` → `APPROVED` | `POST /admin/users/:id/approve` (`ADMIN`, 직접 승인) | `role`, `branchIds`, `reason` | `USER_APPROVE` |
+| `REJECTED` → `APPROVED` | `POST /admin/users/:id/approve` (`ADMIN`, 직접 승인) | `role`(미지정 시 `VIEWER`), `branchIds` 또는 `allBranches`, `reason` | `USER_APPROVE` |
 
 - 허용되지 않은 전이(예: `APPROVED` → `REJECTED`, `PENDING` → `DISABLED`, `DISABLED` → `REJECTED`, 동일 상태 재전이) 요청은 **`409 CONFLICT`** (`details.reason = "INVALID_ACCOUNT_STATE"`)로 거부한다. `role`·지점 변경 및 `DISABLED` 전환 시 전 세션 즉시 무효화(§1.3)와 마지막 `ADMIN` 보호는 그대로 적용한다.
 - **최초 슈퍼 관리자 부트스트랩:** 환경변수 `BOOTSTRAP_ADMIN_EMAIL`과 일치하는 인증 완료 이메일로 최초 로그인한 계정은 즉시 `approval_status = 'APPROVED'`, `role = 'ADMIN'`으로 자동 승인한다.
-- **`ADMIN` 승인 및 지점 권한 모델 (`user_branch_permissions`):** `POST /admin/users/:id/approve` 호출 시 반드시 `role`과 허용 지점 `branchIds`(단, `ADMIN`은 전 지점 자동 허용)를 지정해 `APPROVED`로 전환하며, `approved_by`·`approved_at` 및 감사 로그를 기록한다. `user_branch_permissions`는 **복합 PK `(user_id, branch_id)`** 를 사용하며 별도 `enabled` 플래그를 두지 않는다. 지점 권한 회수는 행 **`DELETE`** 로 수행하고 변경 내역을 `activity_logs`에 기록한다.
+- **`ADMIN` 승인 및 지점 권한 모델 (`user_branch_permissions`):** 승인 시 역할·지점 선택, 미지정 시 `VIEWER` — `POST /admin/users/:id/approve` 호출 시 `role`(생략 시 `VIEWER`)과 지점 접근(선택 지점 `branchIds` 또는 전 지점 `allBranches: true`; `MANAGER`/`VIEWER`는 둘 중 하나 필수, `ADMIN`은 전 지점 자동 허용)을 정해 `APPROVED`로 전환하며, `approved_by`·`approved_at` 및 감사 로그를 기록한다. `user_branch_permissions`는 **복합 PK `(user_id, branch_id)`** 를 사용하며 별도 `enabled` 플래그를 두지 않는다. 지점 권한 회수는 행 **`DELETE`** 로 수행하고 변경 내역을 `activity_logs`에 기록한다.
 - **거절 사유 (내부 전용):** 거절 시 `reason`(5자 이상) 필수이며 `admin_users.rejected_reason`·`rejected_at`에 저장하고 감사 로그 `USER_REJECT`에 사유를 기록한다. `approved_by`는 승인·거절 공통 "처리자"를 뜻한다. 거절 사유는 콘솔 사용자 탭에서 `ADMIN`에게만 노출하며 신청자에게는 공개하지 않는다. `REJECTED` → `PENDING`/`APPROVED` 전환 시 `rejected_reason`·`rejected_at`은 `NULL`로 초기화한다(이력은 감사 로그에 보존).
 - **신청자 안내 (이메일 미발송):** 거절·비활성화 시 이메일을 보내지 않는다. 신청자가 다음 로그인 시 콘솔 `/denied` 화면에서 `REJECTED`는 "가입이 거절되었습니다. 본사 관리자에게 문의하세요.", `DISABLED`는 별도 비활성화 안내 문구를 본다(사유 비노출).
 - **가입 대기 정리 및 거절 계정 삭제 (일일 배치 `purge-rejected-users`, 03:15 KST):**

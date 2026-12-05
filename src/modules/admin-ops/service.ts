@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -6,6 +6,7 @@ import {
   adminUsers,
   branchOperatingHours,
   branches,
+  emailLogs,
   mailTemplates,
   publicHolidays,
   reservationPayments,
@@ -14,6 +15,8 @@ import {
   slotOverrides,
   telegramChannels,
   userBranchPermissions,
+  type ActorType,
+  type I18nText,
   type AdminRole,
   type ApprovalStatus,
 } from '../../infra/db/schema/index.js';
@@ -26,9 +29,13 @@ import {
 } from '../../infra/http/errors.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
+import { resolveAllowedBranchFilter } from '../admin-reservations/query-service.js';
 import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
-import { toHHMM } from '../slots/policy.js';
+import { generateSlotTimes } from '../branches/policy.js';
+import { suggestEmailCorrection } from '../notifications/email-typo.js';
+import { deriveEmailBounceStatus } from '../notifications/status-helper.js';
+import { addDaysYmd, getKstDayOfWeek, isValidYmd, kstDateTimeToUtc, toHHMM } from '../slots/policy.js';
 
 function sanitizeTemplateHtml(html: string): string {
   return html
@@ -206,7 +213,7 @@ export async function replaceOperatingHours(
     actorId: principal.id,
     actorEmail: principal.email,
     actorName: principal.name,
-    action: 'OPERATING_HOURS_UPDATE',
+    action: 'BRANCH_OPERATING_HOURS_UPDATE',
     targetType: 'BRANCH',
     targetId: branchId,
   });
@@ -258,8 +265,8 @@ export async function replaceSlotDefaults(
     actorId: principal.id,
     actorEmail: principal.email,
     actorName: principal.name,
-    action: 'SLOT_DEFAULTS_UPDATE',
-    targetType: 'BRANCH',
+    action: 'SLOT_DEFAULT_UPSERT',
+    targetType: 'SLOT_DEFAULT',
     targetId: branchId,
     details: `count=${slots.length}`,
   });
@@ -351,7 +358,7 @@ export async function patchSlotOverrides(
     actorId: principal.id,
     actorEmail: principal.email,
     actorName: principal.name,
-    action: 'SLOT_OVERRIDE_UPDATE',
+    action: 'SLOT_OVERRIDE_UPSERT',
     targetType: 'SLOT_OVERRIDE',
     targetId: input.branchId,
     details: `dates=${input.dates.length} slots=${input.slotTimes.length} cap=${input.capacity ?? 'RESET'}`,
@@ -406,7 +413,7 @@ export async function createManualHoliday(
     actorId: principal.id,
     actorEmail: principal.email,
     actorName: principal.name,
-    action: 'HOLIDAY_CREATE',
+    action: 'HOLIDAY_UPSERT',
     targetType: 'HOLIDAY',
     targetId: input.holidayDate,
     targetSummary: input.name,
@@ -440,6 +447,17 @@ export async function updateHoliday(
       updatedAt: now,
     })
     .where(eq(publicHolidays.holidayDate, holidayDate));
+  await writeActivityLog(db, {
+    actorType: 'ADMIN',
+    actorId: principal.id,
+    actorEmail: principal.email,
+    actorName: principal.name,
+    action: 'HOLIDAY_UPSERT',
+    targetType: 'HOLIDAY',
+    targetId: holidayDate,
+    targetSummary: existing.name,
+    changes: patch,
+  });
   eventBus.emit({ type: 'SLOT_CHANGED', occurredAt: now.toISOString() });
 }
 
@@ -674,9 +692,13 @@ export async function updateTelegramChannel(
   return { code: row!.code, chatId: row!.chatId, updatedAt: row!.updatedAt.toISOString() };
 }
 
-// 8.2 Users & Approvals
-export async function listAdminUsers(db: Db) {
-  const users = await db.select().from(adminUsers).orderBy(desc(adminUsers.createdAt));
+// 8.3 Users & Approvals (security-rbac-and-privacy-policy.md 1.2-1.3)
+export async function listAdminUsers(db: Db, query: { approvalStatus?: ApprovalStatus } = {}) {
+  const users = await db
+    .select()
+    .from(adminUsers)
+    .where(query.approvalStatus ? eq(adminUsers.approvalStatus, query.approvalStatus) : undefined)
+    .orderBy(desc(adminUsers.createdAt));
   const perms = await db.select().from(userBranchPermissions);
   const permMap = new Map<string, string[]>();
   for (const p of perms) {
@@ -690,108 +712,271 @@ export async function listAdminUsers(db: Db) {
     name: u.name,
     role: u.role,
     approvalStatus: u.approvalStatus,
+    approvedBy: u.approvedBy,
+    approvedAt: u.approvedAt?.toISOString() ?? null,
     rejectedReason: u.rejectedReason,
+    rejectedAt: u.rejectedAt?.toISOString() ?? null,
     branchIds: permMap.get(u.id) ?? [],
     createdAt: u.createdAt.toISOString(),
+    updatedAt: u.updatedAt.toISOString(),
   }));
 }
 
-export async function updateAdminUser(
+type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+// `allBranches` grants every branch that exists now (new branches are not added automatically).
+async function resolvePermissionBranchIds(tx: DbTx, branchIds: string[] | undefined, allBranches?: boolean) {
+  if (allBranches) return (await tx.select({ id: branches.id }).from(branches)).map((b) => b.id);
+  if (!branchIds) return null;
+  const ids = [...new Set(branchIds)];
+  if (!ids.length) return ids;
+  const found = new Set(
+    (await tx.select({ id: branches.id }).from(branches).where(inArray(branches.id, ids))).map((b) => b.id),
+  );
+  const unknown = ids.filter((id) => !found.has(id));
+  if (unknown.length) {
+    throw new ValidationError('Unknown branch id(s).', { field: 'branchIds', unknownBranchIds: unknown });
+  }
+  return ids;
+}
+
+async function getAdminUserView(db: Db, userId: string) {
+  return (await listAdminUsers(db)).find((u) => u.id === userId)!;
+}
+
+export async function createAdminUser(
   db: Db,
   principal: AdminPrincipal,
-  userId: string,
-  patch: {
-    role?: AdminRole;
-    approvalStatus?: ApprovalStatus;
-    rejectedReason?: string | null;
-    branchIds?: string[];
-  },
+  input: { email: string; name: string; role: AdminRole; branchIds: string[]; allBranches?: boolean },
   clock: ClockPort,
   eventBus: AppEventBus,
 ) {
-  const [target] = await db.select().from(adminUsers).where(eq(adminUsers.id, userId)).limit(1);
-  if (!target) throw new NotFoundError('Admin user not found.');
-
-  // Protect last active APPROVED ADMIN
-  const demotingAdmin =
-    target.role === 'ADMIN' &&
-    target.approvalStatus === 'APPROVED' &&
-    ((patch.role && patch.role !== 'ADMIN') ||
-      (patch.approvalStatus && patch.approvalStatus !== 'APPROVED'));
-
-  if (demotingAdmin) {
-    const [{ cnt }] = (await db
-      .select({ cnt: sql<number>`count(*)::int` })
-      .from(adminUsers)
-      .where(and(eq(adminUsers.role, 'ADMIN'), eq(adminUsers.approvalStatus, 'APPROVED')))) as [
-      { cnt: number },
-    ];
-    if (cnt <= 1) {
-      throw new ConflictError('LAST_ADMIN_PROTECTED', 'Cannot demote or disable the last active ADMIN.');
-    }
-  }
-
+  const email = input.email.trim().toLowerCase();
   const now = clock.now();
+  const user = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(adminUsers)
+      .values({
+        email,
+        name: input.name.trim(),
+        role: input.role,
+        approvalStatus: 'APPROVED',
+        approvedBy: principal.id,
+        approvedAt: now,
+      })
+      .onConflictDoNothing({ target: adminUsers.email })
+      .returning();
+    if (!row) {
+      throw new ConflictError('CONFLICT', 'An admin user with this email already exists.', {
+        reason: 'EMAIL_ALREADY_REGISTERED',
+      });
+    }
+    const branchIds = (await resolvePermissionBranchIds(tx, input.branchIds, input.allBranches))!;
+    if (branchIds.length) {
+      await tx
+        .insert(userBranchPermissions)
+        .values(branchIds.map((branchId) => ({ userId: row.id, branchId })));
+    }
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: 'USER_CREATE',
+      targetType: 'ADMIN_USER',
+      targetId: row.id,
+      targetSummary: `${row.name} (${email})`,
+      changes: { role: input.role, branchIds, approvalStatus: 'APPROVED' },
+    });
+    return row;
+  });
+  eventBus.emit({ type: 'USER_APPROVAL_CHANGED', occurredAt: now.toISOString() });
+  return getAdminUserView(db, user.id);
+}
+
+// Allowed approval_status transitions → audit action (security-rbac-and-privacy-policy.md 1.2 table).
+const USER_TRANSITIONS: Record<string, string> = {
+  'PENDING->APPROVED': 'USER_APPROVE',
+  'PENDING->REJECTED': 'USER_REJECT',
+  'APPROVED->DISABLED': 'USER_DISABLE',
+  'DISABLED->APPROVED': 'USER_UPDATE',
+  'REJECTED->PENDING': 'USER_REOPEN',
+  'REJECTED->APPROVED': 'USER_APPROVE',
+};
+
+export interface AdminUserChange {
+  approvalStatus?: ApprovalStatus;
+  role?: AdminRole;
+  branchIds?: string[];
+  /** Grants every currently existing branch (overrides `branchIds`). */
+  allBranches?: boolean;
+  reason?: string | null;
+  /** Restricts the source state (e.g. the approve endpoint accepts PENDING/REJECTED only). */
+  allowedFrom?: ApprovalStatus[];
+  /** Transitions (`FROM->TO`) that require a non-empty reason. */
+  reasonRequiredFor?: string[];
+}
+
+export async function changeAdminUser(
+  db: Db,
+  principal: AdminPrincipal,
+  userId: string,
+  change: AdminUserChange,
+  clock: ClockPort,
+  eventBus: AppEventBus,
+) {
+  const now = clock.now();
+  const reason = change.reason?.trim() || null;
+
   await db.transaction(async (tx) => {
+    const [target] = await tx
+      .select()
+      .from(adminUsers)
+      .where(eq(adminUsers.id, userId))
+      .limit(1)
+      .for('update');
+    if (!target) throw new NotFoundError('Admin user not found.');
+
+    const from = target.approvalStatus;
+    const to = change.approvalStatus;
+    const transition = to ? `${from}->${to}` : null;
+    const transitionAction = transition ? USER_TRANSITIONS[transition] : undefined;
+    if (transition && (!transitionAction || (change.allowedFrom && !change.allowedFrom.includes(from)))) {
+      throw new ConflictError('CONFLICT', `Invalid account state transition: ${transition}.`, {
+        reason: 'INVALID_ACCOUNT_STATE',
+        from,
+        to,
+      });
+    }
+    if (transition && change.reasonRequiredFor?.includes(transition) && !reason) {
+      throw new ValidationError('reason is required for this transition.', { field: 'reason' });
+    }
+
+    const newRole = change.role ?? target.role;
+    const newStatus = to ?? from;
+    const roleChanged = newRole !== target.role;
+
+    const nextBranchIds = await resolvePermissionBranchIds(tx, change.branchIds, change.allBranches);
+    let branchesChanged = false;
+    let beforeBranchIds: string[] = [];
+    if (nextBranchIds) {
+      const current = await tx
+        .select({ branchId: userBranchPermissions.branchId })
+        .from(userBranchPermissions)
+        .where(eq(userBranchPermissions.userId, userId));
+      beforeBranchIds = current.map((c) => c.branchId).sort();
+      const before = new Set(beforeBranchIds);
+      branchesChanged =
+        before.size !== nextBranchIds.length || nextBranchIds.some((id) => !before.has(id));
+    }
+
+    // Last APPROVED ADMIN protection — lock every active ADMIN row so concurrent demotions serialize.
+    if (target.role === 'ADMIN' && from === 'APPROVED' && (newRole !== 'ADMIN' || newStatus !== 'APPROVED')) {
+      const admins = await tx
+        .select({ id: adminUsers.id })
+        .from(adminUsers)
+        .where(and(eq(adminUsers.role, 'ADMIN'), eq(adminUsers.approvalStatus, 'APPROVED')))
+        .for('update');
+      if (admins.length <= 1) {
+        throw new ConflictError('LAST_ADMIN_PROTECTED', 'Cannot demote or disable the last active ADMIN.');
+      }
+    }
+
     await tx
       .update(adminUsers)
       .set({
-        ...(patch.role ? { role: patch.role } : {}),
-        ...(patch.approvalStatus ? { approvalStatus: patch.approvalStatus } : {}),
-        ...(patch.approvalStatus === 'APPROVED'
-          ? { approvedBy: principal.id, approvedAt: now, rejectedReason: null, rejectedAt: null }
-          : {}),
-        ...(patch.approvalStatus === 'REJECTED'
-          ? {
-              approvedBy: principal.id,
-              rejectedReason: patch.rejectedReason ?? '관리자 거절',
-              rejectedAt: now,
-            }
+        ...(roleChanged ? { role: newRole } : {}),
+        ...(to ? { approvalStatus: to } : {}),
+        ...(to === 'APPROVED' && from !== 'DISABLED' ? { approvedBy: principal.id, approvedAt: now } : {}),
+        ...(to === 'APPROVED' || to === 'PENDING' ? { rejectedReason: null, rejectedAt: null } : {}),
+        ...(to === 'REJECTED'
+          ? { approvedBy: principal.id, rejectedReason: reason ?? '관리자 거절', rejectedAt: now }
           : {}),
         updatedAt: now,
       })
       .where(eq(adminUsers.id, userId));
 
-    if (patch.branchIds) {
+    if (nextBranchIds && branchesChanged) {
       await tx.delete(userBranchPermissions).where(eq(userBranchPermissions.userId, userId));
-      if (patch.branchIds.length) {
+      if (nextBranchIds.length) {
         await tx
           .insert(userBranchPermissions)
-          .values(patch.branchIds.map((branchId) => ({ userId, branchId })));
+          .values(nextBranchIds.map((branchId) => ({ userId, branchId })));
       }
     }
 
-    if (patch.approvalStatus === 'REJECTED' || patch.approvalStatus === 'DISABLED') {
+    // §1.3: role/branch change or DISABLED/REJECTED revokes every active session in the same tx.
+    if (roleChanged || branchesChanged || to === 'DISABLED' || to === 'REJECTED') {
       await tx
         .update(adminSessions)
         .set({ revokedAt: now })
-        .where(eq(adminSessions.userId, userId));
+        .where(and(eq(adminSessions.userId, userId), isNull(adminSessions.revokedAt)));
     }
-  });
 
-  await writeActivityLog(db, {
-    actorType: 'ADMIN',
-    actorId: principal.id,
-    actorEmail: principal.email,
-    actorName: principal.name,
-    action: 'USER_UPDATE',
-    targetType: 'ADMIN_USER',
-    targetId: userId,
-    targetSummary: `${target.name} (${target.email ?? 'no-email'})`,
-    changes: patch as Record<string, unknown>,
+    const changes: Record<string, unknown> = {};
+    if (to) changes.approvalStatus = { before: from, after: to };
+    if (roleChanged) changes.role = { before: target.role, after: newRole };
+    if (branchesChanged) changes.branchIds = { before: beforeBranchIds, after: [...nextBranchIds!].sort() };
+
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: transitionAction ?? 'USER_UPDATE',
+      targetType: 'ADMIN_USER',
+      targetId: userId,
+      targetSummary: `${target.name} (${target.email ?? 'no-email'})`,
+      changes,
+      details: reason ?? (to === 'REJECTED' ? '관리자 거절' : null),
+    });
   });
 
   eventBus.emit({ type: 'USER_APPROVAL_CHANGED', occurredAt: now.toISOString() });
+  return getAdminUserView(db, userId);
 }
 
-// 8.3 Activity Logs
+// 8.4 Activity Logs
 export async function listActivityLogs(
   db: Db,
-  query: { action?: string; actorType?: string; page: number; pageSize: number },
+  query: {
+    action?: string;
+    actorType?: ActorType;
+    actorId?: string;
+    targetType?: string;
+    targetId?: string;
+    status?: 'SUCCESS' | 'FAILURE';
+    search?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page: number;
+    pageSize: number;
+  },
 ) {
-  const conds = [];
+  const conds: SQL[] = [];
   if (query.action) conds.push(eq(activityLogs.action, query.action));
-  if (query.actorType) conds.push(eq(activityLogs.actorType, query.actorType as 'ADMIN' | 'GUEST' | 'SYSTEM' | 'WEBHOOK'));
+  if (query.actorType) conds.push(eq(activityLogs.actorType, query.actorType));
+  if (query.actorId) conds.push(eq(activityLogs.actorId, query.actorId));
+  if (query.targetType) conds.push(eq(activityLogs.targetType, query.targetType));
+  if (query.targetId) conds.push(eq(activityLogs.targetId, query.targetId));
+  if (query.status) conds.push(eq(activityLogs.status, query.status));
+  // dateFrom/dateTo are inclusive KST calendar dates.
+  if (query.dateFrom) conds.push(gte(activityLogs.createdAt, kstDateTimeToUtc(query.dateFrom, '00:00')));
+  if (query.dateTo) {
+    conds.push(lt(activityLogs.createdAt, kstDateTimeToUtc(addDaysYmd(query.dateTo, 1), '00:00')));
+  }
+  if (query.search) {
+    const pattern = `%${query.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    conds.push(
+      or(
+        ilike(activityLogs.actorEmail, pattern),
+        ilike(activityLogs.actorName, pattern),
+        ilike(activityLogs.targetSummary, pattern),
+        ilike(activityLogs.targetId, pattern),
+        ilike(activityLogs.details, pattern),
+      )!,
+    );
+  }
   const where = conds.length ? and(...conds) : undefined;
 
   const [{ total }] = (await db
@@ -812,12 +997,15 @@ export async function listActivityLogs(
       id: r.id,
       createdAt: r.createdAt.toISOString(),
       actorType: r.actorType,
+      actorId: r.actorId,
       actorEmail: r.actorEmail,
       actorName: r.actorName,
+      ip: r.ip,
       action: r.action,
       targetType: r.targetType,
       targetId: r.targetId,
       targetSummary: r.targetSummary,
+      changesJson: r.changesJson,
       details: r.details,
       status: r.status,
     })),
@@ -830,122 +1018,483 @@ export async function listActivityLogs(
   };
 }
 
-// 8.4 Analytics
-export async function getAdminAnalytics(
+// 7.3 Effective slot capacity (reservation-and-slot-policy.md 4.2: operating hours → override > default)
+export interface EffectiveSlot {
+  slotTime: string;
+  effectiveCapacity: number;
+  bookedTeams: number;
+  source: 'OVERRIDE' | 'DEFAULT' | 'OPERATING_HOURS';
+  reason: string | null;
+}
+
+function diffDaysInclusive(dateFrom: string, dateTo: string): number {
+  const ms = new Date(`${dateTo}T00:00:00Z`).getTime() - new Date(`${dateFrom}T00:00:00Z`).getTime();
+  return Math.round(ms / 86_400_000) + 1;
+}
+
+function assertDateRange(dateFrom: string, dateTo: string, maxDays: number): void {
+  if (!isValidYmd(dateFrom) || !isValidYmd(dateTo)) {
+    throw new ValidationError('Invalid date.', { field: 'dateFrom' });
+  }
+  const span = diffDaysInclusive(dateFrom, dateTo);
+  if (span < 1 || span > maxDays) {
+    throw new ValidationError(`Date range must be between 1 and ${maxDays} days.`, {
+      field: 'dateTo',
+      maxDays,
+    });
+  }
+}
+
+async function loadEffectiveSlots(
+  db: Db,
+  branchIds: string[],
+  dateFrom: string,
+  dateTo: string,
+  now: Date,
+): Promise<Array<{ branchId: string; date: string; slots: EffectiveSlot[] }>> {
+  if (!branchIds.length) return [];
+  const [branchRows, hoursRows, holidayRows, defaultRows, overrideRows, bookedRows] = await Promise.all([
+    db
+      .select({ id: branches.id, holidayUsesSundayHours: branches.holidayUsesSundayHours })
+      .from(branches)
+      .where(inArray(branches.id, branchIds))
+      .orderBy(asc(branches.displayOrder), asc(branches.slug)),
+    db.select().from(branchOperatingHours).where(inArray(branchOperatingHours.branchId, branchIds)),
+    db
+      .select({ holidayDate: publicHolidays.holidayDate })
+      .from(publicHolidays)
+      .where(
+        and(
+          eq(publicHolidays.isActive, true),
+          gte(publicHolidays.holidayDate, dateFrom),
+          lte(publicHolidays.holidayDate, dateTo),
+        ),
+      ),
+    db
+      .select()
+      .from(slotDefaults)
+      .where(inArray(slotDefaults.branchId, branchIds))
+      .orderBy(asc(slotDefaults.slotTime)),
+    db
+      .select()
+      .from(slotOverrides)
+      .where(
+        and(
+          inArray(slotOverrides.branchId, branchIds),
+          gte(slotOverrides.overrideDate, dateFrom),
+          lte(slotOverrides.overrideDate, dateTo),
+        ),
+      ),
+    db
+      .select({
+        branchId: reservations.branchId,
+        date: reservations.reservedDate,
+        slotTime: reservations.slotTime,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(reservations)
+      .where(
+        and(
+          inArray(reservations.branchId, branchIds),
+          gte(reservations.reservedDate, dateFrom),
+          lte(reservations.reservedDate, dateTo),
+          or(
+            eq(reservations.status, 'CONFIRMED'),
+            and(eq(reservations.status, 'PENDING_PAYMENT'), gt(reservations.pendingExpiresAt, now)),
+          ),
+        ),
+      )
+      .groupBy(reservations.branchId, reservations.reservedDate, reservations.slotTime),
+  ]);
+
+  const holidays = new Set(holidayRows.map((h) => h.holidayDate));
+  const hoursByKey = new Map(hoursRows.map((h) => [`${h.branchId}:${h.dayOfWeek}`, h]));
+  const overrideByKey = new Map(overrideRows.map((o) => [`${o.branchId}:${o.overrideDate}:${o.slotTime}`, o]));
+  const bookedByKey = new Map(bookedRows.map((b) => [`${b.branchId}:${b.date}:${b.slotTime}`, b.count]));
+
+  const span = diffDaysInclusive(dateFrom, dateTo);
+  const out: Array<{ branchId: string; date: string; slots: EffectiveSlot[] }> = [];
+  for (const b of branchRows) {
+    const defaults = defaultRows.filter((d) => d.branchId === b.id);
+    for (let i = 0; i < span; i++) {
+      const date = addDaysYmd(dateFrom, i);
+      const dow = holidays.has(date) && b.holidayUsesSundayHours ? 0 : getKstDayOfWeek(date);
+      const h = hoursByKey.get(`${b.id}:${dow}`);
+      const slots = defaults.map((d): EffectiveSlot => {
+        const t = d.slotTime;
+        const base = { slotTime: toHHMM(t), bookedTeams: bookedByKey.get(`${b.id}:${date}:${t}`) ?? 0 };
+        const inBreak = Boolean(h?.breakStartTime && h.breakEndTime && t >= h.breakStartTime && t < h.breakEndTime);
+        if (!h || h.isClosed || t < h.openTime || t > h.closeTime || inBreak) {
+          return { ...base, effectiveCapacity: 0, source: 'OPERATING_HOURS', reason: null };
+        }
+        const ov = overrideByKey.get(`${b.id}:${date}:${t}`);
+        return ov
+          ? { ...base, effectiveCapacity: ov.capacity, source: 'OVERRIDE', reason: ov.reason }
+          : { ...base, effectiveCapacity: d.capacity, source: 'DEFAULT', reason: null };
+      });
+      out.push({ branchId: b.id, date, slots });
+    }
+  }
+  return out;
+}
+
+export async function getEffectiveSlots(
   db: Db,
   principal: AdminPrincipal,
-  query: { dateFrom: string; dateTo: string; branchIds?: string },
+  query: { branchIds?: string; branchId?: string; dateFrom: string; dateTo: string },
+  clock: ClockPort,
 ) {
-  const requested = query.branchIds
-    ? query.branchIds.split(',').map((s) => s.trim()).filter(Boolean)
-    : [];
-  const allowed = requested.length
-    ? requested.filter((id) => principal.role === 'ADMIN' || principal.branchIds.includes(id))
-    : principal.branchIds;
+  assertDateRange(query.dateFrom, query.dateTo, 42);
+  const allowed = resolveAllowedBranchFilter(principal, query.branchIds, query.branchId);
+  return loadEffectiveSlots(db, allowed, query.dateFrom, query.dateTo, clock.now());
+}
 
-  if (!allowed.length) {
-    return {
-      summary: {
-        totalReservations: 0,
-        confirmedCount: 0,
-        cancelledCount: 0,
-        noShowCount: 0,
-        totalPax: 0,
-        depositAuthorizedUsd: 0,
-        depositCapturedUsd: 0,
-        depositNetSettlementUsd: 0,
-      },
-      byBranch: [],
-      byCountry: [],
-    };
-  }
+// 8.2 Bounced / failed emails (notification-and-template-policy.md 5.1-5.2)
+export async function listBouncedEmails(
+  db: Db,
+  principal: AdminPrincipal,
+  query: { branchIds?: string; branchId?: string; resolved: boolean },
+) {
+  const allowed = resolveAllowedBranchFilter(principal, query.branchIds, query.branchId);
+  if (!allowed.length) return [];
 
+  // shortcut: newest 500 reservations with a failed email; add paging if the list ever grows past that.
   const resRows = await db
-    .select({
-      id: reservations.id,
-      branchId: reservations.branchId,
-      branchNameKo: sql<string>`${branches.nameI18n}->>'ko'`,
-      status: reservations.status,
-      cancelReason: reservations.cancelReason,
-      pax: reservations.pax,
-      guestCountryCode: reservations.guestCountryCode,
-    })
+    .select({ reservation: reservations, branchNameI18n: branches.nameI18n })
     .from(reservations)
     .innerJoin(branches, eq(branches.id, reservations.branchId))
     .where(
       and(
         inArray(reservations.branchId, allowed),
-        gte(reservations.reservedDate, query.dateFrom),
-        lte(reservations.reservedDate, query.dateTo),
+        sql`EXISTS (SELECT 1 FROM email_logs el WHERE el.reservation_id = ${reservations.id} AND el.status IN ('BOUNCED','FAILED'))`,
       ),
-    );
+    )
+    .orderBy(desc(reservations.reservedDate), desc(reservations.slotTime))
+    .limit(500);
+  if (!resRows.length) return [];
 
-  // Exclude BRANCH_TRANSFER cancelled originals from cancellation stats
-  const validRows = resRows.filter((r) => r.cancelReason !== 'BRANCH_TRANSFER');
-  const ids = validRows.map((r) => r.id);
+  const logs = await db
+    .select()
+    .from(emailLogs)
+    .where(inArray(emailLogs.reservationId, resRows.map((r) => r.reservation.id)))
+    .orderBy(desc(emailLogs.createdAt));
 
-  let depositAuthorizedUsd = 0;
-  let depositCapturedUsd = 0;
-  let depositNetSettlementUsd = 0;
+  const out = [];
+  for (const { reservation: r, branchNameI18n } of resRows) {
+    const rLogs = logs.filter((l) => l.reservationId === r.id);
+    const current = r.guestEmail.trim().toLowerCase();
+    const latestCurrent = rLogs.find((l) => l.recipientEmail.trim().toLowerCase() === current);
+    const derived = deriveEmailBounceStatus(r.guestEmail, rLogs);
+    // Unresolved: the latest mail to the current address bounced or failed. Resolved: corrected address.
+    const status =
+      latestCurrent?.status === 'BOUNCED' || latestCurrent?.status === 'FAILED'
+        ? latestCurrent.status
+        : derived === 'CORRECTED'
+          ? 'CORRECTED'
+          : null;
+    if (!status || (status === 'CORRECTED') !== query.resolved) continue;
+    const failed = rLogs.find((l) => l.status === 'BOUNCED' || l.status === 'FAILED')!;
+    out.push({
+      reservationId: r.id,
+      reservationCode: r.reservationCode,
+      branchId: r.branchId,
+      branchNameKo: branchNameI18n.ko ?? branchNameI18n.en,
+      reservedDate: r.reservedDate,
+      slotTime: toHHMM(r.slotTime),
+      reservationStatus: r.status,
+      guestName: r.guestName,
+      guestEmail: r.guestEmail,
+      emailBounceStatus: status,
+      failedRecipientEmail: failed.recipientEmail,
+      errorMessage: failed.errorMessage,
+      failedAt: (failed.bouncedAt ?? failed.createdAt).toISOString(),
+      suggestedEmail: status === 'CORRECTED' ? null : suggestEmailCorrection(r.guestEmail),
+    });
+  }
+  return out;
+}
 
-  if (ids.length) {
+// 7 Branch creation: default 7-day hours + 10-minute slot_defaults (capacity 1) inside those hours.
+export async function createAdminBranch(
+  db: Db,
+  principal: AdminPrincipal,
+  input: {
+    slug: string;
+    nameI18n: { en: string; ko: string; ja?: string | undefined; zh?: string | undefined };
+    address?: string | undefined;
+    googleMapLink?: string | null | undefined;
+    displayOrder?: number | undefined;
+    maxPax?: number | undefined;
+    bookingMode?: 'ONLINE' | 'WALK_IN_ONLY' | 'HIDDEN' | undefined;
+    holidayUsesSundayHours?: boolean | undefined;
+  },
+  clock: ClockPort,
+  eventBus: AppEventBus,
+) {
+  const now = clock.now();
+  const branch = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(branches)
+      .values({
+        slug: input.slug,
+        nameI18n: JSON.parse(JSON.stringify(input.nameI18n)) as I18nText, // drops undefined ja/zh keys
+        address: input.address ?? '',
+        googleMapLink: input.googleMapLink ?? null,
+        ...(input.displayOrder !== undefined ? { displayOrder: input.displayOrder } : {}),
+        ...(input.maxPax !== undefined ? { maxPax: input.maxPax } : {}),
+        // Hidden from the public site until hours/slots are reviewed, unless the caller says otherwise.
+        bookingMode: input.bookingMode ?? 'HIDDEN',
+        holidayUsesSundayHours: input.holidayUsesSundayHours ?? false,
+      })
+      .onConflictDoNothing({ target: branches.slug })
+      .returning();
+    if (!row) {
+      throw new ConflictError('CONFLICT', 'Branch slug already exists.', { reason: 'SLUG_ALREADY_EXISTS' });
+    }
+    // Column defaults (11:30–21:00, no break) are the standard hours.
+    const hours = [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+      dayOfWeek,
+      isClosed: false,
+      openTime: '11:30:00',
+      closeTime: '21:00:00',
+    }));
+    await tx.insert(branchOperatingHours).values(hours.map((h) => ({ branchId: row.id, ...h })));
+    const times = generateSlotTimes(hours);
+    await tx.insert(slotDefaults).values(times.map((slotTime) => ({ branchId: row.id, slotTime, capacity: 1 })));
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: 'BRANCH_CREATE',
+      targetType: 'BRANCH',
+      targetId: row.id,
+      targetSummary: row.nameI18n.ko,
+      changes: { slug: row.slug, bookingMode: row.bookingMode, slotCount: times.length },
+    });
+    return row;
+  });
+  eventBus.emit({ type: 'SLOT_CHANGED', branchId: branch.id, occurredAt: now.toISOString() });
+  return (await listAdminBranches(db, { ...principal, branchIds: [branch.id] }))[0]!;
+}
+
+// 8.5 Analytics overview (reservation-api.md 8.5)
+export type AnalyticsGroupBy = 'day' | 'week' | 'month';
+
+function bucketOf(ymd: string, groupBy: AnalyticsGroupBy): string {
+  if (groupBy === 'month') return ymd.slice(0, 7);
+  if (groupBy === 'week') return addDaysYmd(ymd, -((getKstDayOfWeek(ymd) + 6) % 7)); // Monday start
+  return ymd;
+}
+
+const ratio = (num: number, den: number): number | null => (den === 0 ? null : Number((num / den).toFixed(3)));
+const usd = (n: number) => Number(n.toFixed(2));
+
+interface AnalyticsCounter {
+  reservations: number;
+  pax: number;
+  confirmed: number;
+  noShow: number;
+  cancelled: number;
+  pastConfirmed: number;
+  pastNoShow: number;
+  captured: number;
+  net: number;
+  authorized: number;
+  slotCapacity: number;
+}
+
+export async function getAdminAnalytics(
+  db: Db,
+  principal: AdminPrincipal,
+  query: { dateFrom: string; dateTo: string; branchIds?: string; branchId?: string; groupBy?: AnalyticsGroupBy },
+  clock: ClockPort,
+) {
+  assertDateRange(query.dateFrom, query.dateTo, 366);
+  const groupBy = query.groupBy ?? 'day';
+  const now = clock.now();
+  const allowed = resolveAllowedBranchFilter(principal, query.branchIds, query.branchId);
+
+  const [resRows, branchRows, effective] = allowed.length
+    ? await Promise.all([
+        db
+          .select({
+            id: reservations.id,
+            branchId: reservations.branchId,
+            reservedDate: reservations.reservedDate,
+            slotTime: reservations.slotTime,
+            reservedAt: reservations.reservedAt,
+            status: reservations.status,
+            pax: reservations.pax,
+            guestCountryCode: reservations.guestCountryCode,
+          })
+          .from(reservations)
+          .where(
+            and(
+              inArray(reservations.branchId, allowed),
+              gte(reservations.reservedDate, query.dateFrom),
+              lte(reservations.reservedDate, query.dateTo),
+              // PENDING_PAYMENT / EXPIRED never count; BRANCH_TRANSFER originals are excluded everywhere.
+              inArray(reservations.status, ['CONFIRMED', 'NO_SHOW', 'CANCELLED']),
+              sql`${reservations.cancelReason} IS DISTINCT FROM 'BRANCH_TRANSFER'`,
+            ),
+          ),
+        db
+          .select({ id: branches.id, nameI18n: branches.nameI18n })
+          .from(branches)
+          .where(inArray(branches.id, allowed))
+          .orderBy(asc(branches.displayOrder), asc(branches.slug)),
+        loadEffectiveSlots(db, allowed, query.dateFrom, query.dateTo, now),
+      ])
+    : [[], [], []];
+
+  // Net captured = captured - refunded; net settlement = net_amount - refunded (negative on full refund).
+  const paymentsByRes = new Map<string, { captured: number; net: number; authorized: number }>();
+  if (resRows.length) {
     const payRows = await db
       .select()
       .from(reservationPayments)
-      .where(inArray(reservationPayments.reservationId, ids));
+      .where(
+        and(
+          inArray(reservationPayments.reservationId, resRows.map((r) => r.id)),
+          sql`${reservationPayments.provider} <> 'legacy_squarespace'`,
+        ),
+      );
     for (const p of payRows) {
-      if (p.status === 'AUTHORIZED') depositAuthorizedUsd += Number(p.authorizedAmount);
-      if (p.capturedAmount != null) {
+      const agg = paymentsByRes.get(p.reservationId) ?? { captured: 0, net: 0, authorized: 0 };
+      if (p.status === 'AUTHORIZED') agg.authorized += Number(p.authorizedAmount);
+      if (p.capturedAmount != null && p.status !== 'CAPTURE_DECLINED') {
         const refunded = Number(p.refundedAmount ?? 0);
-        const netCap = Math.max(0, Number(p.capturedAmount) - refunded);
-        depositCapturedUsd += netCap;
-        depositNetSettlementUsd +=
-          p.netAmount != null ? Math.max(0, Number(p.netAmount) - refunded) : netCap;
+        agg.captured += Number(p.capturedAmount) - refunded;
+        agg.net += Number(p.netAmount ?? p.capturedAmount) - refunded;
+      }
+      paymentsByRes.set(p.reservationId, agg);
+    }
+  }
+
+  const counter = (): AnalyticsCounter => ({
+    reservations: 0,
+    pax: 0,
+    confirmed: 0,
+    noShow: 0,
+    cancelled: 0,
+    pastConfirmed: 0,
+    pastNoShow: 0,
+    captured: 0,
+    net: 0,
+    authorized: 0,
+    slotCapacity: 0,
+  });
+  const at = (m: Map<string, AnalyticsCounter>, k: string) => {
+    let c = m.get(k);
+    if (!c) m.set(k, (c = counter()));
+    return c;
+  };
+
+  const total = counter();
+  const byBranch = new Map<string, AnalyticsCounter>();
+  const bySlot = new Map<string, AnalyticsCounter>();
+  const byBucket = new Map<string, AnalyticsCounter>();
+  const byCountry = new Map<string, AnalyticsCounter>();
+
+  for (const day of effective) {
+    const cap = day.slots.reduce((s, x) => s + x.effectiveCapacity, 0);
+    total.slotCapacity += cap;
+    at(byBranch, day.branchId).slotCapacity += cap;
+    at(byBucket, bucketOf(day.date, groupBy)).slotCapacity += cap;
+    for (const s of day.slots) at(bySlot, s.slotTime).slotCapacity += s.effectiveCapacity;
+  }
+
+  for (const r of resRows) {
+    const past = r.reservedAt.getTime() <= now.getTime();
+    const pay = paymentsByRes.get(r.id);
+    for (const c of [
+      total,
+      at(byBranch, r.branchId),
+      at(bySlot, toHHMM(r.slotTime)),
+      at(byBucket, bucketOf(r.reservedDate, groupBy)),
+      at(byCountry, r.guestCountryCode || 'UNKNOWN'),
+    ]) {
+      c.reservations += 1;
+      c.pax += r.pax;
+      if (r.status === 'CONFIRMED') {
+        c.confirmed += 1;
+        if (past) c.pastConfirmed += 1;
+      } else if (r.status === 'NO_SHOW') {
+        c.noShow += 1;
+        if (past) c.pastNoShow += 1;
+      } else c.cancelled += 1;
+      if (pay) {
+        c.captured += pay.captured;
+        c.net += pay.net;
+        c.authorized += pay.authorized;
       }
     }
   }
 
-  const branchAgg = new Map<string, { branchId: string; branchNameKo: string; count: number; pax: number }>();
-  const countryAgg = new Map<string, number>();
-
-  let confirmedCount = 0;
-  let cancelledCount = 0;
-  let noShowCount = 0;
-  let totalPax = 0;
-
-  for (const r of validRows) {
-    if (r.status === 'CONFIRMED') confirmedCount += 1;
-    else if (r.status === 'CANCELLED') cancelledCount += 1;
-    else if (r.status === 'NO_SHOW') noShowCount += 1;
-    totalPax += r.pax;
-
-    const b = branchAgg.get(r.branchId) ?? {
-      branchId: r.branchId,
-      branchNameKo: r.branchNameKo,
-      count: 0,
-      pax: 0,
-    };
-    b.count += 1;
-    b.pax += r.pax;
-    branchAgg.set(r.branchId, b);
-
-    countryAgg.set(r.guestCountryCode, (countryAgg.get(r.guestCountryCode) ?? 0) + 1);
-  }
+  const booked = (c: AnalyticsCounter) => c.confirmed + c.noShow;
+  const noShowRate = (c: AnalyticsCounter) => ratio(c.pastNoShow, c.pastConfirmed + c.pastNoShow);
 
   return {
+    period: { dateFrom: query.dateFrom, dateTo: query.dateTo, groupBy },
     summary: {
-      totalReservations: validRows.length,
-      confirmedCount,
-      cancelledCount,
-      noShowCount,
-      totalPax,
-      depositAuthorizedUsd: Number(depositAuthorizedUsd.toFixed(2)),
-      depositCapturedUsd: Number(depositCapturedUsd.toFixed(2)),
-      depositNetSettlementUsd: Number(depositNetSettlementUsd.toFixed(2)),
+      totalReservations: total.reservations,
+      totalPax: total.pax,
+      totalSlotCapacity: total.slotCapacity,
+      bookedTeams: booked(total),
+      bookingRate: ratio(booked(total), total.slotCapacity),
+      confirmedCount: total.confirmed,
+      noShowCount: total.noShow,
+      cancelledCount: total.cancelled,
+      noShowRate: noShowRate(total),
+      cancelRate: ratio(total.cancelled, total.reservations),
+      depositCapturedUsd: usd(total.captured),
+      depositNetSettlementUsd: usd(total.net),
+      depositAuthorizedUsd: usd(total.authorized), // legacy console field (active holds)
     },
-    byBranch: [...branchAgg.values()].sort((a, b) => b.count - a.count),
-    byCountry: [...countryAgg.entries()]
-      .map(([countryCode, count]) => ({ countryCode, count }))
-      .sort((a, b) => b.count - a.count),
+    byBranch: branchRows.map((b) => {
+      const c = at(byBranch, b.id);
+      return {
+        branchId: b.id,
+        branchNameKo: b.nameI18n.ko ?? b.nameI18n.en,
+        bookedTeams: booked(c),
+        slotCapacity: c.slotCapacity,
+        bookingRate: ratio(booked(c), c.slotCapacity),
+        noShowRate: noShowRate(c),
+        depositCapturedUsd: usd(c.captured),
+        depositNetSettlementUsd: usd(c.net),
+        count: c.reservations, // legacy console field
+        pax: c.pax, // legacy console field
+      };
+    }),
+    bySlotTime: [...bySlot.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([slotTime, c]) => ({
+        slotTime,
+        bookedTeams: booked(c),
+        slotCapacity: c.slotCapacity,
+        bookingRate: ratio(booked(c), c.slotCapacity),
+      })),
+    byCountry: [...byCountry.entries()]
+      .map(([countryCode, c]) => ({
+        countryCode,
+        reservations: c.reservations,
+        pax: c.pax,
+        share: ratio(c.reservations, total.reservations),
+        count: c.reservations, // legacy console field
+      }))
+      .sort((a, b) => b.reservations - a.reservations),
+    trend: [...byBucket.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([bucket, c]) => ({
+        bucket,
+        reservations: c.reservations,
+        pax: c.pax,
+        confirmed: c.confirmed,
+        noShow: c.noShow,
+        cancelled: c.cancelled,
+        slotCapacity: c.slotCapacity,
+        bookingRate: ratio(booked(c), c.slotCapacity),
+      })),
   };
 }
