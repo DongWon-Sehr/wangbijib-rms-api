@@ -42,23 +42,18 @@ export class DevGuardTelegramAdapter implements TelegramNotifierPort {
   constructor(
     private readonly inner: TelegramNotifierPort | null,
     private readonly testChatId: string | undefined,
-    private readonly appEnv: 'local' | 'dev',
   ) {}
 
   async sendMessage(input: SendTelegramInput): Promise<SendTelegramResult> {
-    if (!this.inner || !this.testChatId) {
+    if (!this.inner) {
       return { messageId: null, skipped: true };
     }
-    const header = [
-      `[API] ℹ️ ${this.appEnv} 알림`,
-      `원래 대상: ${input.targetLabel ?? input.chatId}`,
-      `환경: ${this.appEnv}`,
-      '',
-    ].join('\n');
-    return this.inner.sendMessage({
-      chatId: this.testChatId,
-      text: `${header}${input.text}`,
-    });
+    const chatId = this.testChatId || input.chatId;
+    if (!chatId) {
+      return { messageId: null, skipped: true };
+    }
+    const text = input.text.startsWith('[DEV]') ? input.text : `[DEV] ${input.text}`;
+    return this.inner.sendMessage({ chatId, text });
   }
 }
 

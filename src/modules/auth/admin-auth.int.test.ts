@@ -242,7 +242,7 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
     expect(clean).toEqual({ pax: { before: 2, after: 4 }, nested: { ok: true } });
 
     expect(maskEmail('john.doe@gmail.com')).toBe('jo******@gmail.com');
-    expect(maskPhone('+821012345678')).toBe('+821*****5678');
+    expect(maskPhone('+821012345678')).toBe('+82******5678');
     expect(maskGuestName('John Doe')).toBe('J*** D**');
   });
 });

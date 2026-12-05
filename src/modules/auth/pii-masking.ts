@@ -1,3 +1,5 @@
+import { parsePhoneNumberFromString } from 'libphonenumber-js';
+
 // PII masking helpers for restricted/audit display (security-rbac-and-privacy-policy.md 4.2).
 export function maskEmail(email: string): string {
   const at = email.indexOf('@');
@@ -11,7 +13,10 @@ export function maskEmail(email: string): string {
 export function maskPhone(phone: string): string {
   if (!phone) return '';
   if (phone.length <= 6) return '***';
-  return `${phone.slice(0, 4)}${'*'.repeat(Math.max(3, phone.length - 8))}${phone.slice(-4)}`;
+  const parsed = parsePhoneNumberFromString(phone);
+  const prefix = parsed?.countryCallingCode ? `+${parsed.countryCallingCode}` : phone.slice(0, 4);
+  const middleLen = Math.max(3, phone.length - prefix.length - 4);
+  return `${prefix}${'*'.repeat(middleLen)}${phone.slice(-4)}`;
 }
 
 export function maskGuestName(name: string): string {

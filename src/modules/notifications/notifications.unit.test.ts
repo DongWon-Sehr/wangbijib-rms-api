@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { DevGuardEmailAdapter, FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
+import { DevGuardTelegramAdapter, FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { suggestEmailCorrection } from './email-typo.js';
 import { deriveEmailBounceStatus, deriveTelegramStatus } from './status-helper.js';
 import { formatReservationTelegramText, renderSystemEmail } from './templates.js';
@@ -47,8 +49,11 @@ describe('Stage 3 notification unit logic', () => {
       notes: 'Window seat',
       internalNotes: 'VIP guest',
     });
-    expect(text).toContain('[신규] 왕비집 종로점 · WBJ-8K3P2M');
-    expect(text).toContain('직원 메모: VIP guest');
+    expect(text).toContain('🟢 [신규] 종로점 예약알림');
+    expect(text).toContain('- 연락처: +1******1234');
+    expect(text).toContain('- 관리자메모:\nVIP guest');
+    expect(text).toContain('- 예약번호: WBJ-8K3P2M');
+    expect(text).not.toContain('+14155551234');
     expect(text).not.toContain('/r/');
   });
 
@@ -77,5 +82,25 @@ describe('Stage 3 notification unit logic', () => {
     );
     expect(tg.status).toBe('PARTIAL_FAILED');
     expect(tg.lastSentAt).toBe(t1.toISOString());
+  });
+
+  it('DevGuardEmailAdapter checks dryRun only and DevGuardTelegramAdapter prefixes [DEV] cleanly', async () => {
+    const fakeEmail = new FakeEmailAdapter();
+    const dryGuard = new DevGuardEmailAdapter(fakeEmail, true);
+    const dryRes = await dryGuard.sendEmail({ to: 'any@example.com', subject: 'Hello', html: '<p>Hi</p>' });
+    expect(dryRes.dryRun).toBe(true);
+    expect(fakeEmail.sent).toHaveLength(0);
+
+    const liveGuard = new DevGuardEmailAdapter(fakeEmail, false);
+    await liveGuard.sendEmail({ to: 'any@example.com', subject: 'Hello', html: '<p>Hi</p>' });
+    expect(fakeEmail.sent[0]?.subject).toBe('[DEV] Hello');
+
+    const fakeTg = new FakeTelegramAdapter();
+    const tgGuard = new DevGuardTelegramAdapter(fakeTg, '-100TEST');
+    await tgGuard.sendMessage({ chatId: '-100BRANCH', text: '[신규] 왕비집 종로점' });
+    expect(fakeTg.sent[0]).toEqual({
+      chatId: '-100TEST',
+      text: '[DEV] [신규] 왕비집 종로점',
+    });
   });
 });
