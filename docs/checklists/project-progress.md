@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.19  
-**최근작성일:** 2026.12.05 16:46:50  
+**버전:** Draft 0.20  
+**최근작성일:** 2026.12.05 18:01:48  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -24,10 +24,10 @@
 
 | 구분 | 진행률 | 완료 / 전체 |
 |---|---|:---:|
-| **전체 개발** | `██████░░░░` 60% | 12 / 20 |
+| **전체 개발** | `███████░░░` 70% | 14 / 20 |
 | api (서버) | `████████░░` 75% | 6 / 8 |
-| booking (고객 예약 화면) | `████░░░░░░` 40% | 2 / 5 |
-| console (관리자 화면) | `██████░░░░` 57% | 4 / 7 |
+| booking (고객 예약 화면) | `██████░░░░` 60% | 3 / 5 |
+| console (관리자 화면) | `███████░░░` 71% | 5 / 7 |
 | 외부 세팅 (계정·서버·키) | `███████░░░` 69% | 5.5 / 8 |
 
 - **계산 방법:** 개발은 1절 표에서 각 레포가 해야 하는 단계 칸(➖ 제외)을 1로 세고 ✅ 칸 수를 나눈 값이다. 외부 세팅은 3절 표의 영역별로 ✅ = 1, 🔄 = 0.5로 센다.
@@ -42,10 +42,10 @@
 | 단계 | 내용 | api | booking | console | 비고 |
 |---|---|:---:|:---:|:---:|---|
 | 0 | 뼈대 · 로컬 실행 · 배포 경로 | ✅ | ✅ | ✅ | api·booking·console 모두 `dev` 자동 배포 완료 (`dev-api` · `dev-booking` · `dev-admin`) |
-| 1 | 고객 예약 (보증금 없는 8인 이하) | ✅ | 🔄 | ➖ | api 2026.12.04 완료. booking은 관리 링크 직접 진입(새 탭·메일 링크) 시 가짜 Turnstile로 슬롯 조회 `422 TURNSTILE_FAILED` — 8인 이하도 영향 |
+| 1 | 고객 예약 (보증금 없는 8인 이하) | ✅ | ✅ | ➖ | api 2026.12.04 완료. booking 2026.12.05 실스택 QA 통과(예약·조회·관리 링크·변경·취소, [QA 결과](dev-checklist.md)) — dev 실제 브라우저 확인은 수동 체크리스트 |
 | 2 | 관리자 로그인 · 예약 관리 | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 |
-| 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | 🔄 | 관리자 생성·수정·취소·노쇼·지점 이동 메일·텔레그램 연동 완료. 텔레그램 `예약 상세보기`가 `/reservations/<id>`로 열리므로 `console` 딥링크 라우트 필요 |
-| 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | `dev` Sandbox 가승인·Void 검증 완료. `api` 관리자 매입·환불·`depositAction`·지점 이동 가승인 이전 완료(Fake 어댑터 검증, Sandbox 매입·환불 실검증 남음). `api` 9인+ 셀프 수정·보증금 셀프 취소 완료. 남음: `console` 보증금 API `Idempotency-Key` 필수 반영 · `booking` 증원 모달 · `console` 위약금 `depositAction` UI, `409 REAUTHORIZATION_REQUIRED` 처리, 환불 UI(서버 매입 의존) |
+| 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | ✅ | 메일·텔레그램·SSE·딥링크 `/reservations/:id` 실스택 QA 통과(2026.12.05). 실제 텔레그램 발송은 dev 수동 확인 |
+| 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | Fake 어댑터 실스택 QA 통과(2026.12.05): 9인+ 가승인·증원 재가승인·셀프 취소 3구간·콘솔 `depositAction`·환불·지점 이동. 남음: PayPal Sandbox 실카드 가승인·매입·환불·`DATE_EXPIRY` 재가승인 수동 확인([QA 결과](dev-checklist.md) 체크리스트) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | ⬜ | ⬜ | api 호스트 스크립트(백업·복구 검증·호스트 점검·systemd)·레거시 이관 스크립트(합성 CSV 검증) 작성 완료 — 서버 타이머 설치·R2 실업로드·실제 CSV 이관은 prod 배포 시 |
 | 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차 점검 완료 — High·Medium 수정, 잔여 Low는 위험 수용(근거는 [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
@@ -57,7 +57,7 @@
 | api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 테스트 채널 알림(`[Github]`) |
 | api prod 서버 | `https://api.<도메인>` | ⬜ 배포 전 | `main` 머지(릴리스 PR) 시 자동 배포 — 서버 `.env`·시드 준비 필요 |
 | booking dev / prod | `dev-booking.` / `booking.` | 🔄 dev 운영 중 | GitHub Actions → Cloudflare Pages (`dev` 자동 배포 완료, `main`은 6단계) |
-| console dev / prod | `dev-admin.` / `admin.` | 🔄 dev 배포 완료 (DNS 대기) | GitHub Actions → Cloudflare Pages (`dev` 배포 완료, DNS `dev-console.` → `dev-admin.` 변경 대기) |
+| console dev / prod | `dev-admin.` / `admin.` | 🔄 dev 운영 중 | GitHub Actions → Cloudflare Pages (`dev-admin.` 응답 확인 2026.12.05, `main`은 6단계) |
 | 외부 감시 | UptimeRobot `/health` | 🔄 dev만 | prod는 첫 운영 배포 후 등록 |
 
 ## 3. 외부 세팅 요약
@@ -71,7 +71,7 @@
 | Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | dev 바운스 Webhook 완료, prod Webhook 대기 |
 | PayPal | 🔄 | Sandbox Webhook·`VITE_PAYPAL_CLIENT_ID` 완료, Live Webhook(6단계) 대기 |
 | Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트 작성 완료, prod `.env` 입력·타이머 설치·실업로드·복구 검증(6단계) |
-| Cloudflare Pages · DNS(`booking.`·`admin.` 등) | 🔄 | `dev-booking.` 완료, `dev-admin.` DNS CNAME 수정 및 운영 도메인 대기 |
+| Cloudflare Pages · DNS(`booking.`·`admin.` 등) | 🔄 | `dev-booking.`·`dev-admin.` 완료, 운영 도메인 대기 |
 | UptimeRobot | 🔄 | prod 감시, 텔레그램 연동(선택) |
 | 운영 정책 · 약관 · 전환 준비 | ⬜ | setup-checklist 3절 |
 

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.39  
-**최근작성일:** 2026.12.05 17:50:58  
+**버전:** Draft 0.40  
+**최근작성일:** 2026.12.05 18:01:28  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -183,6 +183,82 @@
 - [ ] prod 서버 `/opt/wangbijib/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
 - [ ] 전환 절차는 [setup-checklist.md](setup-checklist.md) 3절
+
+## QA 결과 (2026.12.05 실스택 E2E · dev 배포 점검)
+
+기준: `api` `e1f5348` · `booking` `5830055` · `console` `3bca626` (모두 `dev`). 로컬은 목(mock) 없이 실제 API·Postgres·두 화면 dev 서버로, dev는 배포 환경에 사람 로그인·실제 카드 없이 검증한 결과다.
+
+- **로컬 실스택 구성:** API `.env`는 `APP_ENV=local`, `DEV_LOGIN_ENABLED=true`, Turnstile·PayPal 키 비움(우회 토큰 + `FakePaymentAdapter`), `EMAIL_DRY_RUN=true`, 텔레그램 Chat ID 없음(발송 생략), **`TRUST_PROXY=true`**. 공개 API Rate Limit이 IP 기준이라 Live 스위트는 브라우저 컨텍스트마다 API 요청에 고유 `X-Forwarded-For`를 붙인다(응답은 건드리지 않는 통과 route). 로컬 전용 설정이며 dev·prod에서는 쓰지 않는다.
+- **Live 스위트 (CI 제외, 로컬 수동 실행):**
+  - booking: `tests/e2e-live/` + `playwright.live.config.ts`, `pnpm test:e2e:live` (`LIVE_BOOKING_URL`·`LIVE_API_URL` 선택) — 22 passed (mobile·desktop)
+  - console: `tests/e2e-live/` + `playwright.live.config.ts`, `LIVE_PG_CONTAINER=<postgres 컨테이너> pnpm test:e2e:live` — 38 passed · 1 skipped
+- **dev 점검 방식:** 요청 빈도를 낮게 유지하고 운영 도메인(`api.`·`booking.`·`admin.`)은 건드리지 않았다. Turnstile은 우회하지 않았다.
+
+| 시나리오 | 로컬 | dev | 버그 · PR |
+|---|:---:|:---:|---|
+| `/health`, 보안 헤더(API CSP·HSTS·nosniff·DENY, Pages CSP·HSTS·Permissions-Policy) | ✅ | ✅ | — |
+| CORS: `dev-booking.`·`dev-admin.`만 허용(자격증명 포함), 그 외 Origin·운영 Origin 거부, SSE 미인증 `401` | ✅ | ✅ | `*.pages.dev` 콘솔 주소는 CORS·OAuth 대상 아님(의도) |
+| 지점 목록·워크인 전용 카드 비활성 | ✅ | ✅ | — |
+| 2단계 진입 Turnstile → 예약 세션 → 슬롯 조회 | ✅ | ⛔ | dev 헤드리스 Chromium에는 대화형 챌린지("Verify you are human")가 떠 자동 통과 불가 — 봇 차단 정상 동작. 위조 토큰 `400 TURNSTILE_FAILED`, 세션 없는 조회 `401 BOOKING_SESSION_REQUIRED` 확인 |
+| 8인 이하 예약 → 확정 → `/manage/find` 조회 → 새 컨텍스트 `/r/:token` → 일시·인원·요청사항 변경 → 이메일 변경(토큰 회전) → 취소 | ✅ | 수동 | Step 2 가용성 캐시 재조회 버그 → booking #18 |
+| 9인+ 가승인(스텁) → 보증금 카드 → 증원 재가승인 모달($100→$200) | ✅ | 수동 | 재시작 후 첫 9인+ `502` (Fake ID 중복) → api #51 |
+| 보증금 셀프 취소 D+5 Void 0% / D+2 50% / D+1 100% (`reservation_payments`·`outbox_jobs` 확인) | ✅ | 수동 | 해제 후 "가승인 금액 $0" 표시 → booking #21 |
+| 날짜 연기 재가승인(`DATE_EXPIRY`) | ⛔ | 수동 | Fake 홀드 29일 > 예약 가능 21일이라 로컬 재현 불가(목 E2E로 검증) |
+| 오류: `SLOT_FULL`·`ACTIVE_RESERVATION_EXISTS`·6시간 마감 `CUTOFF_EXCEEDED`·잘못된 토큰·조회 6회차 `429` | ✅ | 잘못된 토큰 ✅ | — |
+| ko/en 전환, 모달 ESC·포커스 복귀, 모바일·데스크톱 | ✅ | ✅(페이지 렌더) | — |
+| 콘솔 미인증 → `/login`, 딥링크 → 로그인 이동, `/pending`·`/denied`, Google 시작 → `accounts.google.com`, 화이트리스트 외 `redirectUri` `400` | ✅ | ✅ | — |
+| 역할별(ADMIN·MANAGER 지점 1개·VIEWER) 메뉴·액션·지점 범위, 로그아웃 | ✅ | 수동 | — |
+| 목록 검색·필터·페이지 크기 URL 유지, 딥링크 `/reservations/:id`·ESC | ✅ | 수동 | — |
+| 드로어 수정·두 직원 버전 충돌, 수동 생성 | ✅ | 수동 | 편집 중 재조회 시 덮어쓰기 → console #28 |
+| 관리자 생성·수정 고객명 영문 규칙 | ✅ | — | 한글 이름 허용 → api #52 |
+| 취소·노쇼 `depositAction`(Void·50%·100%·환불 50%/100%), 방문 Void, 지점 이동 시 가승인 이전 | ✅(Fake) | 수동(Sandbox) | 목록 `depositExpiresAt` 항상 `null` → api #52 |
+| 메일 발송 이력·수동 템플릿 메일·이메일 교정 재발송(토큰 회전), 텔레그램 재발송 | ✅ | 수동 | 발송 이력 시각 UTC 표시 → console #28 |
+| 캘린더 월·주·일, 칩 → 드로어 | ✅ | 수동 | — |
+| 설정: 영업시간·기본 슬롯·오버라이드·수동 공휴일·메일 템플릿·텔레그램 HQ | ✅ | 수동 | 공휴일·템플릿 삭제 항상 `400` → console #28 |
+| 공휴일 즉시 동기화 | ⛔ | 수동 | 로컬 키 없음. 외부 실패 `500` → `502 HOLIDAY_SYNC_FAILED`, 요청 본문 `{ year }` 문서 정정 → api #52 |
+| 직원: 사전 등록(지점 다중 선택), 역할·지점 변경 시 세션 즉시 종료, 비활성·재활성, 거절 → 재개 → 승인 | ✅ | 수동 | — |
+| 마지막 ADMIN 보호 | ⛔ | 수동 | 공유 로컬 DB에 ADMIN이 여러 명이라 스킵(목·API 테스트로 검증) |
+| 활동 로그 필터 URL·상세 diff·긴 본문 | ✅ | 수동 | 빠른 연속 필터 변경 시 검색어 유실 → console #28 |
+| 통계 개요 | ✅ | 수동 | — |
+| SSE: 새 예약 목록·피드 실시간 반영, 다른 직원 수정 시 열린 드로어 갱신 | ✅ | 수동 | — |
+| 교차: booking 예약 → 콘솔 실시간 표시, 관리자 취소·일시·인원 변경 → `/r/:token` 반영 | ✅ | 수동 | — |
+
+✅ 통과 · ⛔ 차단(사유 기재) · 수동 = 아래 사용자 체크리스트로 확인 · — 해당 없음
+
+**미수정 관찰 (위험 낮음)**
+- `dev-login` 같은 새 이메일 동시 최초 로그인 2건 → 1건 `500`(`admin_users` 유니크 충돌). 로컬 QA 전용 라우트라 미수정(스위트가 계정을 미리 생성).
+- 텔레그램 Chat ID가 없으면 `telegramStatus`가 생성 60초 후 `SKIPPED`로 바뀌기 전까지 `PENDING`으로 보인다(`telegram_logs` 행 없음) — 설계대로.
+
+### 사용자 수동 확인 체크리스트 (dev)
+
+사전 준비: 승인된 ADMIN 계정(Google 또는 Kakao), PayPal Sandbox 개인(구매자) 계정 또는 Sandbox 테스트 카드, 수신 가능한 본인 메일 주소. 테스트 예약은 끝나면 취소한다.
+
+1. **고객 예약 8인 이하 (dev-booking, 일반 브라우저):** 지점 선택 → 인원 2 · D+5 이후 날짜 · 슬롯 → Turnstile 통과 → 정보 입력(영문 이름) → 확정.
+   - 기대: 확정 화면에 `WBJ-XXXXXX`, 확인 메일(`[DEV]` 제목) 수신, 메일 관리 링크로 `/r/:token` 열림.
+2. **관리 링크:** 메일 링크를 시크릿 창에서 열기 → 일시·인원 변경 → 저장 → 이메일 주소 변경 → 이전 링크 열기 → 취소.
+   - 기대: 변경 메일 수신, 이메일 변경 후 이전 링크는 "유효하지 않은 링크" 화면, 새 주소로 링크 수신, 취소 후 상태 `Cancelled` + 취소 메일.
+3. **예약 조회:** `/manage/find`에서 예약번호 + 이메일, 예약번호 + 전화번호 각각 조회, "이메일로 링크 받기".
+   - 기대: 조회 성공 시 `/r/:token` 이동, 틀린 정보는 같은 일반 오류, 링크 재발송 메일 수신(3분 쿨다운).
+4. **9인+ Sandbox 카드 가승인:** 인원 10 · D+5 이후 → 4단계 PayPal 카드 폼에 Sandbox 카드 입력 → 승인.
+   - 기대: 확정 화면 "Authorization Hold Active $100", PayPal Sandbox 대시보드에 Authorization 생성, 확인 메일.
+5. **증원 재가승인:** 4의 `/r/:token`에서 인원 22로 변경 → 모달에서 Sandbox 카드 재승인.
+   - 기대: 가승인 $200, 이전 $100 홀드 Void(Sandbox 대시보드), "두 건의 홀드가 잠시 보일 수 있음" 안내.
+6. **날짜 연기 재가승인(`DATE_EXPIRY`):** 가승인 만료(29일)를 넘는 날짜는 21일 예약 범위 안에서 만들기 어렵다 — 가능할 때(오래된 홀드) 확인.
+   - 기대: 저장 전 재승인 안내, 승인 후 새 29일 홀드.
+7. **보증금 셀프 취소 3구간:** D+5 예약 취소(0% Void), D+2 예약 취소(50% 부분 매입), D+1 예약 취소(100% 매입).
+   - 기대: 취소 모달의 위약금 미리보기와 결과 금액 일치, Sandbox 대시보드 Void/Capture 금액 일치, 매입 시 `DEPOSIT_CAPTURED` 메일.
+8. **콘솔 로그인:** dev-admin에서 딥링크(`/reservations/<id>`)를 먼저 연 뒤 Google 로그인, 로그아웃 후 Kakao 로그인.
+   - 기대: 로그인 후 원래 딥링크로 복귀, 미승인 신규 계정은 `/pending`, 거절·비활성 계정은 `/denied`.
+9. **콘솔 보증금 처리(Sandbox):** 9인+ 예약에서 노쇼(100% 매입) → 50% 환불, 다른 예약은 늦은 취소 50% 매입, 또 다른 예약은 방문 처리 Void, 지점 이동.
+   - 기대: Sandbox 대시보드 Capture·Refund·Void 금액 일치, 고객 `/r/:token` 배지 반영(`Charged`·`Partially Refunded`·`Hold Released`·이동), 메일·텔레그램 `[보증금]` 수신.
+10. **텔레그램:** 설정 → 텔레그램 HQ·ALERT·지점 Chat ID 확인 → 예약 생성·수정·취소 → 상세에서 재발송.
+    - 기대: 채널별 `[신규]`·`[변경]`·`[취소]` 메시지, "예약 상세보기" 링크가 dev-admin 딥링크로 열림, 재발송 쿨다운.
+11. **공휴일 동기화:** 설정 → 공휴일 → "지금 동기화"(올해·내년).
+    - 기대: 동기화 건수 표시, 실패 시 `502 HOLIDAY_SYNC_FAILED` 메시지(키 미설정이면 `400`).
+12. **마지막 ADMIN 보호:** ADMIN이 1명뿐인 상태에서 본인 역할 변경·비활성 시도.
+    - 기대: 거부 메시지, 상태 변화 없음.
+13. **메일 바운스 교정:** 존재하지 않는 주소(예: 본인 도메인의 없는 사용자)로 예약 → 바운스 후 콘솔에서 이메일 교정 재발송.
+    - 기대: 목록 바운스 표시, 교정 후 새 주소로 관리 링크(이전 링크 무효).
 
 ## 보안 취약점 점검 (전 단계 공통)
 
