@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.20  
-**최근작성일:** 2026.12.05 16:30:13  
+**버전:** Draft 0.21  
+**최근작성일:** 2026.12.05 17:55:12  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -135,5 +135,17 @@
   - [ ] 레거시 스프레드시트에서 시트별 CSV(`branch`·`user`·`user_branch_permission`·`mail_template`·`reservation`·`activity_log`·`Responses`) 내보내기 → `prod` 서버 `/opt/wangbijib/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음)
   - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
-  - Squarespace `/reservations`에서 Elfsight 제거 → `https://booking.<도메인>` 교체
-  - 전환 안정화 후 **Elfsight 구독 해지** 및 기존 Google Sheets / GAS 아카이브
+  - [ ] **Squarespace 전환 (전환 절차의 맨 마지막 단계)** — Squarespace는 미리보기 없이 저장 즉시 운영에 반영되므로, 아래 사전 검증이 모두 끝난 뒤 손님이 적은 시간대에 한 번에 적용한다.
+    - [ ] 사전 조건: `prod` 배포(`main`) 완료, `https://booking.<도메인>`에서 예약 생성·조회·변경·취소 직접 검증, 레거시 데이터 이관(`--apply`) 후 콘솔에서 미래 예약 확인
+    - [ ] 사전 준비(전환일 이전): 내비게이션 `Not Linked` 영역에 **Link** 항목 `Reservations` → `https://booking.<도메인>`("Open in new tab" 끔)을 미리 만들어 둔다
+    - [ ] 적용(한 번에 처리):
+      1. 메인 내비게이션에서 기존 `Reservations` 페이지를 빼고, 준비해 둔 Link 항목을 같은 자리에 배치
+      2. 헤더 버튼 `Reservations`(모바일 메뉴 상단 노출) URL을 `https://booking.<도메인>`으로 변경, "Open in new tab" 끔
+      3. 기존 Reservations 페이지(Elfsight 포함)의 URL slug를 `/reservations-old`로 바꾸거나 비활성화(Disabled) — **삭제하지 않는다** (같은 주소에 페이지가 있으면 URL 매핑보다 페이지가 우선함)
+      4. Settings → Developer Tools(Advanced) → **URL Mappings** 에 `/reservations -> https://booking.<도메인> 301` 추가
+    - [ ] 확인: 시크릿 창에서 데스크톱·모바일 메뉴 클릭과 `https://www.<도메인>/reservations` 직접 접속이 모두 같은 탭에서 `booking.`으로 이동하는지 확인
+    - [ ] 롤백 절차: URL 매핑 한 줄 삭제 → 기존 페이지 slug `/reservations` 복원(또는 활성화) → 내비게이션 Link를 기존 페이지로 되돌림
+  - [ ] 전환 후 외부 링크 교체(리다이렉트로 동작은 하지만 한 단계 줄이기 위해): Google 비즈니스 프로필(지도) 예약 링크, Instagram 등 SNS 프로필 링크, 안내 메일·템플릿 내 예약 링크
+  - [ ] 전환 안정화(수일 모니터링) 후 **Elfsight 위젯 제거 · 구독 해지** 및 기존 Google Sheets / GAS 아카이브
+  - [ ] **현재 주의:** 운영 Squarespace 헤더 버튼 `Reservations`가 `https://dev-booking.<도메인>/`을 가리키고 있음(2026.12.05 확인) — 실제 고객이 dev 환경에서 예약할 수 있으므로 운영 전환 전까지 버튼을 숨기거나 기존 예약 페이지로 되돌린다
+  - [ ] 메인 사이트 담당자 확인 요청: 헤더 Instagram 아이콘이 Squarespace 기본값(`instagram.com/squarespace`)으로 연결됨, 영업시간 표기 불일치(푸터 11AM / 흐르는 문구 11:30AM), 사이트 제목 미설정("— Your Site Title"), 교차 도메인 분석 도구(GA4 등) 설정 여부
