@@ -26,6 +26,7 @@ export const adminListReservationsQuerySchema = z.object({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .optional(),
+  emailBounceStatus: z.enum(['BOUNCED', 'CORRECTED', 'NONE']).optional(),
   sortBy: z.enum(['reservedAt', 'createdAt', 'pax']).default('reservedAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
   page: z.coerce.number().int().min(1).default(1),
@@ -79,6 +80,7 @@ export const adminReservationSummarySchema = z.object({
 });
 
 export const adminReservationDetailSchema = adminReservationSummarySchema.extend({
+  suggestedEmail: z.string().nullable(),
   transferredFrom: transferSummarySchema.nullable(),
   transferredTo: transferSummarySchema.nullable(),
   payments: z.array(z.record(z.string(), z.unknown())),
@@ -94,6 +96,7 @@ export const adminListReservationsResponseSchema = z.object({
     total: z.number().int(),
     totalPages: z.number().int(),
     duplicateCount: z.number().int(),
+    bouncedCount: z.number().int(),
   }),
 });
 

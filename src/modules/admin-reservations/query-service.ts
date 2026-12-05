@@ -2,16 +2,25 @@ import { and, asc, desc, eq, gte, ilike, inArray, lte, notInArray, sql, type SQL
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
+  emailLogs,
   reservationReads,
   reservations,
   slotDefaults,
   slotOverrides,
+  telegramLogs,
   type DepositStatus,
   type ReservationStatus,
 } from '../../infra/db/schema/index.js';
 import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
 import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
+import { suggestEmailCorrection } from '../notifications/email-typo.js';
+import {
+  deriveEmailBounceStatus,
+  deriveTelegramStatus,
+  type DerivedEmailBounceStatus,
+  type DerivedTelegramStatus,
+} from '../notifications/status-helper.js';
 import { toHHMM } from '../slots/policy.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -74,11 +83,27 @@ function buildDuplicateSuspectExpr(branchIds: string[]): SQL {
   ))`;
 }
 
+function buildBouncedExpr(): SQL {
+  return sql`(
+    SELECT el.status
+    FROM email_logs el
+    WHERE el.reservation_id = ${reservations.id}
+      AND lower(el.recipient_email) = lower(${reservations.guestEmail})
+    ORDER BY el.created_at DESC
+    LIMIT 1
+  ) = 'BOUNCED'`;
+}
+
 export function formatAdminSummary(
   row: typeof reservations.$inferSelect,
   branchNameKo: string,
   isRead: boolean,
   isDuplicateSuspect = false,
+  derived?: {
+    emailBounceStatus?: DerivedEmailBounceStatus;
+    telegramStatus?: DerivedTelegramStatus;
+    telegramLastSentAt?: string | null;
+  },
 ) {
   return {
     id: row.id,
@@ -99,9 +124,9 @@ export function formatAdminSummary(
     depositExpiresAt: null as string | null,
     isRead,
     isDuplicateSuspect,
-    emailBounceStatus: 'NONE' as const,
-    telegramStatus: 'SKIPPED' as const,
-    telegramLastSentAt: null as string | null,
+    emailBounceStatus: derived?.emailBounceStatus ?? ('NONE' as const),
+    telegramStatus: derived?.telegramStatus ?? ('SKIPPED' as const),
+    telegramLastSentAt: derived?.telegramLastSentAt ?? (null as string | null),
     version: row.version,
     notes: row.notes,
     internalNotes: row.internalNotes,
@@ -125,6 +150,7 @@ export async function listAdminReservations(
     search?: string;
     unreadOnly?: boolean;
     duplicatesOnly?: boolean;
+    emailBounceStatus?: 'BOUNCED' | 'CORRECTED' | 'NONE';
     sortBy: 'reservedAt' | 'createdAt' | 'pax';
     sortOrder: 'asc' | 'desc';
     page: number;
@@ -141,6 +167,7 @@ export async function listAdminReservations(
         total: 0,
         totalPages: 0,
         duplicateCount: 0,
+        bouncedCount: 0,
       },
     };
   }
@@ -204,7 +231,12 @@ export async function listAdminReservations(
 
   const baseWhereClause = and(...conditions);
   const dupExpr = buildDuplicateSuspectExpr(principal.branchIds);
-  const rowsWhereClause = query.duplicatesOnly ? and(baseWhereClause, dupExpr) : baseWhereClause;
+  const bouncedExpr = buildBouncedExpr();
+
+  const rowConds: SQL[] = [baseWhereClause!];
+  if (query.duplicatesOnly) rowConds.push(dupExpr);
+  if (query.emailBounceStatus === 'BOUNCED') rowConds.push(bouncedExpr);
+  const rowsWhereClause = and(...rowConds);
 
   const sortCol =
     query.sortBy === 'createdAt'
@@ -214,15 +246,26 @@ export async function listAdminReservations(
         : reservations.reservedAt;
   const orderExpr = query.sortOrder === 'asc' ? asc(sortCol) : desc(sortCol);
 
-  const [{ baseTotal, duplicateCount }] = (await db
+  const [{ baseTotal, duplicateCount, bouncedCount }] = (await db
     .select({
       baseTotal: sql<number>`count(*)::int`,
       duplicateCount: sql<number>`count(*) FILTER (WHERE ${dupExpr})::int`,
+      bouncedCount: sql<number>`count(*) FILTER (WHERE ${bouncedExpr})::int`,
     })
     .from(reservations)
-    .where(baseWhereClause)) as [{ baseTotal: number; duplicateCount: number }];
+    .where(baseWhereClause)) as [{ baseTotal: number; duplicateCount: number; bouncedCount: number }];
 
-  const total = query.duplicatesOnly ? duplicateCount : baseTotal;
+  const total =
+    query.duplicatesOnly && query.emailBounceStatus === 'BOUNCED'
+      ? ((await db
+          .select({ c: sql<number>`count(*)::int` })
+          .from(reservations)
+          .where(rowsWhereClause)) as [{ c: number }])[0].c
+      : query.duplicatesOnly
+        ? duplicateCount
+        : query.emailBounceStatus === 'BOUNCED'
+          ? bouncedCount
+          : baseTotal;
 
   const offset = (query.page - 1) * query.pageSize;
   const rows = await db
@@ -239,37 +282,69 @@ export async function listAdminReservations(
     .offset(offset);
 
   const readSet = new Set<string>();
+  const emailLogsByRes = new Map<string, Array<typeof emailLogs.$inferSelect>>();
+  const tgLogsByRes = new Map<string, Array<typeof telegramLogs.$inferSelect>>();
   if (rows.length) {
-    const reads = await db
-      .select({ reservationId: reservationReads.reservationId })
-      .from(reservationReads)
-      .where(
-        and(
-          eq(reservationReads.userId, principal.id),
-          inArray(
-            reservationReads.reservationId,
-            rows.map((r) => r.reservation.id),
+    const rowIds = rows.map((r) => r.reservation.id);
+    const [reads, eLogs, tLogs] = await Promise.all([
+      db
+        .select({ reservationId: reservationReads.reservationId })
+        .from(reservationReads)
+        .where(
+          and(
+            eq(reservationReads.userId, principal.id),
+            inArray(reservationReads.reservationId, rowIds),
           ),
         ),
-      );
+      db.select().from(emailLogs).where(inArray(emailLogs.reservationId, rowIds)),
+      db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, rowIds)),
+    ]);
     for (const r of reads) readSet.add(r.reservationId);
+    for (const e of eLogs) {
+      if (!e.reservationId) continue;
+      const arr = emailLogsByRes.get(e.reservationId) ?? [];
+      arr.push(e);
+      emailLogsByRes.set(e.reservationId, arr);
+    }
+    for (const t of tLogs) {
+      if (!t.reservationId) continue;
+      const arr = tgLogsByRes.get(t.reservationId) ?? [];
+      arr.push(t);
+      tgLogsByRes.set(t.reservationId, arr);
+    }
   }
 
+  const now = new Date();
   return {
-    data: rows.map((r) =>
-      formatAdminSummary(
+    data: rows.map((r) => {
+      const eStatus = deriveEmailBounceStatus(
+        r.reservation.guestEmail,
+        emailLogsByRes.get(r.reservation.id) ?? [],
+      );
+      const tg = deriveTelegramStatus(
+        tgLogsByRes.get(r.reservation.id) ?? [],
+        r.reservation.createdAt,
+        now,
+      );
+      return formatAdminSummary(
         r.reservation,
         r.branchNameI18n.ko ?? r.branchNameI18n.en,
         readSet.has(r.reservation.id),
         Boolean(r.isDuplicateSuspect),
-      ),
-    ),
+        {
+          emailBounceStatus: eStatus,
+          telegramStatus: tg.status,
+          telegramLastSentAt: tg.lastSentAt,
+        },
+      );
+    }),
     meta: {
       page: query.page,
       pageSize: query.pageSize,
       total,
       totalPages: total === 0 ? 0 : Math.ceil(total / query.pageSize),
       duplicateCount,
+      bouncedCount,
     },
   };
 }
@@ -333,24 +408,67 @@ export async function getAdminReservationDetail(
     }
   }
 
+  const [eLogs, tLogs] = await Promise.all([
+    db
+      .select()
+      .from(emailLogs)
+      .where(eq(emailLogs.reservationId, row.reservation.id))
+      .orderBy(desc(emailLogs.createdAt)),
+    db
+      .select()
+      .from(telegramLogs)
+      .where(eq(telegramLogs.reservationId, row.reservation.id))
+      .orderBy(desc(telegramLogs.createdAt)),
+  ]);
+
+  const eStatus = deriveEmailBounceStatus(row.reservation.guestEmail, eLogs);
+  const tg = deriveTelegramStatus(tLogs, row.reservation.createdAt, new Date());
+
   const base = formatAdminSummary(
     row.reservation,
     row.branchNameI18n.ko ?? row.branchNameI18n.en,
     Boolean(readRow),
+    false,
+    {
+      emailBounceStatus: eStatus,
+      telegramStatus: tg.status,
+      telegramLastSentAt: tg.lastSentAt,
+    },
   );
 
   return {
     ...base,
+    suggestedEmail: suggestEmailCorrection(row.reservation.guestEmail),
     transferredFrom: row.reservation.transferredFromReservationId
       ? (linkedMap.get(row.reservation.transferredFromReservationId) ?? null)
       : null,
     transferredTo: row.reservation.transferredToReservationId
       ? (linkedMap.get(row.reservation.transferredToReservationId) ?? null)
       : null,
-    // shortcut: payments/emailLogs/telegramLogs tables are introduced in stages 3 and 4.
+    // shortcut: payments table is introduced in stage 4.
     payments: [] as Record<string, unknown>[],
-    emailLogs: [] as Record<string, unknown>[],
-    telegramLogs: [] as Record<string, unknown>[],
+    emailLogs: eLogs.map((l) => ({
+      id: l.id,
+      templateId: l.templateId,
+      systemTemplateCode: l.systemTemplateCode,
+      recipientEmail: l.recipientEmail,
+      subject: l.subject,
+      provider: l.provider,
+      status: l.status,
+      errorMessage: l.errorMessage,
+      sentAt: l.sentAt ? l.sentAt.toISOString() : null,
+      bouncedAt: l.bouncedAt ? l.bouncedAt.toISOString() : null,
+      createdAt: l.createdAt.toISOString(),
+    })),
+    telegramLogs: tLogs.map((l) => ({
+      id: l.id,
+      targetType: l.targetType,
+      eventType: l.eventType,
+      status: l.status,
+      errorMessage: l.errorMessage,
+      sentAt: l.sentAt ? l.sentAt.toISOString() : null,
+      createdAt: l.createdAt.toISOString(),
+    })),
   };
 }
 

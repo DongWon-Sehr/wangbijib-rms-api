@@ -11,6 +11,7 @@ import { createAdapters, type AppAdapters } from './adapters/index.js';
 import type { Env } from './config/env.js';
 import { registerRequestContext } from './infra/context/request-context.js';
 import type { Db } from './infra/db/client.js';
+import { AppEventBus } from './infra/events/event-bus.js';
 import { registerCors } from './infra/http/cors.js';
 import { registerErrorHandlers } from './infra/http/errors.js';
 import { RateLimiter } from './infra/http/rate-limit.js';
@@ -18,6 +19,10 @@ import { loggerOptions } from './infra/logger/pino.js';
 import { adminReservationRoutes } from './modules/admin-reservations/routes.js';
 import { adminAuthRoutes } from './modules/auth/routes.js';
 import { publicBranchRoutes } from './modules/branches/routes.js';
+import { processOutboxBatch } from './modules/notifications/outbox.js';
+import { notificationRoutes } from './modules/notifications/routes.js';
+import { BatchScheduler } from './modules/notifications/scheduler.js';
+import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
 import { publicManageRoutes } from './modules/reservations/manage-routes.js';
 import { publicReservationRoutes } from './modules/reservations/routes.js';
 import { publicSlotRoutes } from './modules/slots/routes.js';
@@ -28,6 +33,8 @@ export interface AppDeps {
   db?: Db;
   checkDb: () => Promise<boolean>;
   adapters?: Partial<AppAdapters>;
+  eventBus?: AppEventBus;
+  enableScheduler?: boolean;
   logger?: FastifyServerOptions['logger'];
 }
 
@@ -61,6 +68,40 @@ export async function buildApp(deps: AppDeps) {
 
   const adapters: AppAdapters = { ...createAdapters(env), ...deps.adapters };
   const rateLimiter = new RateLimiter(adapters.clock);
+  const eventBus = deps.eventBus ?? new AppEventBus();
+
+  const notificationConfig: NotificationRuntimeConfig | undefined = deps.db
+    ? {
+        manageTokenSecret: env.MANAGE_TOKEN_SECRET,
+        bookingOrigin: env.BOOKING_ORIGIN,
+        consoleOrigin: env.CONSOLE_ORIGIN,
+        outbox: {
+          db: deps.db,
+          email: adapters.email,
+          telegram: adapters.telegram,
+          eventBus,
+          clock: adapters.clock,
+          logger: app.log,
+        },
+      }
+    : undefined;
+
+  if (deps.db && notificationConfig && (deps.enableScheduler ?? env.NODE_ENV !== 'test')) {
+    const scheduler = new BatchScheduler(deps.db, app.log);
+    scheduler.register(
+      {
+        name: 'process-outbox',
+        intervalMs: 60_000,
+        run: async () => {
+          await processOutboxBatch(notificationConfig.outbox);
+        },
+      },
+      true,
+    );
+    app.addHook('onClose', async () => {
+      await scheduler.stop();
+    });
+  }
 
   await app.register(systemRoutes, { checkDb: deps.checkDb });
   await app.register(publicBranchRoutes, {
@@ -80,6 +121,7 @@ export async function buildApp(deps: AppDeps) {
     clock: adapters.clock,
     botProtection: adapters.botProtection,
     rateLimiter,
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
   });
   await app.register(publicManageRoutes, {
     ...(deps.db ? { db: deps.db } : {}),
@@ -107,6 +149,16 @@ export async function buildApp(deps: AppDeps) {
     clock: adapters.clock,
     sessionCookieName: env.SESSION_COOKIE_NAME,
     consoleOrigin: env.CONSOLE_ORIGIN,
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
+  });
+  await app.register(notificationRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    eventBus,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    ...(env.EMAIL_WEBHOOK_SECRET ? { emailWebhookSecret: env.EMAIL_WEBHOOK_SECRET } : {}),
+    ...(notificationConfig ? { runtimeConfig: notificationConfig } : {}),
   });
 
   return app;

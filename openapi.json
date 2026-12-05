@@ -2609,6 +2609,19 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "BOUNCED",
+                "CORRECTED",
+                "NONE"
+              ]
+            },
+            "in": "query",
+            "name": "emailBounceStatus",
+            "required": false
+          },
+          {
+            "schema": {
               "default": "reservedAt",
               "type": "string",
               "enum": [
@@ -2867,6 +2880,11 @@
                           "type": "integer",
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
+                        },
+                        "bouncedCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
                         }
                       },
                       "required": [
@@ -2874,7 +2892,8 @@
                         "pageSize",
                         "total",
                         "totalPages",
-                        "duplicateCount"
+                        "duplicateCount",
+                        "bouncedCount"
                       ],
                       "additionalProperties": false
                     }
@@ -3145,6 +3164,12 @@
                         "updatedAt": {
                           "type": "string"
                         },
+                        "suggestedEmail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "transferredFrom": {
                           "anyOf": [
                             {
@@ -3274,6 +3299,7 @@
                         "privateNotes",
                         "createdAt",
                         "updatedAt",
+                        "suggestedEmail",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -3460,6 +3486,12 @@
                         "updatedAt": {
                           "type": "string"
                         },
+                        "suggestedEmail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "transferredFrom": {
                           "anyOf": [
                             {
@@ -3589,6 +3621,7 @@
                         "privateNotes",
                         "createdAt",
                         "updatedAt",
+                        "suggestedEmail",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -3856,6 +3889,12 @@
                         "updatedAt": {
                           "type": "string"
                         },
+                        "suggestedEmail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "transferredFrom": {
                           "anyOf": [
                             {
@@ -3985,6 +4024,7 @@
                         "privateNotes",
                         "createdAt",
                         "updatedAt",
+                        "suggestedEmail",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -4282,6 +4322,12 @@
                         "updatedAt": {
                           "type": "string"
                         },
+                        "suggestedEmail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "transferredFrom": {
                           "anyOf": [
                             {
@@ -4418,6 +4464,7 @@
                         "privateNotes",
                         "createdAt",
                         "updatedAt",
+                        "suggestedEmail",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -4653,6 +4700,12 @@
                         "updatedAt": {
                           "type": "string"
                         },
+                        "suggestedEmail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "transferredFrom": {
                           "anyOf": [
                             {
@@ -4782,6 +4835,7 @@
                         "privateNotes",
                         "createdAt",
                         "updatedAt",
+                        "suggestedEmail",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -4793,6 +4847,747 @@
                   },
                   "required": [
                     "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/events": {
+      "get": {
+        "summary": "Real-time SSE event stream scoped to admin branch permissions",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/notifications/counts": {
+      "get": {
+        "summary": "GNB Bell notification badge counts",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "totalBadgeCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "counts": {
+                          "type": "object",
+                          "properties": {
+                            "bouncedEmails": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "failedTelegram": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "upcomingVisits": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "pendingApprovalUsers": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "bouncedEmails",
+                            "failedTelegram",
+                            "upcomingVisits",
+                            "pendingApprovalUsers"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "totalBadgeCount",
+                        "counts"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/notifications/items": {
+      "get": {
+        "summary": "GNB Bell notification items",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "bouncedEmails",
+                "failedTelegram",
+                "upcomingVisits",
+                "pendingApprovalUsers"
+              ]
+            },
+            "in": "query",
+            "name": "category",
+            "required": false
+          },
+          {
+            "schema": {
+              "default": 20,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "category": {
+                                "type": "string",
+                                "enum": [
+                                  "bouncedEmails",
+                                  "failedTelegram",
+                                  "upcomingVisits",
+                                  "pendingApprovalUsers"
+                                ]
+                              },
+                              "reservationId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "reservationCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "branchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "branchNameKo": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "occurredAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "category",
+                              "reservationId",
+                              "reservationCode",
+                              "branchId",
+                              "branchNameKo",
+                              "summary",
+                              "occurredAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/notifications/activity": {
+      "get": {
+        "summary": "Header reservation activity feed",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "default": 20,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "before",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "unreadCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "changeType": {
+                                "type": "string",
+                                "enum": [
+                                  "CREATED",
+                                  "UPDATED",
+                                  "CANCELLED"
+                                ]
+                              },
+                              "action": {
+                                "type": "string"
+                              },
+                              "actorType": {
+                                "type": "string"
+                              },
+                              "reservationId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "reservationCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "branchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "branchNameKo": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "occurredAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "changeType",
+                              "action",
+                              "actorType",
+                              "reservationId",
+                              "reservationCode",
+                              "branchId",
+                              "branchNameKo",
+                              "summary",
+                              "occurredAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "unreadCount",
+                        "items"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/notifications/activity/seen": {
+      "post": {
+        "summary": "Mark reservation activity feed as seen for current admin",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/{id}/notify/telegram": {
+      "post": {
+        "summary": "Manually resend Telegram alert for reservation (60s cooldown)",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targets": {
+                    "default": [
+                      "BRANCH",
+                      "HQ"
+                    ],
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "BRANCH",
+                        "HQ"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "reservationId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "telegramStatus": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "SENT",
+                            "PARTIAL_FAILED",
+                            "FAILED",
+                            "SKIPPED"
+                          ]
+                        },
+                        "telegramLastSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "results": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "logId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "target": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SENT",
+                                  "FAILED",
+                                  "SKIPPED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "logId",
+                              "target",
+                              "status",
+                              "errorMessage"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "reservationId",
+                        "telegramStatus",
+                        "telegramLastSentAt",
+                        "results"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/{id}/email/correct-and-resend": {
+      "post": {
+        "summary": "Correct guest email, rotate manage token, and resend confirmation email",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "newEmail": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "format": "email",
+                    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  }
+                },
+                "required": [
+                  "newEmail"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "reservationId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "guestEmail": {
+                          "type": "string"
+                        },
+                        "manageTokenRotated": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "emailLogId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        }
+                      },
+                      "required": [
+                        "reservationId",
+                        "guestEmail",
+                        "manageTokenRotated",
+                        "emailLogId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/{id}/email/send-template": {
+      "post": {
+        "summary": "Send manual DB template or resend BOOKING_CONFIRMED email",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "templateId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "systemTemplate": {
+                    "type": "string",
+                    "enum": [
+                      "BOOKING_CONFIRMED"
+                    ]
+                  },
+                  "altBranchId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "variables": {
+                    "type": "object",
+                    "properties": {
+                      "customNote": {
+                        "type": "string",
+                        "maxLength": 1000
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "reservationId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "emailLogId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "recipientEmail": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "SENT"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "reservationId",
+                        "emailLogId",
+                        "recipientEmail",
+                        "status"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/brevo": {
+      "post": {
+        "summary": "Brevo delivery and bounce webhook",
+        "tags": [
+          "Webhooks"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    },
+                    "processed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "duplicate",
+                    "processed"
                   ],
                   "additionalProperties": false
                 }

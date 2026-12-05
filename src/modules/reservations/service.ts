@@ -16,6 +16,10 @@ import {
 } from '../../infra/lock/advisory-lock.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import {
+  enqueueReservationEventNotifications,
+  type NotificationRuntimeConfig,
+} from '../notifications/service.js';
 import { assertAvailabilityPreconditions } from '../slots/policy.js';
 import {
   assertSlotBookable,
@@ -40,6 +44,7 @@ export interface CreatePublicReservationDeps {
   db: Db;
   clock: ClockPort;
   botProtection: BotProtectionPort;
+  notifications?: NotificationRuntimeConfig;
 }
 
 export async function createPublicReservation(
@@ -187,17 +192,33 @@ export async function createPublicReservation(
               policyAgreedAt: now,
             })
             .onConflictDoNothing({ target: reservations.reservationCode })
-            .returning({ reservationCode: reservations.reservationCode });
-          if (row) return row;
+            .returning();
+          if (row) return { reservation: row, branch };
         }
         throw new Error('Failed to generate unique reservation code');
       });
+
+      if (deps.notifications) {
+        await enqueueReservationEventNotifications(deps.db, deps.notifications, {
+          reservation: created.reservation,
+          branch: created.branch,
+          emailTemplate: 'BOOKING_CONFIRMED',
+          telegramTag: '[신규]',
+        });
+        deps.notifications.outbox.eventBus.emit({
+          type: 'RESERVATION_CHANGED',
+          branchId: created.branch.id,
+          reservationId: created.reservation.id,
+          changeType: 'CREATED',
+          occurredAt: deps.clock.now().toISOString(),
+        });
+      }
 
       return {
         status: 201,
         body: {
           data: {
-            reservationCode: created.reservationCode,
+            reservationCode: created.reservation.reservationCode,
             status: 'CONFIRMED',
             depositStatus: 'NA',
             depositAmountUsd: 0,
