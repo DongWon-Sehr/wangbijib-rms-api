@@ -400,7 +400,7 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     expect(cutoff.statusCode).toBe(409);
     expect(cutoff.json().error.code).toBe('CUTOFF_EXCEEDED');
 
-    // 9+ pax blocked until stage 4 PayPal deposit -> 501 NOT_IMPLEMENTED
+    // 9+ pax creates PENDING_PAYMENT reservation with PayPal order (Stage 4)
     const group9 = await app.inject({
       method: 'POST',
       url: '/api/v1/public/reservations',
@@ -414,7 +414,9 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
         guestPhone: '+14155553004',
       }),
     });
-    expect(group9.statusCode).toBe(501);
-    expect(group9.json().error.code).toBe('NOT_IMPLEMENTED');
+    expect(group9.statusCode).toBe(201);
+    expect(group9.json().data.status).toBe('PENDING_PAYMENT');
+    expect(group9.json().data.depositAmountUsd).toBe(100);
+    expect(group9.json().data.paypal?.orderId).toBeTruthy();
   });
 });

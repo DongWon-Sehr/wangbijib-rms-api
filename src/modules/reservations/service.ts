@@ -1,6 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { DEPOSIT_MIN_PAX } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
-import { reservations } from '../../infra/db/schema/index.js';
+import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import {
   ConflictError,
   DomainError,
@@ -16,10 +17,13 @@ import {
 } from '../../infra/lock/advisory-lock.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { writeActivityLog } from '../audit/activity-log.js';
 import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
+import { calcDepositUsd } from '../payments/policy.js';
 import { assertAvailabilityPreconditions } from '../slots/policy.js';
 import {
   assertSlotBookable,
@@ -44,6 +48,7 @@ export interface CreatePublicReservationDeps {
   db: Db;
   clock: ClockPort;
   botProtection: BotProtectionPort;
+  payment?: PaymentProviderPort;
   notifications?: NotificationRuntimeConfig;
 }
 
@@ -114,14 +119,9 @@ export async function createPublicReservation(
           branch,
         });
 
-        // shortcut: 9+ pax PayPal deposit flow is implemented in stage 4; block before insert to prevent unpaid group bookings.
-        if (body.pax >= DEPOSIT_MIN_PAX) {
-          throw new DomainError(
-            501,
-            'NOT_IMPLEMENTED',
-            'Group reservations requiring a deposit (9+ guests) are not enabled yet.',
-          );
-        }
+        const requiresDeposit = body.pax >= DEPOSIT_MIN_PAX;
+        const depositUsd = requiresDeposit ? calcDepositUsd(body.pax) : 0;
+        const pendingExpiresAt = requiresDeposit ? new Date(now.getTime() + 15 * 60_000) : null;
 
         await acquireAdvisoryLocks(tx, [
           slotLockKey(branch.id, body.reservedDate, slotTimeSec),
@@ -185,18 +185,86 @@ export async function createPublicReservation(
               guestCountryCode,
               locale: body.locale,
               notes,
-              status: 'CONFIRMED',
-              depositStatus: 'NA',
-              depositAmount: '0',
+              status: requiresDeposit ? 'PENDING_PAYMENT' : 'CONFIRMED',
+              depositStatus: requiresDeposit ? 'PENDING' : 'NA',
+              depositAmount: depositUsd.toFixed(2),
+              pendingExpiresAt,
               policyVersion: body.policyVersion,
               policyAgreedAt: now,
             })
             .onConflictDoNothing({ target: reservations.reservationCode })
             .returning();
-          if (row) return { reservation: row, branch };
+          if (row) return { reservation: row, branch, requiresDeposit, depositUsd, pendingExpiresAt };
         }
         throw new Error('Failed to generate unique reservation code');
       });
+
+      if (created.requiresDeposit) {
+        if (!deps.payment) {
+          throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'Payment provider is not configured.');
+        }
+        try {
+          const order = await deps.payment.createOrder({
+            amountUsd: created.depositUsd,
+            referenceId: created.reservation.reservationCode,
+            description: `Wangbijib ${created.branch.nameI18n.en} Deposit (${body.pax} guests)`,
+            requestId: `order:${created.reservation.id}`,
+          });
+          await db.insert(reservationPayments).values({
+            reservationId: created.reservation.id,
+            provider: 'paypal',
+            paymentKind: 'INITIAL',
+            orderId: order.orderId,
+            authorizedAmount: created.depositUsd.toFixed(2),
+            currency: 'USD',
+            status: 'CREATED',
+            pendingExpiresAt: created.pendingExpiresAt,
+            rawPayload: order.raw ?? null,
+          });
+          return {
+            status: 201,
+            body: {
+              data: {
+                reservationCode: created.reservation.reservationCode,
+                status: 'PENDING_PAYMENT',
+                depositStatus: 'PENDING',
+                depositAmountUsd: created.depositUsd,
+                paymentExpiresAt: created.pendingExpiresAt!.toISOString(),
+                paypal: {
+                  orderId: order.orderId,
+                  currency: 'USD',
+                  amount: created.depositUsd.toFixed(2),
+                },
+              },
+            },
+          };
+        } catch (err) {
+          // Compensating transaction: mark reservation EXPIRED so slot is not held
+          await db
+            .update(reservations)
+            .set({
+              status: 'EXPIRED',
+              depositStatus: 'EXPIRED',
+              pendingExpiresAt: null,
+              updatedAt: deps.clock.now(),
+            })
+            .where(eq(reservations.id, created.reservation.id));
+          await writeActivityLog(db, {
+            actorType: 'SYSTEM',
+            action: 'RESERVATION_EXPIRE',
+            targetType: 'RESERVATION',
+            targetId: created.reservation.id,
+            targetSummary: created.reservation.reservationCode,
+            details: `PayPal Create Order failed: ${err instanceof Error ? err.message : String(err)}`,
+            status: 'FAILURE',
+          });
+          throw new DomainError(
+            502,
+            'PAYMENT_PROVIDER_ERROR',
+            'Failed to initialize PayPal deposit checkout. Please try again.',
+          );
+        }
+      }
 
       if (deps.notifications) {
         await enqueueReservationEventNotifications(deps.db, deps.notifications, {

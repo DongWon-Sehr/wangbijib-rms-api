@@ -1,0 +1,274 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import type { Db } from '../../infra/db/client.js';
+import { ValidationError } from '../../infra/http/errors.js';
+import { runIdempotent } from '../../infra/http/idempotency.js';
+import type { ClockPort } from '../../ports/clock.port.js';
+import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { authenticateAdminRequest } from '../auth/guard.js';
+import type { NotificationRuntimeConfig } from '../notifications/service.js';
+import {
+  adminRefundDeposit,
+  adminRetryDeposit,
+  adminVoidDeposit,
+  authorizeAdditionalPublicReservation,
+  authorizePublicReservation,
+  handlePayPalWebhook,
+  type PaymentServiceDeps,
+} from './service.js';
+
+export interface PaymentRoutesOptions {
+  db?: Db;
+  clock: ClockPort;
+  payment: PaymentProviderPort;
+  notifications?: NotificationRuntimeConfig;
+  manageTokenSecret: string;
+  sessionCookieName: string;
+  consoleOrigin: string;
+  paypalWebhookId?: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuidSchema = z.uuid();
+
+function requireIdempotencyKey(header: string | string[] | undefined): string {
+  const key = Array.isArray(header) ? header[0] : header;
+  if (!key || !UUID_RE.test(key.trim())) {
+    throw new ValidationError('Idempotency-Key header (UUID) is required.', {
+      header: 'Idempotency-Key',
+    });
+  }
+  return key.trim();
+}
+
+export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async (app, opts) => {
+  const svcDeps = (): PaymentServiceDeps => {
+    if (!opts.db || !opts.notifications) throw new Error('Payment service not configured');
+    return {
+      db: opts.db,
+      clock: opts.clock,
+      payment: opts.payment,
+      notifications: opts.notifications,
+      manageTokenSecret: opts.manageTokenSecret,
+      ...(opts.paypalWebhookId ? { paypalWebhookId: opts.paypalWebhookId } : {}),
+    };
+  };
+
+  const authCfg = () => {
+    if (!opts.db) throw new Error('Database not configured');
+    return {
+      db: opts.db,
+      clock: opts.clock,
+      sessionCookieName: opts.sessionCookieName,
+      consoleOrigin: opts.consoleOrigin,
+    };
+  };
+
+  // 4.4 POST /api/v1/public/reservations/:code/paypal/authorize
+  app.post(
+    '/api/v1/public/reservations/:code/paypal/authorize',
+    {
+      schema: {
+        tags: ['Public Payments'],
+        summary: 'Authorize PayPal deposit order and confirm 9+ guest reservation',
+        params: z.object({ code: z.string().min(4).max(32) }),
+        body: z.object({ orderId: z.string().min(3).max(128) }),
+        response: {
+          200: z.object({
+            data: z.object({
+              reservationCode: z.string(),
+              status: z.literal('CONFIRMED'),
+              depositStatus: z.literal('AUTHORIZED'),
+              totalAuthorizedAmountUsd: z.number(),
+              depositExpiresAt: z.string().nullable(),
+            }),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const deps = svcDeps();
+      const idemKey = requireIdempotencyKey(req.headers['idempotency-key']);
+      const result = await runIdempotent({
+        db: deps.db,
+        key: idemKey,
+        scope: `public:paypal:authorize:${req.params.code}`,
+        payload: req.body,
+        now: opts.clock.now(),
+        run: async () => {
+          const data = await authorizePublicReservation(deps, {
+            reservationCode: req.params.code,
+            orderId: req.body.orderId,
+          });
+          return { status: 200, body: { data } };
+        },
+      });
+      return result.body;
+    },
+  );
+
+  // 4.7 POST /api/v1/public/manage/:token/paypal/authorize-additional
+  app.post(
+    '/api/v1/public/manage/:token/paypal/authorize-additional',
+    {
+      schema: {
+        tags: ['Public Payments'],
+        summary: 'Authorize replacement deposit order for pax increase or date extension',
+        params: z.object({ token: z.string().min(10).max(200) }),
+        body: z.object({ orderId: z.string().min(3).max(128) }),
+        response: {
+          200: z.object({
+            data: z.object({
+              reservationCode: z.string(),
+              pax: z.number().int(),
+              totalAuthorizedAmountUsd: z.number(),
+              depositExpiresAt: z.string().nullable(),
+            }),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const deps = svcDeps();
+      const idemKey = requireIdempotencyKey(req.headers['idempotency-key']);
+      const result = await runIdempotent({
+        db: deps.db,
+        key: idemKey,
+        scope: `public:paypal:authorize-additional:${req.params.token.slice(0, 24)}`,
+        payload: req.body,
+        now: opts.clock.now(),
+        run: async () => {
+          const data = await authorizeAdditionalPublicReservation(deps, {
+            token: req.params.token,
+            orderId: req.body.orderId,
+          });
+          return { status: 200, body: { data } };
+        },
+      });
+      return result.body;
+    },
+  );
+
+  // 6.7 POST /api/v1/admin/reservations/:id/deposit/void
+  app.post(
+    '/api/v1/admin/reservations/:id/deposit/void',
+    {
+      schema: {
+        tags: ['Admin Payments'],
+        summary: 'Void active PayPal deposit authorization (MANAGER+)',
+        params: z.object({ id: uuidSchema }),
+        body: z.object({ reason: z.string().max(500).optional() }).optional(),
+        response: {
+          200: z.object({
+            data: z.object({
+              reservationId: uuidSchema,
+              paymentId: uuidSchema,
+              depositProcessing: z.enum(['COMPLETED', 'RETRYING']),
+            }),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const deps = svcDeps();
+      const data = await adminVoidDeposit(
+        deps.db,
+        principal,
+        req.params.id,
+        req.body?.reason,
+        deps.notifications.outbox,
+      );
+      return { data };
+    },
+  );
+
+  // 6.9 POST /api/v1/admin/reservations/:id/deposit/refund
+  app.post(
+    '/api/v1/admin/reservations/:id/deposit/refund',
+    {
+      schema: {
+        tags: ['Admin Payments'],
+        summary: 'Refund 50% or 100% of a captured deposit (MANAGER+)',
+        params: z.object({ id: uuidSchema }),
+        body: z.object({
+          refundRate: z.union([z.literal(50), z.literal(100)]),
+          reason: z.string().trim().min(3).max(500),
+        }),
+        response: {
+          200: z.object({
+            data: z.object({
+              reservationId: uuidSchema,
+              paymentId: uuidSchema,
+              refundAmountUsd: z.number(),
+              depositProcessing: z.enum(['COMPLETED', 'RETRYING']),
+            }),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const deps = svcDeps();
+      const data = await adminRefundDeposit(
+        deps.db,
+        principal,
+        req.params.id,
+        req.body,
+        deps.notifications.outbox,
+      );
+      return { data };
+    },
+  );
+
+  // POST /api/v1/admin/reservations/:id/deposit/retry
+  app.post(
+    '/api/v1/admin/reservations/:id/deposit/retry',
+    {
+      schema: {
+        tags: ['Admin Payments'],
+        summary: 'Re-queue DEAD PayPal outbox jobs for a reservation (MANAGER+)',
+        params: z.object({ id: uuidSchema }),
+        response: {
+          200: z.object({
+            data: z.object({
+              reservationId: uuidSchema,
+              retriedCount: z.number().int(),
+            }),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const deps = svcDeps();
+      const data = await adminRetryDeposit(
+        deps.db,
+        principal,
+        req.params.id,
+        deps.notifications.outbox,
+      );
+      return { data };
+    },
+  );
+
+  // 9.1 POST /api/v1/webhooks/paypal
+  app.post(
+    '/api/v1/webhooks/paypal',
+    {
+      schema: {
+        tags: ['Webhooks'],
+        summary: 'PayPal webhook receiver with signature verification and idempotency',
+        body: z.record(z.string(), z.unknown()),
+        response: {
+          200: z.object({ ok: z.literal(true), duplicate: z.boolean(), processed: z.boolean() }),
+        },
+      },
+    },
+    async (req) => {
+      const deps = svcDeps();
+      const res = await handlePayPalWebhook(deps, req.headers, req.body);
+      return { ok: true as const, ...res };
+    },
+  );
+};

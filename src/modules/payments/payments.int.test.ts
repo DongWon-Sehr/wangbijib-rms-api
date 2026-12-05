@@ -1,0 +1,307 @@
+import { randomUUID } from 'node:crypto';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
+import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
+import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
+import { FakePaymentAdapter } from '../../adapters/paypal/paypal.adapter.js';
+import { FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
+import { BypassBotProtectionAdapter } from '../../adapters/turnstile/turnstile.adapter.js';
+import { buildApp, type App } from '../../app.js';
+import { loadEnv } from '../../config/env.js';
+import { fixtureEnvSource } from '../../config/fixture-env.js';
+import { createDb, type Db } from '../../infra/db/client.js';
+import { runMigrations } from '../../infra/db/migrate.js';
+import {
+  adminUsers,
+  branchOperatingHours,
+  branches,
+  reservationPayments,
+  reservations,
+  slotDefaults,
+} from '../../infra/db/schema/index.js';
+import { AppEventBus } from '../../infra/events/event-bus.js';
+import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
+import { createAdminSession } from '../auth/session.js';
+import { processOutboxBatch } from '../notifications/outbox.js';
+import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './jobs.js';
+import { createPayPalOutboxHandler } from './outbox-handler.js';
+import { calcCancelPenaltyRate, calcDepositUsd, calcReauthorizationAmountUsd } from './policy.js';
+
+const CONSOLE_ORIGIN = 'http://localhost:5173';
+const COOKIE_NAME = 'wbj_admin_session';
+
+describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () => {
+  let container: StartedPostgreSqlContainer;
+  let database: ReturnType<typeof createDb>;
+  let db: Db;
+  let app: App;
+  let clock: FixedClockAdapter;
+  let paymentAdapter: FakePaymentAdapter;
+  let emailAdapter: FakeEmailAdapter;
+  let telegramAdapter: FakeTelegramAdapter;
+  let eventBus: AppEventBus;
+  let adminCookie: string;
+  let branchId: string;
+  let appSecret: string;
+
+  beforeAll(async () => {
+    container = await new PostgreSqlContainer('postgres:16-alpine').start();
+    const uri = container.getConnectionUri();
+    database = createDb(uri);
+    db = database.db;
+    await runMigrations(db);
+
+    const [b] = await db
+      .insert(branches)
+      .values({
+        slug: 'myeongdong-central',
+        nameI18n: { en: 'Myeongdong Central', ko: '왕비집 명동 중앙점' },
+        address: 'Seoul',
+        maxPax: 30,
+        bookingCutoffHours: 1,
+      })
+      .returning();
+    branchId = b!.id;
+
+    for (let dow = 0; dow <= 6; dow++) {
+      await db.insert(branchOperatingHours).values({
+        branchId,
+        dayOfWeek: dow,
+        isClosed: false,
+        openTime: '11:30:00',
+        closeTime: '22:00:00',
+      });
+    }
+    await db.insert(slotDefaults).values([
+      { branchId, slotTime: '18:00:00', capacity: 2 },
+      { branchId, slotTime: '19:00:00', capacity: 2 },
+    ]);
+
+    clock = new FixedClockAdapter(new Date('2026-12-05T01:00:00Z'));
+    paymentAdapter = new FakePaymentAdapter();
+    emailAdapter = new FakeEmailAdapter();
+    telegramAdapter = new FakeTelegramAdapter();
+    eventBus = new AppEventBus();
+
+    const env = loadEnv({
+      ...fixtureEnvSource,
+      NODE_ENV: 'test',
+      DATABASE_URL: uri,
+      CONSOLE_ORIGIN,
+      SESSION_COOKIE_NAME: COOKIE_NAME,
+      PAYPAL_WEBHOOK_ID: 'WH-TEST-123',
+      EMAIL_DRY_RUN: 'false',
+    });
+    appSecret = env.APP_SECRET;
+
+    app = await buildApp({
+      env,
+      db,
+      checkDb: async () => true,
+      eventBus,
+      enableScheduler: false,
+      adapters: {
+        clock,
+        botProtection: new BypassBotProtectionAdapter(),
+        oauth: new FakeOAuthAdapter(),
+        email: emailAdapter,
+        telegram: telegramAdapter,
+        payment: paymentAdapter,
+      },
+      logger: false,
+    });
+
+    const [admin] = await db
+      .insert(adminUsers)
+      .values({
+        email: 'admin@wangbijib.com',
+        name: 'Admin',
+        role: 'ADMIN',
+        approvalStatus: 'APPROVED',
+      })
+      .returning();
+    const { rawToken } = await createAdminSession(db, {
+      userId: admin!.id,
+      ip: '127.0.0.1',
+      userAgent: 'vitest',
+      now: clock.now(),
+    });
+    adminCookie = `${COOKIE_NAME}=${rawToken}`;
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await database?.close();
+    await container?.stop();
+  });
+
+  it('computes deposit tiers, re-auth amounts, and 4-tier penalty rates accurately', () => {
+    expect(calcDepositUsd(8)).toBe(0);
+    expect(calcDepositUsd(9)).toBe(100);
+    expect(calcDepositUsd(19)).toBe(100);
+    expect(calcDepositUsd(20)).toBe(200);
+    expect(calcDepositUsd(29)).toBe(200);
+    expect(calcDepositUsd(30)).toBe(300);
+    expect(calcDepositUsd(79)).toBe(700);
+    expect(calcReauthorizationAmountUsd(12, 200)).toBe(200);
+    expect(calcReauthorizationAmountUsd(25, 100)).toBe(200);
+    expect(calcCancelPenaltyRate('2026-12-10', '2026-12-07')).toBe(0);
+    expect(calcCancelPenaltyRate('2026-12-10', '2026-12-08')).toBe(50);
+    expect(calcCancelPenaltyRate('2026-12-10', '2026-12-09')).toBe(100);
+    expect(calcCancelPenaltyRate('2026-12-10', '2026-12-10')).toBe(100);
+  });
+
+  it('creates 9+ guest reservation -> authorizes PayPal order -> admin void & webhook idempotency', async () => {
+    const session = issueBookingSessionToken(appSecret, clock.now()).bookingSessionToken;
+
+    // 1. Create 12-guest reservation -> PENDING_PAYMENT + $100 PayPal order
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/public/reservations',
+      headers: { 'x-booking-session': session, 'idempotency-key': randomUUID() },
+      payload: {
+        branchSlug: 'myeongdong-central',
+        reservedDate: '2026-12-10',
+        slotTime: '18:00',
+        pax: 12,
+        guestName: 'Group Leader',
+        guestEmail: 'leader@example.com',
+        guestPhone: '+14155550111',
+        locale: 'en',
+        policyAgreed: true,
+        policyVersion: '2026-12-v1',
+        turnstileToken: 'test-token',
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json().data;
+    expect(created.status).toBe('PENDING_PAYMENT');
+    expect(created.depositAmountUsd).toBe(100);
+    expect(created.paypal.orderId).toBeTruthy();
+
+    // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED
+    const authRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/public/reservations/${created.reservationCode}/paypal/authorize`,
+      headers: { 'idempotency-key': randomUUID() },
+      payload: { orderId: created.paypal.orderId },
+    });
+    expect(authRes.statusCode).toBe(200);
+    expect(authRes.json().data.status).toBe('CONFIRMED');
+    expect(authRes.json().data.depositStatus).toBe('AUTHORIZED');
+
+    // 3. Admin detail shows payment record & depositExpiresAt
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/reservations?search=${created.reservationCode}`,
+      headers: { cookie: adminCookie },
+    });
+    const resId = listRes.json().data[0].id as string;
+
+    const detailRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/reservations/${resId}`,
+      headers: { cookie: adminCookie },
+    });
+    expect(detailRes.json().data.payments).toHaveLength(1);
+    expect(detailRes.json().data.depositExpiresAt).toBeTruthy();
+
+    // 4. Admin Void deposit -> COMPLETED & PayPal voidAuthorization called
+    const voidRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/reservations/${resId}/deposit/void`,
+      headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
+      payload: { reason: 'Guest visited normally' },
+    });
+    expect(voidRes.statusCode).toBe(200);
+    expect(voidRes.json().data.depositProcessing).toBe('COMPLETED');
+    expect(paymentAdapter.voidedIds.length).toBeGreaterThanOrEqual(1);
+
+    // 5. PayPal webhook idempotency
+    const wh1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/webhooks/paypal',
+      payload: { id: 'WH-EVT-1', event_type: 'PAYMENT.AUTHORIZATION.VOIDED', resource: { id: 'FAKE-AUTH-1' } },
+    });
+    expect(wh1.statusCode).toBe(200);
+    expect(wh1.json().duplicate).toBe(false);
+
+    const wh2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/webhooks/paypal',
+      payload: { id: 'WH-EVT-1', event_type: 'PAYMENT.AUTHORIZATION.VOIDED', resource: { id: 'FAKE-AUTH-1' } },
+    });
+    expect(wh2.json().duplicate).toBe(true);
+  });
+
+  it('expires overdue PENDING_PAYMENT reservations and auto-voids visited (+3d) deposits', async () => {
+    // Seed an expired PENDING_PAYMENT reservation
+    await db.insert(reservations).values({
+      reservationCode: 'WBJ-EXP001',
+      branchId,
+      reservedDate: '2026-12-12',
+      slotTime: '19:00:00',
+      reservedAt: new Date('2026-12-12T10:00:00Z'),
+      pax: 10,
+      guestName: 'Expired Guest',
+      guestEmail: 'expired@example.com',
+      guestPhone: '+14155550222',
+      guestCountryCode: 'US',
+      locale: 'en',
+      status: 'PENDING_PAYMENT',
+      depositStatus: 'PENDING',
+      depositAmount: '100.00',
+      pendingExpiresAt: new Date('2026-12-05T00:00:00Z'),
+    });
+
+    const expRes = await expirePendingPaymentsJob(db, clock, eventBus);
+    expect(expRes.expiredReservations).toBe(1);
+
+    // Seed a CONFIRMED + AUTHORIZED reservation visited 4 days ago (2026-12-01 vs 2026-12-05)
+    const [oldRes] = await db
+      .insert(reservations)
+      .values({
+        reservationCode: 'WBJ-VIS001',
+        branchId,
+        reservedDate: '2026-12-01',
+        slotTime: '18:00:00',
+        reservedAt: new Date('2026-12-01T09:00:00Z'),
+        pax: 10,
+        guestName: 'Visited Guest',
+        guestEmail: 'visited@example.com',
+        guestPhone: '+14155550333',
+        guestCountryCode: 'US',
+        locale: 'en',
+        status: 'CONFIRMED',
+        depositStatus: 'AUTHORIZED',
+        depositAmount: '100.00',
+      })
+      .returning();
+
+    await db.insert(reservationPayments).values({
+      reservationId: oldRes!.id,
+      provider: 'paypal',
+      paymentKind: 'INITIAL',
+      orderId: 'ORD-VIS-1',
+      authorizationId: 'AUTH-VIS-1',
+      authorizedAmount: '100.00',
+      currency: 'USD',
+      status: 'AUTHORIZED',
+      authorizedAt: new Date('2026-11-28T00:00:00Z'),
+    });
+
+    const outboxDeps = {
+      db,
+      email: emailAdapter,
+      telegram: telegramAdapter,
+      eventBus,
+      clock,
+      paypalJobHandler: createPayPalOutboxHandler(db, paymentAdapter, eventBus, clock),
+    };
+    const count = await autoVoidVisitedDepositsJob(db, clock, outboxDeps);
+    expect(count).toBe(1);
+    await processOutboxBatch(outboxDeps, 10);
+    expect(paymentAdapter.voidedIds).toContain('AUTH-VIS-1');
+  });
+});

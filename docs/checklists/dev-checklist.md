@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.05 09:55:20  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.12.05 10:06:10  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -105,12 +105,12 @@
 
 ## 4. 9인 이상 보증금 (PayPal)
 
-- [ ] PayPal Adapter (Orders v2 `AUTHORIZE`), 15분 TTL ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md))
-- [ ] `POST /public/reservations/:code/paypal/authorize` (4.4절)
-- [ ] 재승인 `authorize-additional` — 증원·날짜 연기, `MAX(새 보증금, 현재 가승인액)`, 기존 건 `VOID_PENDING` → `VOIDED` (4.7절)
-- [ ] 관리자 보증금 처리: Void · 매입 · 환불, `details.reason` (6.7·6.9절)
-- [ ] 방문일 +3일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
-- [ ] PayPal Webhook + `webhook_events` 멱등성 (9절, 5.3절) — 배포 후 PayPal 앱에 URL 등록 (setup-checklist)
+- [x] PayPal Adapter (Orders v2 `AUTHORIZE`), 15분 TTL ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md))
+- [x] `POST /public/reservations/:code/paypal/authorize` (4.4절)
+- [x] 재승인 `authorize-additional` — 증원·날짜 연기, `MAX(새 보증금, 현재 가승인액)`, 기존 건 `VOID_PENDING` → `VOIDED` (4.7절)
+- [x] 관리자 보증금 처리: Void · 매입 · 환불, `details.reason` (6.7·6.9절)
+- [x] 방문일 +3일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
+- [x] PayPal Webhook + `webhook_events` 멱등성 (9절, 5.3절) — 배포 후 PayPal 앱에 URL 등록 (setup-checklist)
 
 ## 5. 운영 기능
 
