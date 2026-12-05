@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.13  
-**최근작성일:** 2026.12.05 10:13:40  
+**버전:** Draft 0.14  
+**최근작성일:** 2026.12.05 13:56:30  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -16,23 +16,25 @@
 
 ---
 
-## 현재 상태 및 인수인계 (2026.12.04 기준)
+## 현재 상태 및 인수인계 (2026.12.05 기준)
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 0·1단계 완료. **다음은 2단계(관리자 로그인 · 예약 관리)** — `dev`에서 `feat/2-*` 브랜치로 시작 (`admin_users`·`admin_sessions`·`activity_logs` 테이블 및 `telegram_channels.updated_by`·`reservations.created_by_admin_id` FK 추가, OAuth·RBAC·관리자 예약 API). `booking` 레포 1단계 착수도 가능.
-- **dev 서버:** `https://dev-api.<도메인>` 운영 중(`/health` 200, `/openapi.json` 공개). UptimeRobot 5분 감시. 지점 9·영업시간 63·슬롯 522·텔레그램 채널 시드 완료.
-- **prod 서버:** 아직 배포 안 함. 첫 `main` 릴리스 전에 prod `/opt/wangbijib/.env`·시드 파일 작성, UptimeRobot prod 감시 등록 필요(setup-checklist 2절).
-- **로컬 실행:** Node 22(`nvm use`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DB_HOST=localhost`, `DATABASE_URL=postgresql://…@localhost:5432/…`. 이미지까지 확인: `docker compose -f compose.local.yml --profile app up --build`.
+- **진행 단계:** 0~5단계 완료 (`dev` 브랜치 PR #22까지 머지 및 배포 성공). **다음은 6단계(레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** .
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`) 설정 반영 완료.
+- **프론트 dev 현황:**
+  - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영).
+  - `console`: `wangbijib-rms-console-dev.pages.dev` 배포 완료 — 단, DNS가 `dev-console.`로 등록되어 있어 `dev-admin.`으로 CNAME 변경 필요(OAuth·CORS는 `dev-admin.` 기준).
+- **prod 서버:** 아직 배포 안 함. 첫 `main` 릴리스 전에 prod `/opt/wangbijib/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록 필요([setup-checklist.md](setup-checklist.md)).
+- **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DB_HOST=localhost`, `DATABASE_URL=postgresql://…@localhost:5432/…`.
 - **검증 명령:** `pnpm typecheck`, `pnpm test`(Testcontainers라 Docker 필요), `pnpm openapi:check`(API 스키마 변경 시 `pnpm openapi:export` 후 `openapi.json` 커밋), 스키마 변경 시 `pnpm db:generate --name <이름>`.
 - **배포:** `dev` 머지 시 `.github/workflows/deploy.yml`이 자동 배포, 결과는 텔레그램 테스트 채널로 알림. 서버 수동 작업은 Tailscale SSH(`ssh wangbijib-rms-dev-api`)로 `/opt/wangbijib`에서 `docker compose …`(`COMPOSE_FILE` 지정됨).
 - **열린 결정·후속 메모:**
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
-  - `ops/setup-host.sh`가 `/opt/wangbijib/seed`(`ubuntu` 소유 `700`)를 미리 만들도록 개선 필요(없으면 첫 배포 때 Docker가 root 소유로 생성).
-  - 이관 전용 compose `migration` 서비스는 6단계(이관 스크립트 작성 시) 추가.
-  - `telegram_channels.updated_by` → `admin_users` FK는 2단계에서 추가.
-  - 레거시 지점 시트 CSV(`seed/legacy-branch.local.csv`, gitignore)는 시드 데이터 작성에 사용 완료 — 삭제해도 됨.
+  - 관리자 상태 변경(`PATCH /admin/reservations/:id/status`) 내 `depositAction` 자동 Outbox 연동은 현재 `/deposit/void` · `/deposit/refund` 별도 API로 분리 구현되어 있음 — 필요 시 상태 변경 시점과 통합.
+  - `booking` 셀프 관리(`ManageDetailPage`)의 증원 재승인 모달(`authorize-additional`) 및 `console`의 영업시간·슬롯 오버라이드 편집 UI는 6단계 전 보완 가능.
+  - 이관 전용 compose `migration` 서비스는 6단계(레거시 Google Sheets CSV 수령 후 이관 스크립트 작성 시) 추가.
 
 ---
 
@@ -57,7 +59,7 @@
 - [x] `APP_ENV`별 Adapter DI 골격 — Port를 처음 쓰는 단계(1단계 Turnstile·Clock)에서 추가 (2.2절)
 - [x] 공통 미들웨어: `DomainError`·표준 에러 Envelope, RequestContext, Pino PII 레닥션 (5.1·5.4절)
 - [x] Drizzle 설정·DB 클라이언트·마이그레이션 실행기(`pnpm db:generate` / `db:migrate`), 지점·영업시간·공휴일·슬롯·텔레그램 채널 테이블 ([data-model.md](../architecture/data-model.md) 3.1절)
-- [ ] 나머지 테이블은 쓰는 단계에서 추가 — 예약·멱등성(1단계), 관리자·권한·세션·감사 로그(2단계, `telegram_channels.updated_by` FK 포함), 알림 로그·outbox(3단계), 결제·webhook(4단계), 메일 템플릿(5단계)
+- [x] 나머지 테이블은 쓰는 단계에서 추가 — 예약·멱등성(1단계), 관리자·권한·세션·감사 로그(2단계, `telegram_channels.updated_by` FK 포함), 알림 로그·outbox(3단계), 결제·webhook(4단계), 메일 템플릿(3·5단계)
 - [x] 시드: 지점 9개(레거시 `branch` 시트의 ID·한국어명·주소·지도 링크 유지)·운영시간·슬롯 기본값, 텔레그램 채널(`seed/telegram-channels.local.json`, 비어 있는 값만 채움) — `pnpm db:seed`
 - [x] `compose.local.yml`(로컬 PostgreSQL, `127.0.0.1`만 개방, `pnpm db:up`), 로컬 실행·마이그레이션·시드 확인
 - [x] `GET /health` ([reservation-api.md](../api/reservation-api.md) 3절) — 실제 DB 연결 확인
