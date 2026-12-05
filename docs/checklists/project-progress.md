@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.9  
-**최근작성일:** 2026.12.05 10:17:00  
+**버전:** Draft 0.10  
+**최근작성일:** 2026.12.05 13:56:30  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -56,7 +56,7 @@
 | api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 테스트 채널 알림(`[Github]`) |
 | api prod 서버 | `https://api.<도메인>` | ⬜ 배포 전 | `main` 머지(릴리스 PR) 시 자동 배포 — 서버 `.env`·시드 준비 필요 |
 | booking dev / prod | `dev-booking.` / `booking.` | 🔄 dev 운영 중 | GitHub Actions → Cloudflare Pages (`dev` 자동 배포 완료, `main`은 6단계) |
-| console dev / prod | `dev-admin.` / `admin.` | 🔄 dev 운영 중 | GitHub Actions → Cloudflare Pages (`dev` 자동 배포 완료, `main`은 6단계) |
+| console dev / prod | `dev-admin.` / `admin.` | 🔄 dev 배포 완료 (DNS 대기) | GitHub Actions → Cloudflare Pages (`dev` 배포 완료, DNS `dev-console.` → `dev-admin.` 변경 대기) |
 | 외부 감시 | UptimeRobot `/health` | 🔄 dev만 | prod는 첫 운영 배포 후 등록 |
 
 ## 3. 외부 세팅 요약
@@ -67,10 +67,10 @@
 |---|:---:|---|
 | OCI 서버 2대 · Tailscale · 방화벽 · DNS(`api.`·`dev-api.`) | ✅ | prod 서버 `.env`·시드 파일 |
 | GitHub (브랜치 규칙 · Environments · 배포 시크릿) | ✅ | — |
-| Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | Brevo 바운스 Webhook(배포 후) |
-| PayPal | 🔄 | Sandbox·Live Webhook URL 등록(4단계 배포 후) |
-| Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트(5단계) |
-| Cloudflare Pages · DNS(`booking.`·`admin.` 등) | 🔄 | `dev-booking.`·`dev-admin.` 완료, 운영 도메인 대기 |
+| Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | dev 바운스 Webhook 완료, prod Webhook 대기 |
+| PayPal | 🔄 | Sandbox Webhook·`VITE_PAYPAL_CLIENT_ID` 완료, Live Webhook(6단계) 대기 |
+| Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트(6단계) |
+| Cloudflare Pages · DNS(`booking.`·`admin.` 등) | 🔄 | `dev-booking.` 완료, `dev-admin.` DNS CNAME 수정 및 운영 도메인 대기 |
 | UptimeRobot | 🔄 | prod 감시, 텔레그램 연동(선택) |
 | 운영 정책 · 약관 · 전환 준비 | ⬜ | setup-checklist 3절 |
 
@@ -85,6 +85,7 @@
 | booking dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |
 | API 2단계 (관리자 로그인 · 예약 관리 API) | ✅ | 2026.12.05 |
 | console dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |
+| API · Booking · Console 3~5단계 완료 (`dev`) | ✅ | 2026.12.05 |
 | prod 첫 릴리스 (`dev` → `main`) | ⬜ | |
 | 레거시 데이터 이관 · 오픈(Elfsight 교체) | ⬜ | |
 
