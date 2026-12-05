@@ -2597,6 +2597,18 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "duplicatesOnly",
+            "required": false
+          },
+          {
+            "schema": {
               "default": "reservedAt",
               "type": "string",
               "enum": [
@@ -2739,6 +2751,9 @@
                           "isRead": {
                             "type": "boolean"
                           },
+                          "isDuplicateSuspect": {
+                            "type": "boolean"
+                          },
                           "emailBounceStatus": {
                             "type": "string",
                             "enum": [
@@ -2768,6 +2783,24 @@
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991
                           },
+                          "notes": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "internalNotes": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "privateNotes": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "createdAt": {
                             "type": "string"
                           },
@@ -2793,10 +2826,14 @@
                           "totalAuthorizedAmountUsd",
                           "depositExpiresAt",
                           "isRead",
+                          "isDuplicateSuspect",
                           "emailBounceStatus",
                           "telegramStatus",
                           "telegramLastSentAt",
                           "version",
+                          "notes",
+                          "internalNotes",
+                          "privateNotes",
                           "createdAt",
                           "updatedAt"
                         ],
@@ -2825,13 +2862,19 @@
                           "type": "integer",
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
+                        },
+                        "duplicateCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
                         }
                       },
                       "required": [
                         "page",
                         "pageSize",
                         "total",
-                        "totalPages"
+                        "totalPages",
+                        "duplicateCount"
                       ],
                       "additionalProperties": false
                     }
@@ -3046,6 +3089,9 @@
                         "isRead": {
                           "type": "boolean"
                         },
+                        "isDuplicateSuspect": {
+                          "type": "boolean"
+                        },
                         "emailBounceStatus": {
                           "type": "string",
                           "enum": [
@@ -3075,12 +3121,6 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "updatedAt": {
-                          "type": "string"
-                        },
                         "notes": {
                           "type": [
                             "string",
@@ -3098,6 +3138,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
                         },
                         "transferredFrom": {
                           "anyOf": [
@@ -3218,15 +3264,16 @@
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
+                        "isDuplicateSuspect",
                         "emailBounceStatus",
                         "telegramStatus",
                         "telegramLastSentAt",
                         "version",
-                        "createdAt",
-                        "updatedAt",
                         "notes",
                         "internalNotes",
                         "privateNotes",
+                        "createdAt",
+                        "updatedAt",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -3357,6 +3404,9 @@
                         "isRead": {
                           "type": "boolean"
                         },
+                        "isDuplicateSuspect": {
+                          "type": "boolean"
+                        },
                         "emailBounceStatus": {
                           "type": "string",
                           "enum": [
@@ -3386,12 +3436,6 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "updatedAt": {
-                          "type": "string"
-                        },
                         "notes": {
                           "type": [
                             "string",
@@ -3409,6 +3453,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
                         },
                         "transferredFrom": {
                           "anyOf": [
@@ -3529,15 +3579,16 @@
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
+                        "isDuplicateSuspect",
                         "emailBounceStatus",
                         "telegramStatus",
                         "telegramLastSentAt",
                         "version",
-                        "createdAt",
-                        "updatedAt",
                         "notes",
                         "internalNotes",
                         "privateNotes",
+                        "createdAt",
+                        "updatedAt",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -3749,6 +3800,9 @@
                         "isRead": {
                           "type": "boolean"
                         },
+                        "isDuplicateSuspect": {
+                          "type": "boolean"
+                        },
                         "emailBounceStatus": {
                           "type": "string",
                           "enum": [
@@ -3778,12 +3832,6 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "updatedAt": {
-                          "type": "string"
-                        },
                         "notes": {
                           "type": [
                             "string",
@@ -3801,6 +3849,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
                         },
                         "transferredFrom": {
                           "anyOf": [
@@ -3921,15 +3975,16 @@
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
+                        "isDuplicateSuspect",
                         "emailBounceStatus",
                         "telegramStatus",
                         "telegramLastSentAt",
                         "version",
-                        "createdAt",
-                        "updatedAt",
                         "notes",
                         "internalNotes",
                         "privateNotes",
+                        "createdAt",
+                        "updatedAt",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -4171,6 +4226,9 @@
                         "isRead": {
                           "type": "boolean"
                         },
+                        "isDuplicateSuspect": {
+                          "type": "boolean"
+                        },
                         "emailBounceStatus": {
                           "type": "string",
                           "enum": [
@@ -4200,12 +4258,6 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "updatedAt": {
-                          "type": "string"
-                        },
                         "notes": {
                           "type": [
                             "string",
@@ -4223,6 +4275,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
                         },
                         "transferredFrom": {
                           "anyOf": [
@@ -4350,15 +4408,16 @@
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
+                        "isDuplicateSuspect",
                         "emailBounceStatus",
                         "telegramStatus",
                         "telegramLastSentAt",
                         "version",
-                        "createdAt",
-                        "updatedAt",
                         "notes",
                         "internalNotes",
                         "privateNotes",
+                        "createdAt",
+                        "updatedAt",
                         "transferredFrom",
                         "transferredTo",
                         "payments",
@@ -4538,6 +4597,9 @@
                         "isRead": {
                           "type": "boolean"
                         },
+                        "isDuplicateSuspect": {
+                          "type": "boolean"
+                        },
                         "emailBounceStatus": {
                           "type": "string",
                           "enum": [
@@ -4567,12 +4629,6 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "updatedAt": {
-                          "type": "string"
-                        },
                         "notes": {
                           "type": [
                             "string",
@@ -4590,6 +4646,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
                         },
                         "transferredFrom": {
                           "anyOf": [
@@ -4710,15 +4772,16 @@
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
+                        "isDuplicateSuspect",
                         "emailBounceStatus",
                         "telegramStatus",
                         "telegramLastSentAt",
                         "version",
-                        "createdAt",
-                        "updatedAt",
                         "notes",
                         "internalNotes",
                         "privateNotes",
+                        "createdAt",
+                        "updatedAt",
                         "transferredFrom",
                         "transferredTo",
                         "payments",

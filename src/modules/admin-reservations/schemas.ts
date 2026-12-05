@@ -22,6 +22,10 @@ export const adminListReservationsQuerySchema = z.object({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .optional(),
+  duplicatesOnly: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   sortBy: z.enum(['reservedAt', 'createdAt', 'pax']).default('reservedAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
   page: z.coerce.number().int().min(1).default(1),
@@ -62,18 +66,19 @@ export const adminReservationSummarySchema = z.object({
   totalAuthorizedAmountUsd: z.number(),
   depositExpiresAt: z.string().nullable(),
   isRead: z.boolean(),
+  isDuplicateSuspect: z.boolean(),
   emailBounceStatus: z.enum(['NONE', 'BOUNCED', 'CORRECTED']),
   telegramStatus: z.enum(['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED']),
   telegramLastSentAt: z.string().nullable(),
   version: z.number().int(),
+  notes: z.string().nullable(),
+  internalNotes: z.string().nullable(),
+  privateNotes: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 
 export const adminReservationDetailSchema = adminReservationSummarySchema.extend({
-  notes: z.string().nullable(),
-  internalNotes: z.string().nullable(),
-  privateNotes: z.string().nullable(),
   transferredFrom: transferSummarySchema.nullable(),
   transferredTo: transferSummarySchema.nullable(),
   payments: z.array(z.record(z.string(), z.unknown())),
@@ -88,6 +93,7 @@ export const adminListReservationsResponseSchema = z.object({
     pageSize: z.number().int(),
     total: z.number().int(),
     totalPages: z.number().int(),
+    duplicateCount: z.number().int(),
   }),
 });
 
