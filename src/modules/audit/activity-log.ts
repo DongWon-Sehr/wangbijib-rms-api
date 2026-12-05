@@ -1,3 +1,4 @@
+import { getRequestContext } from '../../infra/context/request-context.js';
 import type { Db } from '../../infra/db/client.js';
 import { activityLogs, type ActorType } from '../../infra/db/schema/admin.js';
 
@@ -58,7 +59,8 @@ export async function writeActivityLog(db: DbOrTx, input: ActivityLogInput): Pro
     actorId: input.actorId ?? null,
     actorEmail: input.actorEmail ?? null,
     actorName: input.actorName ?? null,
-    ip: input.ip ?? null,
+    // Falls back to the HTTP request's client IP so every admin/guest action records `ip` (policy 4.4).
+    ip: input.ip ?? getRequestContext()?.ip ?? null,
     action: input.action,
     targetType: input.targetType,
     targetId: input.targetId ?? null,

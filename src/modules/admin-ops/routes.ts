@@ -3,18 +3,24 @@ import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { ValidationError } from '../../infra/http/errors.js';
 import { authenticateAdminRequest } from '../auth/guard.js';
 import {
+  changeAdminUser,
+  createAdminBranch,
+  createAdminUser,
   createMailTemplate,
   createManualHoliday,
   deleteMailTemplate,
   deleteManualHoliday,
   getAdminAnalytics,
+  getEffectiveSlots,
   getSlotDefaults,
   getSlotOverrides,
   listActivityLogs,
   listAdminBranches,
   listAdminUsers,
+  listBouncedEmails,
   listHolidays,
   listMailTemplates,
   listTelegramChannels,
@@ -23,7 +29,6 @@ import {
   replaceSlotDefaults,
   syncPublicHolidaysFromApi,
   updateAdminBranch,
-  updateAdminUser,
   updateHoliday,
   updateMailTemplate,
   updateTelegramChannel,
@@ -41,6 +46,11 @@ export interface AdminOpsRoutesOptions {
 const uuidSchema = z.uuid();
 const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const hhmmSchema = z.string().regex(/^\d{2}:\d{2}$/);
+const roleSchema = z.enum(['ADMIN', 'MANAGER', 'VIEWER']);
+const approvalStatusSchema = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'DISABLED']);
+// reservation-api.md: `branchIds` CSV with single `branchId` alias.
+const branchFilterSchema = { branchIds: z.string().optional(), branchId: uuidSchema.optional() };
+const userIdParams = z.object({ id: uuidSchema });
 
 export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = async (app, opts) => {
   const authCfg = () => {
@@ -61,6 +71,36 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
       const data = await listAdminBranches(opts.db!, principal);
       return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/branches',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Create a branch with default 7-day hours and 10-minute slots (ADMIN)',
+        body: z.object({
+          slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(50),
+          nameI18n: z.object({
+            en: z.string().min(1).max(100),
+            ko: z.string().min(1).max(100),
+            ja: z.string().max(100).optional(),
+            zh: z.string().max(100).optional(),
+          }),
+          address: z.string().max(300).optional(),
+          googleMapLink: z.url().max(500).nullable().optional(),
+          displayOrder: z.number().int().min(0).max(999).optional(),
+          maxPax: z.number().int().min(0).max(79).optional(),
+          bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
+          holidayUsesSundayHours: z.boolean().optional(),
+        }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await createAdminBranch(opts.db!, principal, req.body, opts.clock, opts.eventBus);
+      return reply.status(201).send({ data });
     },
   );
 
@@ -191,6 +231,28 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         req.query.branchId,
         req.query.dateFrom,
         req.query.dateTo,
+      );
+      return { data };
+    },
+  );
+
+  app.get(
+    '/api/v1/admin/slots/effective',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Effective slot capacity and booked teams per branch/date (max 42 days)',
+        querystring: z.object({ ...branchFilterSchema, dateFrom: ymdSchema, dateTo: ymdSchema }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const { dateFrom, dateTo, branchIds, branchId } = req.query;
+      const data = await getEffectiveSlots(
+        opts.db!,
+        principal,
+        { dateFrom, dateTo, ...(branchIds ? { branchIds } : {}), ...(branchId ? { branchId } : {}) },
+        opts.clock,
       );
       return { data };
     },
@@ -452,13 +514,167 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     },
   );
 
-  // 8.2 Users & Approvals
+  // 8.2 Bounced emails
+  app.get(
+    '/api/v1/admin/emails/bounced',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Reservations whose email bounced/failed (resolved=true → corrected) with typo suggestion',
+        querystring: z.object({
+          ...branchFilterSchema,
+          resolved: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const { resolved, branchIds, branchId } = req.query;
+      const data = await listBouncedEmails(opts.db!, principal, {
+        resolved,
+        ...(branchIds ? { branchIds } : {}),
+        ...(branchId ? { branchId } : {}),
+      });
+      return { data };
+    },
+  );
+
+  // 8.3 Users & Approvals (security-rbac-and-privacy-policy.md 1.2)
   app.get(
     '/api/v1/admin/users',
-    { schema: { tags: ['Admin Operations'], summary: 'List admin users and branch permissions (ADMIN)' } },
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'List admin users and branch permissions (ADMIN)',
+        querystring: z.object({ approvalStatus: approvalStatusSchema.optional() }),
+      },
+    },
     async (req) => {
       await authenticateAdminRequest(req, authCfg(), 'ADMIN');
-      const data = await listAdminUsers(opts.db!);
+      const data = await listAdminUsers(
+        opts.db!,
+        req.query.approvalStatus ? { approvalStatus: req.query.approvalStatus } : {},
+      );
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Pre-register an admin user (immediately APPROVED, ADMIN)',
+        body: z.object({
+          email: z.email().max(254),
+          name: z.string().trim().min(1).max(100),
+          role: roleSchema,
+          branchIds: z.array(uuidSchema).default([]),
+          allBranches: z.boolean().optional(),
+        }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const { allBranches, ...rest } = req.body;
+      const data = await createAdminUser(
+        opts.db!,
+        principal,
+        { ...rest, ...(allBranches ? { allBranches } : {}) },
+        opts.clock,
+        opts.eventBus,
+      );
+      return reply.status(201).send({ data });
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users/:id/approve',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Approve a PENDING/REJECTED user with role and branches (REJECTED requires reason, ADMIN)',
+        params: userIdParams,
+        body: z.object({
+          role: roleSchema.default('VIEWER'),
+          branchIds: z.array(uuidSchema).default([]),
+          allBranches: z.boolean().optional(),
+          reason: z.string().trim().max(500).optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      // MANAGER/VIEWER must get branch access at approval (ADMIN implicitly covers every branch).
+      if (req.body.role !== 'ADMIN' && !req.body.allBranches && !req.body.branchIds.length) {
+        throw new ValidationError('Select branchIds or allBranches for a MANAGER/VIEWER approval.', {
+          field: 'branchIds',
+        });
+      }
+      const data = await changeAdminUser(
+        opts.db!,
+        principal,
+        req.params.id,
+        {
+          approvalStatus: 'APPROVED',
+          role: req.body.role,
+          branchIds: req.body.branchIds,
+          ...(req.body.allBranches ? { allBranches: true } : {}),
+          reason: req.body.reason ?? null,
+          allowedFrom: ['PENDING', 'REJECTED'],
+          reasonRequiredFor: ['REJECTED->APPROVED'],
+        },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users/:id/reject',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Reject a PENDING signup (reason ≥ 5 chars, internal only, ADMIN)',
+        params: userIdParams,
+        body: z.object({ reason: z.string().trim().min(5).max(500) }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await changeAdminUser(
+        opts.db!,
+        principal,
+        req.params.id,
+        { approvalStatus: 'REJECTED', reason: req.body.reason },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users/:id/reopen',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Reopen a REJECTED user for review → PENDING (reason required, ADMIN)',
+        params: userIdParams,
+        body: z.object({ reason: z.string().trim().min(1).max(500) }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await changeAdminUser(
+        opts.db!,
+        principal,
+        req.params.id,
+        { approvalStatus: 'PENDING', reason: req.body.reason },
+        opts.clock,
+        opts.eventBus,
+      );
       return { data };
     },
   );
@@ -468,47 +684,56 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     {
       schema: {
         tags: ['Admin Operations'],
-        summary: 'Approve/reject/disable admin user or update role/branches (ADMIN)',
-        params: z.object({ id: uuidSchema }),
+        summary: 'Update role/branches or disable/reactivate an admin user (ADMIN)',
+        params: userIdParams,
         body: z.object({
-          role: z.enum(['ADMIN', 'MANAGER', 'VIEWER']).optional(),
-          approvalStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'DISABLED']).optional(),
-          rejectedReason: z.string().max(500).nullable().optional(),
+          role: roleSchema.optional(),
+          approvalStatus: approvalStatusSchema.optional(),
+          reason: z.string().trim().max(500).nullable().optional(),
+          rejectedReason: z.string().max(500).nullable().optional().describe('Deprecated: use reason'),
           branchIds: z.array(uuidSchema).optional(),
+          allBranches: z.boolean().optional(),
         }),
       },
     },
     async (req) => {
       const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
-      await updateAdminUser(
+      // shortcut: reason is optional on PATCH because the current console approves/rejects here without one; require it once the console moves to /approve, /reject, /reopen.
+      const data = await changeAdminUser(
         opts.db!,
         principal,
         req.params.id,
         {
           ...(req.body.role ? { role: req.body.role } : {}),
           ...(req.body.approvalStatus ? { approvalStatus: req.body.approvalStatus } : {}),
-          ...(req.body.rejectedReason !== undefined
-            ? { rejectedReason: req.body.rejectedReason }
-            : {}),
           ...(req.body.branchIds ? { branchIds: req.body.branchIds } : {}),
+          ...(req.body.allBranches ? { allBranches: true } : {}),
+          reason: req.body.reason ?? req.body.rejectedReason ?? null,
         },
         opts.clock,
         opts.eventBus,
       );
-      return { ok: true };
+      return { ok: true, data };
     },
   );
 
-  // 8.3 Activity Logs
+  // 8.4 Activity Logs
   app.get(
     '/api/v1/admin/activity-logs',
     {
       schema: {
         tags: ['Admin Operations'],
-        summary: 'List paginated audit activity logs (ADMIN)',
+        summary: 'List paginated audit activity logs with filters (ADMIN)',
         querystring: z.object({
-          action: z.string().optional(),
+          action: z.string().max(64).optional(),
           actorType: z.enum(['ADMIN', 'GUEST', 'SYSTEM', 'WEBHOOK']).optional(),
+          actorId: uuidSchema.optional(),
+          targetType: z.string().max(64).optional(),
+          targetId: z.string().max(200).optional(),
+          status: z.enum(['SUCCESS', 'FAILURE']).optional(),
+          search: z.string().trim().min(1).max(200).optional(),
+          dateFrom: ymdSchema.optional(),
+          dateTo: ymdSchema.optional(),
           page: z.coerce.number().int().min(1).default(1),
           pageSize: z.coerce.number().int().min(1).max(100).default(50),
         }),
@@ -516,37 +741,49 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     },
     async (req) => {
       await authenticateAdminRequest(req, authCfg(), 'ADMIN');
-      return listActivityLogs(opts.db!, {
-        ...(req.query.action ? { action: req.query.action } : {}),
-        ...(req.query.actorType ? { actorType: req.query.actorType } : {}),
-        page: req.query.page,
-        pageSize: req.query.pageSize,
-      });
+      const { page, pageSize, ...filters } = req.query;
+      const defined = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined));
+      return listActivityLogs(opts.db!, { ...defined, page, pageSize });
     },
   );
 
-  // 8.4 Analytics
-  app.get(
-    '/api/v1/admin/analytics',
-    {
-      schema: {
-        tags: ['Admin Operations'],
-        summary: 'Reservation & deposit analytics scoped to permitted branches',
-        querystring: z.object({
-          dateFrom: ymdSchema,
-          dateTo: ymdSchema,
-          branchIds: z.string().optional(),
-        }),
+  // 8.5 Analytics — `/admin/analytics` stays as a deprecated alias for the pre-8.5 console.
+  for (const url of ['/api/v1/admin/analytics/overview', '/api/v1/admin/analytics']) {
+    const isAlias = !url.endsWith('/overview');
+    app.get(
+      url,
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: isAlias
+            ? 'Deprecated alias of /admin/analytics/overview'
+            : 'Reservation analytics overview: booking/no-show/cancel rates, trend (max 366 days)',
+          ...(isAlias ? { deprecated: true } : {}),
+          querystring: z.object({
+            ...branchFilterSchema,
+            dateFrom: ymdSchema,
+            dateTo: ymdSchema,
+            groupBy: z.enum(['day', 'week', 'month']).default('day'),
+          }),
+        },
       },
-    },
-    async (req) => {
-      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
-      const data = await getAdminAnalytics(opts.db!, principal, {
-        dateFrom: req.query.dateFrom,
-        dateTo: req.query.dateTo,
-        ...(req.query.branchIds ? { branchIds: req.query.branchIds } : {}),
-      });
-      return { data };
-    },
-  );
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+        const { dateFrom, dateTo, groupBy, branchIds, branchId } = req.query;
+        const data = await getAdminAnalytics(
+          opts.db!,
+          principal,
+          {
+            dateFrom,
+            dateTo,
+            groupBy,
+            ...(branchIds ? { branchIds } : {}),
+            ...(branchId ? { branchId } : {}),
+          },
+          opts.clock,
+        );
+        return { data };
+      },
+    );
+  }
 };

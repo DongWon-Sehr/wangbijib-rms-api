@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.05 15:53:52  
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.05 15:59:34  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1337,7 +1337,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
 | `GET` | `/admin/branches` | `VIEWER` | 지점 목록(`bookingMode`, `nameI18n`, `descriptionI18n`, `promoTextI18n`, `holidayUsesSundayHours`) 및 요일별 영업시간(`operatingHours`) 조회 (권한 범위 내; `telegramChatId`는 `ADMIN` 응답에만 포함) |
-| `POST` | `/admin/branches` | `ADMIN` | 신규 지점 등록 (기본 7일 `branch_operating_hours` 및 영업시간 기준 10분 간격 `slot_defaults`(`capacity = 1`) 자동 생성) |
+| `POST` | `/admin/branches` | `ADMIN` | 신규 지점 등록 (`slug`, `nameI18n`(`en`·`ko` 필수), 선택 `address`·`googleMapLink`·`displayOrder`·`maxPax`·`bookingMode`·`holidayUsesSundayHours`; 기본 7일 `branch_operating_hours`(11:30–21:00, 브레이크 없음) 및 영업시간 기준 10분 간격 `slot_defaults`(`capacity = 1`) 자동 생성, `bookingMode` 미지정 시 `HIDDEN`, 중복 `slug`는 `409 CONFLICT`(`details.reason = "SLUG_ALREADY_EXISTS"`), 응답 `201`은 `GET /admin/branches` 항목과 같은 형태) |
 | `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `displayOrder`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, `holidayUsesSundayHours`(공휴일 일요일 영업시간 적용 여부), 주소, `googleMapLink`, `googleMapEmbedUrl`) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
 | `PUT` | `/admin/branches/:id/operating-hours` | `MANAGER` | 지점 요일별 영업시간·브레이크타임(`branch_operating_hours`) 7일 전체 원자적 교체 |
 | `GET` | `/admin/slots/defaults` | `VIEWER` | 지점 슬롯 목록 및 기본 정원 조회 (`?branchId=`, 행이 있는 시각만 해당 지점에 존재, `capacity >= 0`, 기본 `1`, `0` = 마감) |
@@ -1455,6 +1455,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 }
 ```
 - `source`: `OVERRIDE` | `DEFAULT` | `OPERATING_HOURS`
+- `slots`는 해당 지점의 `slot_defaults` 시각 전체를 반환한다. 정기 휴무·영업시간 외·브레이크타임(공휴일 일요일 영업시간 적용 포함) 시각은 `effectiveCapacity = 0`, `source = OPERATING_HOURS`이며 오버라이드보다 우선한다.
+- `bookedTeams`: `CONFIRMED` + 결제 대기 TTL이 남은 `PENDING_PAYMENT` 예약 수(고객 가용 슬롯 조회와 같은 기준).
+- 기간은 최대 42일(초과·역순 시 `400 VALIDATION_ERROR`), 미허용 지점 지정 시 `403 FORBIDDEN_BRANCH`.
 
 ### 7.4 공휴일 (`/api/v1/admin/holidays`)
 한국 공휴일(`public_holidays`)을 관리한다. 콘솔 설정 "공휴일" 탭에서 사용하며 조회는 `VIEWER` 이상, 모든 변경·동기화는 `ADMIN` 전용이다. 공휴일 데이터는 `sync-public-holidays` 배치(매년 12월 1일 05:00 KST 다음 해 / 매월 1일 05:00 KST 당해·다음 해 재동기화)가 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)에서 자동 적재한다(`backend-architecture.md` 6.2절).
@@ -1545,17 +1548,23 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 |---|---|---|---|
 | `GET` | `/admin/emails/bounced` | `VIEWER` | 반송(Bounce)·발송 실패 예약 목록 및 오타 교정 추천 도메인 조회 (`?branchIds=&resolved=false`, 단일 `branchId` 별칭 허용) |
 
+- `resolved=false`(기본): 현재 `guest_email`로 보낸 최신 메일이 `BOUNCED` 또는 `FAILED`인 예약. `resolved=true`: 이전 주소에서 반송된 뒤 교정된(`CORRECTED`) 예약.
+- 응답 항목: `reservationId`, `reservationCode`, `branchId`, `branchNameKo`, `reservedDate`, `slotTime`, `reservationStatus`, `guestName`, `guestEmail`, `emailBounceStatus`(`BOUNCED` \| `FAILED` \| `CORRECTED`), `failedRecipientEmail`, `errorMessage`, `failedAt`, `suggestedEmail`(미해결 건만, 없으면 `null`). 최근 방문일 순 최대 500건.
+
 ### 8.3 사용자 및 가입 승인·지점 권한 관리 (`/api/v1/admin/users/...`)
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
 | `GET` | `/admin/users` | `ADMIN` | 관리자 계정 및 지점 권한 목록 조회 (`?approvalStatus=PENDING\|APPROVED\|REJECTED\|DISABLED`, `REJECTED` 행은 `rejectedReason`·`rejectedAt` 포함) |
-| `POST` | `/admin/users` | `ADMIN` | 사전 등록 관리자 계정 생성 (`email`, `name`, `role`, `branchIds` — 즉시 `APPROVED`) |
-| `POST` | `/admin/users/:id/approve` | `ADMIN` | `PENDING` 또는 `REJECTED` 계정 승인 (`role`, `branchIds` 지정 → `APPROVED`; `REJECTED`에서 직접 승인 시 `reason` 필수) |
+| `POST` | `/admin/users` | `ADMIN` | 사전 등록 관리자 계정 생성 (`email`, `name`, `role`, `branchIds` 또는 `allBranches: true` — 즉시 `APPROVED`) |
+| `POST` | `/admin/users/:id/approve` | `ADMIN` | `PENDING` 또는 `REJECTED` 계정 승인 — 승인 시 역할·지점 선택, 미지정 시 `VIEWER` (`role` 선택·기본 `VIEWER`, 지점 접근은 `branchIds`(선택 지점) 또는 `allBranches: true`(전 지점); `MANAGER`/`VIEWER`는 둘 중 하나 필수 → `APPROVED`; `REJECTED`에서 직접 승인 시 `reason` 필수) |
 | `POST` | `/admin/users/:id/reject` | `ADMIN` | `PENDING` 가입 신청 거절 (`reason` 5자 이상 필수 → `REJECTED`, 사유는 내부 전용) |
 | `POST` | `/admin/users/:id/reopen` | `ADMIN` | `REJECTED` 계정 재심사 (`reason` 필수 → `PENDING`, 감사 로그 `USER_REOPEN`) |
-| `PATCH` | `/admin/users/:id` | `ADMIN` | 역할·지점 권한·상태 수정 (`APPROVED` → `DISABLED` 비활성화, `DISABLED` → `APPROVED` 재활성화 — 재활성화는 `reason` 필수; 역할/권한 변경 또는 `DISABLED` 전환 시 활성 세션 즉시 무효화; 마지막 `ADMIN` 보호 `409 LAST_ADMIN_PROTECTED`) |
+| `PATCH` | `/admin/users/:id` | `ADMIN` | 역할·지점 권한·상태 수정 (`role`, `branchIds` 또는 `allBranches: true`(전 지점), `approvalStatus`, `reason`; `APPROVED` → `DISABLED` 비활성화, `DISABLED` → `APPROVED` 재활성화 — 재활성화는 `reason` 필수; 역할/권한 변경 또는 `DISABLED` 전환 시 활성 세션 즉시 무효화; 마지막 `ADMIN` 보호 `409 LAST_ADMIN_PROTECTED`) |
 
+- **`POST /admin/users`:** `email`은 소문자로 저장하며 이미 등록된 이메일은 `409 CONFLICT`(`details.reason = "EMAIL_ALREADY_REGISTERED"`). 해당 이메일로 OAuth 최초 로그인 시 기존 계정에 연결된다.
+- **응답:** `POST /admin/users`(`201`)·`/approve`·`/reject`·`/reopen`·`PATCH`는 `GET /admin/users` 항목과 같은 형태의 `data`(`approvedBy`·`approvedAt`·`rejectedReason`·`rejectedAt`·`branchIds` 포함)를 반환한다(`PATCH`는 기존 `ok: true`도 유지).
+- **콘솔 호환(임시):** 구 콘솔이 `PATCH`의 `approvalStatus`로 승인·거절하므로, `PATCH` 경로에서는 `reason`(구 `rejectedReason`도 허용)을 선택값으로 두고 거절 사유 미입력 시 `관리자 거절`을 저장한다. 허용 전이 검사와 세션 무효화·마지막 `ADMIN` 보호는 동일하게 적용한다. 콘솔이 `/approve`·`/reject`·`/reopen`으로 옮긴 뒤 재활성화 사유 필수로 좁힌다.
 - **상태 전이 규칙:** 허용 전이는 [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 1.2절 표가 정본이며, 그 외 전이 요청은 `409 CONFLICT`(`details.reason = "INVALID_ACCOUNT_STATE"`)로 거부한다.
 
 **`POST /admin/users/:id/approve` Request**
@@ -1565,6 +1574,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   "branchIds": ["11111111-1111-4111-8111-111111111101"]
 }
 ```
+- `role` 생략 시 `VIEWER`. 전 지점 허용은 `{ "role": "VIEWER", "allBranches": true }`. `allBranches`는 승인 시점에 존재하는 모든 지점을 `user_branch_permissions`에 기록한다(이후 신설 지점은 자동 포함되지 않음, `ADMIN` 역할은 항상 전 지점).
+- `MANAGER`/`VIEWER`인데 `branchIds`가 비어 있고 `allBranches`도 없으면 `400 VALIDATION_ERROR`(`details.field = "branchIds"`). 존재하지 않는 지점 ID는 `400 VALIDATION_ERROR`(`details.unknownBranchIds`)이며 `POST /admin/users`·`PATCH`도 같다.
+- 승인 후 역할·지점 변경은 `PATCH /admin/users/:id`(`role`, `branchIds` 또는 `allBranches`)로 하며, 실제로 바뀐 경우에만 대상 사용자의 전 세션을 무효화하고 감사 로그 `USER_UPDATE`의 `changesJson`에 `role`·`branchIds`의 `{ before, after }`를 남긴다. 본인이 마지막 `ADMIN`이면 자기 강등·비활성화도 `409 LAST_ADMIN_PROTECTED`.
 
 **`POST /admin/users/:id/reject` Request**
 ```json
@@ -1595,6 +1607,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - 알림·이메일·템플릿: `EMAIL_SEND`, `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `TELEGRAM_SEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`
 - 지점·슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
 - 계정·보안·배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `SESSION_REVOKE_ALL`, `PII_ANONYMIZE`
+
+- `dateFrom`·`dateTo`는 KST 날짜(양 끝 포함), `search`는 `actorEmail`·`actorName`·`targetSummary`·`targetId`·`details` 부분 일치(대소문자 무시).
+- `ip`: HTTP 요청으로 생긴 기록은 요청 클라이언트 IP를 자동 저장한다(배치 등 `SYSTEM` 기록은 `null`).
 
 **`GET /admin/activity-logs` Response `200 OK`**
 ```json
@@ -1637,6 +1652,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `GET` | `/admin/analytics/overview` | `VIEWER` | 기간·지점별 예약율(슬롯 점유율), 노쇼율·취소율, 전화번호 국가코드 기준 국가별 예약 분포, 시계열 추이 조회 (`?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD&branchIds=&groupBy=day\|week\|month`, 단일 `branchId` 별칭 허용) |
 
 - **조회 기간 상한:** `dateFrom` ~ `dateTo` 기간은 **최대 366일** 까지 허용하며, 초과 시 `400 VALIDATION_ERROR`를 반환한다.
+- **`groupBy`:** 기본 `day`. `week`는 월요일 시작 주의 시작일(`YYYY-MM-DD`), `month`는 `YYYY-MM`을 `trend[].bucket`으로 쓴다. 비율은 소수 셋째 자리 반올림.
+- **구 경로 별칭:** 구 콘솔 호환을 위해 `GET /admin/analytics`를 같은 응답의 별칭(OpenAPI `deprecated`)으로 유지하며, 응답에 레거시 필드(`summary.depositAuthorizedUsd`, `byBranch[].count`·`pax`, `byCountry[].count`)를 함께 담는다. 콘솔 이전 후 별칭과 레거시 필드를 제거한다.
 - **권한 필터링:** `MANAGER`/`VIEWER`는 본인에게 허용된 지점(`user_branch_permissions`) 범위로 자동 필터링되며, 미허용 지점이 `branchIds`에 포함되면 `403 FORBIDDEN_BRANCH`를 반환한다.
 - **산출 기준 (분모가 `0`인 비율 지표는 `null` 반환, `PENDING_PAYMENT`·`EXPIRED` 제외):**
   - `bookingRate` (예약율): `(CONFIRMED + NO_SHOW) ÷ totalSlotCapacity` (기간 내 가용 슬롯 총합은 `slot_overrides` > `slot_defaults` 기준, `branch_operating_hours`(공휴일 일요일 영업시간 적용 포함) 정기 휴무·영업시간 외·브레이크타임 제외)
