@@ -44,12 +44,7 @@ export function createAdapters(env: Env): AppAdapters {
   const email: EmailProviderPort =
     env.APP_ENV === 'prod' && rawEmail
       ? rawEmail
-      : new DevGuardEmailAdapter(
-          rawEmail,
-          env.EMAIL_DRY_RUN,
-          env.EMAIL_ALLOWLIST,
-          env.EMAIL_WHITELIST_DOMAINS,
-        );
+      : new DevGuardEmailAdapter(rawEmail, env.EMAIL_DRY_RUN);
 
   const rawTelegram = env.TELEGRAM_BOT_TOKEN
     ? new TelegramBotAdapter(env.TELEGRAM_BOT_TOKEN)
@@ -57,11 +52,7 @@ export function createAdapters(env: Env): AppAdapters {
   const telegram: TelegramNotifierPort =
     env.APP_ENV === 'prod' && rawTelegram
       ? rawTelegram
-      : new DevGuardTelegramAdapter(
-          rawTelegram,
-          env.TELEGRAM_CHAT_ID_TEST,
-          env.APP_ENV === 'dev' ? 'dev' : 'local',
-        );
+      : new DevGuardTelegramAdapter(rawTelegram, env.TELEGRAM_CHAT_ID_TEST);
 
   const payment: PaymentProviderPort =
     env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET

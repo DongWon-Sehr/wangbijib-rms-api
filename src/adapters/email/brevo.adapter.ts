@@ -63,30 +63,13 @@ export class BrevoEmailAdapter implements EmailProviderPort {
 }
 
 export class DevGuardEmailAdapter implements EmailProviderPort {
-  private readonly allowlist: Set<string>;
-  private readonly whitelistDomains: Set<string>;
-
   constructor(
     private readonly inner: EmailProviderPort | null,
     private readonly dryRun: boolean,
-    allowlist: string[],
-    whitelistDomains: string[],
-  ) {
-    this.allowlist = new Set(allowlist.map((e) => e.trim().toLowerCase()).filter(Boolean));
-    this.whitelistDomains = new Set(
-      whitelistDomains.map((d) => d.trim().toLowerCase()).filter(Boolean),
-    );
-  }
-
-  private isAllowed(email: string): boolean {
-    const norm = email.trim().toLowerCase();
-    if (this.allowlist.has(norm)) return true;
-    const domain = norm.split('@')[1];
-    return Boolean(domain && this.whitelistDomains.has(domain));
-  }
+  ) {}
 
   async sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
-    if (this.dryRun || !this.inner || !this.isAllowed(input.to)) {
+    if (this.dryRun || !this.inner) {
       return {
         provider: 'brevo',
         providerMessageId: `dryrun_${Date.now()}`,

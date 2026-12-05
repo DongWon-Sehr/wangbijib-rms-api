@@ -1,3 +1,5 @@
+import { maskPhone } from '../auth/pii-masking.js';
+
 export type SystemEmailTemplateCode =
   | 'BOOKING_CONFIRMED'
   | 'BOOKING_MODIFIED'
@@ -307,18 +309,31 @@ export interface TelegramReservationMessageInput {
   consoleUrl?: string;
 }
 
+const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
+  '[신규]': '🟢',
+  '[변경]': '🟡',
+  '[취소]': '🔴',
+  '[노쇼]': '⚫',
+  '[지점 이동]': '🔵',
+  '[재발송]': '🔁',
+};
+
 // Never includes privateNotes or customer manageUrl (notification-and-template-policy.md 2).
 export function formatReservationTelegramText(input: TelegramReservationMessageInput): string {
+  const shortBranch = input.branchNameKo.replace('왕비집', '').trim() || input.branchNameKo;
+  const emoji = TAG_EMOJI[input.tag] ?? 'ℹ️';
   const lines = [
-    `${input.tag} ${input.branchNameKo} · ${input.reservationCode}`,
-    `일시: ${input.reservedDate} ${input.slotTime} (KST)`,
-    `인원: ${input.pax}명`,
-    `예약자: ${input.guestName} (${input.guestPhone})`,
-    `보증금: ${input.depositStatus}`,
+    `${emoji} ${input.tag} ${shortBranch} 예약알림`,
+    `- 방문일: ${input.reservedDate} ${input.slotTime} (KST)`,
+    `- 이름: ${input.guestName}`,
+    `- 인원: ${input.pax}명`,
+    `- 연락처: ${maskPhone(input.guestPhone)}`,
+    `- 보증금: ${input.depositStatus}`,
   ];
-  if (input.extraLine) lines.push(input.extraLine);
-  if (input.notes) lines.push(`고객 메모: ${input.notes}`);
-  if (input.internalNotes) lines.push(`직원 메모: ${input.internalNotes}`);
+  if (input.extraLine) lines.push(`- ${input.extraLine}`);
+  if (input.notes) lines.push(`- 고객메모:\n${input.notes}`);
+  if (input.internalNotes) lines.push(`- 관리자메모:\n${input.internalNotes}`);
+  lines.push(`\n- 예약번호: ${input.reservationCode}`);
   if (input.consoleUrl) lines.push(input.consoleUrl);
   return lines.join('\n');
 }
