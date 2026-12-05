@@ -88,7 +88,17 @@ export async function completeOAuthLogin(
         .from(adminUsers)
         .where(eq(adminUsers.id, existingLink.userId))
         .limit(1);
-      if (found) return found;
+      if (found) {
+        if (isBootstrapAdmin && found.approvalStatus === 'PENDING') {
+          const [promoted] = await tx
+            .update(adminUsers)
+            .set({ role: 'ADMIN', approvalStatus: 'APPROVED', approvedAt: now, updatedAt: now })
+            .where(eq(adminUsers.id, found.id))
+            .returning();
+          return promoted!;
+        }
+        return found;
+      }
     }
 
     // Auto-link by email ONLY when provider confirmed email is verified (reservation-api.md 5.1.3).

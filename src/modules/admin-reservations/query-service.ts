@@ -57,10 +57,28 @@ function parseCsvEnum<T extends string>(raw: string | undefined, allowed: readon
   return [...new Set(out)];
 }
 
+function buildDuplicateSuspectExpr(branchIds: string[]): SQL {
+  const branchList = sql.join(
+    branchIds.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
+  return sql`(${reservations.status} IN ('CONFIRMED', 'PENDING_PAYMENT') AND EXISTS (
+    SELECT 1 FROM reservations r2
+    WHERE r2.id <> ${reservations.id}
+      AND r2.branch_id IN (${branchList})
+      AND r2.status IN ('CONFIRMED', 'PENDING_PAYMENT')
+      AND (
+        lower(r2.guest_email) = lower(${reservations.guestEmail})
+        OR r2.guest_phone = ${reservations.guestPhone}
+      )
+  ))`;
+}
+
 export function formatAdminSummary(
   row: typeof reservations.$inferSelect,
   branchNameKo: string,
   isRead: boolean,
+  isDuplicateSuspect = false,
 ) {
   return {
     id: row.id,
@@ -80,10 +98,14 @@ export function formatAdminSummary(
     totalAuthorizedAmountUsd: row.depositStatus === 'AUTHORIZED' ? Number(row.depositAmount) : 0,
     depositExpiresAt: null as string | null,
     isRead,
+    isDuplicateSuspect,
     emailBounceStatus: 'NONE' as const,
     telegramStatus: 'SKIPPED' as const,
     telegramLastSentAt: null as string | null,
     version: row.version,
+    notes: row.notes,
+    internalNotes: row.internalNotes,
+    privateNotes: row.privateNotes,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -102,6 +124,7 @@ export async function listAdminReservations(
     depositStatus?: string;
     search?: string;
     unreadOnly?: boolean;
+    duplicatesOnly?: boolean;
     sortBy: 'reservedAt' | 'createdAt' | 'pax';
     sortOrder: 'asc' | 'desc';
     page: number;
@@ -112,7 +135,13 @@ export async function listAdminReservations(
   if (!allowedBranches.length) {
     return {
       data: [],
-      meta: { page: query.page, pageSize: query.pageSize, total: 0, totalPages: 0 },
+      meta: {
+        page: query.page,
+        pageSize: query.pageSize,
+        total: 0,
+        totalPages: 0,
+        duplicateCount: 0,
+      },
     };
   }
 
@@ -173,7 +202,10 @@ export async function listAdminReservations(
     }
   }
 
-  const whereClause = and(...conditions);
+  const baseWhereClause = and(...conditions);
+  const dupExpr = buildDuplicateSuspectExpr(principal.branchIds);
+  const rowsWhereClause = query.duplicatesOnly ? and(baseWhereClause, dupExpr) : baseWhereClause;
+
   const sortCol =
     query.sortBy === 'createdAt'
       ? reservations.createdAt
@@ -182,20 +214,26 @@ export async function listAdminReservations(
         : reservations.reservedAt;
   const orderExpr = query.sortOrder === 'asc' ? asc(sortCol) : desc(sortCol);
 
-  const [{ total }] = (await db
-    .select({ total: sql<number>`count(*)::int` })
+  const [{ baseTotal, duplicateCount }] = (await db
+    .select({
+      baseTotal: sql<number>`count(*)::int`,
+      duplicateCount: sql<number>`count(*) FILTER (WHERE ${dupExpr})::int`,
+    })
     .from(reservations)
-    .where(whereClause)) as [{ total: number }];
+    .where(baseWhereClause)) as [{ baseTotal: number; duplicateCount: number }];
+
+  const total = query.duplicatesOnly ? duplicateCount : baseTotal;
 
   const offset = (query.page - 1) * query.pageSize;
   const rows = await db
     .select({
       reservation: reservations,
       branchNameI18n: branches.nameI18n,
+      isDuplicateSuspect: sql<boolean>`${dupExpr}`,
     })
     .from(reservations)
     .innerJoin(branches, eq(branches.id, reservations.branchId))
-    .where(whereClause)
+    .where(rowsWhereClause)
     .orderBy(orderExpr, desc(reservations.createdAt))
     .limit(query.pageSize)
     .offset(offset);
@@ -223,6 +261,7 @@ export async function listAdminReservations(
         r.reservation,
         r.branchNameI18n.ko ?? r.branchNameI18n.en,
         readSet.has(r.reservation.id),
+        Boolean(r.isDuplicateSuspect),
       ),
     ),
     meta: {
@@ -230,6 +269,7 @@ export async function listAdminReservations(
       pageSize: query.pageSize,
       total,
       totalPages: total === 0 ? 0 : Math.ceil(total / query.pageSize),
+      duplicateCount,
     },
   };
 }
@@ -301,9 +341,6 @@ export async function getAdminReservationDetail(
 
   return {
     ...base,
-    notes: row.reservation.notes,
-    internalNotes: row.reservation.internalNotes,
-    privateNotes: row.reservation.privateNotes,
     transferredFrom: row.reservation.transferredFromReservationId
       ? (linkedMap.get(row.reservation.transferredFromReservationId) ?? null)
       : null,
