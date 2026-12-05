@@ -55,7 +55,9 @@ export async function createAdminSession(
   return {
     rawToken,
     sessionId: row!.id,
-    maxAgeSec: SESSION_SLIDING_DAYS * 24 * 60 * 60,
+    // Cookie lives until the absolute expiry; the server-side sliding expires_at is the real control
+    // (the cookie is not re-issued on sliding renewal, so a 7-day Max-Age would log active users out).
+    maxAgeSec: SESSION_ABSOLUTE_DAYS * 24 * 60 * 60,
   };
 }
 
