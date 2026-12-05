@@ -10,7 +10,13 @@ import {
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { writeActivityLog } from '../audit/activity-log.js';
 import { sendSystemAlertTelegram, type OutboxDeps } from '../notifications/outbox.js';
+import {
+  enqueueReservationEventNotifications,
+  type NotificationRuntimeConfig,
+} from '../notifications/service.js';
+import type { DepositNotice } from './deposit-actions.js';
 
 export function createPayPalOutboxHandler(
   db: Db,
@@ -18,7 +24,55 @@ export function createPayPalOutboxHandler(
   eventBus: AppEventBus,
   clock: ClockPort,
   alertDeps?: Pick<OutboxDeps, 'db' | 'telegram' | 'clock'>,
+  // Lazy: the notification config embeds this handler, so it is resolved at call time.
+  getNotifications?: () => NotificationRuntimeConfig | undefined,
 ) {
+  // Deposit result mail + staff telegram (notification-and-template-policy.md 2). Never fails the job:
+  // PayPal already succeeded, a throw here would only re-run the payment call.
+  async function notifyDeposit(
+    job: typeof outboxJobs.$inferSelect,
+    notice: DepositNotice,
+    amounts: { penaltyRate?: number; penaltyAmountUsd?: number; releaseAmountUsd?: number },
+  ): Promise<void> {
+    const cfg = getNotifications?.();
+    if (!cfg || !job.reservationId) return;
+    try {
+      const [row] = await db
+        .select({ reservation: reservations, branch: branches })
+        .from(reservations)
+        .innerJoin(branches, eq(branches.id, reservations.branchId))
+        .where(eq(reservations.id, job.reservationId))
+        .limit(1);
+      if (!row) return;
+      const usd = (n: number | undefined) => `$${(n ?? 0).toFixed(2)}`;
+      const line =
+        notice === 'DEPOSIT_CAPTURED'
+          ? `보증금 매입 ${usd(amounts.penaltyAmountUsd)} (${amounts.penaltyRate ?? 100}%)`
+          : notice === 'DEPOSIT_REFUNDED'
+            ? `보증금 환불 ${usd(amounts.releaseAmountUsd)}`
+            : `보증금 해제 ${usd(amounts.releaseAmountUsd ?? Number(row.reservation.depositAmount))}`;
+      await enqueueReservationEventNotifications(db, cfg, {
+        ...row,
+        emailTemplate: notice,
+        ...amounts,
+        // Late-approval void: customer mail + [업무] alert only; refund: no HQ (ALERT [업무] instead).
+        sendTelegram: notice !== 'PAYMENT_EXPIRED_VOIDED',
+        telegramTag: '[보증금]',
+        telegramTargets: notice === 'DEPOSIT_REFUNDED' ? ['BRANCH'] : ['BRANCH', 'HQ'],
+        extraTelegramLine: line,
+      });
+      if (notice === 'PAYMENT_EXPIRED_VOIDED' && alertDeps) {
+        await sendSystemAlertTelegram(
+          alertDeps,
+          'PAYMENT_EXPIRED_VOIDED',
+          `[업무] 지연 승인 가승인 자동 해제\n예약: ${row.reservation.reservationCode} (${row.branch.nameI18n.ko})\n금액: $${Number(row.reservation.depositAmount).toFixed(2)} USD`,
+        );
+      }
+    } catch {
+      // Notification failure must not roll back or retry a settled PayPal call.
+    }
+  }
+
   return async (job: typeof outboxJobs.$inferSelect): Promise<void> => {
     const now = clock.now();
     const p = job.payloadJson as Record<string, unknown>;
@@ -55,6 +109,8 @@ export function createPayPalOutboxHandler(
             .where(eq(reservations.id, job.reservationId));
         }
       });
+
+      if (p.notify) await notifyDeposit(job, p.notify as DepositNotice, {});
 
       eventBus.emit({
         type: 'PAYMENT_CHANGED',
@@ -94,6 +150,14 @@ export function createPayPalOutboxHandler(
               .where(eq(reservations.id, job.reservationId));
           }
         });
+        await writeActivityLog(db, {
+          actorType: 'SYSTEM',
+          action: 'PAYMENT_CAPTURE_DECLINED',
+          targetType: 'PAYMENT',
+          targetId: paymentId || null,
+          targetSummary: `$${amountUsd.toFixed(2)} USD`,
+          details: `reservationId=${job.reservationId ?? '-'}`,
+        });
         if (alertDeps) {
           await sendSystemAlertTelegram(
             alertDeps,
@@ -127,6 +191,12 @@ export function createPayPalOutboxHandler(
               .where(eq(reservations.id, job.reservationId));
           }
         });
+        if (p.notify) {
+          await notifyDeposit(job, 'DEPOSIT_CAPTURED', {
+            penaltyRate,
+            penaltyAmountUsd: res.capturedAmountUsd,
+          });
+        }
       }
 
       eventBus.emit({
@@ -174,6 +244,8 @@ export function createPayPalOutboxHandler(
             .where(eq(reservations.id, job.reservationId));
         }
       });
+
+      await notifyDeposit(job, 'DEPOSIT_REFUNDED', { releaseAmountUsd: res.refundedAmountUsd });
 
       if (alertDeps && job.reservationId) {
         const [r] = await db

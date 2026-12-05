@@ -4,6 +4,7 @@ import {
   branchOperatingHours,
   branches,
   publicHolidays,
+  reservationPayments,
   reservations,
   slotDefaults,
   slotOverrides,
@@ -36,6 +37,14 @@ import {
   kstDateTimeToUtc,
   toHHMM,
 } from '../slots/policy.js';
+import {
+  assertWithinAuthorizationValidity,
+  defaultDepositAction,
+  enqueueDepositAction,
+  findActiveAuthorizedPayment,
+  runDepositOutbox,
+} from '../payments/deposit-actions.js';
+import { calcCancelPenaltyRate } from '../payments/policy.js';
 import { getAdminReservationDetail } from './query-service.js';
 
 type NotifyInput = Omit<
@@ -357,6 +366,10 @@ export async function updateAdminReservation(
     const nextPrivateNotes =
       body.privateNotes !== undefined ? body.privateNotes : existing.privateNotes;
 
+    if (nextDate !== existing.reservedDate && existing.depositStatus === 'AUTHORIZED') {
+      assertWithinAuthorizationValidity(await findActiveAuthorizedPayment(tx, existing.id), nextDate);
+    }
+
     const slotOrPaxChanged =
       nextDate !== existing.reservedDate ||
       nextSlotSql !== existing.slotTime ||
@@ -481,7 +494,7 @@ export async function changeAdminReservationStatus(
   const now = clock.now();
   const todayKst = formatKstDate(now);
 
-  await db.transaction(async (tx) => {
+  const deposit = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
       .from(reservations)
@@ -532,6 +545,69 @@ export async function changeAdminReservationStatus(
       }
     }
 
+    // Deposit handling (payment-and-deposit-policy.md 4.2-4.4): one active AUTHORIZED hold per reservation.
+    let depositResult: {
+      paymentId: string;
+      action: 'VOID' | 'CAPTURE_50' | 'CAPTURE_100';
+      amounts: Awaited<ReturnType<typeof enqueueDepositAction>>;
+    } | null = null;
+    if (body.status === 'NO_SHOW' && body.depositAction && body.depositAction !== 'CAPTURE_100') {
+      throw new ValidationError('NO_SHOW always uses depositAction CAPTURE_100.', {
+        field: 'depositAction',
+      });
+    }
+    if (body.status !== 'CONFIRMED' && existing.depositStatus === 'AUTHORIZED') {
+      const payment = await findActiveAuthorizedPayment(tx, existing.id);
+      if (payment?.authorizationId) {
+        const policyRate = calcCancelPenaltyRate(existing.reservedDate, todayKst);
+        const policyAction = defaultDepositAction(policyRate);
+        const action = body.status === 'NO_SHOW' ? 'CAPTURE_100' : (body.depositAction ?? policyAction);
+        if (body.status === 'CANCELLED' && body.depositAction && policyRate > 0 && !body.reason?.trim()) {
+          throw new ValidationError('reason is required when choosing depositAction within the penalty window.', {
+            field: 'reason',
+          });
+        }
+        const captureReason =
+          body.status === 'NO_SHOW'
+            ? 'NO_SHOW'
+            : action !== policyAction
+              ? 'ADMIN_MANUAL'
+              : action === 'CAPTURE_50'
+                ? 'LATE_CANCEL_50'
+                : 'LATE_CANCEL_100';
+        const amounts = await enqueueDepositAction(tx, {
+          reservationId: existing.id,
+          branchId: existing.branchId,
+          payment,
+          action,
+          captureReason,
+          now,
+        });
+        await writeActivityLog(tx, {
+          actorType: 'ADMIN',
+          actorId: principal.id,
+          actorEmail: principal.email,
+          actorName: principal.name,
+          ip: ip ?? null,
+          action: action === 'VOID' ? 'PAYMENT_VOID' : 'PAYMENT_CAPTURE',
+          targetType: 'PAYMENT',
+          targetId: payment.id,
+          targetSummary: `${existing.reservationCode} / $${amounts.penaltyAmountUsd.toFixed(2)} of $${payment.authorizedAmount} USD (${action})`,
+          changes: { depositAction: action, penaltyRate: amounts.penaltyRate, captureReason },
+          details: body.reason ?? null,
+        });
+        depositResult = { paymentId: payment.id, action, amounts };
+      }
+    } else if (
+      body.depositAction &&
+      body.status !== 'CONFIRMED' &&
+      !['NA', 'PENDING', 'AUTHORIZED'].includes(existing.depositStatus)
+    ) {
+      throw new ConflictError('CONFLICT', `Deposit is already ${existing.depositStatus}.`, {
+        reason: 'INVALID_DEPOSIT_STATE',
+      });
+    }
+
     const updatedRows = await tx
       .update(reservations)
       .set({
@@ -563,16 +639,28 @@ export async function changeAdminReservationStatus(
       targetSummary: `${existing.reservationCode} / ${existing.guestName} (${existing.pax})`,
       changes: {
         status: { before: existing.status, after: body.status },
-        ...(body.depositAction ? { depositAction: body.depositAction } : {}),
+        ...(depositResult ? { depositAction: depositResult.action } : {}),
       },
       details: body.reason ?? null,
     });
+    return depositResult;
   });
+
+  // Status change is committed; PayPal runs now and process-outbox retries on failure.
+  let depositProcessing: 'COMPLETED' | 'RETRYING' | undefined;
+  if (deposit && notifications) {
+    depositProcessing = await runDepositOutbox(
+      notifications.outbox,
+      deposit.paymentId,
+      deposit.action === 'VOID' ? ['VOIDED'] : ['CAPTURED'],
+    );
+  }
 
   if (body.status === 'CANCELLED') {
     await notifyReservation(db, notifications, reservationId, {
       emailTemplate: 'BOOKING_CANCELLED',
       telegramTag: '[취소]',
+      ...(deposit ? deposit.amounts : {}),
     });
   } else if (body.status === 'NO_SHOW') {
     // No customer mail for no-show itself (deposit capture mail is separate); staff channels only.
@@ -581,7 +669,8 @@ export async function changeAdminReservationStatus(
       telegramEventType: 'BOOKING_NO_SHOW',
     });
   }
-  return getAdminReservationDetail(db, principal, reservationId);
+  const detail = await getAdminReservationDetail(db, principal, reservationId);
+  return depositProcessing ? { ...detail, depositProcessing } : detail;
 }
 
 export async function transferAdminReservation(
@@ -639,6 +728,10 @@ export async function transferAdminReservation(
     const nextDate = body.reservedDate ?? existing.reservedDate;
     const nextSlotSql = body.slotTime ? `${body.slotTime}:00` : existing.slotTime;
     const nextPax = body.pax ?? existing.pax;
+
+    const activePayment =
+      existing.depositStatus === 'AUTHORIZED' ? await findActiveAuthorizedPayment(tx, existing.id) : null;
+    assertWithinAuthorizationValidity(activePayment, nextDate);
 
     await acquireAdvisoryLocks(tx, [
       slotLockKey(existing.branchId, existing.reservedDate, existing.slotTime),
@@ -709,6 +802,24 @@ export async function transferAdminReservation(
     if (!cancelled.length) {
       throw new ConflictError('VERSION_CONFLICT', 'Reservation version conflict.');
     }
+
+    // Move the hold as-is to the new reservation (no PayPal call); pending re-auth orders die (policy 3.5).
+    if (activePayment) {
+      await tx
+        .update(reservationPayments)
+        .set({ reservationId: created.id, updatedAt: now })
+        .where(eq(reservationPayments.id, activePayment.id));
+    }
+    await tx
+      .update(reservationPayments)
+      .set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: now })
+      .where(
+        and(
+          eq(reservationPayments.reservationId, existing.id),
+          eq(reservationPayments.paymentKind, 'INCREMENTAL'),
+          eq(reservationPayments.status, 'CREATED'),
+        ),
+      );
 
     const diff = {
       branchId: { before: existing.branchId, after: targetBranch.id },

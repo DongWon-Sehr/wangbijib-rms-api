@@ -61,7 +61,7 @@ export async function enqueueReservationEventNotifications(
     reservation: typeof reservations.$inferSelect;
     branch: typeof branches.$inferSelect;
     emailTemplate?: SystemEmailTemplateCode;
-    telegramTag?: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]';
+    telegramTag?: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]';
     extraTelegramLine?: string | null;
     sendTelegram?: boolean;
     telegramTargets?: Array<'BRANCH' | 'HQ'>;

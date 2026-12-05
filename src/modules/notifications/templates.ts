@@ -295,7 +295,7 @@ export function renderSystemEmail(
 }
 
 export interface TelegramReservationMessageInput {
-  tag: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[재발송]';
+  tag: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[재발송]';
   branchNameKo: string;
   reservationCode: string;
   reservedDate: string;
@@ -316,6 +316,7 @@ const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
   '[취소]': '🔴',
   '[노쇼]': '⚫',
   '[지점 이동]': '🔵',
+  '[보증금]': '💳',
   '[재발송]': '🔁',
 };
 

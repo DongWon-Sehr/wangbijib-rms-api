@@ -211,7 +211,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     const voidRes = await app.inject({
       method: 'POST',
       url: `/api/v1/admin/reservations/${resId}/deposit/void`,
-      headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
+      headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN, 'idempotency-key': randomUUID() },
       payload: { reason: 'Guest visited normally' },
     });
     expect(voidRes.statusCode).toBe(200);
