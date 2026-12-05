@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.49  
-**최근작성일:** 2026.12.06 02:48:29  
+**버전:** Draft 0.50  
+**최근작성일:** 2026.12.06 08:27:56
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -139,6 +139,8 @@
 - [x] 보안 보강: SSE 응답 CORS 헤더 유지, 로그아웃·계정 비활성·세션 폐기 시 스트림 종료, 세션당 동시 SSE 5개, `/api/v1/admin/*` 세션당 300회/분, Brevo Webhook 시크릿 검증(prod 필수), `Access-Control-Expose-Headers: Date`, 로컬 전용 dev-login (`security.int.test.ts`)
 - [x] 관리자 생성·수정·상태 변경(취소·노쇼)·지점 이동 시 고객 메일 + 텔레그램 알림 연동 (notification-and-template-policy 2절)
 - [x] 텔레그램 `예약 상세보기` 링크 예약 단위 딥링크(`{CONSOLE_ORIGIN}/reservations/<id>`)
+- [x] 고객 메일 헤더 왕비집 로고 — booking 호스팅 `/brand/wangbijib-logo.png`, `TemplateContext.logoUrl`·`brandLogoUrl()`, 자동·수동 템플릿 공통 (notification-and-template-policy 4.4절 5)
+- [ ] 발신자 프로필 사진(BIMI) — DMARC `p=quarantine` 이상, SVG Tiny PS 로고, `default._bimi` TXT, Gmail·Apple Mail은 VMC/CMC (setup-checklist, 사용자 작업)
 
 ## 4. 9인 이상 보증금 (PayPal)
 

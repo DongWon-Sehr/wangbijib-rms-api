@@ -22,7 +22,7 @@ import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
-import { renderSystemEmail } from '../notifications/templates.js';
+import { brandLogoUrl, renderSystemEmail } from '../notifications/templates.js';
 import {
   calcCancelPenaltyRate,
   calcDepositUsd,
@@ -687,6 +687,7 @@ export async function resendManageLinks(
       branchNameEn: first.branchNameEn,
       branchNameKo: first.branchNameKo,
       branchAddress: first.branchAddress,
+      logoUrl: brandLogoUrl(base),
       extraReservations: upcoming.map((u) => {
         const tok = issueManageToken(deps.manageTokenSecret, u.id, u.manageTokenVersion);
         return {

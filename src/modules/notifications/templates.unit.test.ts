@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  brandLogoUrl,
   consoleUserApprovalLine,
   escapeHtml,
   formatReservationTelegramText,
@@ -82,6 +83,13 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(html).not.toContain("<a href='https://phish'>");
     expect(html).not.toContain('javascript:');
     if (code !== 'MANAGE_LINK_RESEND') expect(html).toContain('Dear &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+  });
+
+  it('header shows the booking-hosted logo when logoUrl is set, text-only otherwise', () => {
+    const logoUrl = brandLogoUrl('https://booking.example.com/');
+    expect(logoUrl).toBe('https://booking.example.com/brand/wangbijib-logo.png');
+    expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, logoUrl }).html).toContain(`<img src="${logoUrl}"`);
+    expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).not.toContain('<img');
   });
 
   it('deposit-bearing templates show the right amounts (payment-and-deposit-policy.md 4 notifications)', () => {

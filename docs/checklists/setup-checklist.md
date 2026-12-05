@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.23  
-**최근작성일:** 2026.12.06 02:10:06  
+**버전:** Draft 0.24  
+**최근작성일:** 2026.12.06 08:27:56
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -101,6 +101,11 @@
   - Squarespace DNS 4개 레코드 등록(Brevo code, DKIM 1/2, DMARC) → `<도메인>` **`Authenticated`** 완료
   - Sender 등록: `Wangbijib Reservation <noreply@<도메인>>`
   - Restricted API Key(`wangbijib-rms-api`, `Transactional email: All`, `Webhooks: Read`) 발급 → 로컬 `.env` 기입 완료
+  - [ ] **발신자 프로필 사진 (받은편지함 아바타, 선택)** — Brevo에는 발신자 사진 설정이 없고, 수신 메일 앱이 BIMI로 표시한다. 메일 본문 로고는 코드로 적용 완료.
+    1. 벡터 로고 준비: 정사각형 배경의 SVG Tiny Portable/Secure(SVG Tiny PS) 형식(래스터 이미지 삽입 불가 → 현재 PNG 로고를 디자이너가 벡터로 다시 그려야 함), `https://<도메인>/…/bimi-logo.svg` 처럼 HTTPS로 공개
+    2. DMARC 강화: `_dmarc` TXT를 `p=none` → `p=quarantine`(또는 `reject`)·`pct=100`으로 변경. 변경 전 Brevo DMARC 리포트(`rua`)로 우리 도메인 명의로 보내는 다른 서비스가 모두 DKIM/SPF 정렬되는지 확인한다. 정렬 안 된 발송은 스팸함으로 간다
+    3. BIMI 레코드: `default._bimi` TXT `v=BIMI1; l=https://<로고 SVG 주소>; a=<인증서 PEM 주소>`
+    4. Gmail·Apple Mail 표시에는 VMC(상표 등록 필요) 또는 CMC(상표 불필요, 로고 1년 이상 공개 사용 이력 필요) 인증서가 필요하다(DigiCert·Sectigo 등, 연 수십만~100만 원대). 인증서 없이도 Yahoo·AOL 등 일부는 표시된다
   - [ ] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 (dev 2026.12.05 완료, prod 대기) 및 Gmail·iCloud·Outlook 실계정 수신 테스트
 - [ ] **Squarespace Domains DNS 레코드 추가**
   - `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME`)
