@@ -49,7 +49,7 @@ beforeAll(async () => {
   postgres-prod:
     image: postgres:16-alpine
     environment: { POSTGRES_DB: app, POSTGRES_USER: appuser, POSTGRES_PASSWORD: pw }
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U appuser -d app"], interval: 1s, retries: 30 }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U appuser -d app"], interval: 1s, retries: 120 }
   crashy:
     image: postgres:16-alpine
     command: ["sh", "-c", "sleep 1; exit 1"]

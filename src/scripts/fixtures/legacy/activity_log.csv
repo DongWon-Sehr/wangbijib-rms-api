@@ -1,0 +1,4 @@
+id,timestamp,actor_email,actor_name,ip,action,target_type,target_id,target,details,status
+66666666-6666-4666-8666-666666666661,2025-03-01 19:00:00,Manager@Example.com,Test Manager,203.0.113.5,UPDATE_STATUS,reservation,aaaaaaaa-0000-4000-8000-000000000001,'Test Guest A (2),'status: pending → confirm,완료
+66666666-6666-4666-8666-666666666662,2025. 3. 2 오전 4:00:00,,,,BATCH_RUN,system,,,'mail send error,실패
+66666666-6666-4666-8666-666666666663,not a date,manager@example.com,Test Manager,,LOGIN,user,,,,완료

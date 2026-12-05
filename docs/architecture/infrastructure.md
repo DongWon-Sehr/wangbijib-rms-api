@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.34  
-**최근작성일:** 2026.12.05 15:51:47  
+**버전:** Draft 0.35  
+**최근작성일:** 2026.12.05 16:01:15  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -220,7 +220,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 | `prod` | `caddy` | `caddy:2-alpine` | `0.25` | `256m` | `TZ: Asia/Seoul`, `80`/`443` 바인딩, `Caddyfile:ro`, `caddy_data` 볼륨 |
 | `prod` | `postgres-prod` | `postgres:16-alpine` | `1.0` | `2048m` | **`TZ: UTC` 권장**, `pg_isready`, Named Volume(`pg_prod_data`), `shared_buffers=512MB`, R2 암호화 일일 백업 |
 | `prod` | `api-prod` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_PROD_TAG}` | `1.0` | `1024m` | `TZ: Asia/Seoul`, `/health`, `env_file: .env`, PayPal Live · Brevo Real |
-| `prod` | `migration` | `api-prod` 동일 이미지 (`profiles: ["migration"]`) | `1.0` | `1024m` | 초기 1회 Google Sheets → PostgreSQL 과거 데이터 이관 전용 (한가한 시간대 실행) |
+| `prod` | `migration` | `api-prod` 동일 이미지 (`profiles: ["migration"]`) | `1.0` | `1024m` | 초기 1회 Google Sheets CSV → PostgreSQL 과거 데이터 이관 전용 (한가한 시간대 실행). `up`·배포로는 시작되지 않으며 `docker compose run --rm migration --dry-run` → 리포트 확인 → `--apply`로만 실행. CSV는 `/opt/wangbijib/seed/legacy/`(읽기 전용 마운트, 저장소·CI에 올리지 않음, 이관 후 삭제) — [data-model.md](./data-model.md) 8.4절 |
 | `dev` | `caddy` | `caddy:2-alpine` | `0.25` | `256m` | `TZ: Asia/Seoul`, `80`/`443` 바인딩, `Caddyfile:ro`, `caddy_data` 볼륨 |
 | `dev` | `postgres-dev` | `postgres:16-alpine` | `1.0` | `1536m` | **`TZ: UTC` 권장**, `pg_isready`, Named Volume(`pg_dev_data`), `shared_buffers=256MB` |
 | `dev` | `api-dev` | `ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_DEV_TAG}` | `1.0` | `1024m` | `TZ: Asia/Seoul`, `/health`, `env_file: .env`, PayPal Sandbox · Dev-Guard DI |
@@ -272,7 +272,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `prod` 서버 `.env` | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명. 호스트 스크립트(`ops/backup-db.sh`)만 읽고 앱 코드는 읽지 않는다. `dev` VM은 백업하지 않으므로 비운다 (5.3절) |
 | `TELEGRAM_CHAT_ID_ALERT` | 서버 `.env` | 백업 실패·디스크·컨테이너 재시작 경보를 보낼 본사 알림 채널 Chat ID의 **호스트 스크립트용 사본** (앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
 | `BACKUP_AGE_PUBLIC_KEY` | `prod` 서버 `.env` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
-| `LEGACY_SPREADSHEET_ID` / `GOOGLE_SERVICE_ACCOUNT_JSON_PATH` | 1회성 이관 컨테이너 | Google Sheets → PostgreSQL 과거 데이터 1회 이관 시 사용 |
+| `LEGACY_CSV_DIR` | 1회성 이관 컨테이너 (선택) | 레거시 시트별 CSV 디렉터리. 기본 `seed/legacy`, `prod` `migration` 서비스는 compose에서 `/app/seed/legacy`로 고정하므로 서버 `.env`에는 넣지 않아도 된다 (Google Sheets API 직접 연동 대신 CSV 내보내기 방식 — 서비스 계정 키 불필요) |
 
 #### 텔레그램 채널 시드 파일 (`seed/telegram-channels.local.json`)
 

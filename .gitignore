@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 seed/*.local.*
+seed/legacy/
 graphify-out/
 node_modules/
 dist/

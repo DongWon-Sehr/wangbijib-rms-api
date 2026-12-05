@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.12.04 11:51:50  
+**버전:** Draft 0.11  
+**최근작성일:** 2026.12.05 16:01:15  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -172,7 +172,8 @@ src/
 │   └── process-outbox.job.ts    # outbox_jobs 대기열 처리 (PayPal·메일·텔레그램 재시도)
 └── scripts/
     ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드(holiday_uses_sunday_hours는 jongno만 true) + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert (자동 발송 메일은 코드 템플릿이므로 시드 없음)
-    ├── migrate-legacy.ts        # Google Sheets → PostgreSQL 과거 데이터 1회 이관 (드라이런: 이상치·deposit_amount 분포/KRW 의심값 리포트 + Responses↔reservation 대조 미이관 행 출력, data-model.md 8.3절)
+    ├── migrate-legacy.ts        # Google Sheets CSV → PostgreSQL 과거 데이터 1회 이관 CLI (--dry-run|--apply, 드라이런: 이상치·deposit_amount 분포/KRW 의심값 리포트 + Responses↔reservation 대조 미이관 행 출력, data-model.md 8.3·8.4절)
+    ├── migrate-legacy-lib.ts    # 이관 본체(CSV 파서·정규화·적재·리포트)
     └── export-openapi.ts        # openapi.json 추출 CLI (CI drift 검사)
 ```
 

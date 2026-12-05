@@ -61,6 +61,27 @@ services:
     logging: *logging
     networks: [prod_network]
 
+  # One-time legacy import (data-model.md 8). Never started by `up`; run explicitly:
+  #   docker compose run --rm migration --dry-run   then   docker compose run --rm migration --apply
+  migration:
+    image: ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_PROD_TAG}
+    profiles: ["migration"]
+    env_file: .env
+    environment:
+      TZ: Asia/Seoul
+      DATABASE_URL: postgresql://${DB_USERNAME}:${DB_PASSWORD}@postgres-prod:5432/${DB_DATABASE}
+      LEGACY_CSV_DIR: /app/seed/legacy
+    volumes:
+      - ./seed:/app/seed:ro
+    entrypoint: ["node", "dist/scripts/migrate-legacy.js"]
+    command: ["--dry-run"]
+    depends_on:
+      postgres-prod:
+        condition: service_healthy
+    cpus: 1.0
+    mem_limit: 1024m
+    logging: *logging
+    networks: [prod_network]
 
 volumes:
   caddy_data:
