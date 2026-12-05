@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.05 13:56:30  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.05 14:20:10  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,8 +20,8 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 0~5단계 완료 (`dev` 브랜치 PR #22까지 머지 및 배포 성공). **다음은 6단계(레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** .
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`) 설정 반영 완료.
+- **진행 단계:** 0~5단계 완료 (`dev` 브랜치 PR #25까지 머지 및 배포 완료). **다음은 6단계(레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** .
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정 반영 완료. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영).
   - `console`: `wangbijib-rms-console-dev.pages.dev` 배포 완료 — 단, DNS가 `dev-console.`로 등록되어 있어 `dev-admin.`으로 CNAME 변경 필요(OAuth·CORS는 `dev-admin.` 기준).

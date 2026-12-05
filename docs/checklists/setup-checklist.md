@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.16  
-**최근작성일:** 2026.12.04 11:52:05  
+**버전:** Draft 0.17  
+**최근작성일:** 2026.12.05 14:20:10  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -19,7 +19,7 @@
   - Live 앱 생성: `wangbijib-rms-prod`
   - Features 설정: `Transaction search`, `JavaScript SDK` 활성화 (나머지 해제)
   - 구현 방식 확정: 한국 비즈니스 계정 기준 표준 JS SDK `Debit or Credit Card` 게스트 카드 폼 + Orders v2 `intent: "AUTHORIZE"`
-  - [ ] *(후속 — API 배포 후)* Sandbox / Live 각 앱에 Webhook URL 등록 (`https://dev-api.<도메인>/webhooks/paypal`, `https://api.<도메인>/webhooks/paypal`) — 구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`
+  - [ ] *(후속 — API 배포 후)* Sandbox(2026.12.05 완료) / Live 각 앱에 Webhook URL 등록 (`https://dev-api.<도메인>/api/v1/webhooks/paypal`, `https://api.<도메인>/api/v1/webhooks/paypal`) — 구독 이벤트: `Checkout order approved`, `Payment authorization created/voided`, `Payment capture completed/declined/denied/refunded`
 - [x] **Kakao Developers 설정 및 비즈앱 연동** *(2026.12.02 완료)*
   - 기존 비즈앱 전환 완료된 앱 하위에 전용 플랫폼 키(REST API 키) **`wangbijib-rms-console`** 추가
   - Redirect URI 3개 등록:
@@ -98,7 +98,7 @@
   - Squarespace DNS 4개 레코드 등록(Brevo code, DKIM 1/2, DMARC) → `<도메인>` **`Authenticated`** 완료
   - Sender 등록: `Wangbijib Reservation <noreply@<도메인>>`
   - Restricted API Key(`wangbijib-rms-api`, `Transactional email: All`, `Webhooks: Read`) 발급 → 로컬 `.env` 기입 완료
-  - [ ] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 및 Gmail·iCloud·Outlook 실계정 수신 테스트
+  - [ ] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 (dev 2026.12.05 완료, prod 대기) 및 Gmail·iCloud·Outlook 실계정 수신 테스트
 - [ ] **Squarespace Domains DNS 레코드 추가**
   - `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME`)
   - [x] `api.` (`A` → `prod` VM Reserved IP), `dev-api.` (`A` → `dev` VM Reserved IP) *(2026.12.03 등록)*
