@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.05 22:06:15  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.05 22:15:58  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -99,7 +99,7 @@
 - [ ] prod 서버 `/opt/wangbijib/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`)
 - [ ] 레거시 스프레드시트 CSV 전달 → 드라이런 → 이관
 - [ ] 한국어 고객 메일 문구 검토
-- [ ] Dependabot 알림 활성화 여부 결정(S-18)
+- [x] Dependabot 보안 알림·보안 수정 PR 활성화(S-18, 2026.12.05, 3개 레포 — 버전 업데이트 PR은 끔). 보안 수정 PR은 기본 브랜치 `main` 대상으로 올라오므로 `dev` 경유로 옮겨 처리
 - [ ] **Squarespace 운영 헤더 버튼 `Reservations`가 `dev-booking.`을 가리킴** — 운영 전환 전까지 숨기거나 기존 예약 페이지로 되돌리기, 전환 시 `booking.`·같은 탭으로 변경
 - [ ] 방문 분석: 공식 사이트 빌더(Squarespace) 쪽 분석 도구로 처리(예약 사이트 교차 도메인 분석은 보류)
 - [ ] `main`(운영) 배포 — 아직 안 함(위 항목 정리 후 `dev` → `main` 릴리스 PR)

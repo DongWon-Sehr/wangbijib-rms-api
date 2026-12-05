@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.43  
-**최근작성일:** 2026.12.05 22:06:15  
+**버전:** Draft 0.44  
+**최근작성일:** 2026.12.05 22:15:58  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -304,7 +304,7 @@
 | S-15 | Low | api | `src/infra/http/rate-limit.ts` | Rate Limit 버킷이 프로세스 메모리(재시작 시 초기화, 단일 인스턴스 전제) | 위험 수용 (단일 VM 단일 컨테이너 구성) |
 | S-16 | Low | 3개 레포 | `.github/workflows/*` | 액션을 SHA가 아닌 메이저 태그로 참조, 배포 시 `ssh-keyscan` TOFU(Tailscale 사설망 내부) | 위험 수용 (공식·검증 게시자 액션, 사설망) — 호스트 키 고정은 후속 권장 |
 | S-17 | Low | api | `package.json` (dev) | `drizzle-kit`→esbuild ≤0.24(개발 서버 CORS), `testcontainers`→glob·minimatch(DoS) — 개발·테스트 전용, 운영 이미지 미포함(`pnpm audit --prod` 0건) | 위험 수용 |
-| S-18 | 정보 | 3개 레포 | GitHub 설정 | Dependabot alerts 비활성 → 저장소 Settings → Code security에서 활성화 권장(소유자 작업) | 권장 |
+| S-18 | 정보 | 3개 레포 | GitHub 설정 | Dependabot alerts 비활성 → 보안 알림 + 보안 수정 PR 활성화(버전 업데이트 PR은 끔), 활성화 시점 열린 알림 0건 | 해결 (2026.12.05) |
 | S-19 | Low | api | `src/modules/notifications/templates.ts:57` | `sanitizeHttpsUrl`의 로컬 예외가 접두어 비교(`startsWith('http://localhost')`)라 `http://localhost.example.com`도 통과. 입력은 `CONSOLE_ORIGIN`·`BOOKING_ORIGIN`(env)·지점 지도 링크(S-9로 `https:` 검증)뿐이라 공격자 입력 경로 없음 | 위험 수용 (후속 시 `new URL()`로 호스트 비교) |
 | S-20 | 정보 | api | `src/modules/notifications/outbox.ts` (`providerErrorText`) | api #48부터 `email_logs`·`telegram_logs.error_message`·`outbox_jobs.last_error`가 제공사 오류 본문 전체(8KB 상한)를 저장하고 예약 상세(`depositJobs[].lastError`, 로그)로 `VIEWER` 이상에게 보임. PayPal·Brevo·Telegram 오류 본문에 시크릿은 없음(봇 토큰은 URL에만 있고 본문·메시지에 미포함), Brevo 오류는 수신 이메일을 담을 수 있으나 같은 예약을 보는 직원에게 이미 보이는 값 | 이상 없음 |
 | S-21 | Low | api | `src/modules/notifications/outbox.ts` (DEAD 경보) | Outbox `DEAD` `[시스템]` 경보에 제공사 오류 앞 500자가 들어가 Brevo 오류의 고객 이메일이 시스템 채널에 남을 수 있음(전화번호는 포함 안 됨) | 위험 수용 (시스템 채널은 본사 관리자 전용) |
