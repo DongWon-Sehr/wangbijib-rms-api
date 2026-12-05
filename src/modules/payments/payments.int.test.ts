@@ -206,6 +206,8 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     });
     expect(detailRes.json().data.payments).toHaveLength(1);
     expect(detailRes.json().data.depositExpiresAt).toBeTruthy();
+    // The list row carries the same active hold expiry (reservation-api.md 6.4), not null.
+    expect(listRes.json().data[0].depositExpiresAt).toBe(detailRes.json().data.depositExpiresAt);
 
     // 4. Admin Void deposit -> COMPLETED & PayPal voidAuthorization called
     const voidRes = await app.inject({

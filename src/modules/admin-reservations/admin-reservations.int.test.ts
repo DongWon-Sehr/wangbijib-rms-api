@@ -14,6 +14,7 @@ import {
   adminUsers,
   branches,
   outboxJobs,
+  reservations,
   telegramChannels,
   telegramLogs,
   userBranchPermissions,
@@ -516,6 +517,39 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     });
     expect(memo.statusCode).toBe(200);
     expect((await jobsFor(id)).length).toBe(3);
+
+    // English-only guest name on admin create/edit (reservation-api.md 1); unchanged legacy names still save
+    const koCreate = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/reservations',
+      headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
+      payload: { ...createPayload, guestName: '홍길동 123', guestEmail: 'ko@example.com' },
+    });
+    expect(koCreate.statusCode).toBe(400);
+    expect(koCreate.json().error.code).toBe('VALIDATION_ERROR');
+    const koEdit = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${id}`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 2, guestName: '홍길동' },
+    });
+    expect(koEdit.statusCode).toBe(400);
+    const legacyCreated = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/reservations',
+      headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
+      payload: { ...createPayload, guestName: 'Legacy Guest', guestEmail: 'legacy@example.com' },
+    });
+    const legacyId = legacyCreated.json().data.id as string;
+    await db.update(reservations).set({ guestName: '레거시 고객' }).where(eq(reservations.id, legacyId));
+    const legacyEdit = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${legacyId}`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 1, guestName: '레거시 고객', internalNotes: 'legacy row' },
+    });
+    expect(legacyEdit.statusCode).toBe(200);
+    expect(legacyEdit.json().data.guestName).toBe('레거시 고객');
 
     // Guest name change -> BOOKING_MODIFIED mail only (no telegram)
     const rename = await app.inject({
