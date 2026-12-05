@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.12.05 16:02:22  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.05 16:30:13  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -207,7 +207,7 @@
 
 ### 5.2 Brevo Webhook 바운스 처리 및 오타 교정 시 관리 링크 무효화
 
-1. **Webhook 수신 (`POST /webhooks/brevo`):**
+1. **Webhook 수신 (`POST /api/v1/webhooks/brevo`):**
    - Brevo Webhook 인증(Secret 토큰/서명 검증) 실패 시 `401 UNAUTHORIZED` 반환.
    - `webhook_events(provider='brevo', external_event_id)`로 멱등 처리.
    - `delivered` → `email_logs.status = 'DELIVERED'`.

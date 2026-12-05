@@ -14,7 +14,9 @@ import type { Db } from './infra/db/client.js';
 import { AppEventBus } from './infra/events/event-bus.js';
 import { registerCors } from './infra/http/cors.js';
 import { registerErrorHandlers } from './infra/http/errors.js';
-import { RateLimiter } from './infra/http/rate-limit.js';
+import { parseCookies } from './infra/http/cookies.js';
+import { RATE_LIMITS, RateLimiter } from './infra/http/rate-limit.js';
+import { hashSessionToken } from './modules/auth/session.js';
 import { loggerOptions } from './infra/logger/pino.js';
 import { adminOpsRoutes } from './modules/admin-ops/routes.js';
 import { adminReservationRoutes } from './modules/admin-reservations/routes.js';
@@ -78,6 +80,12 @@ export async function buildApp(deps: AppDeps) {
 
   const adapters: AppAdapters = { ...createAdapters(env), ...deps.adapters };
   const rateLimiter = new RateLimiter(adapters.clock);
+  // reservation-api.md 11.2: /api/v1/admin/* 300 req/min per session (per IP before login).
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS' || !req.url.startsWith('/api/v1/admin/')) return;
+    const token = parseCookies(req.headers.cookie)[env.SESSION_COOKIE_NAME];
+    rateLimiter.enforce(RATE_LIMITS.adminSession, token ? hashSessionToken(token) : `ip:${req.ip}`, reply);
+  });
   const eventBus = deps.eventBus ?? new AppEventBus();
 
   const notificationConfig: NotificationRuntimeConfig | undefined = deps.db
@@ -207,6 +215,8 @@ export async function buildApp(deps: AppDeps) {
     sessionCookieName: env.SESSION_COOKIE_NAME,
     ...(env.BOOTSTRAP_ADMIN_EMAIL ? { bootstrapAdminEmail: env.BOOTSTRAP_ADMIN_EMAIL } : {}),
     telegram: adapters.telegram,
+    eventBus,
+    devLoginEnabled: env.DEV_LOGIN_ENABLED,
   });
   await app.register(adminReservationRoutes, {
     ...(deps.db ? { db: deps.db } : {}),
@@ -222,6 +232,7 @@ export async function buildApp(deps: AppDeps) {
     sessionCookieName: env.SESSION_COOKIE_NAME,
     consoleOrigin: env.CONSOLE_ORIGIN,
     ...(env.EMAIL_WEBHOOK_SECRET ? { emailWebhookSecret: env.EMAIL_WEBHOOK_SECRET } : {}),
+    appEnv: env.APP_ENV,
     ...(notificationConfig ? { runtimeConfig: notificationConfig } : {}),
   });
   await app.register(paymentRoutes, {

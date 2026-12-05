@@ -27,7 +27,7 @@ describe('loadEnv', () => {
 
   it('requires prod secrets when APP_ENV=prod', () => {
     expect(() => loadEnv({ ...fixtureEnvSource, APP_ENV: 'prod' })).toThrow(
-      /PAYPAL_WEBHOOK_ID, EMAIL_API_KEY, TELEGRAM_BOT_TOKEN/,
+      /PAYPAL_WEBHOOK_ID, EMAIL_API_KEY, EMAIL_WEBHOOK_SECRET, TELEGRAM_BOT_TOKEN/,
     );
     const env = loadEnv({
       ...fixtureEnvSource,
@@ -35,8 +35,26 @@ describe('loadEnv', () => {
       PAYPAL_ENV: 'live',
       PAYPAL_WEBHOOK_ID: 'w',
       EMAIL_API_KEY: 'k',
+      EMAIL_WEBHOOK_SECRET: 's',
       TELEGRAM_BOT_TOKEN: 't',
     });
     expect(env.PAYPAL_ENV).toBe('live');
+    expect(env.DEV_LOGIN_ENABLED).toBe(false);
+  });
+
+  it('allows DEV_LOGIN_ENABLED only with APP_ENV=local', () => {
+    expect(loadEnv({ ...fixtureEnvSource, DEV_LOGIN_ENABLED: 'true' }).DEV_LOGIN_ENABLED).toBe(true);
+    expect(() => loadEnv({ ...fixtureEnvSource, APP_ENV: 'dev', DEV_LOGIN_ENABLED: 'true' })).toThrow(/DEV_LOGIN_ENABLED/);
+    expect(() =>
+      loadEnv({
+        ...fixtureEnvSource,
+        APP_ENV: 'prod',
+        DEV_LOGIN_ENABLED: 'true',
+        PAYPAL_WEBHOOK_ID: 'w',
+        EMAIL_API_KEY: 'k',
+        EMAIL_WEBHOOK_SECRET: 's',
+        TELEGRAM_BOT_TOKEN: 't',
+      }),
+    ).toThrow(/DEV_LOGIN_ENABLED/);
   });
 });

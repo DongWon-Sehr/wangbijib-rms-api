@@ -98,6 +98,7 @@ describe('BypassBotProtectionAdapter and createAdapters env policy', () => {
         APP_ENV: 'prod',
         PAYPAL_WEBHOOK_ID: 'wh',
         EMAIL_API_KEY: 'ek',
+        EMAIL_WEBHOOK_SECRET: 'whs',
         TELEGRAM_BOT_TOKEN: 'tg',
       }),
     );

@@ -55,6 +55,9 @@ const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: optional,
   TELEGRAM_CHAT_ID_TEST: optional,
   DATA_GO_KR_SERVICE_KEY: optional,
+
+  // QA/E2E only: enables POST /api/v1/admin/auth/dev-login. Rejected unless APP_ENV=local.
+  DEV_LOGIN_ENABLED: bool.default(false),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -73,8 +76,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   if (env.APP_ENV !== 'prod' && env.PAYPAL_ENV === 'live') {
     throw new EnvError('PAYPAL_ENV=live is only allowed when APP_ENV=prod');
   }
+  if (env.DEV_LOGIN_ENABLED && env.APP_ENV !== 'local') {
+    throw new EnvError('DEV_LOGIN_ENABLED=true is only allowed when APP_ENV=local');
+  }
   if (env.APP_ENV === 'prod') {
-    const required = ['PAYPAL_WEBHOOK_ID', 'EMAIL_API_KEY', 'TELEGRAM_BOT_TOKEN'] as const;
+    const required = ['PAYPAL_WEBHOOK_ID', 'EMAIL_API_KEY', 'EMAIL_WEBHOOK_SECRET', 'TELEGRAM_BOT_TOKEN'] as const;
     const missing = required.filter((k) => !env[k]);
     if (missing.length) throw new EnvError(`Missing required prod secrets: ${missing.join(', ')}`);
   }

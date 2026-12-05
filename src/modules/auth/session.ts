@@ -135,6 +135,25 @@ export async function loadAdminPrincipalBySessionToken(
   };
 }
 
+// SSE streams re-check their session: revoked/expired session or non-APPROVED account → close.
+export async function isAdminSessionActive(db: Db, sessionId: string, now: Date): Promise<boolean> {
+  const rows = await db
+    .select({ id: adminSessions.id })
+    .from(adminSessions)
+    .innerJoin(adminUsers, eq(adminUsers.id, adminSessions.userId))
+    .where(
+      and(
+        eq(adminSessions.id, sessionId),
+        isNull(adminSessions.revokedAt),
+        gt(adminSessions.expiresAt, now),
+        gt(adminSessions.absoluteExpiresAt, now),
+        eq(adminUsers.approvalStatus, 'APPROVED'),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 export async function revokeAdminSession(db: Db, sessionId: string, now: Date): Promise<void> {
   await db
     .update(adminSessions)

@@ -3,8 +3,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **프로젝트 유형:** 음식점 예약 및 관리 시스템  
-**버전:** Draft 0.37  
-**최근작성일:** 2026.12.05 15:51:47  
+**버전:** Draft 0.38  
+**최근작성일:** 2026.12.05 16:30:13  
 **상태:** 아키텍처 및 상세설계 완료
 
 ---
@@ -192,6 +192,8 @@ flowchart LR
 ---
 
 ## 7. 상세 설계 문서 안내 (개발팀 참고)
+
+> **로컬 QA·E2E용 관리자 로그인 (OAuth 없이):** `.env`에 `APP_ENV=local`과 `DEV_LOGIN_ENABLED=true`를 둘 다 설정하면 `POST /api/v1/admin/auth/dev-login`(`{ "email": "qa@wangbijib.com", "role": "ADMIN" | "MANAGER" | "VIEWER", "name"?, "branchIds"? }`, `Origin` 헤더는 `CONSOLE_ORIGIN`)이 열린다. 등록된 `APPROVED` 계정이면 그대로, 없으면 지정 역할(기본 `ADMIN`, `MANAGER`/`VIEWER`는 `branchIds` 미지정 시 전 지점)로 즉시 승인 계정을 만들어 세션 쿠키를 발급한다. `APP_ENV`가 `dev`·`prod`인데 플래그를 켜면 부팅이 실패하고, 플래그가 없으면 라우트 자체가 등록되지 않는다(OpenAPI에도 노출하지 않음).
 
 기술 아키텍처, 정책 명세, 데이터베이스 스키마, API 명세, 화면별 구현 상세는 아래 문서에서 관리한다.
 

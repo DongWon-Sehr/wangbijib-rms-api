@@ -5,7 +5,9 @@ export type AppEventType =
   | 'PAYMENT_CHANGED'
   | 'NOTIFICATION_CHANGED'
   | 'SLOT_CHANGED'
-  | 'USER_APPROVAL_CHANGED';
+  | 'USER_APPROVAL_CHANGED'
+  /** Internal only (never sent to SSE clients): makes open streams re-check their session. */
+  | 'SESSION_REVOKED';
 
 export interface AppEventPayload {
   type: AppEventType;
