@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.05 15:59:34  
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.05 16:04:20  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1158,7 +1158,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 6.7 `PATCH /admin/reservations/:id/status`
 예약 상태를 변경한다. **정상 방문은 별도 방문 마킹(`VISITED`) 없이 `CONFIRMED` 상태를 유지** 하며, 매장 직원은 **방문일 기준 3일 이내(방문 당일 D+0 ~ D+2)** 에 노쇼가 발생한 경우에만 `NO_SHOW`로 수동 마킹한다. 방문일 +3일까지 노쇼 미처리된 `CONFIRMED` + `AUTHORIZED` 예약은 매일 `04:00 KST` 자동 릴리즈 배치(`auto-void-visited-deposits`)가 정상 방문으로 판단해 자동 `Void` 처리하며, 고객이 현장 즉시 해제를 요청하는 경우 `POST /admin/reservations/:id/deposit/void`를 수동 호출할 수 있다.
-- **취소·노쇼 보증금 처리는 이 엔드포인트의 `depositAction`으로만 수행** 한다(상태 변경과 단일 활성 결제 건 처리를 한 번에 묶음). 별도 매입 엔드포인트는 없으며, `/deposit/void`는 정상 방문 해제(상태 `CONFIRMED` 유지) 전용이다. `NO_SHOW`는 항상 `CAPTURE_100`이다.
+- **취소·노쇼 보증금 처리는 이 엔드포인트의 `depositAction`으로만 수행** 한다(상태 변경과 단일 활성 결제 건 처리를 한 번에 묶음). 별도 매입 엔드포인트는 없으며, `/deposit/void`는 정상 방문 해제(상태 `CONFIRMED` 유지) 전용이다. `NO_SHOW`는 항상 `CAPTURE_100`이다(다른 값 지정 시 `400 VALIDATION_ERROR`). 보증금이 이미 `VOIDED`·`CAPTURED` 등으로 정리된 예약에 `depositAction`을 지정하면 `409 CONFLICT`(`details.reason: "INVALID_DEPOSIT_STATE"`).
 - **관리자 취소 시 위약금 예외 선택 규칙 (`status = "CANCELLED"` + `depositStatus === "AUTHORIZED"`):**
   - 기본 선택값은 현재 KST D-Day 4단계 정책대로 자동 제안된다 (`D-3+`: `VOID`, `D-2`: `CAPTURE_50`, `D-1`·당일: `CAPTURE_100`).
   - **`MANAGER` 이상 (`ADMIN` 및 할당 지점 `MANAGER`)** 은 0~2일 전(`daysUntilVisit <= 2`) 구간에서도 예외 사유(`reason`) 입력 후 선택사항에 따라 **전체 해제(`VOID`, 100% 환불)**, **50% 해제(`CAPTURE_50`, 50% 환불)**, 또는 **환불 불가(`CAPTURE_100`)** 를 선택할 수 있으며 감사 로그에 기록된다.

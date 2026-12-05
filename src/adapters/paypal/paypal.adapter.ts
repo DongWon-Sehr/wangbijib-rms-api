@@ -238,8 +238,16 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   public capturedIds: Array<{ authorizationId: string; amountUsd: number }> = [];
   public refundedIds: Array<{ captureId: string; amountUsd: number }> = [];
   public failNext: Error | null = null;
+  public declineNextCapture = false;
   public webhookValid = true;
   private seq = 0;
+
+  private throwIfFailNext(): void {
+    if (!this.failNext) return;
+    const err = this.failNext;
+    this.failNext = null;
+    throw err;
+  }
 
   async createOrder(input: {
     amountUsd: number;
@@ -278,6 +286,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   }
 
   async voidAuthorization(input: { authorizationId: string }): Promise<void> {
+    this.throwIfFailNext();
     this.voidedIds.push(input.authorizationId);
   }
 
@@ -285,6 +294,11 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     authorizationId: string;
     amountUsd: number;
   }): Promise<CaptureAuthorizationResult> {
+    this.throwIfFailNext();
+    if (this.declineNextCapture) {
+      this.declineNextCapture = false;
+      return { captureId: '', capturedAmountUsd: 0, paypalFeeUsd: null, netAmountUsd: null, declined: true };
+    }
     this.capturedIds.push({
       authorizationId: input.authorizationId,
       amountUsd: input.amountUsd,
@@ -303,6 +317,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     captureId: string;
     amountUsd: number;
   }): Promise<RefundCaptureResult> {
+    this.throwIfFailNext();
     this.refundedIds.push({ captureId: input.captureId, amountUsd: input.amountUsd });
     this.seq += 1;
     return {

@@ -4,7 +4,8 @@ import { reservationPayments, reservations } from '../../infra/db/schema/index.j
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { enqueueOutboxJob, processOutboxBatch, type OutboxDeps } from '../notifications/outbox.js';
+import { processOutboxBatch, type OutboxDeps } from '../notifications/outbox.js';
+import { enqueueDepositVoid } from './deposit-actions.js';
 
 // Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past 15-min TTL.
 export async function expirePendingPaymentsJob(
@@ -101,17 +102,12 @@ export async function autoVoidVisitedDepositsJob(
   let enqueued = 0;
   for (const row of dueRows) {
     if (!row.payment.authorizationId) continue;
-    await enqueueOutboxJob(db, {
-      jobType: 'PAYPAL_VOID',
+    await enqueueDepositVoid(db, {
       reservationId: row.reservation.id,
-      paymentId: row.payment.id,
-      requestKey: `void:${row.payment.id}`,
-      nextAttemptAt: now,
-      payload: {
-        paymentId: row.payment.id,
-        authorizationId: row.payment.authorizationId,
-        branchId: row.reservation.branchId,
-      },
+      branchId: row.reservation.branchId,
+      payment: row.payment,
+      notify: 'DEPOSIT_VOIDED',
+      now,
     });
     await writeActivityLog(db, {
       actorType: 'SYSTEM',

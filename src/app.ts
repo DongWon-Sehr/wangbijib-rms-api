@@ -92,6 +92,7 @@ export async function buildApp(deps: AppDeps) {
             eventBus,
             adapters.clock,
             { db: deps.db, telegram: adapters.telegram, clock: adapters.clock },
+            () => notificationConfig,
           ),
         },
       }
@@ -203,6 +204,7 @@ export async function buildApp(deps: AppDeps) {
     consoleOrigin: env.CONSOLE_ORIGIN,
     ...(env.PAYPAL_WEBHOOK_ID ? { paypalWebhookId: env.PAYPAL_WEBHOOK_ID } : {}),
     ...(notificationConfig ? { notifications: notificationConfig } : {}),
+    rateLimiter,
   });
   await app.register(adminOpsRoutes, {
     ...(deps.db ? { db: deps.db } : {}),

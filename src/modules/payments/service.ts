@@ -34,6 +34,25 @@ import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
+import {
+  enqueueDepositVoid,
+  findActiveAuthorizedPayment,
+  runDepositOutbox,
+} from './deposit-actions.js';
+
+// 409 for a new request against a deposit that is already settled (payment-and-deposit-policy.md 6.2).
+function assertDepositNotSettled(depositStatus: string, alreadyProcessed: string[]): void {
+  if (alreadyProcessed.includes(depositStatus)) {
+    throw new ConflictError('CONFLICT', `Deposit is already ${depositStatus}.`, {
+      reason: 'ALREADY_PROCESSED',
+    });
+  }
+  if (['CAPTURED', 'VOIDED', 'EXPIRED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'CAPTURE_DECLINED', 'TRANSFERRED'].includes(depositStatus)) {
+    throw new ConflictError('CONFLICT', `Deposit is ${depositStatus}.`, {
+      reason: 'INVALID_DEPOSIT_STATE',
+    });
+  }
+}
 
 export interface PaymentServiceDeps {
   db: Db;
@@ -104,17 +123,13 @@ export async function authorizePublicReservation(
           updatedAt: now,
         })
         .where(eq(reservationPayments.id, payRow.id));
-      await enqueueOutboxJob(tx, {
-        jobType: 'PAYPAL_VOID',
+      await enqueueDepositVoid(tx, {
         reservationId: row.reservation.id,
-        paymentId: payRow.id,
-        requestKey: `void:${payRow.id}`,
-        payload: {
-          paymentId: payRow.id,
-          authorizationId: authRes.authorizationId,
-          branchId: row.reservation.branchId,
-          keepReservationStatus: true,
-        },
+        branchId: row.reservation.branchId,
+        payment: { id: payRow.id, authorizationId: authRes.authorizationId },
+        keepReservationStatus: true,
+        notify: 'PAYMENT_EXPIRED_VOIDED',
+        now,
       });
       await writeActivityLog(tx, {
         actorType: 'SYSTEM',
@@ -127,8 +142,8 @@ export async function authorizePublicReservation(
     });
     triggerOutboxImmediate(deps.notifications.outbox);
     throw new ConflictError(
-      'Payment checkout window (15 minutes) expired. Any authorization hold has been automatically voided.',
       'PAYMENT_TTL_EXPIRED',
+      'Payment checkout window (15 minutes) expired. Any authorization hold has been automatically voided.',
     );
   }
 
@@ -191,6 +206,15 @@ export async function authorizePublicReservation(
       targetId: row.reservation.id,
       targetSummary: `${row.reservation.reservationCode} / ${row.reservation.guestName} (${row.reservation.pax})`,
       details: `PayPal authorized $${expectedAmount.toFixed(2)} USD`,
+    });
+    await writeActivityLog(tx, {
+      actorType: 'GUEST',
+      actorEmail: row.reservation.guestEmail,
+      actorName: row.reservation.guestName,
+      action: 'PAYMENT_AUTHORIZE',
+      targetType: 'PAYMENT',
+      targetId: payRow.id,
+      targetSummary: `${row.reservation.reservationCode} / $${expectedAmount.toFixed(2)} USD`,
     });
 
     return updatedRes!;
@@ -506,31 +530,18 @@ export async function adminVoidDeposit(
   if (!row) throw new NotFoundError('Reservation not found.');
   assertBranchAccess(principal, row.branchId);
 
-  const [activePay] = await db
-    .select()
-    .from(reservationPayments)
-    .where(
-      and(
-        eq(reservationPayments.reservationId, reservationId),
-        eq(reservationPayments.status, 'AUTHORIZED'),
-      ),
-    )
-    .limit(1);
+  const activePay = await findActiveAuthorizedPayment(db, reservationId);
   if (!activePay || !activePay.authorizationId) {
+    assertDepositNotSettled(row.depositStatus, ['VOIDED']);
     throw new ValidationError('No active authorized deposit found for this reservation.');
   }
 
-  await enqueueOutboxJob(db, {
-    jobType: 'PAYPAL_VOID',
+  await enqueueDepositVoid(db, {
     reservationId,
-    paymentId: activePay.id,
-    requestKey: `void:${activePay.id}`,
-    nextAttemptAt: outboxDeps.clock.now(),
-    payload: {
-      paymentId: activePay.id,
-      authorizationId: activePay.authorizationId,
-      branchId: row.branchId,
-    },
+    branchId: row.branchId,
+    payment: activePay,
+    notify: 'DEPOSIT_VOIDED',
+    now: outboxDeps.clock.now(),
   });
 
   await writeActivityLog(db, {
@@ -545,17 +556,10 @@ export async function adminVoidDeposit(
     details: reason ?? 'Manual admin void',
   });
 
-  await processOutboxBatch(outboxDeps, 5);
-  const [after] = await db
-    .select({ status: reservationPayments.status })
-    .from(reservationPayments)
-    .where(eq(reservationPayments.id, activePay.id))
-    .limit(1);
-
   return {
     reservationId,
     paymentId: activePay.id,
-    depositProcessing: after?.status === 'VOIDED' ? ('COMPLETED' as const) : ('RETRYING' as const),
+    depositProcessing: await runDepositOutbox(outboxDeps, activePay.id, ['VOIDED']),
   };
 }
 
@@ -588,6 +592,7 @@ export async function adminRefundDeposit(
     .limit(1);
 
   if (!capturedPay || !capturedPay.captureId || !capturedPay.capturedAmount) {
+    assertDepositNotSettled(row.depositStatus, ['REFUNDED', 'PARTIALLY_REFUNDED']);
     throw new ValidationError('No captured deposit found to refund.');
   }
 
@@ -623,19 +628,14 @@ export async function adminRefundDeposit(
     details: input.reason,
   });
 
-  await processOutboxBatch(outboxDeps, 5);
-  const [after] = await db
-    .select({ status: reservationPayments.status })
-    .from(reservationPayments)
-    .where(eq(reservationPayments.id, capturedPay.id))
-    .limit(1);
-
-  const done = after?.status === 'REFUNDED' || after?.status === 'PARTIALLY_REFUNDED';
   return {
     reservationId,
     paymentId: capturedPay.id,
     refundAmountUsd: amountUsd,
-    depositProcessing: done ? ('COMPLETED' as const) : ('RETRYING' as const),
+    depositProcessing: await runDepositOutbox(outboxDeps, capturedPay.id, [
+      'REFUNDED',
+      'PARTIALLY_REFUNDED',
+    ]),
   };
 }
 
@@ -670,6 +670,18 @@ export async function adminRetryDeposit(
   if (!deadJobs.length) {
     throw new ValidationError('No failed (DEAD) deposit jobs to retry.');
   }
+
+  await writeActivityLog(db, {
+    actorType: 'ADMIN',
+    actorId: principal.id,
+    actorEmail: principal.email,
+    actorName: principal.name,
+    action: 'PAYMENT_RETRY',
+    targetType: 'RESERVATION',
+    targetId: reservationId,
+    targetSummary: row.reservationCode,
+    details: `retried=${deadJobs.length}`,
+  });
 
   await processOutboxBatch(outboxDeps, 5);
   return { reservationId, retriedCount: deadJobs.length };

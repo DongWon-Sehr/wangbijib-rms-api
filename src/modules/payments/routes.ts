@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
 import { ValidationError } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
+import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { authenticateAdminRequest } from '../auth/guard.js';
@@ -26,6 +27,7 @@ export interface PaymentRoutesOptions {
   sessionCookieName: string;
   consoleOrigin: string;
   paypalWebhookId?: string;
+  rateLimiter?: RateLimiter;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -64,6 +66,25 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     };
   };
 
+  // Deposit void/refund/retry require Idempotency-Key (reservation-api.md 6.9).
+  async function idempotentAdmin<T>(
+    req: { headers: Record<string, string | string[] | undefined>; params: { id: string }; body?: unknown },
+    principalId: string,
+    action: 'void' | 'refund' | 'retry',
+    run: () => Promise<T>,
+  ): Promise<{ data: T }> {
+    const idemKey = requireIdempotencyKey(req.headers['idempotency-key']);
+    const result = await runIdempotent({
+      db: svcDeps().db,
+      key: idemKey,
+      scope: `admin:deposit:${action}:${req.params.id}:${principalId}`,
+      payload: req.body ?? {},
+      now: opts.clock.now(),
+      run: async () => ({ status: 200, body: { data: await run() } }),
+    });
+    return result.body as { data: T };
+  }
+
   // 4.4 POST /api/v1/public/reservations/:code/paypal/authorize
   app.post(
     '/api/v1/public/reservations/:code/paypal/authorize',
@@ -86,7 +107,8 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
+      opts.rateLimiter?.enforce(RATE_LIMITS.paypalAuthorizeIp, req.ip, reply);
       const deps = svcDeps();
       const idemKey = requireIdempotencyKey(req.headers['idempotency-key']);
       const result = await runIdempotent({
@@ -132,7 +154,8 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
+      opts.rateLimiter?.enforce(RATE_LIMITS.manageTokenIp, req.ip, reply);
       const deps = svcDeps();
       const idemKey = requireIdempotencyKey(req.headers['idempotency-key']);
       const result = await runIdempotent({
@@ -176,14 +199,9 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     async (req) => {
       const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
       const deps = svcDeps();
-      const data = await adminVoidDeposit(
-        deps.db,
-        principal,
-        req.params.id,
-        req.body?.reason,
-        deps.notifications.outbox,
+      return idempotentAdmin(req, principal.id, 'void', () =>
+        adminVoidDeposit(deps.db, principal, req.params.id, req.body?.reason, deps.notifications.outbox),
       );
-      return { data };
     },
   );
 
@@ -214,14 +232,9 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     async (req) => {
       const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
       const deps = svcDeps();
-      const data = await adminRefundDeposit(
-        deps.db,
-        principal,
-        req.params.id,
-        req.body,
-        deps.notifications.outbox,
+      return idempotentAdmin(req, principal.id, 'refund', () =>
+        adminRefundDeposit(deps.db, principal, req.params.id, req.body, deps.notifications.outbox),
       );
-      return { data };
     },
   );
 
@@ -246,13 +259,9 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     async (req) => {
       const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
       const deps = svcDeps();
-      const data = await adminRetryDeposit(
-        deps.db,
-        principal,
-        req.params.id,
-        deps.notifications.outbox,
+      return idempotentAdmin(req, principal.id, 'retry', () =>
+        adminRetryDeposit(deps.db, principal, req.params.id, deps.notifications.outbox),
       );
-      return { data };
     },
   );
 

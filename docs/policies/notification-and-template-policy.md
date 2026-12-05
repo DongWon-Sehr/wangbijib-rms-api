@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.05 15:48:47  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.12.05 16:02:22  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -71,6 +71,7 @@
 | **15분 TTL 만료 (`EXPIRED`)** | 미발송 *(단, 지연 승인 자동 `Void` 발생 시 발송)* | 미발송 | 미발송 | 지연 승인 `Void` 시만 **발송** `[업무]` | 지연 승인 자동 해제 시 `PAYMENT_EXPIRED_VOIDED` |
 | **보증금 해제 (`Void` — 정상 방문)** | **발송** | **발송** | **발송** | 미발송 | `DEPOSIT_VOIDED` (청구 `$0`·전액 해제 안내, 카드사 반영 3~7영업일 소요 가능) |
 | **보증금 매입 (`Capture` — 노쇼 확정 / 늦은 취소 / 관리자 취소 매입)** | **발송** | **발송** | **발송** | 미발송 *(매입 거절 시 `[업무]` 발송)* | `DEPOSIT_CAPTURED` (위약금 매입 금액·사유 안내) |
+| **보증금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 태그 `[보증금]`, 예: `보증금 매입 $100.00 (50%)`). 취소와 함께 처리되는 `Void`는 `BOOKING_CANCELLED` 의 위약금 0% 안내로 갈음하고 `DEPOSIT_VOIDED` 를 별도 발송하지 않는다. 증원 교체로 해제되는 기존 가승인도 미발송 |
 | **보증금 환불 (`Refund` — `MANAGER` 이상 사후 환불: 오조작 복구·위약금 감면)** | **발송** | **발송** | 미발송 | **발송** `[업무]` | `DEPOSIT_REFUNDED` (환불 완료 안내) |
 | **예약 변경 (고객 셀프 / 관리자 수정)** | **발송** *(관리자 메모만 수정 시 미발송)* | **발송** *(일시·인원·요청 변경 시)* | **발송** | 미발송 | `BOOKING_MODIFIED` (증원 재가승인(교체) 시 기존 홀드 해제 반영 3~7영업일·일시적 홀드 2건 안내 포함) |
 | **관리자 지점 이동** (`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성) | **1통만 발송** (`BOOKING_TRANSFERRED`, `email_logs.reservation_id`는 새 예약) — `BOOKING_CANCELLED`/`BOOKING_CONFIRMED` 별도 발송 안 함 | **원래 지점 + 대상 지점 모두 발송** — 원래 지점 `[취소]` (사유: {새 지점}으로 이동), 대상 지점 `[신규]` ({원래 지점}에서 이동, 전체 예약 정보) | **1건 발송** `[지점 이동] {원래} → {새}` (원래·새 예약번호, 변경 항목) | 미발송 | 고객 메일: "Your reservation has been moved to {branch}" + 새 예약번호 + 새 관리 링크. 지점 채널 미설정 지점은 생략 |
@@ -104,6 +105,7 @@
 
 - 이메일(Brevo) 또는 텔레그램(Telegram Bot API)의 네트워크 장애, 지연, 일시적 5xx 오류는 **예약 생성·변경·취소·결제 DB 트랜잭션을 절대 롤백하지 않는다.**
 - 모든 외부 알림은 발송 의도를 도메인 변경과 **같은 DB 트랜잭션에서 `outbox_jobs`(`EMAIL_SEND`/`TELEGRAM_SEND`)로 기록** 한 뒤, 커밋 직후 즉시 1회 실행하고 실패·프로세스 중단 건은 `process-outbox` 잡(매 1분)이 지수 백오프(최대 1시간 간격)로 재시도한다(최대 8회, 4xx 영구 오류는 즉시 `DEAD`, `DEAD` 시 알림 채널 `[시스템]` 경보). 따라서 서버가 재시작되어도 알림이 유실되지 않는다([data-model.md](../architecture/data-model.md) 3.5절).
+  - **현재 구현 상태 (보완 예정):** 결제 작업(`PAYPAL_VOID`/`PAYPAL_CAPTURE`)은 상태 변경과 같은 트랜잭션에 기록하지만, 예약 알림 메일·텔레그램(`enqueueReservationEventNotifications`)은 고객 셀프·PayPal·관리자 흐름 모두 도메인 트랜잭션 **커밋 직후** 기록한다. 커밋과 enqueue 사이 프로세스 중단 시 해당 알림이 유실될 수 있으며, 전 흐름 공통으로 트랜잭션 내 기록으로 옮기는 것이 후속 과제다([dev-checklist.md](../checklists/dev-checklist.md)).
 
 ### 3.2 실패 가시성 (`telegram_logs` 전용 테이블 및 `MANAGER` 노출 보장)
 
