@@ -20,9 +20,15 @@ import { adminOpsRoutes } from './modules/admin-ops/routes.js';
 import { adminReservationRoutes } from './modules/admin-reservations/routes.js';
 import { adminAuthRoutes } from './modules/auth/routes.js';
 import { publicBranchRoutes } from './modules/branches/routes.js';
-import { processOutboxBatch } from './modules/notifications/outbox.js';
+import { processOutboxBatch, sendSystemAlertTelegram } from './modules/notifications/outbox.js';
 import { notificationRoutes } from './modules/notifications/routes.js';
 import { BatchScheduler } from './modules/notifications/scheduler.js';
+import {
+  anonymizeOldPiiJob,
+  cleanupExpiredSessionsJob,
+  purgeRejectedUsersJob,
+  syncPublicHolidaysJob,
+} from './modules/system/jobs.js';
 import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
 import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './modules/payments/jobs.js';
 import { createPayPalOutboxHandler } from './modules/payments/outbox-handler.js';
@@ -99,7 +105,20 @@ export async function buildApp(deps: AppDeps) {
     : undefined;
 
   if (deps.db && notificationConfig && (deps.enableScheduler ?? env.NODE_ENV !== 'test')) {
-    const scheduler = new BatchScheduler(deps.db, app.log);
+    const db = deps.db;
+    const lastAlertAt = new Map<string, number>();
+    // [시스템] alert on batch failure, throttled to one per job per hour (minute jobs could otherwise spam).
+    const scheduler = new BatchScheduler(db, app.log, async (jobName, err) => {
+      const nowMs = adapters.clock.now().getTime();
+      if (nowMs - (lastAlertAt.get(jobName) ?? 0) < 3_600_000) return;
+      lastAlertAt.set(jobName, nowMs);
+      const reason = err instanceof Error ? err.message : String(err);
+      await sendSystemAlertTelegram(
+        notificationConfig.outbox,
+        'BATCH_JOB_FAILED',
+        `[시스템] 배치 실패\n작업: ${jobName}\n사유: ${reason.slice(0, 300)}`,
+      );
+    });
     scheduler.register(
       {
         name: 'process-outbox',
@@ -128,7 +147,16 @@ export async function buildApp(deps: AppDeps) {
           await autoVoidVisitedDepositsJob(deps.db!, adapters.clock, notificationConfig.outbox);
         },
       },
-      false,
+      true,
+    );
+    // Daily jobs (backend-architecture.md 6.2) run hourly + on start: their queries only pick due rows.
+    const hourly = (name: string, run: () => Promise<unknown>) =>
+      scheduler.register({ name, intervalMs: 3_600_000, run: async () => void (await run()) }, true);
+    hourly('cleanup-expired-sessions', () => cleanupExpiredSessionsJob(db, adapters.clock));
+    hourly('purge-rejected-users', () => purgeRejectedUsersJob(db, adapters.clock, adapters.telegram));
+    hourly('anonymize-old-pii', () => anonymizeOldPiiJob(db, adapters.clock));
+    hourly('sync-public-holidays', () =>
+      syncPublicHolidaysJob(db, env.DATA_GO_KR_SERVICE_KEY, adapters.clock, eventBus),
     );
     app.addHook('onClose', async () => {
       await scheduler.stop();
@@ -178,6 +206,7 @@ export async function buildApp(deps: AppDeps) {
     cookieDomain: env.COOKIE_DOMAIN,
     sessionCookieName: env.SESSION_COOKIE_NAME,
     ...(env.BOOTSTRAP_ADMIN_EMAIL ? { bootstrapAdminEmail: env.BOOTSTRAP_ADMIN_EMAIL } : {}),
+    telegram: adapters.telegram,
   });
   await app.register(adminReservationRoutes, {
     ...(deps.db ? { db: deps.db } : {}),

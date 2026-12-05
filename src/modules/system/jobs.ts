@@ -1,0 +1,259 @@
+import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import type { Db } from '../../infra/db/client.js';
+import {
+  activityLogs,
+  adminSessions,
+  adminUsers,
+  emailLogs,
+  idempotencyKeys,
+  reservationPayments,
+  reservations,
+  telegramLogs,
+} from '../../infra/db/schema/index.js';
+import type { AppEventBus } from '../../infra/events/event-bus.js';
+import type { ClockPort } from '../../ports/clock.port.js';
+import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
+import { syncPublicHolidaysFromApi } from '../admin-ops/service.js';
+import { writeActivityLog } from '../audit/activity-log.js';
+import { sendSystemAlertTelegram } from '../notifications/outbox.js';
+import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
+
+// Daily maintenance jobs (backend-architecture.md 6.2). Every job selects "due and not yet processed"
+// rows, so running it more often than daily (or right after a restart) is harmless.
+
+const DAY_MS = 86_400_000;
+export const MASKED = 'MASKED';
+export const MASKED_EMAIL = 'masked@deleted.local';
+
+// cleanup-expired-sessions: sessions revoked/expired 30+ days ago and expired idempotency keys.
+export async function cleanupExpiredSessionsJob(db: Db, clock: ClockPort) {
+  const now = clock.now();
+  const cutoff = new Date(now.getTime() - 30 * DAY_MS);
+  const sessions = await db
+    .delete(adminSessions)
+    .where(
+      or(
+        lt(adminSessions.revokedAt, cutoff),
+        lt(adminSessions.expiresAt, cutoff),
+        lt(adminSessions.absoluteExpiresAt, cutoff),
+      ),
+    )
+    .returning({ id: adminSessions.id });
+  const keys = await db
+    .delete(idempotencyKeys)
+    .where(lte(idempotencyKeys.expiresAt, now))
+    .returning({ key: idempotencyKeys.expiresAt });
+  return { deletedSessions: sessions.length, deletedIdempotencyKeys: keys.length };
+}
+
+export const PENDING_REMINDER_EVENT = 'USER_PENDING_REMINDER';
+export const AUTO_REJECT_REASON = '가입 승인 기한 만료(30일)';
+
+// purge-rejected-users (security-rbac-and-privacy-policy.md 1.2).
+export async function purgeRejectedUsersJob(
+  db: Db,
+  clock: ClockPort,
+  telegram: TelegramNotifierPort,
+) {
+  const now = clock.now();
+  const day7 = new Date(now.getTime() - 7 * DAY_MS);
+
+  // ① 7-day reminder: accounts that crossed the 7-day mark since the previous reminder (once per account).
+  const [last] = await db
+    .select({ at: telegramLogs.createdAt })
+    .from(telegramLogs)
+    .where(and(eq(telegramLogs.eventType, PENDING_REMINDER_EVENT), inArray(telegramLogs.status, ['SENT', 'SKIPPED'])))
+    .orderBy(desc(telegramLogs.createdAt))
+    .limit(1);
+  const remindConds = [eq(adminUsers.approvalStatus, 'PENDING'), lte(adminUsers.createdAt, day7)];
+  if (last) remindConds.push(gt(adminUsers.createdAt, new Date(last.at.getTime() - 7 * DAY_MS)));
+  const toRemind = await db
+    .select({ name: adminUsers.name, email: adminUsers.email, createdAt: adminUsers.createdAt })
+    .from(adminUsers)
+    .where(and(...remindConds));
+  if (toRemind.length) {
+    const lines = toRemind.map((u) => `- ${u.name} (${u.email ?? '이메일 미확인'}) · 신청 ${formatKstDate(u.createdAt)}`);
+    await sendSystemAlertTelegram(
+      { db, telegram, clock },
+      PENDING_REMINDER_EVENT,
+      `[업무] 관리자 가입 승인 대기 7일 경과 (${toRemind.length}명)\n${lines.join('\n')}\n30일 경과 시 자동 거절됩니다.`,
+    );
+  }
+
+  // ② 30-day auto reject.
+  const rejected = await db
+    .update(adminUsers)
+    .set({ approvalStatus: 'REJECTED', rejectedReason: AUTO_REJECT_REASON, rejectedAt: now, updatedAt: now })
+    .where(
+      and(eq(adminUsers.approvalStatus, 'PENDING'), lte(adminUsers.createdAt, new Date(now.getTime() - 30 * DAY_MS))),
+    )
+    .returning({ id: adminUsers.id, name: adminUsers.name, email: adminUsers.email });
+  for (const u of rejected) {
+    await writeActivityLog(db, {
+      actorType: 'SYSTEM',
+      action: 'USER_REJECT',
+      targetType: 'ADMIN_USER',
+      targetId: u.id,
+      targetSummary: `${u.name} (${u.email ?? 'no-email'})`,
+      changes: { approvalStatus: { before: 'PENDING', after: 'REJECTED' } },
+      details: AUTO_REJECT_REASON,
+    });
+  }
+
+  // ③ REJECTED for 90+ days: mask audit PII, then hard delete (oauth accounts/sessions cascade).
+  const stale = await db
+    .select({ id: adminUsers.id })
+    .from(adminUsers)
+    .where(and(eq(adminUsers.approvalStatus, 'REJECTED'), lt(adminUsers.rejectedAt, new Date(now.getTime() - 90 * DAY_MS))));
+  for (const u of stale) {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(activityLogs)
+        .set({ actorEmail: MASKED_EMAIL, actorName: MASKED })
+        .where(eq(activityLogs.actorId, u.id));
+      await tx
+        .update(activityLogs)
+        .set({ targetSummary: MASKED })
+        .where(and(eq(activityLogs.targetType, 'ADMIN_USER'), eq(activityLogs.targetId, u.id)));
+      // approved_by self-references are ON DELETE SET NULL.
+      await tx.delete(adminUsers).where(eq(adminUsers.id, u.id));
+      await writeActivityLog(tx, {
+        actorType: 'SYSTEM',
+        action: 'PII_ANONYMIZE',
+        targetType: 'ADMIN_USER',
+        targetId: u.id,
+        targetSummary: MASKED,
+        details: 'REJECTED account deleted after 90 days',
+      });
+    });
+  }
+
+  return { reminded: toRemind.length, autoRejected: rejected.length, deleted: stale.length };
+}
+
+const PII_KEYS = new Set(['guest_name', 'guest_email', 'guest_phone', 'notes', 'guestName', 'guestEmail', 'guestPhone']);
+// PayPal payloads keep transaction ids/amounts; payer identity and addresses are dropped (policy 4.3).
+const PAYMENT_PII_KEYS = new Set(['payer', 'shipping', 'email_address', 'name', 'address', 'phone', 'payee']);
+
+export function maskKeys(value: unknown, keys: Set<string>): unknown {
+  if (Array.isArray(value)) return value.map((v) => maskKeys(v, keys));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, keys.has(k) ? '[MASKED]' : maskKeys(v, keys)]),
+    );
+  }
+  return value;
+}
+
+// anonymize-old-pii (security-rbac-and-privacy-policy.md 4.2): visits older than 1 year (KST).
+export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 500) {
+  const now = clock.now();
+  const cutoff = addDaysYmd(formatKstDate(now), -365);
+  let total = 0;
+  for (;;) {
+    const due = await db
+      .select({ id: reservations.id, guestName: reservations.guestName })
+      .from(reservations)
+      .where(and(lt(reservations.reservedDate, cutoff), isNull(reservations.anonymizedAt)))
+      .limit(batchSize);
+    if (!due.length) break;
+    const ids = due.map((r) => r.id);
+    await db.transaction(async (tx) => {
+      await tx
+        .update(reservations)
+        .set({
+          guestName: MASKED,
+          guestEmail: MASKED_EMAIL,
+          guestPhone: '',
+          notes: null,
+          manageTokenVersion: sql`${reservations.manageTokenVersion} + 1`,
+          anonymizedAt: now,
+          updatedAt: now,
+        })
+        .where(inArray(reservations.id, ids));
+      await tx
+        .update(emailLogs)
+        .set({ recipientEmail: MASKED_EMAIL })
+        .where(inArray(emailLogs.reservationId, ids));
+      for (const r of due) {
+        // Subjects and summaries may embed the guest name.
+        if (r.guestName && r.guestName !== MASKED) {
+          await tx
+            .update(emailLogs)
+            .set({ subject: sql`replace(${emailLogs.subject}, ${r.guestName}, ${MASKED})` })
+            .where(eq(emailLogs.reservationId, r.id));
+          await tx
+            .update(activityLogs)
+            .set({ targetSummary: sql`replace(${activityLogs.targetSummary}, ${r.guestName}, ${MASKED})` })
+            .where(and(eq(activityLogs.targetType, 'RESERVATION'), eq(activityLogs.targetId, r.id)));
+        }
+      }
+      const logs = await tx
+        .select({ id: activityLogs.id, changesJson: activityLogs.changesJson })
+        .from(activityLogs)
+        .where(and(eq(activityLogs.targetType, 'RESERVATION'), inArray(activityLogs.targetId, ids)));
+      for (const l of logs) {
+        const masked = maskKeys(l.changesJson, PII_KEYS) as Record<string, unknown>;
+        if (JSON.stringify(masked) !== JSON.stringify(l.changesJson)) {
+          await tx.update(activityLogs).set({ changesJson: masked }).where(eq(activityLogs.id, l.id));
+        }
+      }
+      const pays = await tx
+        .select({ id: reservationPayments.id, rawPayload: reservationPayments.rawPayload })
+        .from(reservationPayments)
+        .where(inArray(reservationPayments.reservationId, ids));
+      for (const p of pays) {
+        if (!p.rawPayload) continue;
+        await tx
+          .update(reservationPayments)
+          .set({ rawPayload: maskKeys(p.rawPayload, PAYMENT_PII_KEYS) as Record<string, unknown> })
+          .where(eq(reservationPayments.id, p.id));
+      }
+    });
+    total += ids.length;
+    if (due.length < batchSize) break;
+  }
+  if (total) {
+    await writeActivityLog(db, {
+      actorType: 'SYSTEM',
+      action: 'PII_ANONYMIZE',
+      targetType: 'SYSTEM_BATCH',
+      targetId: 'anonymize-old-pii',
+      details: `reservations=${total} cutoff<${cutoff}`,
+    });
+  }
+  return { anonymized: total };
+}
+
+// sync-public-holidays: once per KST month after the 1st 05:00 (current + next year); missed runs catch up.
+export async function syncPublicHolidaysJob(
+  db: Db,
+  serviceKey: string | undefined,
+  clock: ClockPort,
+  eventBus: AppEventBus,
+) {
+  if (!serviceKey) return { skipped: 'DATA_GO_KR_SERVICE_KEY not configured' as const };
+  const now = clock.now();
+  const today = formatKstDate(now);
+  const monthStart = kstDateTimeToUtc(`${today.slice(0, 7)}-01`, '05:00');
+  if (now < monthStart) return { skipped: 'before 05:00 KST on the 1st' as const };
+  const [done] = await db
+    .select({ id: activityLogs.id })
+    .from(activityLogs)
+    .where(
+      and(
+        eq(activityLogs.action, 'HOLIDAY_SYNC'),
+        eq(activityLogs.actorType, 'SYSTEM'),
+        eq(activityLogs.status, 'SUCCESS'),
+        gte(activityLogs.createdAt, monthStart),
+      ),
+    )
+    .limit(1);
+  if (done) return { skipped: 'already synced this month' as const };
+  const year = Number(today.slice(0, 4));
+  const results = [];
+  for (const y of [year, year + 1]) {
+    results.push(await syncPublicHolidaysFromApi(db, serviceKey, y, clock, eventBus));
+  }
+  return { synced: results.reduce((s, r) => s + r.syncedCount, 0) };
+}

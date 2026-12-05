@@ -10,7 +10,9 @@ import {
 import { ForbiddenError, ValidationError } from '../../infra/http/errors.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { OAuthPort } from '../../ports/oauth.port.js';
+import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
+import { sendSystemAlertTelegram } from '../notifications/outbox.js';
 import { issueOAuthState, verifyOAuthState } from './oauth-state.js';
 import { createAdminSession, type AdminPrincipal } from './session.js';
 
@@ -20,6 +22,8 @@ export interface AuthServiceDeps {
   oauth: OAuthPort;
   appSecret: string;
   bootstrapAdminEmail?: string;
+  /** HQ/ALERT channel for the `[업무]` pending-signup alert (backend-architecture.md 6.2). */
+  telegram?: TelegramNotifierPort;
 }
 
 export function startOAuthFlow(
@@ -70,6 +74,7 @@ export async function completeOAuthLogin(
   );
 
   // Lookup or auto-create user inside a single transaction (reservation-api.md 5.1).
+  let newPendingSignup = false;
   const user = await deps.db.transaction(async (tx) => {
     const [existingLink] = await tx
       .select({ userId: userOauthAccounts.userId })
@@ -159,8 +164,17 @@ export async function completeOAuthLogin(
       },
     });
 
+    newPendingSignup = newUser.approvalStatus === 'PENDING';
     return newUser;
   });
+
+  if (newPendingSignup && deps.telegram) {
+    await sendSystemAlertTelegram(
+      { db: deps.db, telegram: deps.telegram, clock: deps.clock },
+      'USER_SIGNUP_PENDING',
+      `[업무] 관리자 가입 승인 대기\n이름: ${user.name}\n이메일: ${user.email ?? '(미확인)'}\n가입 경로: ${profile.provider}\n콘솔 설정 > 사용자에서 승인·거절해 주세요.`,
+    );
+  }
 
   if (user.approvalStatus === 'PENDING') {
     throw new ForbiddenError('Account is pending administrator approval.', 'ACCOUNT_PENDING_APPROVAL');

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.05 16:01:15  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.12.05 16:14:14  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -120,7 +120,7 @@ src/
 │   │   ├── schema/              # 테이블별 Drizzle 스키마 정의
 │   │   └── migrations/          # drizzle-kit 생성 SQL 마이그레이션
 │   ├── lock/
-│   │   └── advisory-lock.ts     # 64-bit pg_advisory_xact_lock / pg_try_advisory_lock 헬퍼
+│   │   └── advisory-lock.ts     # 64-bit pg_advisory_xact_lock 헬퍼 (배치 리더 락은 pg_try_advisory_xact_lock)
 │   ├── logger/
 │   │   └── pino.ts              # Pino 설정 + PII 자동 레닥션 경로 정의
 │   ├── context/
@@ -342,13 +342,16 @@ PayPal(`POST /webhooks/paypal`) 및 Brevo(`POST /webhooks/brevo`) Webhook은 네
 
 ### 6.1 리더 락 실행 규율
 
-- 각 배치 잡은 고유 64-bit 락 키(`hashtextextended('job:' || jobName, 0)`)로 `pg_try_advisory_lock`을 시도한다.
+- 각 배치 잡은 고유 64-bit 락 키(`hashtextextended('job:' || jobName, 0)`)로 **트랜잭션 범위** `pg_try_advisory_xact_lock`을 시도한다. 잡 실행 동안 트랜잭션이 커넥션 1개를 점유하므로 락 획득·해제가 항상 같은 세션에서 일어난다(세션 락 `pg_try_advisory_lock` + 별도 `pg_advisory_unlock` 호출은 풀에서 다른 커넥션에 배정되면 해제에 실패해 락이 누수되므로 사용하지 않는다).
 - 배포 전환 중 일시적으로 컨테이너가 2대 떠 있거나 향후 수평 확장되더라도 락을 획득한 **단 하나의 인스턴스만** 잡을 실행하고, 나머지는 즉시 스킵한다.
-- 잡 종료(`finally`) 시 `pg_advisory_unlock`을 호출하며, `SIGTERM` Graceful Shutdown 시 진행 중인 잡의 안전한 종료를 대기한다.
+- 잡 종료 시 트랜잭션 커밋·롤백과 함께 락이 자동 해제되며, `SIGTERM` Graceful Shutdown 시 진행 중인 잡의 안전한 종료를 대기한다.
+- **실패 경보:** 잡이 예외로 끝나면 알림 채널 `[시스템] 배치 실패`(`telegram_logs.event_type = 'BATCH_JOB_FAILED'`)를 보낸다. 매분 잡의 반복 실패로 인한 폭주를 막기 위해 잡별 1시간에 1회로 제한한다.
 
 - **놓친 실행 보정:** 일 단위 잡은 "실행 시각"이 아니라 "조건을 만족하는 미처리 대상"을 조회하는 멱등 쿼리로 작성한다. 배포·재시작으로 정해진 시각을 놓쳐도 서버 기동 직후 1회 즉시 실행하고 다음 주기에 남은 대상을 처리한다.
 
 ### 6.2 정기 배치 잡 7종
+
+> **실행 주기 구현:** 스케줄러는 고정 간격만 지원하므로 아래 "매일 HH:mm KST" 잡(`cleanup-expired-sessions`, `purge-rejected-users`, `anonymize-old-pii`)과 `sync-public-holidays`는 **기동 직후 1회 + 1시간 간격** 으로 실행하고, 모든 쿼리를 "조건을 만족하는 미처리 대상"만 고르는 멱등 쿼리로 작성한다(같은 날 여러 번 실행돼도 결과 동일). `auto-void-visited-deposits`도 기동 직후 1회 실행한다. `sync-public-holidays`는 당월 1일 `05:00 KST` 이후 `SYSTEM` 행위자의 성공한 `HOLIDAY_SYNC` 기록이 없을 때만 당해·다음 해를 동기화하며 `DATA_GO_KR_SERVICE_KEY`가 없으면 건너뛴다. `purge-rejected-users`의 7일 리마인더는 직전 리마인더 발송 시각 기준으로 "그 뒤 7일을 넘긴 계정"만 모아 1건으로 보내므로 계정당 1회가 보장된다. `anonymize-old-pii`는 `reservation_payments.raw_payload`의 `payer`·`shipping`·`payee`·`name`·`address`·`phone`·`email_address` 키 값을 `"[MASKED]"`로 치환한다(거래 ID·금액 보존).
 
 | 잡 이름 | 실행 주기 | 대상 및 처리 로직 | 비고 |
 |---|---|---|---|
