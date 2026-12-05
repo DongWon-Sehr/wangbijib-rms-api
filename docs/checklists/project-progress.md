@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.05 19:06:16  
+**버전:** Draft 0.22  
+**최근작성일:** 2026.12.05 22:06:15  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -44,11 +44,11 @@
 | 0 | 뼈대 · 로컬 실행 · 배포 경로 | ✅ | ✅ | ✅ | api·booking·console 모두 `dev` 자동 배포 완료 (`dev-api` · `dev-booking` · `dev-admin`) |
 | 1 | 고객 예약 (보증금 없는 8인 이하) | ✅ | ✅ | ➖ | api 2026.12.04 완료. booking 2026.12.05 실스택 QA 통과(예약·조회·관리 링크·변경·취소, [QA 결과](dev-checklist.md)) — dev 실제 브라우저 확인은 수동 체크리스트 |
 | 2 | 관리자 로그인 · 예약 관리 | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 |
-| 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | ✅ | 메일·텔레그램·SSE·딥링크 `/reservations/:id` 실스택 QA 통과(2026.12.05). 실제 텔레그램 발송은 dev 수동 확인 |
-| 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | Fake 어댑터 실스택 QA 통과(2026.12.05): 9인+ 가승인·증원 재가승인·셀프 취소 3구간·콘솔 `depositAction`·환불·지점 이동. 남음: PayPal Sandbox 실카드 가승인·승인·환불·`DATE_EXPIRY` 재가승인 수동 확인([QA 결과](dev-checklist.md) 체크리스트) |
+| 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | ✅ | 메일·텔레그램·SSE·딥링크 `/reservations/:id` 실스택 QA 통과(2026.12.05). 텔레그램은 쉬운 한국어 문장(보증금 `가승인 $100.00` · `부분 승인 ($200.00 중 $100.00)` 등, 연락처 마스킹, `예약 상세보기` 링크) |
+| 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | 코드 완료. Fake 실스택 QA 통과, dev Sandbox 실카드 가승인·콘솔 50% 부분 승인(`WBJ-ETNSQ4`)·Webhook 수신 확인(2026.12.05). 직원용 보증금 표기: 가승인 / 부분 승인 / 승인 / 가승인 취소 / 승인 거절, 수동 환불 후 부분 환불 / 전액 환불. 남음: Sandbox [해제] Void·수동 환불 확인(5절) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | ⬜ | ⬜ | api 호스트 스크립트(백업·복구 검증·호스트 점검·systemd)·레거시 이관 스크립트(합성 CSV 검증) 작성 완료 — 서버 타이머 설치·R2 실업로드·실제 CSV 이관은 prod 배포 시 |
-| 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차 점검 완료 — High·Medium 수정, 잔여 Low는 위험 수용(근거는 [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
+| 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-22, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
 
 ## 2. 배포 환경 현황
 
@@ -69,7 +69,7 @@
 | OCI 서버 2대 · Tailscale · 방화벽 · DNS(`api.`·`dev-api.`) | ✅ | prod 서버 `.env`·시드 파일 |
 | GitHub (브랜치 규칙 · Environments · 배포 시크릿) | ✅ | — |
 | Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | dev 바운스 Webhook 완료, prod Webhook 대기 |
-| PayPal | 🔄 | Sandbox Webhook·`VITE_PAYPAL_CLIENT_ID` 완료, Live Webhook(6단계) 대기 |
+| PayPal | 🔄 | Sandbox Webhook 구독·수신·`VITE_PAYPAL_CLIENT_ID`·실카드 가승인/승인 완료, Sandbox Void·환불 확인과 Live Webhook(6단계) 대기 |
 | Cloudflare R2 · age 백업 키 | ✅ | 백업 스크립트 작성 완료, prod `.env` 입력·타이머 설치·실업로드·복구 검증(6단계) |
 | Cloudflare Pages · DNS(`booking.`·`admin.` 등) | 🔄 | `dev-booking.`·`dev-admin.` 완료, 운영 도메인 대기 |
 | UptimeRobot | 🔄 | prod 감시, 텔레그램 연동(선택) |
@@ -82,15 +82,29 @@
 | 설계 문서 확정 · 3개 레포 브랜치 규칙(`dev`·`main` PR 전용) | ✅ | 2026.12.04 |
 | API 0단계 · dev 서버 첫 자동 배포 | ✅ | 2026.12.04 |
 | API 1단계 (고객 예약 API) | ✅ | 2026.12.04 |
-| booking 1단계 (고객 예약 웹 · 셀프 관리) | 🔄 | 2026.12.05 배포 (관리 링크 직접 진입 Turnstile 수정 잔여) |
+| booking 1단계 (고객 예약 웹 · 셀프 관리) | ✅ | 2026.12.05 |
 | booking dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |
 | API 2단계 (관리자 로그인 · 예약 관리 API) | ✅ | 2026.12.05 |
 | console dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |
-| console 3·5단계 · API 5단계 완료 (`dev`) — API 3·4단계는 관리자 알림·승인 잔여 | 🔄 | 2026.12.05 |
+| console 3·5단계 · API 3·5단계 완료 (`dev`), 4단계 코드 완료(Sandbox Void·환불 확인 잔여) | ✅ | 2026.12.05 |
 | prod 첫 릴리스 (`dev` → `main`) | ⬜ | |
 | 레거시 데이터 이관 · 오픈(Elfsight 교체) | ⬜ | |
 
-## 5. 갱신 규칙
+## 5. 사용자 남은 작업 (2026.12.05)
+
+코드로 할 일은 없고 계정·서버·결정이 필요한 항목이다. 세부 절차는 [setup-checklist.md](setup-checklist.md)와 [dev-checklist.md](dev-checklist.md) "사용자 수동 확인 체크리스트"에 있다.
+
+- [ ] PayPal Sandbox: 콘솔 [해제]로 dev `WBJ-KPWHWS` 가승인 Void 확인, 승인 건 수동 환불(부분·전액) 확인 — 카드 가승인·50% 승인·Webhook 구독/수신은 완료
+- [ ] DNS `dev-admin.` CNAME 정리 및 Google·Kakao OAuth 실제 로그인 확인
+- [ ] prod 서버 `/opt/wangbijib/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`)
+- [ ] 레거시 스프레드시트 CSV 전달 → 드라이런 → 이관
+- [ ] 한국어 고객 메일 문구 검토
+- [ ] Dependabot 알림 활성화 여부 결정(S-18)
+- [ ] **Squarespace 운영 헤더 버튼 `Reservations`가 `dev-booking.`을 가리킴** — 운영 전환 전까지 숨기거나 기존 예약 페이지로 되돌리기, 전환 시 `booking.`·같은 탭으로 변경
+- [ ] 방문 분석: 공식 사이트 빌더(Squarespace) 쪽 분석 도구로 처리(예약 사이트 교차 도메인 분석은 보류)
+- [ ] `main`(운영) 배포 — 아직 안 함(위 항목 정리 후 `dev` → `main` 릴리스 PR)
+
+## 6. 갱신 규칙
 
 - 단계가 끝나거나 배포 환경·외부 세팅 상태가 바뀌면 해당 레포 체크리스트와 이 문서를 같은 PR에서 갱신한다. 상단 진행률(막대·퍼센트·기준일)도 함께 다시 계산한다.
 - 날짜는 완료한 날(KST)을 적는다. 진행 중 단계는 🔄로 바꾸고 비고에 현재 작업을 한 줄로 적는다.

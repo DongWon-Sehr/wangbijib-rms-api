@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.42  
-**최근작성일:** 2026.12.05 19:06:16  
+**버전:** Draft 0.43  
+**최근작성일:** 2026.12.05 22:06:15  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,11 +20,11 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** `dev` 브랜치 PR #27(API) · PR #8(Booking)까지 머지 및 배포 완료. `main`은 아직 배포하지 않았고 `dev`만 배포되어 있다. **다음 세션에서는 4단계 승인·보증금 처리 잔여 + 3단계 관리자 작업 알림 + 4단계 셀프 관리 잔여 + 테스트 보강 완료 후 6단계(호스트 스크립트 · 레거시 데이터 이관 · 운영(`prod`) 배포 · 컷오버)** 로 진행.
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). 단, Sandbox 검증 범위는 가승인(Authorize)·Void까지이며 승인(Capture)·환불은 미구현이라 검증하지 못했다. 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
+- **진행 단계:** `dev`에 `api` #57 · `booking` #23 · `console` #35까지 머지·배포 완료(3차 보안 점검 포함). `main`(운영)은 아직 배포하지 않았다. 1~5단계 코드는 완료, 남은 일은 사용자 작업(PayPal Sandbox Void·수동 환불 확인, DNS·OAuth, prod `.env`, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계(운영 배포·컷오버)다.
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
-  - `console`: `wangbijib-rms-console-dev.pages.dev` 배포 완료 — 단, DNS가 `dev-console.`로 등록되어 있어 `dev-admin.`으로 CNAME 변경 필요(OAuth·CORS는 `dev-admin.` 기준).
+  - `console`: `https://dev-admin.wangbijib-restaurant.com` 배포(응답 확인 2026.12.05). DNS `dev-admin.` CNAME·Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
 - **prod 서버:** 아직 배포 안 함. 첫 `main` 릴리스 전에 prod `/opt/wangbijib/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록 필요([setup-checklist.md](setup-checklist.md)).
 - **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DB_HOST=localhost`, `DATABASE_URL=postgresql://…@localhost:5432/…`.
 - **검증 명령:** `pnpm typecheck`, `pnpm test`(Testcontainers라 Docker 필요), `pnpm openapi:check`(API 스키마 변경 시 `pnpm openapi:export` 후 `openapi.json` 커밋), 스키마 변경 시 `pnpm db:generate --name <이름>`.
@@ -33,32 +33,30 @@
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
   - 보증금 처리 공용 헬퍼 `src/modules/payments/deposit-actions.ts`: `enqueueDepositVoid` · `enqueueDepositCapture` · `enqueueDepositAction`(VOID/CAPTURE_50/CAPTURE_100 → 취소 메일용 위약금·해제 금액 반환) · `findActiveAuthorizedPayment` · `runDepositOutbox`(즉시 실행 후 `COMPLETED`/`RETRYING`) · `assertWithinAuthorizationValidity`(`409 REAUTHORIZATION_REQUIRED`) · `defaultDepositAction`. 셀프 취소·수정 구현 시 재사용한다. Outbox payload의 `notify`(`DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`PAYMENT_EXPIRED_VOIDED`)로 PayPal 성공 후 결과 메일·텔레그램을 보낸다.
-  - **블로커/보류 (실카드 필요):** 승인(Capture, 50% 부분 승인 `final_capture`)·환불(50%/100%)·승인 거절은 `FakePaymentAdapter` 통합 테스트로만 검증했다. PayPal Sandbox에서 실제 가승인 건으로 `depositAction` `CAPTURE_50`/`CAPTURE_100`, `/deposit/refund`, `seller_receivable_breakdown` 수수료 저장을 `dev`에서 검증해야 한다.
-  - **`console` 후속 (API 변경 반영 필요):** `POST /admin/reservations/:id/deposit/void` · `refund` · `retry`가 이제 `Idempotency-Key` 헤더(UUID)를 **필수** 로 요구한다(누락 시 `400`). 콘솔 API 클라이언트가 키를 보내도록 수정해야 하며, 상태 변경 응답의 `depositProcessing`(`COMPLETED`/`RETRYING`)과 `409 REAUTHORIZATION_REQUIRED`·`409 CONFLICT`(`details.reason`: `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`) 안내, `depositAction` 선택 UI(위약금 구간 사유 필수)가 필요하다.
+  - **PayPal Sandbox 실검증:** 가승인·50% 부분 승인(`final_capture`)·Webhook 수신은 dev에서 확인 완료. 남음: 콘솔 [해제] Void(`WBJ-KPWHWS` 홀드)와 수동 환불(`/deposit/refund`, `seller_receivable_breakdown` 수수료·`PAYMENT.CAPTURE.REFUNDED` 수신) 확인.
+  - ~~`console` 후속 (`Idempotency-Key` 필수·`depositAction` UI)~~ — 해결(console #19).
   - **다음 세션 우선 구현 대상 (4단계 승인·보증금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
     - ~~승인(Capture) 미연동~~ — 해결: 상태 변경 `depositAction`(생략 시 KST D-Day 기본값, `NO_SHOW`는 항상 `CAPTURE_100`)이 같은 트랜잭션에서 `PAYPAL_VOID`/`PAYPAL_CAPTURE`(`capture:{paymentId}`)를 기록하고 즉시 실행, 응답 `depositProcessing`. 승인 후 환불까지 통합 테스트로 검증.
     - ~~관리자 취소·노쇼 예약의 보증금 미해제~~ — 해결: 취소·노쇼 전환 시 `depositAction` 기본값이 항상 적용되어 `AUTHORIZED` 보증금이 남지 않는다(자동 Void 배치 대상 확장 불필요).
-    - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 도메인 트랜잭션 안에서 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 승인 흐름 포함 전 흐름 트랜잭셔널 아웃박스, 커밋 후 즉시 실행 — `transactional-outbox.int.test.ts`)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` — **`console`에 `/reservations/:id` 딥링크 라우트 필요**.
+    - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 도메인 트랜잭션 안에서 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 승인 흐름 포함 전 흐름 트랜잭셔널 아웃박스, 커밋 후 즉시 실행 — `transactional-outbox.int.test.ts`)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>`(console #14 딥링크 라우트).
     - `manage-service.ts`: 9인+ 셀프 수정(`feat/manage-group-modify`)과 보증금 보유 셀프 취소(`feat/manage-deposit-cancel` — KST 달력 일수 0%/50%/100%, 공용 `enqueueDepositAction`, `depositProcessing`) 모두 구현 완료. `501 NOT_IMPLEMENTED` 경로 없음.
-    - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패, 8인 이하도 영향), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요. API 계약: `PATCH /public/manage/:token` 응답 `data.requiresAdditionalDeposit`로 분기 — `false`면 기존 상세 + `manageToken`, `true`면 `reauthorizationReason`(`PAX_INCREASE` \| `DATE_EXPIRY` \| `BOTH`) · `reservationCode` · `currentAuthorizedTotalUsd` · `newDepositAmountUsd` · `paymentExpiresAt` · `pendingChanges{reservedDate,slotTime,pax,notes}` · `paypal{orderId,currency,amount}` → PayPal JS SDK 승인 후 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key`) → 성공 시 `GET` 재조회. 신규 에러 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`(D-2 이후 보증금 예약 날짜 변경), `400 VALIDATION_ERROR`(재가승인 요청 + 이메일 동시 변경), `502 PAYMENT_PROVIDER_ERROR`, 확정 시 `409 PAYMENT_TTL_EXPIRED`/`SLOT_FULL`/`VERSION_CONFLICT`/`CUTOFF_EXCEEDED`, `422 PAYMENT_AUTHORIZATION_FAILED`. `GET` 응답의 `totalAuthorizedAmountUsd`·`depositExpiresAt`·`payments[]`·`cancellationPreview`가 이제 실제 값으로 채워진다.
-    - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
+    - ~~`booking` 관리 링크 직접 진입 `422 TURNSTILE_FAILED`·9인+ 재가승인 모달~~ — 해결(booking #11 · #15).
+    - ~~테스트 보강~~ — 해결(api #43 · #49, 실스택 Live 스위트 booking #19 · console #29).
   - **테스트로 확인한 버그 — 모두 해결(`fix/test-found-bugs`, `it.fails`/`it.todo` → `it`):**
     - ~~DevGuard 텔레그램 운영 채널 오발송~~ — 해결: `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵(`SKIPPED`), 원래 chat 폴백 제거. 원인: `TELEGRAM_CHAT_ID_TEST`가 비어 있으면 `DevGuardTelegramAdapter`가 원래 대상(지점·본사 운영 chat)으로 `[DEV]` 메시지를 보낸다(`src/adapters/telegram/telegram.adapter.ts:51` `this.testChatId || input.chatId`). 문서(infrastructure.md 비운영 가드레일, notification 정책 6절)는 미설정 시 발송 스킵 — `adapters.unit.test.ts`.
     - ~~PayPal 비 JSON 오류 응답~~ — 해결: `res.ok`를 먼저 확인해 HTTP 상태·4xx 영구 오류 유지. 원인: `PayPalPaymentAdapter.call()`이 `res.ok` 확인 전에 `JSON.parse`해서(`src/adapters/paypal/paypal.adapter.ts:66`) HTML/평문 오류 본문이면 `SyntaxError`가 난다. HTTP 상태와 4xx 영구 오류 → `DEAD` 규칙이 사라져 outbox가 8회 재시도한다 — `adapters.unit.test.ts`.
     - ~~Rate limit 문서 불일치 (reservation-api.md 11.2)~~ — 해결(PayPal authorize 15회/10분·관리자 300회/1분은 #44/#45에서 적용됨, 테스트 payload가 스키마 검증 400에 걸려 실패했던 것 — 수정). 원 기록: ~~OAuth start가 문서 30회/5분이 아닌 20회/15분~~ — 해결: 전용 버킷 `oauthStartIp` 30회/5분(콜백은 `adminAuthIp` 유지), `POST /public/reservations/:code/paypal/authorize` 15회/10분 미적용(`src/modules/payments/routes.ts:68`), `/api/v1/admin/*` 세션당 300회/1분 미적용 — `rate-limit.int.test.ts`.
     - ~~문서 공백~~ — 결정·반영: 멱등 실패 키는 재실행 허용으로 확정(reservation-api.md 1.5 문서화), `TELEGRAM_SEND` `DEAD`도 `[시스템]` 경보(경보는 outbox 밖 직접 발송·실패 삼킴이라 루프 없음), 자동 메일 `ko` 템플릿 구현(`reservations.locale = 'ko'`, 그 외 `en` 폴백), 메일 허용 목록은 PR #24 결정대로 두지 않음(`EMAIL_ALLOWLIST`·`EMAIL_WHITELIST_DOMAINS` 문서·`.env.example`·env 스키마에서 제거, `EMAIL_DRY_RUN`만). 원 기록: 멱등 요청 실패 시 동작(현재 `FAILED` 후 같은 키 재실행 허용) 미정의(reservation-api.md 1.5), `TELEGRAM_SEND` 작업 `DEAD` 시 `[시스템]` 경보 생략(문서는 예외 없음), 자동 메일 `ko` 로케일 미구현(notification 정책 4.1 — 현재 전부 `en` 폴백, `it.todo`), DevGuard 메일 허용 목록(`EMAIL_ALLOWLIST`) 문서 vs `EMAIL_DRY_RUN`만 검사하는 구현.
     - ~~Postgres 헬스체크 init 경합~~ — 해결: compose 3종 헬스체크 `pg_isready -h 127.0.0.1`(TCP), `ops/restore-db.sh`는 대기(`RESTORE_WAIT_SECONDS`, 기본 60초) 초과 시 종료 코드 1. 원 기록: `compose.{local,dev,prod}.yml`의 `pg_isready -U … -d …`는 소켓으로 검사하는데, 빈 볼륨 첫 기동 때 이미지 init 단계의 임시 서버(소켓 전용)에서도 성공한다. 그래서 init 재시작 직전에 `healthy`가 되어 `depends_on: service_healthy`·`pnpm db:up --wait` 직후의 첫 접속(마이그레이션 등)이 실패할 수 있다(`ops-host-scripts.int.test.ts`가 전체 테스트 부하에서 간헐 실패한 원인 — 테스트는 `-h 127.0.0.1` TCP 검사로 고침). → compose 헬스체크에 `-h 127.0.0.1` 추가 검토. 같은 이유로 `ops/restore-db.sh`는 대기 60초를 넘겨도 오류 없이 진행한다(대기 실패 시 명확한 오류 종료 검토).
-  - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
   - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
-  - **console 이전 필요 (API 준비 완료):** 사용자 탭은 `PATCH /admin/users/:id`(`approvalStatus`) 대신 `/approve`·`/reject`·`/reopen`으로 옮긴다 — 현재 `PATCH`는 호환을 위해 사유 없이도 승인·거절을 허용하며(`reason` 선택, 거절 기본 사유 `관리자 거절`), 이전 후 `DISABLED` → `APPROVED` 사유 필수로 좁힌다. 통계 화면은 `/admin/analytics/overview`로 옮기고 `count`·`depositAuthorizedUsd` 등 레거시 필드 사용을 걷어낸 뒤 별칭 `/admin/analytics`를 제거한다. 신규 지점(`POST /admin/branches`)은 기본 `bookingMode = HIDDEN`으로 생성된다.
+  - **사용자 승인 `PATCH` 호환 축소(후속):** console이 `/approve`·`/reject`·`/reopen`과 `/admin/analytics/overview`로 이전 완료(console #17 · #23). API는 `PATCH /admin/users/:id`의 사유 없는 `approvalStatus` 변경과 별칭 `/admin/analytics`를 아직 호환용으로 유지한다 — 운영 전 제거 여부 결정.
   - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 CSV를 아직 받지 못해 합성 CSV로만 검증했으므로, 수령 후 드라이런 리포트로 날짜 표시 형식(로캘)·`Responses` 컬럼 위치를 먼저 확인한다(data-model.md 8.4절).
   - **prod `.env` 필수값 추가:** `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않는다(Brevo 바운스 Webhook 시크릿 헤더 검증). dev 서버는 이미 설정되어 있다. `DEV_LOGIN_ENABLED`는 로컬 QA·E2E 전용이며 `dev`·`prod`에서 켜면 부팅 실패(README 7절).
-  - **console 후속:** `/api/v1/admin/*` 429(`RATE_LIMITED`, `Retry-After`) 처리, SSE 재연결 시 `401`이면 로그인으로 이동·`429`면 탭 중복 안내.
   - ~~공휴일 동기화 보완 필요~~ — 해결: 원본에서 사라진 `API` 행은 `is_active = false`, 다시 나타나면 재활성화. 관리자가 `API` 행 `is_active`를 바꾸면 `public_holidays.admin_override = true`(마이그레이션 `0006`)로 이후 동기화가 유지한다. `resultCode !== "00"`이면 기존 행을 건드리지 않고 실패, 페이지네이션(`totalCount`) 처리. 동기화 응답 `{ syncedCount, deactivatedCount }`, 목록에 `adminOverride` 추가(`jobs.int.test.ts`).
-  - **예약 상세 결제 작업 상태 · 텔레그램 실패 필터:** `GET /admin/reservations/:id`에 `depositJobs[]`(보증금 `PAYPAL_*` outbox 작업의 `jobType`·`status`(`DEAD` 포함)·`attempts`·`nextAttemptAt`·`lastError`, 최신순), `GET /admin/reservations`에 `telegramStatus` 콤마 다중 필터(행 `telegramStatus`와 같은 파생 규칙) 추가(`admin-reservations.int.test.ts`) — **`console` `[재시도]` `DEAD` 한정 노출·`텔레그램 실패 (N)` 칩 반영 가능**.
-  - **월간 캘린더 유효 수용량:** `GET /admin/calendar?view=month`가 범위 내 모든 날짜 × 권한 지점을 반환하고(예약 없는 날 포함), `slotCapacity`를 `GET /admin/slots/effective`와 같은 공용 계산(`src/modules/slots/effective.ts` — 영업시간·공휴일·오버라이드·기본 슬롯)으로 채운다(`admin-ops-users-analytics.int.test.ts`: 오버라이드·휴무일·공휴일·예약 없는 날) — **`console` 빈 날짜 배지 반영 가능**.
+  - **예약 상세 결제 작업 상태 · 텔레그램 실패 필터:** `GET /admin/reservations/:id`에 `depositJobs[]`(보증금 `PAYPAL_*` outbox 작업의 `jobType`·`status`(`DEAD` 포함)·`attempts`·`nextAttemptAt`·`lastError`, 최신순), `GET /admin/reservations`에 `telegramStatus` 콤마 다중 필터(행 `telegramStatus`와 같은 파생 규칙) 추가(`admin-reservations.int.test.ts`) — console #24 반영.
+  - **월간 캘린더 유효 수용량:** `GET /admin/calendar?view=month`가 범위 내 모든 날짜 × 권한 지점을 반환하고(예약 없는 날 포함), `slotCapacity`를 `GET /admin/slots/effective`와 같은 공용 계산(`src/modules/slots/effective.ts` — 영업시간·공휴일·오버라이드·기본 슬롯)으로 채운다(`admin-ops-users-analytics.int.test.ts`: 오버라이드·휴무일·공휴일·예약 없는 날) — console #31 반영.
   - **`telegramStatus` 로그 없음 판정:** 로그가 없으면 `TELEGRAM_SEND` outbox 작업 유무로 판정 — 작업 없음 `SKIPPED`(채널 미설정은 정상), 작업 생성 1분 이내 `PENDING`, 이후 `FAILED`. 기존 구현은 1분 뒤 무조건 `SKIPPED`라 처리되지 않은 발송이 실패로 드러나지 않았다. 마이그레이션 `0007`(`idx_outbox_jobs_reservation`) 추가(`notifications.unit.test.ts`, `admin-reservations.int.test.ts`).
-  - **알림 로그 오류 전문:** `email_logs`·`telegram_logs.error_message`와 `outbox_jobs.last_error`가 500자 절단 대신 제공사 응답 본문 전체(8KB 상한, `…[truncated N chars]`)를 저장한다. 예약 상세 `emailLogs[]`에 `providerMessageId` 추가, `emailLogs[]`·`telegramLogs[]` OpenAPI 스키마 명시 — **`console` 반영 가능**.
+  - **알림 로그 오류 전문:** `email_logs`·`telegram_logs.error_message`와 `outbox_jobs.last_error`가 500자 절단 대신 제공사 응답 본문 전체(8KB 상한, `…[truncated N chars]`)를 저장한다. 예약 상세 `emailLogs[]`에 `providerMessageId` 추가, `emailLogs[]`·`telegramLogs[]` OpenAPI 스키마 명시 — console #24 반영.
 
 ---
 
@@ -146,8 +144,8 @@
 - [x] `POST /public/reservations/:code/paypal/authorize` (4.4절)
 - [x] 재승인 `authorize-additional` — 증원·날짜 연기, `MAX(새 보증금, 현재 가승인액)`, 기존 건 `VOID_PENDING` → `VOIDED` (4.7절)
 - [x] 관리자 보증금 Void(`/deposit/void`), `details.reason` (6.7·6.9절)
-- [x] 관리자 보증금 승인: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 실검증 보류
-- [x] 관리자 보증금 환불 (Fake 어댑터로 승인 → 환불 검증, Sandbox 실검증 보류)
+- [x] 관리자 보증금 승인: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 50% 부분 승인 확인(`WBJ-ETNSQ4`)
+- [x] 관리자 보증금 환불 (Fake 어댑터로 승인 → 환불 검증) — Sandbox 수동 환불 확인은 사용자 작업
 - [x] 보증금 결과 알림 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`DEPOSIT_REFUNDED` 메일 + 텔레그램 `[보증금]`, 지연 승인 `PAYMENT_EXPIRED_VOIDED` + `[업무]`
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`
 - [x] `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수, `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋
@@ -163,7 +161,7 @@
 - [x] QA 실스택 E2E 발견 수정: 관리자 예약 생성·수정 `guestName` 영문 규칙 적용(1장, 이름이 바뀌는 요청만 검증 — 기존 레거시 이름은 그대로 저장), 관리자 목록 `depositExpiresAt`이 항상 `null`이던 문제(활성 가승인 만료 시각 반환), 공휴일 즉시 동기화 외부 실패 `500` → `502 HOLIDAY_SYNC_FAILED`(7.4절, 요청 본문 `{ year }` 문서 정정)
 - [x] 로컬 `FakePaymentAdapter` 주문·가승인·승인·환불 ID에 프로세스별 접두어 추가(`FAKE-ORDER-<run>-<seq>`) — API 재시작 후 첫 9인+ 예약이 `reservation_payments` 유니크 충돌로 `502 PAYMENT_PROVIDER_ERROR`가 되던 문제(QA 실스택 E2E에서 발견)
 - [x] Outbox Split-brain 정합화: 재시도 작업은 PayPal 호출 전 `getAuthorization`/`getCapture`로 실제 상태 조회 후 DB만 수렴(`PAYMENT_RECONCILE`), 불일치는 `[시스템]` `PG_DB_MISMATCH` (결제 정책 6.4절)
-  - [ ] *(보류 — Sandbox)* PayPal Sandbox 웹훅 시뮬레이터로 `PAYMENT.CAPTURE.*`·`AUTHORIZATION.CREATED` 실제 payload 필드(`supplementary_data.related_ids`, 환불 `links[rel=up]`, `seller_payable_breakdown.total_refunded_amount`) 확인. 웹훅 구독 목록에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED`·`DENIED`·`REFUNDED` 포함 여부 확인 (setup-checklist)
+  - [x] PayPal Sandbox 웹훅 구독·수신 확인 — dev `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신(2026.12.05). `PAYMENT.CAPTURE.REFUNDED` 필드는 수동 환불 확인 때 함께 본다
 
 ## 5. 운영 기능
 
@@ -229,11 +227,13 @@
 
 **미수정 관찰 (위험 낮음)**
 - `dev-login` 같은 새 이메일 동시 최초 로그인 2건 → 1건 `500`(`admin_users` 유니크 충돌). 로컬 QA 전용 라우트라 미수정(스위트가 계정을 미리 생성).
-- 텔레그램 Chat ID가 없으면 `telegramStatus`가 생성 60초 후 `SKIPPED`로 바뀌기 전까지 `PENDING`으로 보인다(`telegram_logs` 행 없음) — 설계대로.
+- 텔레그램 Chat ID가 없으면 `TELEGRAM_SEND` 작업이 생기지 않아 `telegramStatus`는 바로 `SKIPPED`다(api #54 이후, 작업이 있는데 1분 넘게 로그가 없으면 `FAILED`).
 
 ### 사용자 수동 확인 체크리스트 (dev)
 
 사전 준비: 승인된 ADMIN 계정(Google 또는 Kakao), PayPal Sandbox 개인(구매자) 계정 또는 Sandbox 테스트 카드, 수신 가능한 본인 메일 주소. 테스트 예약은 끝나면 취소한다.
+
+진행 (2026.12.05): 4(Sandbox 카드 가승인)와 9의 50% 승인(`WBJ-ETNSQ4`)·Webhook 수신은 확인 완료. 남음: 9의 방문 처리 [해제] Void(`WBJ-KPWHWS` 홀드)·환불 50%/100%.
 
 1. **고객 예약 8인 이하 (dev-booking, 일반 브라우저):** 지점 선택 → 인원 2 · D+5 이후 날짜 · 슬롯 → Turnstile 통과 → 정보 입력(영문 이름) → 확정.
    - 기대: 확정 화면에 `WBJ-XXXXXX`, 확인 메일(`[DEV]` 제목) 수신, 메일 관리 링크로 `/r/:token` 열림.
@@ -305,7 +305,21 @@
 | S-16 | Low | 3개 레포 | `.github/workflows/*` | 액션을 SHA가 아닌 메이저 태그로 참조, 배포 시 `ssh-keyscan` TOFU(Tailscale 사설망 내부) | 위험 수용 (공식·검증 게시자 액션, 사설망) — 호스트 키 고정은 후속 권장 |
 | S-17 | Low | api | `package.json` (dev) | `drizzle-kit`→esbuild ≤0.24(개발 서버 CORS), `testcontainers`→glob·minimatch(DoS) — 개발·테스트 전용, 운영 이미지 미포함(`pnpm audit --prod` 0건) | 위험 수용 |
 | S-18 | 정보 | 3개 레포 | GitHub 설정 | Dependabot alerts 비활성 → 저장소 Settings → Code security에서 활성화 권장(소유자 작업) | 권장 |
+| S-19 | Low | api | `src/modules/notifications/templates.ts:57` | `sanitizeHttpsUrl`의 로컬 예외가 접두어 비교(`startsWith('http://localhost')`)라 `http://localhost.example.com`도 통과. 입력은 `CONSOLE_ORIGIN`·`BOOKING_ORIGIN`(env)·지점 지도 링크(S-9로 `https:` 검증)뿐이라 공격자 입력 경로 없음 | 위험 수용 (후속 시 `new URL()`로 호스트 비교) |
+| S-20 | 정보 | api | `src/modules/notifications/outbox.ts` (`providerErrorText`) | api #48부터 `email_logs`·`telegram_logs.error_message`·`outbox_jobs.last_error`가 제공사 오류 본문 전체(8KB 상한)를 저장하고 예약 상세(`depositJobs[].lastError`, 로그)로 `VIEWER` 이상에게 보임. PayPal·Brevo·Telegram 오류 본문에 시크릿은 없음(봇 토큰은 URL에만 있고 본문·메시지에 미포함), Brevo 오류는 수신 이메일을 담을 수 있으나 같은 예약을 보는 직원에게 이미 보이는 값 | 이상 없음 |
+| S-21 | Low | api | `src/modules/notifications/outbox.ts` (DEAD 경보) | Outbox `DEAD` `[시스템]` 경보에 제공사 오류 앞 500자가 들어가 Brevo 오류의 고객 이메일이 시스템 채널에 남을 수 있음(전화번호는 포함 안 됨) | 위험 수용 (시스템 채널은 본사 관리자 전용) |
+| S-22 | Low | api | `src/modules/admin-reservations/query-service.ts` (`telegramStatus` 필터) | 목록 `telegramStatus` 필터가 행마다 상관 서브쿼리로 계산됨(인증된 직원만, 값은 enum 화이트리스트·파라미터 바인딩이라 인젝션 없음). 데이터가 커지면 느려질 수 있음 | 위험 수용 (운영 데이터 규모 확인 후 필요 시 비정규화) |
 
 확인 결과 이상 없음: 모든 관리자 라우트가 `authenticateAdminRequest`(Origin/Referer CSRF 검사 + 세션 + 역할)를 거치고 예약·결제·알림·운영 서비스가 `assertBranchAccess`로 지점 범위를 검사함, 세션 토큰 SHA-256 저장·`HttpOnly`·`Secure`·`SameSite=Lax`, 관리 토큰 HMAC-SHA256 + `timingSafeEqual`, `redirectUri` 완전 일치, 메일·텔레그램 템플릿 변수 HTML 이스케이프, `sql.raw` 미사용(Drizzle 파라미터 바인딩), CORS 명시 허용 목록, prod `/openapi.json` 미등록, Docker 비루트·API/DB 호스트 포트 미개방, 배포 텔레그램 알림은 커밋 메시지를 `env`로 받아 HTML 이스케이프(셸 인젝션 없음), console `returnTo`는 동일 출처 경로만 허용.
 
 2차 점검 (2026.12.05, 기능 PR `api` #39~#45 · `booking` #15~#16 · `console` #17~#20 머지 후): 기준선 이후 변경분을 재점검했다. 신규 라우트 없음, 보증금 void·refund·retry에 `Idempotency-Key` 적용(#36), 공개 PayPal 승인 경로 Rate Limit 추가, `dev-login`은 `APP_ENV=local` + `DEV_LOGIN_ENABLED` 이중 조건(env 검증이 비 local에서 부팅 거부), booking 재가승인 상태는 `sessionStorage`(탭 한정, 시크릿 없음), 프론트 신규 XSS 싱크 없음, 레거시 이관 fixture는 합성 데이터(실 개인정보 없음). 3개 레포 `pnpm audit --prod` 0건, 남은 dev 의존성 권고는 S-17. 잔여 권장 작업: S-16 배포 호스트 키 고정, S-18 Dependabot 활성화(소유자 설정).
+
+3차 점검 (2026.12.05, `api` #48~#57 · `console` #21~#35 · `booking` #17~#23 머지 후): 새 High·Medium 없음, 코드 수정 없음(Low·정보 S-19~S-22만 기록). 확인한 항목:
+- **권한:** 관리자 라우트 신규 없음. `admin-access-matrix.int.test.ts`가 OpenAPI의 모든 `/api/v1/admin/*` 라우트와 `ROUTES` 표를 대조(누락·잔여 0)하고 CSRF·역할·지점 IDOR를 검사. 새 필드·필터(`depositJobs`·`depositAmountUsd`·`depositCapturedAmountUsd`·`depositExpiresAt`·`telegramStatus`)는 기존 지점 범위 쿼리 안에서만 계산되고, 월간 캘린더 유효 수용량(`loadEffectiveSlots`)은 `resolveAllowedBranchFilter` 결과 지점과 범위 상한(월 42일·`slots/effective` 42일·통계 366일)으로 제한.
+- **입력 검증:** `telegramStatus` CSV는 enum 화이트리스트, 관리자 고객명 영문 규칙(api #52), 공휴일 동기화 `resultCode` 검사 후 트랜잭션 반영, 502 응답에 서비스 키 미포함.
+- **텔레그램·메일 HTML:** 예약 알림(`formatReservationTelegramText`)·가입 승인 대기·7일 리마인더 모두 값마다 `escapeHtml`, 링크는 `sanitizeHttpsUrl`(따옴표 이스케이프·`https:` 한정, 승인 페이지 링크는 `https://` 원점만), 연락처는 `maskPhone`. 보증금 한글 상태(가승인·부분 승인·승인·가승인 취소·승인 거절·부분 환불·전액 환불)도 이스케이프 후 삽입. 메일 템플릿 변수·제목(`<title>`) 이스케이프 유지.
+- **GitHub Actions:** 3개 레포 `deploy.yml` 텔레그램 알림은 PR 제목·커밋 메시지를 `env`·`gh api` 결과 변수로만 받고(`run:`에 `${{ github.event.* }}` 직접 보간 없음), PR 번호는 숫자만 허용, 제목은 HTML 이스케이프 후 `printf` 인자로 전달. `pull_request_target`·`workflow_run` 없음.
+- **비운영 가드:** `DevGuardTelegramAdapter`가 `TELEGRAM_CHAT_ID_TEST` 미설정 시 운영 chat 폴백 없이 스킵(api #49), `dev-login`은 `APP_ENV=local` + `DEV_LOGIN_ENABLED` 이중 조건(비 local 부팅 거부).
+- **돈 처리:** `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수 유지, 상태 변경 `depositAction`은 낙관적 잠금(`version`)과 같은 트랜잭션의 Outbox로 기록(api #48 트랜잭셔널 아웃박스).
+- **프론트:** 새 `dangerouslySetInnerHTML`·`innerHTML`(PayPal 버튼 컨테이너 비우기 제외) 없음, 활동 로그 상세 diff·긴 오류는 React 텍스트 렌더링, 외부 링크 `target="_blank"`는 모두 `rel="noopener noreferrer"`, booking 헤더·푸터 공식 사이트 링크는 빌드 상수(`VITE_OFFICIAL_SITE_URL`)·고정 URL, 글꼴은 `@fontsource` 자체 호스팅(CSP 변경 없음), `?lang`은 `en`/`ko`만 허용, console `BroadcastChannel`은 동일 출처 로그아웃·SSE 중계만.
+- **시크릿:** Live E2E 설정(`playwright.live.config.ts`, `tests/e2e-live/`)은 `localhost` 기본값과 환경변수만 쓰고 토큰·비밀번호·실데이터 없음(Turnstile은 로컬 우회 토큰 패턴), 신규 diff 시크릿 패턴 검색 결과 없음.
