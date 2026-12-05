@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, lte } from 'drizzle-orm';
+import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
@@ -21,6 +21,7 @@ export async function expirePendingPaymentsJob(
       status: 'EXPIRED',
       depositStatus: 'EXPIRED',
       pendingExpiresAt: null,
+      version: sql`${reservations.version} + 1`,
       updatedAt: now,
     })
     .where(and(eq(reservations.status, 'PENDING_PAYMENT'), lte(reservations.pendingExpiresAt, now)))
@@ -59,7 +60,24 @@ export async function expirePendingPaymentsJob(
         lte(reservationPayments.pendingExpiresAt, now),
       ),
     )
-    .returning({ id: reservationPayments.id, reservationId: reservationPayments.reservationId });
+    .returning({
+      id: reservationPayments.id,
+      reservationId: reservationPayments.reservationId,
+      authorizedAmount: reservationPayments.authorizedAmount,
+    });
+
+  // backend-architecture.md 6.2 ②: only the replacement order expires; the confirmed reservation is untouched.
+  for (const p of expiredInc) {
+    await writeActivityLog(db, {
+      actorType: 'SYSTEM',
+      action: 'PAYMENT_EXPIRE',
+      targetType: 'PAYMENT',
+      targetId: p.id,
+      targetSummary: `reservation ${p.reservationId} / $${p.authorizedAmount} USD`,
+      changes: { status: { before: 'CREATED', after: 'EXPIRED' }, paymentKind: 'INCREMENTAL' },
+      details: '15-minute re-authorization TTL expired',
+    });
+  }
 
   return {
     expiredReservations: expiredRes.length,

@@ -3,12 +3,19 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
 import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
+import { FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { buildApp, type App } from '../../app.js';
 import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
-import { adminUsers, branches, userBranchPermissions } from '../../infra/db/schema/index.js';
+import {
+  adminUsers,
+  branches,
+  telegramChannels,
+  telegramLogs,
+  userBranchPermissions,
+} from '../../infra/db/schema/index.js';
 import { sanitizeChanges } from '../audit/activity-log.js';
 import { seedDatabase } from '../branches/seed.js';
 import { assertBranchAccess, hasRole } from './guard.js';
@@ -28,6 +35,7 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
   let app: App;
   let clock: FixedClockAdapter;
   let oauth: FakeOAuthAdapter;
+  const telegram = new FakeTelegramAdapter();
 
   const googleRedirect = 'http://localhost:5174/auth/callback/google';
   const kakaoRedirect = 'http://localhost:5174/auth/callback/kakao';
@@ -51,7 +59,7 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
       env,
       db,
       checkDb: database.ping,
-      adapters: { clock, oauth },
+      adapters: { clock, oauth, telegram },
       logger: false,
     });
   }, 120_000);
@@ -163,6 +171,7 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
       name: '종로점 매니저',
     });
 
+    await db.update(telegramChannels).set({ chatId: '-100alert' }).where(eq(telegramChannels.code, 'ALERT'));
     const start1 = await startOAuth('kakao', kakaoRedirect);
     const pendingRes = await app.inject({
       method: 'POST',
@@ -172,6 +181,12 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
     });
     expect(pendingRes.statusCode).toBe(403);
     expect(pendingRes.json().error.code).toBe('ACCOUNT_PENDING_APPROVAL');
+    // N20: [업무] alert on a new pending signup, logged as USER_SIGNUP_PENDING.
+    const alert = telegram.sent.find((m) => m.text.startsWith('[업무] 관리자 가입 승인 대기'));
+    expect(alert).toMatchObject({ chatId: '-100alert' });
+    expect(alert!.text).toContain('종로점 매니저');
+    const tLogs = await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'USER_SIGNUP_PENDING'));
+    expect(tLogs).toHaveLength(1);
 
     // Approve user as MANAGER assigned to jongno branch
     const [jongno] = await db.select().from(branches).where(eq(branches.slug, 'jongno')).limit(1);

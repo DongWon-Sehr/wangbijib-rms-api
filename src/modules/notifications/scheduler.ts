@@ -17,6 +17,7 @@ export class BatchScheduler {
   constructor(
     private readonly db: Db,
     private readonly logger?: FastifyBaseLogger,
+    private readonly onJobError?: (jobName: string, err: unknown) => void | Promise<void>,
   ) {}
 
   register(job: ScheduledJob, runOnStart = false): void {
@@ -34,22 +35,21 @@ export class BatchScheduler {
     this.timers.push(timer);
   }
 
+  // Transaction-scoped lock: acquired and released on the same connection that the transaction
+  // reserves, so it can never leak onto another pooled session (backend-architecture.md 6.1).
   async runWithLeaderLock(job: ScheduledJob): Promise<boolean> {
     try {
-      const lockRes = await this.db.execute<{ acquired: boolean }>(
-        sql`SELECT pg_try_advisory_lock(hashtextextended(${`job:${job.name}`}, 0)) AS acquired`,
-      );
-      if (!lockRes[0]?.acquired) return false;
-      try {
+      return await this.db.transaction(async (tx) => {
+        const lockRes = await tx.execute<{ acquired: boolean }>(
+          sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${`job:${job.name}`}, 0)) AS acquired`,
+        );
+        if (!lockRes[0]?.acquired) return false;
         await job.run();
         return true;
-      } finally {
-        await this.db
-          .execute(sql`SELECT pg_advisory_unlock(hashtextextended(${`job:${job.name}`}, 0))`)
-          .catch(() => undefined);
-      }
+      });
     } catch (err) {
       this.logger?.error({ job: job.name, err }, 'scheduled job error');
+      await Promise.resolve(this.onJobError?.(job.name, err)).catch(() => undefined);
       return false;
     }
   }

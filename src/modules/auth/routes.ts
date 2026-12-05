@@ -5,6 +5,7 @@ import { parseCookies, serializeCookie } from '../../infra/http/cookies.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { OAuthPort } from '../../ports/oauth.port.js';
+import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { authenticateAdminRequest } from './guard.js';
 import {
@@ -29,6 +30,7 @@ export interface AdminAuthRoutesOptions {
   cookieDomain: string;
   sessionCookieName: string;
   bootstrapAdminEmail?: string;
+  telegram?: TelegramNotifierPort;
 }
 
 export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = async (app, opts) => {
@@ -111,6 +113,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
               oauth: opts.oauth,
               appSecret: opts.appSecret,
               ...(opts.bootstrapAdminEmail ? { bootstrapAdminEmail: opts.bootstrapAdminEmail } : {}),
+              ...(opts.telegram ? { telegram: opts.telegram } : {}),
             },
             {
               provider,
