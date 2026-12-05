@@ -51,6 +51,39 @@ const approvalStatusSchema = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'DISABLE
 // reservation-api.md: `branchIds` CSV with single `branchId` alias.
 const branchFilterSchema = { branchIds: z.string().optional(), branchId: uuidSchema.optional() };
 const userIdParams = z.object({ id: uuidSchema });
+// Branch links are rendered as href/iframe src on the booking site: https only.
+const httpsUrlSchema = z.url({ protocol: /^https$/ }).max(500);
+const partialI18nSchema = z.object({
+  en: z.string().max(500).optional(),
+  ko: z.string().max(500).optional(),
+  ja: z.string().max(500).optional(),
+  zh: z.string().max(500).optional(),
+});
+const branchPatchSchema = z.object({
+  nameI18n: z
+    .object({
+      en: z.string().min(1).max(100),
+      ko: z.string().min(1).max(100),
+      ja: z.string().max(100).optional(),
+      zh: z.string().max(100).optional(),
+    })
+    .optional(),
+  address: z.string().max(300).optional(),
+  googleMapLink: httpsUrlSchema.nullable().optional(),
+  googleMapEmbedUrl: httpsUrlSchema.nullable().optional(),
+  descriptionI18n: partialI18nSchema.optional(),
+  promoTextI18n: partialI18nSchema.nullable().optional(),
+  isNew: z.boolean().optional(),
+  displayOrder: z.number().int().min(0).max(999).optional(),
+  maxPax: z.number().int().min(0).max(79).optional(),
+  bookingCutoffHours: z.number().int().min(0).max(720).optional(),
+  modifyCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
+  cancelCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
+  maxAdvanceDays: z.number().int().min(1).max(26).optional(),
+  bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
+  holidayUsesSundayHours: z.boolean().optional(),
+  telegramChatId: z.string().trim().min(1).max(64).nullable().optional(),
+});
 
 export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = async (app, opts) => {
   const authCfg = () => {
@@ -89,7 +122,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
             zh: z.string().max(100).optional(),
           }),
           address: z.string().max(300).optional(),
-          googleMapLink: z.url().max(500).nullable().optional(),
+          googleMapLink: httpsUrlSchema.nullable().optional(),
           displayOrder: z.number().int().min(0).max(999).optional(),
           maxPax: z.number().int().min(0).max(79).optional(),
           bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
@@ -111,7 +144,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         tags: ['Admin Operations'],
         summary: 'Update branch settings/policies (MANAGER+, telegramChatId ADMIN only)',
         params: z.object({ id: uuidSchema }),
-        body: z.record(z.string(), z.unknown()),
+        body: branchPatchSchema,
       },
     },
     async (req) => {

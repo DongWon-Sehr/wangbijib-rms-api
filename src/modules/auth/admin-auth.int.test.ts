@@ -125,6 +125,12 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
     expect(body.branchIds.length).toBeGreaterThanOrEqual(9);
 
     const sidCookie = extractCookiePair(loginRes.headers['set-cookie'], env.SESSION_COOKIE_NAME);
+    const rawSid = ([] as string[])
+      .concat(loginRes.headers['set-cookie'] ?? [])
+      .find((c) => c.startsWith(`${env.SESSION_COOKIE_NAME}=`))!;
+    expect(rawSid).toContain('HttpOnly');
+    expect(rawSid).toContain('SameSite=Lax');
+    expect(rawSid).toContain(`Max-Age=${30 * 24 * 60 * 60}`);
 
     // /me succeeds with session cookie
     const meRes = await app.inject({
