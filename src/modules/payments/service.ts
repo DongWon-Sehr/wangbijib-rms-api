@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
@@ -17,6 +17,9 @@ import {
 import { parseManageToken, verifyManageToken } from '../../infra/http/manage-token.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
+import { assertSlotBookable } from '../reservations/policy.js';
+import { loadSingleSlotBookabilityData } from '../reservations/repo.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
@@ -258,41 +261,81 @@ export async function authorizeAdditionalPublicReservation(
 
   if (!incPay) throw new NotFoundError('Incremental payment order not found.');
 
-  if (incPay.status === 'AUTHORIZED') {
-    return {
-      reservationCode: row.reservation.reservationCode,
-      pax: row.reservation.pax,
-      totalAuthorizedAmountUsd: Number(incPay.authorizedAmount),
-      depositExpiresAt: incPay.expiresAt ? incPay.expiresAt.toISOString() : null,
-    };
-  }
+  const confirmedResult = (r: typeof reservations.$inferSelect, pay: { authorizedAmount: string; expiresAt: Date | null }) => ({
+    reservationCode: r.reservationCode,
+    status: r.status,
+    reservedDate: r.reservedDate,
+    slotTime: r.slotTime.slice(0, 5),
+    pax: r.pax,
+    depositStatus: r.depositStatus,
+    totalAuthorizedAmountUsd: Number(pay.authorizedAmount),
+    depositExpiresAt: pay.expiresAt ? pay.expiresAt.toISOString() : null,
+  });
+
+  if (incPay.status === 'AUTHORIZED') return confirmedResult(row.reservation, incPay);
 
   const now = deps.clock.now();
-  if (incPay.status !== 'CREATED' || (incPay.baseVersion != null && incPay.baseVersion !== row.reservation.version)) {
-    throw new ConflictError('Reservation was modified while payment was pending.', 'VERSION_CONFLICT');
+  const r = row.reservation;
+  const baseVersion = incPay.baseVersion ?? r.version;
+  if (incPay.status !== 'CREATED' || baseVersion !== r.version || r.status !== 'CONFIRMED') {
+    throw new ConflictError('VERSION_CONFLICT', 'Reservation was modified while payment was pending.');
   }
 
   const isExpired = incPay.pendingExpiresAt != null && incPay.pendingExpiresAt <= now;
-  const authRes = await deps.payment.authorizeOrder({
-    orderId: input.orderId,
-    requestId: `auth:${incPay.id}`,
-  });
+  let authRes: Awaited<ReturnType<PaymentProviderPort['authorizeOrder']>>;
+  try {
+    authRes = await deps.payment.authorizeOrder({
+      orderId: input.orderId,
+      requestId: `auth:${incPay.id}`,
+    });
+  } catch (err) {
+    // policy 3.4: only the replacement order fails; the existing reservation and hold are untouched.
+    await deps.db
+      .update(reservationPayments)
+      .set({ status: 'FAILED', updatedAt: now })
+      .where(eq(reservationPayments.id, incPay.id));
+    if (err instanceof DomainError) throw err;
+    throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'PayPal authorization failed.');
+  }
 
-  if (isExpired) {
-    await enqueueOutboxJob(deps.db, {
-      jobType: 'PAYPAL_VOID',
-      reservationId: row.reservation.id,
-      paymentId: incPay.id,
-      requestKey: `void:${incPay.id}`,
-      payload: {
+  // Release the just-approved replacement hold and keep the original reservation/hold intact.
+  const voidNewAuthorization = async () => {
+    await deps.db.transaction(async (tx) => {
+      await tx
+        .update(reservationPayments)
+        .set({
+          authorizationId: authRes.authorizationId,
+          status: 'VOID_PENDING',
+          rawPayload: authRes.raw ?? null,
+          updatedAt: now,
+        })
+        .where(eq(reservationPayments.id, incPay.id));
+      await enqueueOutboxJob(tx, {
+        jobType: 'PAYPAL_VOID',
+        reservationId: r.id,
         paymentId: incPay.id,
-        authorizationId: authRes.authorizationId,
-        branchId: row.reservation.branchId,
-        keepReservationStatus: true,
-      },
+        requestKey: `void:${incPay.id}`,
+        nextAttemptAt: now,
+        payload: {
+          paymentId: incPay.id,
+          authorizationId: authRes.authorizationId,
+          branchId: r.branchId,
+          keepReservationStatus: true,
+        },
+      });
     });
     triggerOutboxImmediate(deps.notifications.outbox);
-    throw new ConflictError('Re-authorization checkout window expired.', 'PAYMENT_TTL_EXPIRED');
+  };
+
+  if (isExpired) {
+    await voidNewAuthorization();
+    throw new ConflictError('PAYMENT_TTL_EXPIRED', 'Re-authorization checkout window expired.');
+  }
+
+  const expectedAmount = Number(incPay.authorizedAmount);
+  if (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01) {
+    await voidNewAuthorization();
+    throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'Authorized amount/currency mismatch.');
   }
 
   const expiresAt = authRes.expiresAt
@@ -304,93 +347,147 @@ export async function authorizeAdditionalPublicReservation(
     slotTime?: string;
     notes?: string | null;
   };
+  const b = row.branch;
+  const nextDate = changes.reservedDate ?? r.reservedDate;
+  const nextSlotSec = changes.slotTime ? `${changes.slotTime}:00` : r.slotTime;
+  const nextPax = changes.pax ?? r.pax;
 
-  const updated = await deps.db.transaction(async (tx) => {
-    // Mark previous active AUTHORIZED payment as VOID_PENDING and enqueue void
-    const [oldActive] = await tx
-      .select()
-      .from(reservationPayments)
-      .where(
-        and(
-          eq(reservationPayments.reservationId, row.reservation.id),
-          eq(reservationPayments.status, 'AUTHORIZED'),
-        ),
-      )
-      .limit(1);
+  let updated: typeof reservations.$inferSelect;
+  try {
+    if (now.getTime() > r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000) {
+      throw new ConflictError(
+        'CUTOFF_EXCEEDED',
+        `Modifications must be made at least ${b.modifyCutoffMinutes} minutes before the visit time.`,
+      );
+    }
+    updated = await deps.db.transaction(async (tx) => {
+      if (nextDate !== r.reservedDate || nextSlotSec !== r.slotTime) {
+        await acquireAdvisoryLocks(tx, [
+          slotLockKey(b.id, r.reservedDate, r.slotTime),
+          slotLockKey(b.id, nextDate, nextSlotSec),
+        ]);
+        const slotData = await loadSingleSlotBookabilityData(tx, b.id, nextDate, nextSlotSec, now);
+        assertSlotBookable({
+          now,
+          branchSlug: b.slug,
+          reservedDate: nextDate,
+          slotTime: nextSlotSec,
+          bookingCutoffHours: b.bookingCutoffHours,
+          holidayUsesSundayHours: b.holidayUsesSundayHours,
+          ...slotData,
+        });
+      }
 
-    if (oldActive) {
-      await tx
+      const [updatedRes] = await tx
+        .update(reservations)
+        .set({
+          pax: nextPax,
+          reservedDate: nextDate,
+          slotTime: nextSlotSec,
+          ...(changes.notes !== undefined ? { notes: changes.notes } : {}),
+          depositStatus: 'AUTHORIZED',
+          depositAmount: expectedAmount.toFixed(2),
+          version: r.version + 1,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(reservations.id, r.id),
+            eq(reservations.version, baseVersion),
+            eq(reservations.status, 'CONFIRMED'),
+          ),
+        )
+        .returning();
+      if (!updatedRes) {
+        throw new ConflictError('VERSION_CONFLICT', 'Reservation was modified while payment was pending.');
+      }
+
+      // Single active authorization: the previous hold moves to VOID_PENDING before the new one becomes AUTHORIZED.
+      const [oldActive] = await tx
         .update(reservationPayments)
         .set({ status: 'VOID_PENDING', updatedAt: now })
-        .where(eq(reservationPayments.id, oldActive.id));
-
-      if (oldActive.authorizationId) {
+        .where(
+          and(
+            eq(reservationPayments.reservationId, r.id),
+            eq(reservationPayments.status, 'AUTHORIZED'),
+          ),
+        )
+        .returning();
+      if (oldActive?.authorizationId) {
         await enqueueOutboxJob(tx, {
           jobType: 'PAYPAL_VOID',
-          reservationId: row.reservation.id,
+          reservationId: r.id,
           paymentId: oldActive.id,
           requestKey: `void:${oldActive.id}`,
+          nextAttemptAt: now,
           payload: {
             paymentId: oldActive.id,
             authorizationId: oldActive.authorizationId,
-            branchId: row.reservation.branchId,
+            branchId: r.branchId,
             keepReservationStatus: true,
           },
         });
       }
-    }
 
-    await tx
-      .update(reservationPayments)
-      .set({
-        authorizationId: authRes.authorizationId,
-        status: 'AUTHORIZED',
-        authorizedAt: now,
-        expiresAt,
-        pendingExpiresAt: null,
-        rawPayload: authRes.raw ?? null,
-        updatedAt: now,
-      })
-      .where(eq(reservationPayments.id, incPay.id));
+      await tx
+        .update(reservationPayments)
+        .set({
+          authorizationId: authRes.authorizationId,
+          status: 'AUTHORIZED',
+          authorizedAt: now,
+          expiresAt,
+          pendingExpiresAt: null,
+          rawPayload: authRes.raw ?? null,
+          updatedAt: now,
+        })
+        .where(eq(reservationPayments.id, incPay.id));
 
-    const [updatedRes] = await tx
-      .update(reservations)
-      .set({
-        ...(changes.pax !== undefined ? { pax: changes.pax } : {}),
-        ...(changes.reservedDate ? { reservedDate: changes.reservedDate } : {}),
-        ...(changes.slotTime ? { slotTime: `${changes.slotTime}:00` } : {}),
-        ...(changes.notes !== undefined ? { notes: changes.notes } : {}),
-        depositStatus: 'AUTHORIZED',
-        depositAmount: Number(incPay.authorizedAmount).toFixed(2),
-        version: row.reservation.version + 1,
-        updatedAt: now,
-      })
-      .where(eq(reservations.id, row.reservation.id))
-      .returning();
+      await writeActivityLog(tx, {
+        actorType: 'GUEST',
+        actorEmail: r.guestEmail,
+        actorName: r.guestName,
+        action: 'RESERVATION_UPDATE',
+        targetType: 'RESERVATION',
+        targetId: r.id,
+        targetSummary: `${r.reservationCode} / ${r.guestName} (${nextPax})`,
+        changes: {
+          ...(nextDate !== r.reservedDate ? { reservedDate: { before: r.reservedDate, after: nextDate } } : {}),
+          ...(nextSlotSec !== r.slotTime
+            ? { slotTime: { before: r.slotTime.slice(0, 5), after: nextSlotSec.slice(0, 5) } }
+            : {}),
+          ...(nextPax !== r.pax ? { pax: { before: r.pax, after: nextPax } } : {}),
+          deposit: {
+            before: oldActive ? Number(oldActive.authorizedAmount) : 0,
+            after: expectedAmount,
+          },
+        },
+        details: `Guest self-service modification with PayPal re-authorization $${expectedAmount.toFixed(2)} USD`,
+      });
 
-    return updatedRes!;
-  });
+      return updatedRes;
+    });
+  } catch (err) {
+    await voidNewAuthorization();
+    throw err;
+  }
+  triggerOutboxImmediate(deps.notifications.outbox);
 
   await enqueueReservationEventNotifications(deps.db, deps.notifications, {
     reservation: updated,
-    branch: row.branch,
+    branch: b,
     emailTemplate: 'BOOKING_MODIFIED',
     telegramTag: '[변경]',
   });
 
   deps.notifications.outbox.eventBus.emit({
-    type: 'PAYMENT_CHANGED',
+    type: 'RESERVATION_CHANGED',
     branchId: updated.branchId,
     reservationId: updated.id,
+    changeType: 'UPDATED',
     occurredAt: now.toISOString(),
   });
 
-  return {
-    reservationCode: updated.reservationCode,
-    pax: updated.pax,
-    totalAuthorizedAmountUsd: Number(incPay.authorizedAmount),
-    depositExpiresAt: expiresAt.toISOString(),
-  };
+  return confirmedResult(updated, { authorizedAmount: incPay.authorizedAmount, expiresAt });
 }
 
 // 6.7 POST /admin/reservations/:id/deposit/void
@@ -649,10 +746,16 @@ export async function handlePayPalWebhook(
       .where(eq(reservationPayments.authorizationId, authId))
       .returning({ reservationId: reservationPayments.reservationId });
     if (updated[0]) {
+      // A replaced hold (re-authorization) must not flip the reservation while a newer hold is active.
       await deps.db
         .update(reservations)
         .set({ depositStatus: 'VOIDED', updatedAt: now })
-        .where(eq(reservations.id, updated[0].reservationId));
+        .where(
+          and(
+            eq(reservations.id, updated[0].reservationId),
+            sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.status = 'AUTHORIZED')`,
+          ),
+        );
       processed = true;
     }
   } else if (eventType === 'PAYMENT.AUTHORIZATION.EXPIRED' && resource.id) {

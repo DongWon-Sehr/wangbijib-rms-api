@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.03 14:03:16  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.12.05 15:53:52  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -125,6 +125,7 @@ sequenceDiagram
    - `PATCH /public/manage/:token`에서 재가승인이 필요할 때 기존 `reservations` 레코드를 즉시 덮어쓰지 않는다.
    - `reservation_payments`에 `payment_kind = 'INCREMENTAL'`, `status = 'CREATED'`, `authorized_amount = newDepositAmountUsd`, `pending_changes_json`(변경 예정 `pax`/`reservedDate`/`slotTime`/`notes`), `pending_expires_at = NOW() + INTERVAL '15 minutes'`로 새 PayPal Order(전액)를 생성하고 `requiresAdditionalDeposit: true`, `newDepositAmountUsd`, `paypal.orderId`, `paymentExpiresAt`를 반환한다.
    - 고객이 PayPal JS SDK 승인을 완료한 뒤 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key` 필수)를 호출하면, PayPal `Authorize Order` 검증 후 단일 DB 트랜잭션(일시 변경 포함 시 Advisory Lock으로 새 슬롯 정원 재검증)에서 새 결제 건을 `AUTHORIZED`로 확정하고 `reservations.pax`, `reservations.deposit_amount`(새 결제 건 금액), `reservations.deposit_status = 'AUTHORIZED'` 및 `pending_changes_json`의 변경사항을 원자적으로 반영한다. **같은 트랜잭션에서 기존 활성 가승인 건은 `VOID_PENDING`(해제 대기)으로 전환하고 `PAYPAL_VOID` outbox 작업을 기록** 하며, 해제 완료 시 `VOIDED`로 전환한다(실패 시 `process-outbox` 재시도, `DEAD` 시 알림 채널 `[시스템]` 경보 후 `VOID_PENDING` 유지).
+   - **교체된 홀드의 Webhook 동기화:** 기존 건의 `PAYMENT.AUTHORIZATION.VOIDED` Webhook은 해당 결제 행만 `VOIDED`로 동기화하며, 예약에 다른 활성 `AUTHORIZED` 건(새 교체 건)이 있으면 `reservations.deposit_status`(`AUTHORIZED`)를 바꾸지 않는다.
    - **고객 안내:** 기존 홀드 해제가 카드사에 반영되기까지 3~7영업일이 걸릴 수 있어 고객 카드에 일시적으로 홀드 2건(기존 + 신규)이 보일 수 있다. 관리 화면 결과 안내와 `BOOKING_MODIFIED` 메일에 이를 명시한다.
    - 고객이 재가승인 결제 중 이탈하거나 15분 TTL이 경과하거나 승인이 실패하면 교체 주문만 `EXPIRED` 처리되며 **기존 확정 예약(원래 인원)과 기존 가승인은 전혀 훼손되지 않고 유지** 된다. (대기 중 대상 슬롯이 마감되었거나 TTL 경과 직후 지연 승인이 도착한 경우, 방금 승인된 새 `authorizationId`를 즉시 자동 `Void`하고 기존 확정 예약·기존 가승인을 유지한 채 `409 SLOT_FULL` 또는 `409 PAYMENT_TTL_EXPIRED`를 반환한다.)
    - **대기 주문 1건 원칙 및 버전 고정 (경합 방지):**

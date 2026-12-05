@@ -222,14 +222,21 @@ describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)',
     expect(stale.statusCode).toBe(409);
     expect(stale.json().error.code).toBe('VERSION_CONFLICT');
 
-    // Increase to 9+ pax -> 501 NOT_IMPLEMENTED
+    // Increase to 9+ pax -> replacement deposit order, reservation untouched (version stays 2)
     const over8 = await app.inject({
       method: 'PATCH',
       url: `/api/v1/public/manage/${token1}`,
       remoteAddress: '10.2.0.5',
       payload: { version: 2, pax: 10 },
     });
-    expect(over8.statusCode).toBe(501);
+    expect(over8.statusCode).toBe(200);
+    expect(over8.json().data).toMatchObject({
+      requiresAdditionalDeposit: true,
+      reauthorizationReason: 'PAX_INCREASE',
+      currentAuthorizedTotalUsd: 0,
+      newDepositAmountUsd: 100,
+      paypal: { currency: 'USD', amount: '100.00' },
+    });
 
     // Self-edit email rotates manageTokenVersion and invalidates old token
     const emailEdit = await app.inject({

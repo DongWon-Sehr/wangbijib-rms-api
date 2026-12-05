@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.9  
-**최근작성일:** 2026.12.04 10:00:30  
+**버전:** Draft 0.10  
+**최근작성일:** 2026.12.05 15:53:52  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -142,7 +142,7 @@
      - **존재 여부 비노출:** 예약 존재 여부, 쿨다운 여부와 무관하게 외부 응답은 항상 동일한 **`200 OK`** 중립 메시지를 반환한다.
 5. **고객 이메일 셀프 교정 (`PATCH /public/manage/:token`의 `guestEmail`):**
    - 이메일 링크·예약 조회 어느 경로로 들어온 관리 화면에서도 가능하며, 방문 시각 전까지 수정할 수 있다(30분 변경 마감 미적용). 성명·전화번호는 직원만 수정한다.
-   - 변경 시 정규화·검증 후 `guest_email` 갱신(바운스 상태는 `email_logs`에서 조회 시 산출), **`manage_token_version + 1`** (기존 링크 무효화), 새 관리 링크가 담긴 `BOOKING_CONFIRMED`를 새 주소로 발송(outbox), 감사 로그 `EMAIL_CORRECT_RESEND`(행위자 `GUEST`)를 기록하고 `version`도 1 올린다.
+   - 변경 시 정규화·검증 후 `guest_email` 갱신(바운스 상태는 `email_logs`에서 조회 시 산출), **`manage_token_version + 1`** (기존 링크 무효화), 새 관리 링크가 담긴 `BOOKING_CONFIRMED`를 새 주소로 발송(outbox), 활동 로그 `RESERVATION_UPDATE`(행위자 `GUEST`, `changes_json.guestEmail` 전후 값 — 콘솔 예약 알림 피드 노출)를 기록하고 `version`도 1 올린다. `EMAIL_CORRECT_RESEND`는 관리자 이메일 교정 재발송에만 사용한다.
    - 응답에 새 `manageToken`을 포함해 현재 세션이 이어지도록 한다(클라이언트가 `/r/:newToken`으로 URL 교체).
 6. **HTTP 보안 응답 헤더:**
    - 백엔드 `/api/v1/public/manage/*` 응답과 프론트엔드 `/r/:token` 라우트에는 반드시 아래 헤더를 포함한다.
@@ -192,6 +192,7 @@
   - 알림/메일: `EMAIL_SEND`, `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `TELEGRAM_SEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`
   - 운영/슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
   - 계정/보안/배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `SESSION_REVOKE_ALL`, `PII_ANONYMIZE`
+- **고객 셀프 작업 (`actor_type = GUEST`):** 고객 온라인 예약 생성(`RESERVATION_CREATE`, 9인+는 PayPal 가승인 확정 시), 셀프 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 셀프 취소(`RESERVATION_CANCEL`)는 `actor_email`·`actor_name`에 예약자 정보를 담아 기록한다.
 - **레거시 이관 로그:** 이관된 `activity_logs`는 원래의 `action`/`target_type` 이름을 그대로 유지한다. 신규 서비스 오픈일 이전 행은 레거시 기록이며 위 표준 목록에 없는 이름을 사용할 수 있다.
 - **변경 Diff 전용 저장 (`changes_json JSONB`):** 감사 로그는 전체 레코드 스냅샷 대신 **실제로 변경된 필드의 diff만 단일 `changes_json` 컬럼에 기록** 한다. 불필요한 PII 중복 저장을 제거하고 1년 비식별화 마스킹 범위를 최소화한다.
 - **기록 시점 제외 민감 키 목록:** `changes_json` 생성 유틸리티는 아래 키를 DB 기록 시점에 자동 제외(또는 `[REDACTED]` 치환)해야 한다.

@@ -194,7 +194,22 @@ export async function createPublicReservation(
             })
             .onConflictDoNothing({ target: reservations.reservationCode })
             .returning();
-          if (row) return { reservation: row, branch, requiresDeposit, depositUsd, pendingExpiresAt };
+          if (row) {
+            // 9+ deposit bookings are logged on PayPal authorization (payments/service.ts), when they become CONFIRMED.
+            if (!requiresDeposit) {
+              await writeActivityLog(tx, {
+                actorType: 'GUEST',
+                actorEmail: guestEmail,
+                actorName: guestName,
+                action: 'RESERVATION_CREATE',
+                targetType: 'RESERVATION',
+                targetId: row.id,
+                targetSummary: `${row.reservationCode} / ${guestName} (${body.pax})`,
+                details: 'Guest online booking',
+              });
+            }
+            return { reservation: row, branch, requiresDeposit, depositUsd, pendingExpiresAt };
+          }
         }
         throw new Error('Failed to generate unique reservation code');
       });

@@ -92,11 +92,36 @@ export const patchManageBodySchema = z.object({
 
 export type PatchManageBody = z.infer<typeof patchManageBodySchema>;
 
+export const reauthorizationReasonSchema = z.enum(['PAX_INCREASE', 'DATE_EXPIRY', 'BOTH']);
+export type ReauthorizationReason = z.infer<typeof reauthorizationReasonSchema>;
+
+// reservation-api.md 4.6: Case A (applied) | Case B (replacement deposit authorization required).
 export const patchManageResponseSchema = z.object({
-  data: manageReservationDetailSchema.extend({
-    requiresAdditionalDeposit: z.literal(false),
-    manageToken: z.string().nullable(),
-  }),
+  data: z.discriminatedUnion('requiresAdditionalDeposit', [
+    manageReservationDetailSchema.extend({
+      requiresAdditionalDeposit: z.literal(false),
+      manageToken: z.string().nullable(),
+    }),
+    z.object({
+      requiresAdditionalDeposit: z.literal(true),
+      reauthorizationReason: reauthorizationReasonSchema,
+      reservationCode: z.string(),
+      currentAuthorizedTotalUsd: z.number(),
+      newDepositAmountUsd: z.number(),
+      paymentExpiresAt: z.iso.datetime(),
+      pendingChanges: z.object({
+        reservedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        slotTime: z.string().regex(/^\d{2}:\d{2}$/),
+        pax: z.number().int(),
+        notes: z.string().nullable(),
+      }),
+      paypal: z.object({
+        orderId: z.string(),
+        currency: z.literal('USD'),
+        amount: z.string(),
+      }),
+    }),
+  ]),
 });
 
 export type PatchManageResponse = z.infer<typeof patchManageResponseSchema>;

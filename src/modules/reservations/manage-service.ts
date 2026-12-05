@@ -1,7 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { DEPOSIT_MIN_PAX } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
-import { reservations } from '../../infra/db/schema/index.js';
+import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import {
   ConflictError,
   DomainError,
@@ -13,13 +13,27 @@ import { issueManageToken, parseManageToken, verifyManageToken } from '../../inf
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { writeActivityLog } from '../audit/activity-log.js';
 import { enqueueOutboxJob, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import { renderSystemEmail } from '../notifications/templates.js';
-import { assertAvailabilityPreconditions, toHHMM } from '../slots/policy.js';
+import {
+  calcCancelPenaltyRate,
+  calcDepositUsd,
+  calcReauthorizationAmountUsd,
+  diffCalendarDays,
+} from '../payments/policy.js';
+import {
+  addDaysYmd,
+  assertAvailabilityPreconditions,
+  formatKstDate,
+  kstDateTimeToUtc,
+  toHHMM,
+} from '../slots/policy.js';
 import {
   findReservationByCode,
   findReservationWithBranchById,
@@ -31,6 +45,7 @@ import type {
   ManageReservationDetail,
   PatchManageBody,
   PatchManageResponse,
+  ReauthorizationReason,
 } from './manage-schemas.js';
 import { assertSlotBookable, normalizeGuestEmail, validateE164Phone } from './policy.js';
 import { loadSingleSlotBookabilityData } from './repo.js';
@@ -45,17 +60,29 @@ export interface ManageServiceDeps {
   bookingOrigin: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
+  payment?: PaymentProviderPort;
   notifications?: NotificationRuntimeConfig;
 }
 
-function buildManageDetail(
-  loaded: NonNullable<Awaited<ReturnType<typeof findReservationWithBranchById>>>,
-  now: Date,
-): ManageReservationDetail {
-  const { reservation: r, branch: b, transferredToBranchNameI18n } = loaded;
+type LoadedReservation = NonNullable<Awaited<ReturnType<typeof findReservationWithBranchById>>>;
+
+const activeAuthorization = (payments: LoadedReservation['payments']) =>
+  payments.find((p) => p.status === 'AUTHORIZED') ?? null;
+
+const reservationSummary = (r: { reservationCode: string; guestName: string; pax: number }) =>
+  `${r.reservationCode} / ${r.guestName} (${r.pax})`;
+
+function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservationDetail {
+  const { reservation: r, branch: b, transferredToBranchNameI18n, payments } = loaded;
   const modifyCutoffAt = new Date(r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000);
   const cancelCutoffAt = new Date(r.reservedAt.getTime() - b.cancelCutoffMinutes * 60_000);
   const isConfirmed = r.status === 'CONFIRMED';
+  const active = activeAuthorization(payments);
+  const totalAuthorizedAmountUsd = active ? Number(active.authorizedAmount) : 0;
+  const todayKst = formatKstDate(now);
+  const daysUntilVisit = diffCalendarDays(r.reservedDate, todayKst);
+  const penaltyRate = calcCancelPenaltyRate(r.reservedDate, todayKst);
+  const penaltyAmountUsd = Number(((totalAuthorizedAmountUsd * penaltyRate) / 100).toFixed(2));
 
   return {
     reservationCode: r.reservationCode,
@@ -82,10 +109,27 @@ function buildManageDetail(
     locale: r.locale,
     status: r.status,
     depositStatus: r.depositStatus,
-    totalAuthorizedAmountUsd: 0,
-    depositExpiresAt: null,
-    payments: [],
-    cancellationPreview: null,
+    totalAuthorizedAmountUsd,
+    depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
+    payments: payments.map((p) => ({
+      id: p.id,
+      paymentKind: p.paymentKind,
+      currency: p.currency,
+      authorizedAmountUsd: Number(p.authorizedAmount),
+      capturedAmountUsd: p.capturedAmount != null ? Number(p.capturedAmount) : null,
+      status: p.status,
+      expiresAt: p.expiresAt ? p.expiresAt.toISOString() : null,
+    })),
+    cancellationPreview:
+      isConfirmed && r.depositStatus === 'AUTHORIZED' && active
+        ? {
+            tier:
+              daysUntilVisit >= 3 ? 'D3_OR_EARLIER' : daysUntilVisit === 2 ? 'D2' : daysUntilVisit === 1 ? 'D1' : 'SAME_DAY',
+            penaltyRate,
+            penaltyAmountUsd,
+            releaseAmountUsd: Number((totalAuthorizedAmountUsd - penaltyAmountUsd).toFixed(2)),
+          }
+        : null,
     transferredTo: transferredToBranchNameI18n ? { branchNameI18n: transferredToBranchNameI18n } : null,
     canModify: isConfirmed && now.getTime() <= modifyCutoffAt.getTime(),
     canCancel: isConfirmed && now.getTime() <= cancelCutoffAt.getTime(),
@@ -166,7 +210,8 @@ export async function patchManageReservation(
     const nextNotes =
       body.notes === undefined ? r.notes : body.notes?.trim() ? body.notes.trim() : null;
     const emailChanged = normalizedNewEmail !== undefined && normalizedNewEmail !== r.guestEmail;
-    const slotChanged = nextDate !== r.reservedDate || nextSlotSec !== r.slotTime;
+    const dateChanged = nextDate !== r.reservedDate;
+    const slotChanged = dateChanged || nextSlotSec !== r.slotTime;
     const nonEmailChanged = slotChanged || nextPax !== r.pax || nextNotes !== r.notes;
 
     // reservation-api.md 4.6: email-only edit is allowed until visit time; other edits enforce modifyCutoffMinutes.
@@ -182,12 +227,27 @@ export async function patchManageReservation(
       throw new ConflictError('CUTOFF_EXCEEDED', 'Past reservations cannot be modified.');
     }
 
-    // shortcut: 9+ pax reauthorization (INCREMENTAL) flow is implemented in stage 4.
-    if (nextPax >= DEPOSIT_MIN_PAX) {
-      throw new DomainError(
-        501,
-        'NOT_IMPLEMENTED',
-        'Increasing party size to 9+ guests requiring a deposit is not enabled yet.',
+    // payment-and-deposit-policy.md 3.4 / 4.2 / 5: deposit reauthorization (replacement) decision.
+    const active = activeAuthorization(loaded.payments);
+    const currentAuthorizedUsd = active ? Number(active.authorizedAmount) : 0;
+    if (dateChanged && active && diffCalendarDays(r.reservedDate, formatKstDate(now)) <= 2) {
+      throw new ConflictError(
+        'MODIFY_RESTRICTED_PENALTY_WINDOW',
+        'Date changes are not available within 2 days of a visit with a deposit hold. Please contact the restaurant.',
+      );
+    }
+    const paxReauth = nextPax > r.pax && calcDepositUsd(nextPax) > currentAuthorizedUsd;
+    // The hold must outlive the no-show window: the (newDate + 3d) 04:00 KST auto-void runs before expiry.
+    const dateReauth =
+      dateChanged &&
+      active?.expiresAt != null &&
+      kstDateTimeToUtc(addDaysYmd(nextDate, 3), '04:00') > active.expiresAt;
+    const reauthorizationReason: ReauthorizationReason | null =
+      paxReauth && dateReauth ? 'BOTH' : paxReauth ? 'PAX_INCREASE' : dateReauth ? 'DATE_EXPIRY' : null;
+    if (reauthorizationReason && emailChanged) {
+      throw new ValidationError(
+        'Please change your email separately from changes that require a new deposit authorization.',
+        { field: 'guestEmail' },
       );
     }
 
@@ -219,6 +279,24 @@ export async function patchManageReservation(
       });
     }
 
+    if (reauthorizationReason) {
+      // Two-phase commit: the confirmed reservation is untouched until authorize-additional succeeds.
+      return {
+        kind: 'REAUTH' as const,
+        reservation: r,
+        branch: b,
+        reauthorizationReason,
+        currentAuthorizedUsd,
+        newDepositAmountUsd: calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd),
+        pendingChanges: {
+          reservedDate: nextDate,
+          slotTime: toHHMM(nextSlotSec),
+          pax: nextPax,
+          notes: nextNotes,
+        },
+      };
+    }
+
     const nextTokenVersion = emailChanged ? r.manageTokenVersion + 1 : r.manageTokenVersion;
     const [updated] = await tx
       .update(reservations)
@@ -242,15 +320,38 @@ export async function patchManageReservation(
       );
     }
 
-    const detail = buildManageDetail(
-      { reservation: updated, branch: b, transferredToBranchNameI18n: loaded.transferredToBranchNameI18n },
-      now,
-    );
+    if (emailChanged || nonEmailChanged) {
+      // policy 3.4: any version change invalidates a pending replacement order.
+      await expirePendingReplacementOrders(tx, r.id, now);
+
+      const changes: Record<string, { before: unknown; after: unknown }> = {};
+      if (dateChanged) changes.reservedDate = { before: r.reservedDate, after: nextDate };
+      if (nextSlotSec !== r.slotTime) {
+        changes.slotTime = { before: toHHMM(r.slotTime), after: toHHMM(nextSlotSec) };
+      }
+      if (nextPax !== r.pax) changes.pax = { before: r.pax, after: nextPax };
+      if (nextNotes !== r.notes) changes.notes = { before: r.notes, after: nextNotes };
+      if (emailChanged) changes.guestEmail = { before: r.guestEmail, after: normalizedNewEmail };
+      await writeActivityLog(tx, {
+        actorType: 'GUEST',
+        actorEmail: updated.guestEmail,
+        actorName: updated.guestName,
+        action: 'RESERVATION_UPDATE',
+        targetType: 'RESERVATION',
+        targetId: updated.id,
+        targetSummary: reservationSummary(updated),
+        changes,
+        details: nonEmailChanged ? 'Guest self-service modification' : 'Guest self-service email change',
+      });
+    }
+
+    const detail = buildManageDetail({ ...loaded, reservation: updated }, now);
     const newManageToken = emailChanged
       ? issueManageToken(deps.manageTokenSecret, updated.id, updated.manageTokenVersion)
       : null;
 
     return {
+      kind: 'APPLIED' as const,
       response: {
         ...detail,
         requiresAdditionalDeposit: false as const,
@@ -262,6 +363,8 @@ export async function patchManageReservation(
       nonEmailChanged,
     };
   });
+
+  if (outcome.kind === 'REAUTH') return createReauthorizationOrder(deps, outcome, now);
 
   if (deps.notifications && (outcome.emailChanged || outcome.nonEmailChanged)) {
     await enqueueReservationEventNotifications(deps.db, deps.notifications, {
@@ -281,6 +384,87 @@ export async function patchManageReservation(
   }
 
   return outcome.response;
+}
+
+async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservationId: string, now: Date) {
+  await tx
+    .update(reservationPayments)
+    .set({ status: 'EXPIRED', updatedAt: now })
+    .where(
+      and(
+        eq(reservationPayments.reservationId, reservationId),
+        eq(reservationPayments.paymentKind, 'INCREMENTAL'),
+        eq(reservationPayments.status, 'CREATED'),
+      ),
+    );
+}
+
+// reservation-api.md 4.6 Case B: create the INCREMENTAL replacement order outside the DB transaction.
+async function createReauthorizationOrder(
+  deps: ManageServiceDeps,
+  plan: {
+    reservation: LoadedReservation['reservation'];
+    branch: LoadedReservation['branch'];
+    reauthorizationReason: ReauthorizationReason;
+    currentAuthorizedUsd: number;
+    newDepositAmountUsd: number;
+    pendingChanges: { reservedDate: string; slotTime: string; pax: number; notes: string | null };
+  },
+  now: Date,
+): Promise<PatchManageResponse['data']> {
+  const { reservation: r, branch: b, newDepositAmountUsd } = plan;
+  if (!deps.payment) {
+    throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'Payment provider is not configured.');
+  }
+  let order: Awaited<ReturnType<PaymentProviderPort['createOrder']>>;
+  try {
+    order = await deps.payment.createOrder({
+      amountUsd: newDepositAmountUsd,
+      referenceId: r.reservationCode,
+      description: `Wangbijib ${b.nameI18n.en} Deposit (${plan.pendingChanges.pax} guests)`,
+      requestId: `order-inc:${r.id}:${randomUUID()}`,
+    });
+  } catch {
+    throw new DomainError(
+      502,
+      'PAYMENT_PROVIDER_ERROR',
+      'Failed to initialize PayPal deposit checkout. Please try again.',
+    );
+  }
+
+  const paymentExpiresAt = new Date(now.getTime() + 15 * 60_000);
+  await deps.db.transaction(async (tx) => {
+    // policy 3.4: at most one pending replacement order per reservation (unique partial index).
+    await expirePendingReplacementOrders(tx, r.id, now);
+    await tx.insert(reservationPayments).values({
+      reservationId: r.id,
+      provider: 'paypal',
+      paymentKind: 'INCREMENTAL',
+      orderId: order.orderId,
+      authorizedAmount: newDepositAmountUsd.toFixed(2),
+      currency: 'USD',
+      status: 'CREATED',
+      pendingChangesJson: plan.pendingChanges,
+      baseVersion: r.version,
+      pendingExpiresAt: paymentExpiresAt,
+      rawPayload: order.raw ?? null,
+    });
+  });
+
+  return {
+    requiresAdditionalDeposit: true as const,
+    reauthorizationReason: plan.reauthorizationReason,
+    reservationCode: r.reservationCode,
+    currentAuthorizedTotalUsd: plan.currentAuthorizedUsd,
+    newDepositAmountUsd,
+    paymentExpiresAt: paymentExpiresAt.toISOString(),
+    pendingChanges: plan.pendingChanges,
+    paypal: {
+      orderId: order.orderId,
+      currency: 'USD' as const,
+      amount: newDepositAmountUsd.toFixed(2),
+    },
+  };
 }
 
 export async function cancelManageReservation(
@@ -359,6 +543,17 @@ export async function cancelManageReservation(
         if (!updated) {
           throw new ConflictError('ALREADY_CANCELLED', 'This reservation is already cancelled.');
         }
+        await writeActivityLog(tx, {
+          actorType: 'GUEST',
+          actorEmail: updated.guestEmail,
+          actorName: updated.guestName,
+          action: 'RESERVATION_CANCEL',
+          targetType: 'RESERVATION',
+          targetId: updated.id,
+          targetSummary: reservationSummary(updated),
+          changes: { status: { before: r.status, after: 'CANCELLED' } },
+          details: normalizedReason ?? 'Guest self-service cancellation',
+        });
         return { updated, branch: b };
       });
 

@@ -120,7 +120,11 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
           200: z.object({
             data: z.object({
               reservationCode: z.string(),
+              status: z.string(),
+              reservedDate: z.string(),
+              slotTime: z.string(),
               pax: z.number().int(),
+              depositStatus: z.string(),
               totalAuthorizedAmountUsd: z.number(),
               depositExpiresAt: z.string().nullable(),
             }),

@@ -1,6 +1,6 @@
-import { and, eq, gt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, or, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
-import { branches, reservations } from '../../infra/db/schema/index.js';
+import { branches, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import type { Tx } from './repo.js';
 
 export async function findReservationWithBranchById(dbOrTx: Db | Tx, reservationId: string) {
@@ -27,7 +27,19 @@ export async function findReservationWithBranchById(dbOrTx: Db | Tx, reservation
     transferredToBranchNameI18n = dest?.nameI18n ?? null;
   }
 
-  return { ...row, transferredToBranchNameI18n };
+  // Only rows that ever held an authorization are customer-visible history (pending/abandoned orders are hidden).
+  const payments = await dbOrTx
+    .select()
+    .from(reservationPayments)
+    .where(
+      and(
+        eq(reservationPayments.reservationId, reservationId),
+        isNotNull(reservationPayments.authorizationId),
+      ),
+    )
+    .orderBy(asc(reservationPayments.createdAt));
+
+  return { ...row, transferredToBranchNameI18n, payments };
 }
 
 export async function findReservationByCode(db: Db, reservationCode: string) {
