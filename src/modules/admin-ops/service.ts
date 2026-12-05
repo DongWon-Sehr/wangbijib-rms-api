@@ -13,6 +13,7 @@ import {
   reservations,
   slotDefaults,
   slotOverrides,
+  STAFF_VISIBLE_STATUSES,
   telegramChannels,
   userBranchPermissions,
   type ActorType,
@@ -1110,6 +1111,7 @@ export async function listBouncedEmails(
     .where(
       and(
         inArray(reservations.branchId, allowed),
+        inArray(reservations.status, [...STAFF_VISIBLE_STATUSES]),
         sql`EXISTS (SELECT 1 FROM email_logs el WHERE el.reservation_id = ${reservations.id} AND el.status IN ('BOUNCED','FAILED'))`,
       ),
     )
@@ -1278,7 +1280,7 @@ export async function getAdminAnalytics(
               gte(reservations.reservedDate, query.dateFrom),
               lte(reservations.reservedDate, query.dateTo),
               // PENDING_PAYMENT / EXPIRED never count; BRANCH_TRANSFER originals are excluded everywhere.
-              inArray(reservations.status, ['CONFIRMED', 'NO_SHOW', 'CANCELLED']),
+              inArray(reservations.status, [...STAFF_VISIBLE_STATUSES]),
               sql`${reservations.cancelReason} IS DISTINCT FROM 'BRANCH_TRANSFER'`,
             ),
           ),

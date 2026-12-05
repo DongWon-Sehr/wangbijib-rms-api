@@ -5,7 +5,7 @@ import {
   TELEGRAM_LOG_STATUSES,
   TELEGRAM_TARGET_TYPES,
 } from '../../infra/db/schema/notifications.js';
-import { DEPOSIT_STATUSES, RESERVATION_STATUSES } from '../../infra/db/schema/reservations.js';
+import { DEPOSIT_STATUSES, STAFF_VISIBLE_STATUSES } from '../../infra/db/schema/reservations.js';
 
 const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const hhmmSchema = z.string().regex(/^\d{2}:\d{2}$/);
@@ -21,6 +21,7 @@ export const adminListReservationsQuerySchema = z.object({
   dateType: z.enum(['reserved', 'created']).default('reserved'),
   dateFrom: ymdSchema.optional(),
   dateTo: ymdSchema.optional(),
+  // CSV of CONFIRMED,NO_SHOW,CANCELLED (default all three). PENDING_PAYMENT/EXPIRED are ignored.
   status: z.string().optional(),
   depositStatus: z.string().optional(),
   search: z.string().max(120).optional(),
@@ -47,6 +48,7 @@ export const adminCalendarQuerySchema = z.object({
   dateTo: ymdSchema,
   branchIds: z.string().optional(),
   branchId: uuidSchema.optional(),
+  // CSV of CONFIRMED,NO_SHOW,CANCELLED (default CONFIRMED,NO_SHOW). PENDING_PAYMENT/EXPIRED are ignored.
   status: z.string().optional(),
 });
 
@@ -70,7 +72,8 @@ export const adminReservationSummarySchema = z.object({
   guestPhone: z.string(),
   guestCountryCode: z.string(),
   locale: z.string(),
-  status: z.enum(RESERVATION_STATUSES),
+  // PENDING_PAYMENT / EXPIRED are never returned to staff (404 / filtered out).
+  status: z.enum(STAFF_VISIBLE_STATUSES),
   depositStatus: z.enum(DEPOSIT_STATUSES),
   totalAuthorizedAmountUsd: z.number(),
   depositAmountUsd: z.number(),

@@ -198,7 +198,7 @@ export async function getNotificationCounts(db: Db, principal: AdminPrincipal, c
         and(
           inArray(reservations.branchId, allowedBranches),
           gte(reservations.reservedDate, kstDate),
-          inArray(reservations.status, ['CONFIRMED', 'PENDING_PAYMENT']),
+          eq(reservations.status, 'CONFIRMED'),
         ),
       );
 
@@ -310,7 +310,7 @@ export async function listNotificationItems(
           and(
             inArray(reservations.branchId, allowedBranches),
             gte(reservations.reservedDate, kstDate),
-            inArray(reservations.status, ['CONFIRMED', 'PENDING_PAYMENT']),
+            eq(reservations.status, 'CONFIRMED'),
           ),
         )
         .orderBy(desc(reservations.updatedAt))

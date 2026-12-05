@@ -2840,11 +2840,9 @@
                           "status": {
                             "type": "string",
                             "enum": [
-                              "PENDING_PAYMENT",
                               "CONFIRMED",
                               "NO_SHOW",
-                              "CANCELLED",
-                              "EXPIRED"
+                              "CANCELLED"
                             ]
                           },
                           "depositStatus": {
@@ -3195,11 +3193,9 @@
                         "status": {
                           "type": "string",
                           "enum": [
-                            "PENDING_PAYMENT",
                             "CONFIRMED",
                             "NO_SHOW",
-                            "CANCELLED",
-                            "EXPIRED"
+                            "CANCELLED"
                           ]
                         },
                         "depositStatus": {
@@ -3714,11 +3710,9 @@
                         "status": {
                           "type": "string",
                           "enum": [
-                            "PENDING_PAYMENT",
                             "CONFIRMED",
                             "NO_SHOW",
-                            "CANCELLED",
-                            "EXPIRED"
+                            "CANCELLED"
                           ]
                         },
                         "depositStatus": {
@@ -4314,11 +4308,9 @@
                         "status": {
                           "type": "string",
                           "enum": [
-                            "PENDING_PAYMENT",
                             "CONFIRMED",
                             "NO_SHOW",
-                            "CANCELLED",
-                            "EXPIRED"
+                            "CANCELLED"
                           ]
                         },
                         "depositStatus": {
@@ -4944,11 +4936,9 @@
                         "status": {
                           "type": "string",
                           "enum": [
-                            "PENDING_PAYMENT",
                             "CONFIRMED",
                             "NO_SHOW",
-                            "CANCELLED",
-                            "EXPIRED"
+                            "CANCELLED"
                           ]
                         },
                         "depositStatus": {
@@ -5519,11 +5509,9 @@
                         "status": {
                           "type": "string",
                           "enum": [
-                            "PENDING_PAYMENT",
                             "CONFIRMED",
                             "NO_SHOW",
-                            "CANCELLED",
-                            "EXPIRED"
+                            "CANCELLED"
                           ]
                         },
                         "depositStatus": {

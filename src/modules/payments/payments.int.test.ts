@@ -140,6 +140,32 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     await container?.stop();
   });
 
+  // Unpaid holds (PENDING_PAYMENT) and never-confirmed EXPIRED rows are invisible on staff screens.
+  async function staffView(code: string, reservedDate: string) {
+    const [row] = await db.select().from(reservations).where(eq(reservations.reservationCode, code));
+    if (!row) throw new Error(`reservation ${code} not seeded`);
+    const get = (url: string) => app.inject({ method: 'GET', url, headers: { cookie: adminCookie } });
+    const list = await get(`/api/v1/admin/reservations?search=${code}`);
+    const listAll = await get(`/api/v1/admin/reservations?search=${code}&status=PENDING_PAYMENT,EXPIRED`);
+    const month = await get(`/api/v1/admin/calendar?view=month&dateFrom=2026-12-01&dateTo=2026-12-31`);
+    const day = await get(`/api/v1/admin/calendar?view=day&dateFrom=${reservedDate}&dateTo=${reservedDate}`);
+    const detail = await get(`/api/v1/admin/reservations/${row.id}`);
+    expect([list.statusCode, listAll.statusCode, month.statusCode, day.statusCode]).toEqual([200, 200, 200, 200]);
+    const monthDay = month.json().data.days.find((d: { date: string }) => d.date === reservedDate);
+    const dayChips = day.json().data.days.flatMap((d: { slots: Array<{ reservations: Array<{ id: string }> }> }) =>
+      d.slots.flatMap((sl) => sl.reservations.map((r) => r.id)),
+    );
+    return {
+      row,
+      listed: list.json().data.length,
+      listedWithHiddenFilter: listAll.json().data.length,
+      monthTeams: monthDay?.totalReservations ?? 0,
+      monthBooked: (monthDay?.byBranch ?? []).reduce((n: number, b: { bookedTeams: number }) => n + b.bookedTeams, 0),
+      inDayView: dayChips.includes(row.id),
+      detailStatus: detail.statusCode,
+    };
+  }
+
   it('computes deposit tiers, re-auth amounts, and 4-tier penalty rates accurately', () => {
     expect(calcDepositUsd(8)).toBe(0);
     expect(calcDepositUsd(9)).toBe(100);
@@ -185,6 +211,34 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(created.paypal.orderId).toBeTruthy();
     expect(created.paymentExpiresAt).toBe(new Date(clock.now().getTime() + PAYMENT_TTL_MS).toISOString());
 
+    // 1b. The unpaid hold is not visible to staff (list, calendar, detail, mutations).
+    const hidden = await staffView(created.reservationCode, '2026-12-10');
+    expect(hidden).toMatchObject({
+      listed: 0,
+      listedWithHiddenFilter: 0,
+      monthTeams: 0,
+      monthBooked: 0,
+      inDayView: false,
+      detailStatus: 404,
+    });
+    const hiddenPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${hidden.row.id}/status`,
+      headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN, 'idempotency-key': randomUUID() },
+      payload: { version: hidden.row.version, status: 'CANCELLED' },
+    });
+    expect(hiddenPatch.statusCode).toBe(404);
+    // The hold still blocks the slot in staff capacity views (effective slots count live holds).
+    const slotsRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/slots/effective?branchIds=${branchId}&dateFrom=2026-12-10&dateTo=2026-12-10`,
+      headers: { cookie: adminCookie },
+    });
+    expect(slotsRes.statusCode).toBe(200);
+    expect(
+      slotsRes.json().data[0].slots.find((sl: { slotTime: string }) => sl.slotTime === '18:00').bookedTeams,
+    ).toBe(1);
+
     // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED
     const authRes = await app.inject({
       method: 'POST',
@@ -196,6 +250,15 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(authRes.json().data.status).toBe('CONFIRMED');
     expect(authRes.json().data.depositStatus).toBe('AUTHORIZED');
     expect(paymentAdapter.authorizedOrderIds).toContain(created.paypal.orderId);
+
+    // 2b. Once CONFIRMED it appears on every staff screen.
+    expect(await staffView(created.reservationCode, '2026-12-10')).toMatchObject({
+      listed: 1,
+      monthTeams: 1,
+      monthBooked: 1,
+      inDayView: true,
+      detailStatus: 200,
+    });
 
     // 3. Admin detail shows payment record & depositExpiresAt
     const listRes = await app.inject({
@@ -265,6 +328,14 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
 
     const expRes = await expirePendingPaymentsJob(db, clock, eventBus);
     expect(expRes.expiredReservations).toBe(1);
+    expect(await staffView('WBJ-EXP001', '2026-12-12')).toMatchObject({
+      row: { status: 'EXPIRED' },
+      listed: 0,
+      listedWithHiddenFilter: 0,
+      monthTeams: 0,
+      inDayView: false,
+      detailStatus: 404,
+    });
 
     // Seed a CONFIRMED + AUTHORIZED reservation visited 4 days ago (2026-12-01 vs 2026-12-05)
     const [oldRes] = await db

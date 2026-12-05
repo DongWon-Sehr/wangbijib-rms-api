@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.41  
-**최근작성일:** 2026.12.05 22:32:43  
+**버전:** Draft 0.42  
+**최근작성일:** 2026.12.06 02:00:09  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -722,6 +722,12 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/reservations/:id/email/correct-and-resend` | `MANAGER` | 바운스/오타 이메일 교정 + 새 관리 토큰 재발급(회전) + 확인 메일 재발송 |
 | `POST` | `/admin/reservations/:id/email/send-template` | `MANAGER` | 직원 수동 템플릿(`templateId`) 기반 고객 안내 메일 발송, 또는 확인 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) — 둘 중 정확히 하나 |
 
+- **직원 화면 노출 범위 (확정된 예약만):** 직원용 예약 API는 한 번이라도 `CONFIRMED` 가 된 예약(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 다룬다. 9인+ 결제 대기 임시 점유(`PENDING_PAYMENT`)와 결제 미완료·실패·이탈로 끝난 예약(`EXPIRED`)은 DB와 시스템 로그(`activity_logs`·`reservation_payments`·Webhook 로그)에만 남는다.
+  - `GET /admin/reservations`(목록·검색·건수), `GET /admin/calendar`, 중복 의심(`isDuplicateSuspect`·`duplicateCount`), 알림(Bell) 카운트·항목, `GET /admin/emails/bounced`에서 제외한다. `status` 필터에 `PENDING_PAYMENT`·`EXPIRED`를 넣어도 무시한다(이 값만 지정하면 결과 없음).
+  - `GET /admin/reservations/:id`, `PATCH /admin/reservations/:id`, `PATCH /admin/reservations/:id/status`, `POST /admin/reservations/:id/transfer`, `POST /admin/reservations/:id/read`는 해당 예약 ID에 **`404 NOT_FOUND`** 를 반환한다. 응답 `status`는 `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` 중 하나다.
+  - 신규 예약 텔레그램(`[신규]`)·SSE `RESERVATION_CHANGED`(`changeType: "CREATED"`)·활동 피드 `RESERVATION_CREATE`는 9인+ 예약의 경우 PayPal 가승인 확정(`CONFIRMED`) 시점에만 발생한다(결제 대기 생성 시 없음). 결제 대기 만료 시의 SSE(`changeType: "CANCELLED"`)는 슬롯 잔여 수 갱신용이며 목록에는 영향이 없다.
+  - **잔여 정원은 계속 임시 점유를 차감한다:** 결제 대기 건은 TTL 동안 실제로 슬롯을 막으므로 `GET /admin/slots/effective`(7.3절)의 `bookedTeams`(일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택의 잔여 수)는 미만료 `PENDING_PAYMENT`를 포함한다. 반면 `GET /admin/calendar`의 `bookedTeams`는 확정(`CONFIRMED`) 예약만 센다.
+
 ### 6.1 `GET /admin/events` (실시간 SSE 스트림)
 관리자 콘솔의 예약 목록·캘린더·알림 배지·슬롯 현황을 실시간 동기화하기 위한 **Fastify SSE (`text/event-stream`)** 엔드포인트다.
 - **인증 및 스코프:** `HttpOnly` Admin 세션 쿠키 기반 인증(`VIEWER` 이상). `ADMIN`은 전 지점 이벤트와 `USER_APPROVAL_CHANGED`를 수신하며, `MANAGER`/`VIEWER`는 본인에게 할당된 지점(`user_branch_permissions`) 관련 이벤트만 필터링해 수신한다.
@@ -744,7 +750,7 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
 ```
 
 ### 6.2 `GET /admin/notifications/counts` 및 `GET /admin/notifications/items`
-권한 내 지점을 기준으로 GNB 알림(Bell) 배지 카운트 조회와 드롭다운 항목 리스트 조회를 분리해 제공한다. 결제 대기(`PENDING_PAYMENT`) 예약은 알림(Bell)에 포함하지 않고 예약 목록의 상태 필터로 관리한다. `pendingApprovalUsers`는 `ADMIN`에게만 노출한다(비 `ADMIN`은 카운트 `0`, 항목 조회 시 빈 배열 반환).
+권한 내 지점을 기준으로 GNB 알림(Bell) 배지 카운트 조회와 드롭다운 항목 리스트 조회를 분리해 제공한다. 결제 대기(`PENDING_PAYMENT`)·만료(`EXPIRED`) 예약은 알림(Bell)·예약 목록 어디에도 노출하지 않는다(6장 직원 화면 노출 범위). 반송·텔레그램 실패 카운트는 방문 예정 `CONFIRMED` 예약 기준이다. `pendingApprovalUsers`는 `ADMIN`에게만 노출한다(비 `ADMIN`은 카운트 `0`, 항목 조회 시 빈 배열 반환).
 
 #### `GET /admin/notifications/counts`
 **Response `200 OK`**
@@ -825,11 +831,11 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `view`: `month` (기본) | `week` | `day`
   - `dateFrom`, `dateTo`: `YYYY-MM-DD` (필수; 허용 범위: `month` 최대 42일, `week` 최대 7일, `day` 단일 1일 — 초과 시 `400 VALIDATION_ERROR`)
   - `branchIds`: 콤마 구분 지점 ID 다중 필터 (생략 시 권한 내 전체 지점, 단일 `branchId` 별칭 허용)
-  - `status`: 콤마 구분 다중 필터 (기본 `CONFIRMED,PENDING_PAYMENT,NO_SHOW`)
+  - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `NO_SHOW` | `CANCELLED` (기본 `CONFIRMED,NO_SHOW`; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위)
 - **월간(`view=month`) 집계 규칙:**
   - `days[]`는 예약 유무와 관계없이 `dateFrom`~`dateTo`의 **모든 날짜** 를, 각 날짜의 `byBranch[]`는 필터(권한) 내 **모든 지점** 을(`display_order` 순) 담는다. 예약이 없으면 건수·인원은 `0`이다.
   - `slotCapacity`: 그 날짜·지점의 유효 슬롯 수용 팀 수 합계 — `GET /admin/slots/effective`(7.3절)와 같은 규칙(영업시간 → 공휴일이면 `holiday_uses_sunday_hours` 시 일요일 영업시간 → `slot_overrides` > `slot_defaults`)의 `effectiveCapacity` 합. 휴무일·휴무 처리된 공휴일은 `0`.
-  - `bookedTeams`: `CONFIRMED`·`PENDING_PAYMENT` 예약 수(`status` 필터 적용), `hasSlotOverride`: 그 날짜·지점에 `slot_overrides` 행이 하나라도 있으면 `true`.
+  - `bookedTeams`: `CONFIRMED` 예약 수(`status` 필터 적용, 결제 대기 임시 점유 제외 — 임시 점유까지 차감한 잔여 수는 `GET /admin/slots/effective`), `hasSlotOverride`: 그 날짜·지점에 `slot_overrides` 행이 하나라도 있으면 `true`.
 
 **Response `200 OK` (`view=month` — 일자별 총계 및 지점별 슬롯 점유율)**
 ```json
@@ -848,12 +854,11 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
             "branchId": "11111111-1111-4111-8111-111111111101",
             "branchNameKo": "왕비집 명동 센터점",
             "confirmedCount": 14,
-            "pendingPaymentCount": 1,
             "noShowCount": 0,
             "cancelledCount": 2,
             "totalPax": 54,
             "authorizedDepositCount": 3,
-            "bookedTeams": 15,
+            "bookedTeams": 14,
             "slotCapacity": 30,
             "hasSlotOverride": true
           }
@@ -908,7 +913,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `branchIds`: 콤마 구분 지점 ID 다중 필터 (생략 시 권한 내 전체 지점, 단일 `branchId` 별칭 허용)
   - `dateType`: `reserved` (기본, 방문일 기준) | `created` (예약생성일 기준)
   - `dateFrom`, `dateTo`: `YYYY-MM-DD` (날짜 범위)
-  - `status`: 콤마 구분 다중 필터 (예: `CONFIRMED,PENDING_PAYMENT,NO_SHOW`)
+  - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `NO_SHOW` | `CANCELLED` (생략 시 세 상태 전체; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위)
   - `depositStatus`: 콤마 구분 다중 필터
   - `emailBounceStatus`: `NONE` | `BOUNCED` | `CORRECTED`
   - `telegramStatus`: 콤마 구분 다중 필터 `PENDING` | `SENT` | `PARTIAL_FAILED` | `FAILED` | `SKIPPED` (예: `FAILED,PARTIAL_FAILED` — 콘솔 `텔레그램 실패` 칩). 응답 행의 `telegramStatus`와 같은 규칙으로 판정하며, 허용 외 값은 `400 VALIDATION_ERROR`
@@ -1485,7 +1490,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ```
 - `source`: `OVERRIDE` | `DEFAULT` | `OPERATING_HOURS`
 - `slots`는 해당 지점의 `slot_defaults` 시각 전체를 반환한다. 정기 휴무·영업시간 외·브레이크타임(공휴일 일요일 영업시간 적용 포함) 시각은 `effectiveCapacity = 0`, `source = OPERATING_HOURS`이며 오버라이드보다 우선한다.
-- `bookedTeams`: `CONFIRMED` + 결제 대기 TTL이 남은 `PENDING_PAYMENT` 예약 수(고객 가용 슬롯 조회와 같은 기준).
+- `bookedTeams`: `CONFIRMED` + 결제 대기 TTL이 남은 `PENDING_PAYMENT` 예약 수(고객 가용 슬롯 조회와 같은 기준). 결제 대기 건 자체는 직원 화면에 노출하지 않지만(6장) 슬롯을 실제로 막으므로 잔여 정원에는 차감한다.
 - 기간은 최대 42일(초과·역순 시 `400 VALIDATION_ERROR`), 미허용 지점 지정 시 `403 FORBIDDEN_BRANCH`.
 
 ### 7.4 공휴일 (`/api/v1/admin/holidays`)
@@ -1577,7 +1582,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 |---|---|---|---|
 | `GET` | `/admin/emails/bounced` | `VIEWER` | 반송(Bounce)·발송 실패 예약 목록 및 오타 교정 추천 도메인 조회 (`?branchIds=&resolved=false`, 단일 `branchId` 별칭 허용) |
 
-- `resolved=false`(기본): 현재 `guest_email`로 보낸 최신 메일이 `BOUNCED` 또는 `FAILED`인 예약. `resolved=true`: 이전 주소에서 반송된 뒤 교정된(`CORRECTED`) 예약.
+- `resolved=false`(기본): 현재 `guest_email`로 보낸 최신 메일이 `BOUNCED` 또는 `FAILED`인 예약. `PENDING_PAYMENT`·`EXPIRED` 예약(예: 지연 승인 해제 메일 `PAYMENT_EXPIRED_VOIDED` 반송)은 제외한다(6장 직원 화면 노출 범위). `resolved=true`: 이전 주소에서 반송된 뒤 교정된(`CORRECTED`) 예약.
 - 응답 항목: `reservationId`, `reservationCode`, `branchId`, `branchNameKo`, `reservedDate`, `slotTime`, `reservationStatus`, `guestName`, `guestEmail`, `emailBounceStatus`(`BOUNCED` \| `FAILED` \| `CORRECTED`), `failedRecipientEmail`, `errorMessage`, `failedAt`, `suggestedEmail`(미해결 건만, 없으면 `null`). 최근 방문일 순 최대 500건.
 
 ### 8.3 사용자 및 가입 승인·지점 권한 관리 (`/api/v1/admin/users/...`)

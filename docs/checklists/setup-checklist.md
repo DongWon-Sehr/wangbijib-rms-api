@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.05 22:55:34  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.06 02:10:06  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -85,6 +85,7 @@
   - [x] `dev`: 로컬 시드 파일을 `/opt/wangbijib/seed/`(`ubuntu` 소유 `700`, 파일 `600`)로 복사 → `docker compose run --rm --no-deps -T --user root api-dev node dist/scripts/seed.js` 실행 *(2026.12.04)* — `seed` 폴더가 없으면 첫 배포 때 Docker가 root 소유로 만들므로 미리 만들어 둘 것
 - [ ] **Cloudflare 무료 계정 세팅 (Pages · R2 · Turnstile)** *(Turnstile · R2 2026.12.02 완료)*
   - [x] **Turnstile:** `wangbijib-rms-booking` 위젯 생성 (`booking.`, `dev-booking.`, `localhost`, `Managed`) → 로컬 `.env` `TURNSTILE_SECRET_KEY` 확보
+    - 로컬 UI 검토용으로 허용 호스트에 `127.0.0.1` 추가(2026.12.06, 운영·dev 위젯 공용) — 운영 오픈 전 제거(3절 전환 준비)
   - [x] **R2:** 백업 버킷 생성 (`APAC`, `Standard`, 전체 객체 30일 자동 삭제 규칙 적용)
   - [ ] **Pages:** `wangbijib-rms-booking`, `wangbijib-rms-console` 프로젝트 생성 및 GitHub 연결 *(프론트 스캐폴딩 직후 연결 예정)*
   - [x] **R2 API 토큰:** Account API token(Object Read & Write, 백업 버킷 한정, TTL Forever) 발급 → `R2_ENDPOINT`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY` 확보 *(2026.12.04 완료)*
@@ -135,6 +136,7 @@
   - [ ] 레거시 스프레드시트에서 시트별 CSV(`branch`·`user`·`user_branch_permission`·`mail_template`·`reservation`·`activity_log`·`Responses`) 내보내기 → `prod` 서버 `/opt/wangbijib/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음)
   - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
+  - [ ] *(오픈 전)* Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용) — `localhost`는 로컬 개발용으로 유지 여부를 함께 판단
   - [ ] **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — 보증금은 가승인(카드 홀드)이라 대부분 비용이 들지 않는다. 본인 실제 카드로 진행하고 Sandbox 대신 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
     1. 가승인 → 해제 (비용 $0): 9인 이상 예약 생성 → 4단계 PayPal 결제 → 예약 확정·카드 홀드 $100 확인(카드 앱·PayPal 활동 내역) → 콘솔 보증금 영역 `[해제]` → 홀드 해제·고객 메일·`[보증금]` 텔레그램 `가승인 취소` 확인
     2. 결제 시간 초과 (비용 $0): 4단계에서 10분 카운트다운이 끝날 때까지 기다린 뒤 만료 화면 확인 → 카드에 홀드가 생기지 않았는지 확인

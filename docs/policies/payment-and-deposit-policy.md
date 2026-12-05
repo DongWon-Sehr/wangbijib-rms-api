@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.05 22:27:10  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.06 02:10:06  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -91,10 +91,11 @@ sequenceDiagram
 - **신규 예약 (`PENDING_PAYMENT`):** 10분(`reservations.pending_expires_at`)이 경과하면 슬롯 점유는 즉시 해제되며, 정리 배치에 의해 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`로 확정된다.
 - **증원 재가승인(교체) (`INCREMENTAL`):** 10분(`reservation_payments.pending_expires_at`)이 경과하거나 고객이 결제 중 이탈하면 해당 교체 주문 행만 `status = 'EXPIRED'`로 전환되며, **기존 확정 예약(원래 인원·일시·원래 가승인)은 전혀 훼손되지 않고 그대로 유지** 된다.
 - **TTL 상수:** 결제 대기 시간은 코드 상수 `PAYMENT_TTL_MINUTES = 10`(`src/config/constants.ts`) 하나로 관리하며, 신규 예약(`pending_expires_at`)과 증원 재가승인(교체) 주문(`reservation_payments.pending_expires_at`) 생성에 공통 사용한다(환경변수 아님). Booking Step 4는 생성 응답의 `paymentExpiresAt`으로 남은 시간 카운트다운을 표시한다.
+- **Booking Step 4 위약금 동의 게이팅:** 4단계 위약금 표 아래 필수 동의 체크 전에는 PayPal 버튼을 비활성화(SDK `actions.disable()`)해 결제 창이 열리지 않으며, 체크 전 클릭 시 동의 안내를 표시한다. 서버 측 검증은 바뀌지 않는다([booking-spec.md](https://github.com/DongWon-Sehr/wangbijib-rms-booking/blob/dev/docs/booking-spec.md) Step 4).
 - **지연 승인 방어 (`authorize` / `authorize-additional`):** 만료 이후 고객의 승인 확정 요청이 도착하면(예약이 `EXPIRED`·`CANCELLED`이거나 `pending_expires_at <= NOW()`), 백엔드는 **PayPal `Authorize Order`를 호출하지 않는다.** `AUTHORIZE` intent 주문은 고객이 PayPal에서 승인만 하고 서버가 authorize하지 않으면 카드 홀드가 생기지 않으므로 해제할 가승인도 없다.
   1. 해당 예약은 만료 배치와 동일하게 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, 결제 행(`CREATED`)은 `EXPIRED`로 즉시 정리하고 감사 로그(`PAYMENT_EXPIRE`)를 남긴다. (증원 재가승인(교체)이면 교체 주문 행만 `EXPIRED`이며 기존 확정 예약·기존 가승인은 그대로다.)
   2. `PAYPAL_VOID` 작업과 고객 안내 메일(`PAYMENT_EXPIRED_VOIDED`)은 만들지 않는다.
-  3. 고객에게 **`409 PAYMENT_TTL_EXPIRED`** 를 반환하며, Booking은 *"결제 시간이 지나 예약이 완료되지 않았습니다. 청구된 금액은 없습니다. 다시 예약해 주세요."* 취지로 안내한다.
+  3. 고객에게 **`409 PAYMENT_TTL_EXPIRED`** 를 반환하며, Booking은 *"결제 시간이 지나 예약이 완료되지 않았습니다. 청구된 금액은 없습니다."* 취지로 안내한다(카운트다운 `00:00` 도달 시도 같음). 고객이 **예약 시간 다시 확인하기** 를 누르면 결제 대기 상태를 지우고 새 `Idempotency-Key` 로 **Step 2** 에 돌아가 가용 슬롯을 다시 조회한다 — 이전 시간이 아직 `AVAILABLE` 이면 선택 유지, 마감이면 선택 해제 + `SLOT_FULL` 안내. Step 3 입력 정보(이름·이메일·전화·요청사항)는 유지되고 동의 체크는 다시 받는다(booking #30).
 - **안전망 (`PAYMENT.AUTHORIZATION.CREATED` Webhook):** 그럼에도 만료된 주문에 가승인이 뒤늦게 성사된 것이 Webhook으로 확인되면(결제 행 `EXPIRED`, 또는 `CREATED`인데 TTL 경과·예약 `EXPIRED`/`CANCELLED`), 백엔드는 **`PAYPAL_VOID` outbox 작업을 기록하고 즉시 실행** 해 해당 `authorizationId`를 자동 해제하고(실패 시 `process-outbox` 재시도) 감사 로그(`PAYMENT_LATE_AUTH_VOIDED`)를 남긴다. 신규 예약(`INITIAL`) 주문이면 Void 성공 후 `PAYMENT_EXPIRED_VOIDED` 안내 메일을 발송한다.
 
 ### 3.3 `authorized_amount`, `captured_amount` 및 위약금 메타데이터 분리 관리
