@@ -63,6 +63,14 @@ export function sanitizeHttpsUrl(url: string | null | undefined): string {
   return escapeHtml(encodeURI(trimmed));
 }
 
+/** Telegram HTML line linking the console users tab (approve/reject). https only: local/http origins get plain text (">" pre-escaped). */
+export function consoleUserApprovalLine(consoleOrigin: string | undefined): string {
+  const href = consoleOrigin?.startsWith('https://')
+    ? sanitizeHttpsUrl(`${consoleOrigin.replace(/\/$/, '')}/settings?tab=users`)
+    : '';
+  return href ? `<a href="${href}">승인 페이지 열기</a>` : '콘솔 설정 &gt; 사용자에서 승인·거절해 주세요.';
+}
+
 function formatUsd(amount?: number): string {
   return `$${Number(amount ?? 0).toFixed(0)} USD`;
 }

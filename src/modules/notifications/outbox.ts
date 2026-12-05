@@ -94,6 +94,7 @@ export async function sendSystemAlertTelegram(
   deps: Pick<OutboxDeps, 'db' | 'telegram' | 'clock'>,
   eventType: string,
   text: string,
+  parseMode?: 'HTML',
 ): Promise<void> {
   try {
     const channels = await deps.db.select().from(telegramChannels);
@@ -107,6 +108,7 @@ export async function sendSystemAlertTelegram(
       const res = await deps.telegram.sendMessage({
         chatId: targetChat,
         text,
+        ...(parseMode ? { parseMode } : {}),
         targetLabel: 'ALERT',
       });
       await deps.db.insert(telegramLogs).values({

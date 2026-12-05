@@ -191,6 +191,10 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
     const alert = telegram.sent.find((m) => m.text.startsWith('[업무] 관리자 가입 승인 대기'));
     expect(alert).toMatchObject({ chatId: '-100alert' });
     expect(alert!.text).toContain('종로점 매니저');
+    // HTML mode; the local http console origin gets the plain-text instruction instead of a link.
+    expect(alert!.parseMode).toBe('HTML');
+    expect(alert!.text).not.toContain('<a');
+    expect(alert!.text).toContain('콘솔 설정 &gt; 사용자에서 승인·거절해 주세요.');
     const tLogs = await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'USER_SIGNUP_PENDING'));
     expect(tLogs).toHaveLength(1);
 

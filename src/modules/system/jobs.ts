@@ -16,6 +16,7 @@ import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 import { syncPublicHolidaysFromApi } from '../admin-ops/service.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { sendSystemAlertTelegram } from '../notifications/outbox.js';
+import { consoleUserApprovalLine, escapeHtml } from '../notifications/templates.js';
 import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
 
 // Daily maintenance jobs (backend-architecture.md 6.2). Every job selects "due and not yet processed"
@@ -54,6 +55,7 @@ export async function purgeRejectedUsersJob(
   db: Db,
   clock: ClockPort,
   telegram: TelegramNotifierPort,
+  consoleOrigin?: string,
 ) {
   const now = clock.now();
   const day7 = new Date(now.getTime() - 7 * DAY_MS);
@@ -72,11 +74,14 @@ export async function purgeRejectedUsersJob(
     .from(adminUsers)
     .where(and(...remindConds));
   if (toRemind.length) {
-    const lines = toRemind.map((u) => `- ${u.name} (${u.email ?? '이메일 미확인'}) · 신청 ${formatKstDate(u.createdAt)}`);
+    const lines = toRemind.map(
+      (u) => `- ${escapeHtml(u.name)} (${escapeHtml(u.email ?? '이메일 미확인')}) · 신청 ${formatKstDate(u.createdAt)}`,
+    );
     await sendSystemAlertTelegram(
       { db, telegram, clock },
       PENDING_REMINDER_EVENT,
-      `[업무] 관리자 가입 승인 대기 7일 경과 (${toRemind.length}명)\n${lines.join('\n')}\n30일 경과 시 자동 거절됩니다.`,
+      `[업무] 관리자 가입 승인 대기 7일 경과 (${toRemind.length}명)\n${lines.join('\n')}\n30일 경과 시 자동 거절됩니다.\n${consoleUserApprovalLine(consoleOrigin)}`,
+      'HTML',
     );
   }
 

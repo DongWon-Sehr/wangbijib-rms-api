@@ -83,7 +83,7 @@ describe('system batch jobs (PostgreSQL)', () => {
     const telegram = new FakeTelegramAdapter();
     const [p8] = await db
       .insert(adminUsers)
-      .values({ name: 'Pending8', email: 'p8@x.com', createdAt: daysAgo(8) })
+      .values({ name: 'Pending8 <b>&', email: 'p8@x.com', createdAt: daysAgo(8) })
       .returning();
     await db.insert(adminUsers).values({ name: 'Pending2', email: 'p2@x.com', createdAt: daysAgo(2) });
     const [p31] = await db.insert(adminUsers).values({ name: 'Pending31', email: 'p31@x.com', createdAt: daysAgo(31) }).returning();
@@ -102,11 +102,13 @@ describe('system batch jobs (PostgreSQL)', () => {
       targetSummary: 'OldReject (old@x.com)',
     });
 
-    const r1 = await purgeRejectedUsersJob(db, clock, telegram);
+    const r1 = await purgeRejectedUsersJob(db, clock, telegram, 'https://console.example.com');
     expect(r1).toEqual({ reminded: 2, autoRejected: 1, deleted: 1 }); // p8 + p31 reminded, p31 then rejected
     expect(telegram.sent).toHaveLength(1);
+    expect(telegram.sent[0]!.parseMode).toBe('HTML');
     expect(telegram.sent[0]!.text).toContain('[업무]');
-    expect(telegram.sent[0]!.text).toContain('Pending8');
+    expect(telegram.sent[0]!.text).toContain('Pending8 &lt;b&gt;&amp;');
+    expect(telegram.sent[0]!.text).toContain('<a href="https://console.example.com/settings?tab=users">승인 페이지 열기</a>');
     expect(telegram.sent[0]!.text).not.toContain('Pending2');
 
     const [rejected] = await db.select().from(adminUsers).where(eq(adminUsers.id, p31!.id));

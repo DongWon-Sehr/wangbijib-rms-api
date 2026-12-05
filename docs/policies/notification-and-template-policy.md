@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.05 17:59:38  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.05 18:12:59  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -31,6 +31,7 @@
 | **알림 채널** (본사) | DB `telegram_channels.code = 'ALERT'` (`ADMIN` 전용 조회·수정) | `ALERT` | 누군가의 확인·조치가 필요한 경보. 본문 첫 줄에 태그를 붙인다 |
 
 - **`[업무]` 태그 (직원 조치 필요):** 관리자 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 이메일 반송(바운스), 위약금 매입 거절(`CAPTURE_DECLINED`), 보증금 환불(`Refund`) 실행, 지연 승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`).
+  - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users`)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
 - **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, 배치 실패, PayPal 가승인 만료(`PAYMENT.AUTHORIZATION.EXPIRED` — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 생략하고 구조화 에러 로그를 남기며, 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
@@ -50,7 +51,7 @@
 
 | 출처 태그 | 보내는 곳 | 대상·요약 예시 |
 |---|---|---|
-| `[Github]` | GitHub Actions `deploy.yml`의 `notify` 작업 (dev·prod 배포 결과) | `[Github] ✅ API dev 배포 성공` / `[Github] ❌ API prod 배포 실패 (롤백 확인 필요)` + `커밋:` · `실행자:` · 실행 링크 |
+| `[Github]` | GitHub Actions `deploy.yml`의 `notify` 작업 (dev·prod 배포 결과) | `[Github] ✅ API dev 배포 성공` / `[Github] ❌ API prod 배포 실패 (롤백 확인 필요)` + PR 제목 `(#번호)`(PR 링크) · `실행자: <계정> · <SHA>` · `실행 로그 보기` 링크 ([infrastructure.md](../architecture/infrastructure.md) 7.1절) |
 | `[UptimeRobot]` | UptimeRobot 텔레그램 연동 (`/health` 다운·복구) | 메시지 본문은 UptimeRobot이 정한 형식이라 바꿀 수 없다. 대신 UptimeRobot 봇 이름으로 구분한다(선택 연동, 세팅 체크리스트) |
 | `[DEV]` | API 앱의 `DevGuardTelegramAdapter`가 `local`·`dev`에서 가로챈 앱 알림 (예약·보증금·`[업무]`·`[시스템]` 경보) | 운영과 같은 원본 메시지 앞에 `[DEV] ` 접두어만 붙인다(이미 `[DEV]`로 시작하면 그대로). 원래 대상 채널(`BRANCH`/`HQ`/`ALERT`)·환경 줄은 붙이지 않으므로 원래 대상은 `telegram_logs.target_type`으로 확인한다. 위 공통 형식(상태 이모지 줄)으로 감싸지 않는다 |
 

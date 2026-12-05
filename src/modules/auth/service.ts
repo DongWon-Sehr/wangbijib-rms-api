@@ -13,6 +13,7 @@ import type { OAuthPort } from '../../ports/oauth.port.js';
 import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { sendSystemAlertTelegram } from '../notifications/outbox.js';
+import { consoleUserApprovalLine, escapeHtml } from '../notifications/templates.js';
 import { issueOAuthState, verifyOAuthState } from './oauth-state.js';
 import { createAdminSession, type AdminPrincipal } from './session.js';
 
@@ -24,6 +25,8 @@ export interface AuthServiceDeps {
   bootstrapAdminEmail?: string;
   /** HQ/ALERT channel for the `[업무]` pending-signup alert (backend-architecture.md 6.2). */
   telegram?: TelegramNotifierPort;
+  /** Console origin for the alert's approval-page link (https only). */
+  consoleOrigin?: string;
 }
 
 export function startOAuthFlow(
@@ -172,7 +175,8 @@ export async function completeOAuthLogin(
     await sendSystemAlertTelegram(
       { db: deps.db, telegram: deps.telegram, clock: deps.clock },
       'USER_SIGNUP_PENDING',
-      `[업무] 관리자 가입 승인 대기\n이름: ${user.name}\n이메일: ${user.email ?? '(미확인)'}\n가입 경로: ${profile.provider}\n콘솔 설정 > 사용자에서 승인·거절해 주세요.`,
+      `[업무] 관리자 가입 승인 대기\n이름: ${escapeHtml(user.name)}\n이메일: ${escapeHtml(user.email ?? '(미확인)')}\n가입 경로: ${escapeHtml(profile.provider)}\n${consoleUserApprovalLine(deps.consoleOrigin)}`,
+      'HTML',
     );
   }
 

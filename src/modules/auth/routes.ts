@@ -122,6 +122,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
               appSecret: opts.appSecret,
               ...(opts.bootstrapAdminEmail ? { bootstrapAdminEmail: opts.bootstrapAdminEmail } : {}),
               ...(opts.telegram ? { telegram: opts.telegram } : {}),
+              consoleOrigin: opts.consoleOrigin,
             },
             {
               provider,
