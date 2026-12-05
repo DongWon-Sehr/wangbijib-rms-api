@@ -28,6 +28,7 @@ import {
   calcDepositUsd,
   calcReauthorizationAmountUsd,
   diffCalendarDays,
+  type PaymentTestDeposit,
 } from '../payments/policy.js';
 import {
   addDaysYmd,
@@ -64,6 +65,7 @@ export interface ManageServiceDeps {
   botProtection: BotProtectionPort;
   payment?: PaymentProviderPort;
   notifications?: NotificationRuntimeConfig;
+  paymentTestDeposit?: PaymentTestDeposit;
 }
 
 type LoadedReservation = NonNullable<Awaited<ReturnType<typeof findReservationWithBranchById>>>;
@@ -238,7 +240,7 @@ export async function patchManageReservation(
         'Date changes are not available within 2 days of a visit with a deposit hold. Please contact the restaurant.',
       );
     }
-    const paxReauth = nextPax > r.pax && calcDepositUsd(nextPax) > currentAuthorizedUsd;
+    const paxReauth = nextPax > r.pax && calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > currentAuthorizedUsd;
     // The hold must outlive the no-show window: the (newDate + 3d) 04:00 KST auto-void runs before expiry.
     const dateReauth =
       dateChanged &&
@@ -289,7 +291,7 @@ export async function patchManageReservation(
         branch: b,
         reauthorizationReason,
         currentAuthorizedUsd,
-        newDepositAmountUsd: calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd),
+        newDepositAmountUsd: calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd, r.guestEmail, deps.paymentTestDeposit),
         pendingChanges: {
           reservedDate: nextDate,
           slotTime: toHHMM(nextSlotSec),

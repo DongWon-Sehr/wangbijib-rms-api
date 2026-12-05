@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.43  
-**최근작성일:** 2026.12.06 02:48:29  
+**버전:** Draft 0.44  
+**최근작성일:** 2026.12.06 08:32:00  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -122,6 +122,7 @@
   - `9 ~ 19명`: `$100 USD`
   - `20 ~ 79명`: `$100 + ceil((pax - 19) / 10) * $100` (예: 20명 `$200`, 30명 `$300`, 79명 `$700`)
   - `80명 이상`: 요청 거부 (`400 MAX_PAX_EXCEEDED`)
+  - *(실카드 테스트 전용)* 게스트 이메일이 `PAYMENT_TEST_EMAILS`에 있으면 9인 이상 보증금을 `PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`)로 대체한다. 생성·홀드 재사용·증원 재가승인 응답의 `depositAmountUsd`/`newDepositAmountUsd`에 반영되며, 공개 가용성 응답은 구간 금액을 유지한다([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절).
 - **지점별 상한:** 전역 상한(79명)과 별개로 지점의 `maxPax`를 초과하면 `400 MAX_PAX_EXCEEDED`를 반환한다.
 - **결제 대기 TTL (10분):**
   - 신규 9인 이상 예약 생성 시 `PENDING_PAYMENT` 상태로 10분간 슬롯을 임시 점유하며, 10분 내 `authorize`가 완료되지 않으면 `status = "EXPIRED"`, `depositStatus = "EXPIRED"`로 자동 만료(슬롯 반환)된다.

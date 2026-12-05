@@ -89,6 +89,16 @@ export async function buildApp(deps: AppDeps) {
   });
   const eventBus = deps.eventBus ?? new AppEventBus();
 
+  const paymentTestDeposit = env.PAYMENT_TEST_EMAILS.length
+    ? { emails: new Set(env.PAYMENT_TEST_EMAILS), usd: env.PAYMENT_TEST_DEPOSIT_USD }
+    : undefined;
+  if (paymentTestDeposit) {
+    // Count only: the emails are PII (payment-and-deposit-policy.md 2.1.1).
+    app.log.warn(
+      `payment test deposit override active for ${paymentTestDeposit.emails.size} email(s) ($${paymentTestDeposit.usd})`,
+    );
+  }
+
   const notificationConfig: NotificationRuntimeConfig | undefined = deps.db
     ? {
         manageTokenSecret: env.MANAGE_TOKEN_SECRET,
@@ -193,6 +203,7 @@ export async function buildApp(deps: AppDeps) {
     rateLimiter,
     payment: adapters.payment,
     ...(notificationConfig ? { notifications: notificationConfig } : {}),
+    ...(paymentTestDeposit ? { paymentTestDeposit } : {}),
   });
   await app.register(publicManageRoutes, {
     ...(deps.db ? { db: deps.db } : {}),
@@ -203,6 +214,7 @@ export async function buildApp(deps: AppDeps) {
     rateLimiter,
     payment: adapters.payment,
     ...(notificationConfig ? { notifications: notificationConfig } : {}),
+    ...(paymentTestDeposit ? { paymentTestDeposit } : {}),
   });
 
   await app.register(adminAuthRoutes, {

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.19  
-**최근작성일:** 2026.12.06 02:48:29  
+**버전:** Draft 0.20  
+**최근작성일:** 2026.12.06 08:32:00  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -42,6 +42,15 @@
 
 > 지점별 `branches.max_pax`가 79명보다 작은 경우 해당 지점 상한을 초과하는 인원은 보증금 구간과 무관하게 `400 MAX_PAX_EXCEEDED`로 차단한다.
 > 관리자 수동 생성 예약(`POST /admin/reservations`)은 위 구간과 무관하게 보증금을 적용하지 않고(`deposit_status = 'NA'`) 즉시 `CONFIRMED`로 생성한다([reservation-and-slot-policy.md](./reservation-and-slot-policy.md) 5.3.1절).
+
+#### 2.1.1 실카드 소액 테스트 오버라이드 (`PAYMENT_TEST_EMAILS`)
+
+운영(PayPal `live`)에서 `$100` 이상 홀드 없이 노쇼 100% 승인·D-2 취소 50% 부분 승인·환불을 실카드로 검증하기 위한 임시 장치다.
+
+- **조건:** 예약 게스트 이메일(trim + 소문자 정규화)이 `PAYMENT_TEST_EMAILS`(쉼표 구분, 기본 빈 값) 목록에 있고 `pax >= 9`이면 보증금을 구간 금액 대신 `PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`)로 산정한다. 8인 이하는 그대로 `$0`.
+- **적용 지점:** 서버가 금액을 결정하며 클라이언트가 보낸 금액은 어디에도 쓰지 않는다. 공개 예약 생성(`PENDING_PAYMENT` 홀드 + PayPal 주문 금액), `resumePendingToken` 재사용 갱신, 인원 증가 재승인 판단·금액(3.4절, 기존 가승인액 미만으로는 줄이지 않음)에 동일하게 적용된다. 위약금·승인·환불 금액은 저장된 가승인액에서 파생되므로 자동으로 따라간다(예: `$2` 홀드의 D-2 취소 50% = `$1.00`).
+- **미적용:** 공개 가용성(`depositAmountUsd`)은 이메일을 알기 전이므로 구간 금액을 그대로 보여 준다(예약 화면 Step 3 예상 금액도 동일). 생성 응답·결제 단계부터는 서버의 실제 금액이 표시된다.
+- **운영 수칙:** 목록이 비어 있지 않으면 부팅 시 `WARN` 로그(`payment test deposit override active for N email(s)`, 이메일 자체는 PII라 기록하지 않음)를 남긴다. 게스트 이메일은 검증되지 않으므로 변수가 설정된 동안에는 목록의 이메일을 아는 누구나 테스트 금액으로 예약할 수 있다. **테스트 시간 외에는 반드시 비워 두고**, 고객 오픈 전 비운 뒤 재시작한다([setup-checklist.md](../checklists/setup-checklist.md) 운영 실결제 검증).
 
 ---
 

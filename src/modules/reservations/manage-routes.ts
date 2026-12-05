@@ -26,6 +26,7 @@ import {
   patchManageReservation,
   resendManageLinks,
 } from './manage-service.js';
+import type { PaymentTestDeposit } from '../payments/policy.js';
 import { normalizeGuestEmail } from './policy.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -39,6 +40,7 @@ export interface PublicManageRoutesOptions {
   rateLimiter: RateLimiter;
   payment?: PaymentProviderPort;
   notifications?: NotificationRuntimeConfig;
+  paymentTestDeposit?: PaymentTestDeposit;
 }
 
 export const publicManageRoutes: FastifyPluginAsyncZod<PublicManageRoutesOptions> = async (
@@ -62,6 +64,7 @@ export const publicManageRoutes: FastifyPluginAsyncZod<PublicManageRoutesOptions
       botProtection: opts.botProtection,
       ...(opts.payment ? { payment: opts.payment } : {}),
       ...(opts.notifications ? { notifications: opts.notifications } : {}),
+      ...(opts.paymentTestDeposit ? { paymentTestDeposit: opts.paymentTestDeposit } : {}),
     };
   };
 

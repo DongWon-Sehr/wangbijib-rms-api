@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.12.06 02:45:09  
+**버전:** Draft 0.16  
+**최근작성일:** 2026.12.06 08:32:00  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -213,6 +213,7 @@
 |---|---|
 | **`APP_SECRET` 및 `TRUST_PROXY`** | - `APP_SECRET`: 최소 32바이트 이상 암호학적 랜덤 키 (쿠키/OAuth `state` 서명 및 예약 세션 토큰(`X-Booking-Session`) HMAC 서명용, `prod`/`dev` 분리). 미설정 시 부팅 실패.<br>- `TRUST_PROXY`: Caddy 리버스 프록시 뒤인 서버(`prod`/`dev`)는 `true`, 로컬은 `false`로 명시적으로 설정하여 클라이언트의 `X-Forwarded-For` 헤더 스푸핑 및 Rate Limit 우회를 차단 |
 | **Pino 구조화 로그 PII 레닥션** | `pino` 로거의 `redact` 옵션으로 다음 경로(camelCase·snake_case 모두)를: `req.headers.authorization`, `req.headers.cookie`, `req.headers["x-booking-session"]`, `res.headers["set-cookie"]`, `*.guestEmail`, `*.guest_email`, `*.guestPhone`, `*.guest_phone`, `*.guestName`, `*.guest_name`, `*.email`, `*.phone`, `*.manageToken`, `*.manage_token`, `*.turnstileToken`, `*.turnstile_token`, `*.token`, `*.password`, `*.secret`, `*.apiKey`, `*.api_key` — 자동 `[REDACTED]` 처리하여 평문 PII·토큰이 컨테이너 로그 파일에 남지 않도록 강제. 요청 로그의 `req.url`에 들어 있는 관리 토큰(`/public/manage/:token/...`)도 직렬화 시 `[REDACTED]`로 치환한다 |
+| **실카드 테스트 보증금 오버라이드 (`PAYMENT_TEST_EMAILS`)** | 목록의 게스트 이메일로 9인 이상 예약 시 보증금이 `PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`)로 낮아진다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 2.1.1절). 게스트 이메일은 검증하지 않으므로 값이 설정된 동안에는 목록의 이메일을 아는 누구나 테스트 금액으로 예약할 수 있다. 운영 실결제 검증 시간에만 설정하고 그 외에는 **반드시 빈 값** 으로 둔다. 값이 있으면 부팅 시 `WARN`(이메일 수만, 주소는 기록하지 않음)을 남긴다 |
 | **운영 `/openapi.json` 차단** | `APP_ENV === 'prod'` 환경에서는 `/openapi.json` 및 OpenAPI 문서 UI 라우트를 등록하지 않음(`404 NOT_FOUND`)으로써 내부 API 스키마 노출을 차단. (`local`·`dev` 환경에서만 계약 생성·검증용으로 활성화) |
 | **CI/CD 배포 접속 (Tailscale 사설망)** | OCI VM의 SSH 포트(`22/tcp`)는 공용 인터넷(`0.0.0.0/0`)에 개방하지 않는다. GitHub Actions 배포 파이프라인은 **Tailscale OAuth client** (태그 `tag:ci-prod` / `tag:ci-dev`)로 사설망에 임시 합류한 뒤, VM의 Tailscale IP로 **일반 SSH(배포 전용 키)** 접속해 이미지를 풀·배포한다. ACL은 `ci-prod`→`prod-vm:22`, `ci-dev`→`dev-vm:22`만 허용한다. (`prod`/`dev` GitHub Environments 분리, 서버 `.env` 권한 `chmod 600`) |
 | **암호화 R2 백업 (RPO 24h) 및 복구 점검** | - **주기:** 매일 새벽 `04:00 KST` (`postgres-prod` `pg_dump --format=custom`, **RPO 24시간** ).<br>- **암호화 전송:** 덤프 직후 외부 업로드 전 로컬에서 **`age` 또는 `gpg`로 암호화** 한 파일만 Cloudflare R2에 업로드한다(복호화 키는 VM 외부 오프라인 시크릿 저장소에 별도 보관).<br>- **보관:** R2 Lifecycle 규칙으로 최근 30일 보관 후 자동 삭제.<br>- **복구 리허설:** 서비스 전환 전 1회 필수 및 이후 **분기 1회** 격리된 임시 PostgreSQL 컨테이너에 암호화 백업을 복호화·복원하여 스키마·행 수·무결성을 점검하고 결과를 기록한다. |
