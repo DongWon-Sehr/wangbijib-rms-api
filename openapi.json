@@ -3356,20 +3356,139 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "templateId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "systemTemplateCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recipientEmail": {
+                                "type": "string"
+                              },
+                              "subject": {
+                                "type": "string"
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "providerMessageId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "QUEUED",
+                                  "SENT",
+                                  "DELIVERED",
+                                  "BOUNCED",
+                                  "FAILED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bouncedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "templateId",
+                              "systemTemplateCode",
+                              "recipientEmail",
+                              "subject",
+                              "provider",
+                              "providerMessageId",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "bouncedAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "telegramLogs": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "targetType": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ",
+                                  "ALERT"
+                                ]
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SENT",
+                                  "FAILED",
+                                  "SKIPPED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "targetType",
+                              "eventType",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         }
                       },
@@ -3678,20 +3797,139 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "templateId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "systemTemplateCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recipientEmail": {
+                                "type": "string"
+                              },
+                              "subject": {
+                                "type": "string"
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "providerMessageId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "QUEUED",
+                                  "SENT",
+                                  "DELIVERED",
+                                  "BOUNCED",
+                                  "FAILED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bouncedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "templateId",
+                              "systemTemplateCode",
+                              "recipientEmail",
+                              "subject",
+                              "provider",
+                              "providerMessageId",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "bouncedAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "telegramLogs": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "targetType": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ",
+                                  "ALERT"
+                                ]
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SENT",
+                                  "FAILED",
+                                  "SKIPPED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "targetType",
+                              "eventType",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         }
                       },
@@ -4081,20 +4319,139 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "templateId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "systemTemplateCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recipientEmail": {
+                                "type": "string"
+                              },
+                              "subject": {
+                                "type": "string"
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "providerMessageId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "QUEUED",
+                                  "SENT",
+                                  "DELIVERED",
+                                  "BOUNCED",
+                                  "FAILED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bouncedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "templateId",
+                              "systemTemplateCode",
+                              "recipientEmail",
+                              "subject",
+                              "provider",
+                              "providerMessageId",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "bouncedAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "telegramLogs": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "targetType": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ",
+                                  "ALERT"
+                                ]
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SENT",
+                                  "FAILED",
+                                  "SKIPPED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "targetType",
+                              "eventType",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         }
                       },
@@ -4514,20 +4871,139 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "templateId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "systemTemplateCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recipientEmail": {
+                                "type": "string"
+                              },
+                              "subject": {
+                                "type": "string"
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "providerMessageId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "QUEUED",
+                                  "SENT",
+                                  "DELIVERED",
+                                  "BOUNCED",
+                                  "FAILED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bouncedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "templateId",
+                              "systemTemplateCode",
+                              "recipientEmail",
+                              "subject",
+                              "provider",
+                              "providerMessageId",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "bouncedAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "telegramLogs": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "targetType": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ",
+                                  "ALERT"
+                                ]
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SENT",
+                                  "FAILED",
+                                  "SKIPPED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "targetType",
+                              "eventType",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "depositProcessing": {
@@ -4892,20 +5368,139 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "templateId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "systemTemplateCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recipientEmail": {
+                                "type": "string"
+                              },
+                              "subject": {
+                                "type": "string"
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "providerMessageId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "QUEUED",
+                                  "SENT",
+                                  "DELIVERED",
+                                  "BOUNCED",
+                                  "FAILED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bouncedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "templateId",
+                              "systemTemplateCode",
+                              "recipientEmail",
+                              "subject",
+                              "provider",
+                              "providerMessageId",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "bouncedAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "telegramLogs": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "targetType": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ",
+                                  "ALERT"
+                                ]
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SENT",
+                                  "FAILED",
+                                  "SKIPPED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "targetType",
+                              "eventType",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
                           }
                         }
                       },

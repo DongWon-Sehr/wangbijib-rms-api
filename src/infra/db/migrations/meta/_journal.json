@@ -43,6 +43,13 @@
       "when": 1796432464166,
       "tag": "0005_reservation_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796457017339,
+      "tag": "0006_public_holiday_admin_override",
+      "breakpoints": true
     }
   ]
 }

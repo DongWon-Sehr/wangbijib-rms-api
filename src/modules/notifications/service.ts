@@ -28,8 +28,8 @@ import { normalizeGuestEmail } from '../reservations/policy.js';
 import { toHHMM } from '../slots/policy.js';
 import {
   enqueueOutboxJob,
+  providerErrorText,
   sendSystemAlertTelegram,
-  triggerOutboxImmediate,
   type OutboxDeps,
 } from './outbox.js';
 import { deriveEmailBounceStatus, deriveTelegramStatus } from './status-helper.js';
@@ -54,8 +54,10 @@ function buildManageUrl(bookingOrigin: string, secret: string, reservationId: st
   return `${bookingOrigin.replace(/\/$/, '')}/r/${token}`;
 }
 
+// Call with the domain transaction (transactional outbox, policy 3.1); the caller runs
+// triggerOutboxImmediate(cfg.outbox) after commit.
 export async function enqueueReservationEventNotifications(
-  db: Db,
+  db: Pick<Db, 'select' | 'insert'>,
   cfg: NotificationRuntimeConfig,
   input: {
     reservation: typeof reservations.$inferSelect;
@@ -167,8 +169,6 @@ export async function enqueueReservationEventNotifications(
       });
     }
   }
-
-  triggerOutboxImmediate(cfg.outbox);
 }
 
 export async function getNotificationCounts(db: Db, principal: AdminPrincipal, clock: ClockPort) {
@@ -643,7 +643,7 @@ export async function resendTelegramNotification(
         .returning({ id: telegramLogs.id });
       results.push({ logId: inserted!.id, target, status, errorMessage: null });
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message.slice(0, 500) : String(err);
+      const errMsg = providerErrorText(err);
       const [inserted] = await db
         .insert(telegramLogs)
         .values({
@@ -779,7 +779,7 @@ export async function correctEmailAndResend(
         subject: rendered.subject,
         provider: 'brevo',
         status: 'FAILED',
-        errorMessage: err instanceof Error ? err.message.slice(0, 500) : String(err),
+        errorMessage: providerErrorText(err),
       })
       .returning({ id: emailLogs.id });
     emailLogId = inserted!.id;
@@ -1008,7 +1008,7 @@ export async function handleBrevoWebhook(
   }
 
   if (matchedLog && (isDelivered || isBounce)) {
-    const reason = payload.reason != null ? String(payload.reason).slice(0, 500) : eventType;
+    const reason = payload.reason != null ? providerErrorText(payload.reason) : eventType;
     await db
       .update(emailLogs)
       .set({

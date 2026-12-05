@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.05 16:01:15  
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.05 16:54:31  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -127,10 +127,11 @@ erDiagram
 | `name` | `TEXT` | `NOT NULL` | 공휴일명 (예: `기독탄신일`, `대체공휴일`; 고객 응답 `holidayName`) |
 | `source` | `TEXT` | `NOT NULL CHECK (source IN ('API','MANUAL'))` | 출처 (`API`: 자동 동기화, `MANUAL`: 관리자 수동 추가) |
 | `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` | 활성 여부 (`false`이면 공휴일로 평가하지 않음) |
+| `admin_override` | `BOOLEAN` | `NOT NULL DEFAULT false` | 관리자가 `API` 행의 `is_active`를 직접 바꿨는지 여부 (`true`이면 동기화가 `is_active`를 유지) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 
-- **동기화 규칙:** `API` 행만 UPSERT하고 `MANUAL` 행은 절대 덮어쓰거나 삭제하지 않는다. 원본 응답에서 사라진 `API` 행은 삭제하지 않고 `is_active = false`로 전환한다. 실패 시 기존 행을 유지하고 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도한다.
+- **동기화 규칙:** `API` 행만 UPSERT하고 `MANUAL` 행은 절대 덮어쓰거나 삭제하지 않는다. 원본 응답에서 사라진 `API` 행은 삭제하지 않고 `is_active = false`로 전환하며, 원본에 다시 나타나면 `is_active = true`로 되돌린다. 단 `admin_override = true` 행은 `is_active`를 바꾸지 않는다(관리자 보정 우선). 실패 시 기존 행을 유지하고 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도한다.
 - **관리 규칙:** `MANUAL` 행은 추가·수정·삭제, `API` 행은 비활성화·재활성화만 허용한다(모든 변경 `ADMIN` 전용, 감사 대상 `HOLIDAY`).
 
 > **슬롯 단위 및 정원 기준:** 예약 슬롯은 **10분 단위** (`11:30`, `11:40`, `11:50`, …)로 운영하며, 현재 운영 정원은 슬롯당 **1팀** 이다(`0`=마감, `1`=오픈; 정원 초과는 관리자 `allowOverbooking` + 사유 입력 시에만 예외). 정원 컬럼은 정수(`>= 0`)로 두어 향후 증설 시 값만 변경한다. 정원은 **방문 시작 시각 기준 팀 수** 만 계산하며, 식사 시간(테이블 점유 시간)은 현재 모델에 반영하지 않는다(추후 검토).
@@ -401,7 +402,7 @@ erDiagram
 | `provider` | `TEXT` | `NOT NULL` | 발송 제공사 (`brevo`; 추상화 확장 시 `ses`, `resend` 등 허용) |
 | `provider_message_id` | `TEXT` | `NULL` | 제공사 메시지 ID (Webhook 바운스 매칭용) |
 | `status` | `TEXT` | `NOT NULL CHECK (status IN ('QUEUED','SENT','DELIVERED','BOUNCED','FAILED'))` | 발송 상태 |
-| `error_message` | `TEXT` | `NULL` | 실패/바운스 상세 사유 |
+| `error_message` | `TEXT` | `NULL` | 실패/바운스 상세 사유 (제공사 응답 포함 전체, 8KB 초과 시 `…[truncated N chars]` 표시와 함께 절단) |
 | `sent_at` | `TIMESTAMPTZ` | `NULL` | 발송 완료 시각 |
 | `bounced_at` | `TIMESTAMPTZ` | `NULL` | 바운스 수신 시각 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 레코드 생성 시각 |
@@ -416,7 +417,7 @@ erDiagram
 | `chat_id` | `TEXT` | `NOT NULL` | 발송 대상 Telegram Chat ID |
 | `event_type` | `TEXT` | `NOT NULL` | 알림 이벤트 유형 (예약 알림은 메일 템플릿 코드와 같은 `BOOKING_*` 명명: `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED` 등; 운영 경보 `USER_PENDING_APPROVAL`, `USER_PENDING_REMINDER`, `OUTBOX_JOB_DEAD`). 호스트 스크립트 경보(DB 백업 실패 등)는 Bot API로 직접 발송하며 `telegram_logs`에 기록하지 않는다 |
 | `status` | `TEXT` | `NOT NULL CHECK (status IN ('SENT','FAILED','SKIPPED'))` | 발송 결과 상태 |
-| `error_message` | `TEXT` | `NULL` | 실패 시 오류 상세 메시지 |
+| `error_message` | `TEXT` | `NULL` | 실패 시 오류 상세 메시지 (제공사 응답 포함 전체, 8KB 초과 시 `…[truncated N chars]` 표시와 함께 절단) |
 | `sent_at` | `TIMESTAMPTZ` | `NULL` | 발송 성공 시각 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 레코드 생성 시각 |
 

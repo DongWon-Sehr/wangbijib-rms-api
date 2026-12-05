@@ -346,6 +346,16 @@ export async function patchManageReservation(
       });
     }
 
+    if (deps.notifications && (emailChanged || nonEmailChanged)) {
+      await enqueueReservationEventNotifications(tx, deps.notifications, {
+        reservation: updated,
+        branch: b,
+        emailTemplate: emailChanged ? 'BOOKING_CONFIRMED' : 'BOOKING_MODIFIED',
+        telegramTag: '[변경]',
+        sendTelegram: nonEmailChanged,
+      });
+    }
+
     const detail = buildManageDetail({ ...loaded, reservation: updated }, now);
     const newManageToken = emailChanged
       ? issueManageToken(deps.manageTokenSecret, updated.id, updated.manageTokenVersion)
@@ -368,13 +378,7 @@ export async function patchManageReservation(
   if (outcome.kind === 'REAUTH') return createReauthorizationOrder(deps, outcome, now);
 
   if (deps.notifications && (outcome.emailChanged || outcome.nonEmailChanged)) {
-    await enqueueReservationEventNotifications(deps.db, deps.notifications, {
-      reservation: outcome.updated,
-      branch: outcome.branch,
-      emailTemplate: outcome.emailChanged ? 'BOOKING_CONFIRMED' : 'BOOKING_MODIFIED',
-      telegramTag: '[변경]',
-      sendTelegram: outcome.nonEmailChanged,
-    });
+    triggerOutboxImmediate(deps.notifications.outbox);
     deps.notifications.outbox.eventBus.emit({
       type: 'RESERVATION_CHANGED',
       branchId: outcome.branch.id,
@@ -573,6 +577,17 @@ export async function cancelManageReservation(
           },
           details: normalizedReason ?? 'Guest self-service cancellation',
         });
+        if (deps.notifications) {
+          await enqueueReservationEventNotifications(tx, deps.notifications, {
+            reservation: updated,
+            branch: b,
+            emailTemplate: 'BOOKING_CANCELLED',
+            telegramTag: '[취소]',
+            penaltyRate,
+            penaltyAmountUsd: capturedAmountUsd,
+            releaseAmountUsd: releasedAmountUsd,
+          });
+        }
         return {
           updated,
           branch: b,
@@ -583,7 +598,7 @@ export async function cancelManageReservation(
         };
       });
 
-      // Run PayPal before the notification enqueue (which also triggers the outbox).
+      // Run PayPal right after commit (the batch may also send the queued cancellation mail).
       // Customer always gets 200; a failed PayPal call stays queued for process-outbox (RETRYING).
       let depositStatus = cancelled.updated.depositStatus;
       let depositProcessing: 'COMPLETED' | 'RETRYING' = 'COMPLETED';
@@ -603,15 +618,7 @@ export async function cancelManageReservation(
       }
 
       if (deps.notifications) {
-        await enqueueReservationEventNotifications(deps.db, deps.notifications, {
-          reservation: cancelled.updated,
-          branch: cancelled.branch,
-          emailTemplate: 'BOOKING_CANCELLED',
-          telegramTag: '[취소]',
-          penaltyRate: cancelled.penaltyRate,
-          penaltyAmountUsd: cancelled.capturedAmountUsd,
-          releaseAmountUsd: cancelled.releasedAmountUsd,
-        });
+        triggerOutboxImmediate(deps.notifications.outbox);
         deps.notifications.outbox.eventBus.emit({
           type: 'RESERVATION_CHANGED',
           branchId: cancelled.branch.id,

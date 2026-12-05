@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.34  
-**최근작성일:** 2026.12.05 16:49:58  
+**버전:** Draft 0.35  
+**최근작성일:** 2026.12.05 16:58:24  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -38,14 +38,14 @@
   - **다음 세션 우선 구현 대상 (4단계 매입·보증금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
     - ~~매입(Capture) 미연동~~ — 해결: 상태 변경 `depositAction`(생략 시 KST D-Day 기본값, `NO_SHOW`는 항상 `CAPTURE_100`)이 같은 트랜잭션에서 `PAYPAL_VOID`/`PAYPAL_CAPTURE`(`capture:{paymentId}`)를 기록하고 즉시 실행, 응답 `depositProcessing`. 매입 후 환불까지 통합 테스트로 검증.
     - ~~관리자 취소·노쇼 예약의 보증금 미해제~~ — 해결: 취소·노쇼 전환 시 `depositAction` 기본값이 항상 적용되어 `AUTHORIZED` 보증금이 남지 않는다(자동 Void 배치 대상 확장 불필요).
-    - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 커밋 직후 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 흐름과 동일하게 트랜잭션 밖 enqueue — 3.1절 "같은 트랜잭션" 원칙과의 차이는 전 흐름 공통 후속 과제)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` — **`console`에 `/reservations/:id` 딥링크 라우트 필요**.
+    - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 도메인 트랜잭션 안에서 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 승인 흐름 포함 전 흐름 트랜잭셔널 아웃박스, 커밋 후 즉시 실행 — `transactional-outbox.int.test.ts`)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` — **`console`에 `/reservations/:id` 딥링크 라우트 필요**.
     - `manage-service.ts`: 9인+ 셀프 수정(`feat/manage-group-modify`)과 보증금 보유 셀프 취소(`feat/manage-deposit-cancel` — KST 달력 일수 0%/50%/100%, 공용 `enqueueDepositAction`, `depositProcessing`) 모두 구현 완료. `501 NOT_IMPLEMENTED` 경로 없음.
     - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패, 8인 이하도 영향), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요. API 계약: `PATCH /public/manage/:token` 응답 `data.requiresAdditionalDeposit`로 분기 — `false`면 기존 상세 + `manageToken`, `true`면 `reauthorizationReason`(`PAX_INCREASE` \| `DATE_EXPIRY` \| `BOTH`) · `reservationCode` · `currentAuthorizedTotalUsd` · `newDepositAmountUsd` · `paymentExpiresAt` · `pendingChanges{reservedDate,slotTime,pax,notes}` · `paypal{orderId,currency,amount}` → PayPal JS SDK 승인 후 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key`) → 성공 시 `GET` 재조회. 신규 에러 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`(D-2 이후 보증금 예약 날짜 변경), `400 VALIDATION_ERROR`(재가승인 요청 + 이메일 동시 변경), `502 PAYMENT_PROVIDER_ERROR`, 확정 시 `409 PAYMENT_TTL_EXPIRED`/`SLOT_FULL`/`VERSION_CONFLICT`/`CUTOFF_EXCEEDED`, `422 PAYMENT_AUTHORIZATION_FAILED`. `GET` 응답의 `totalAuthorizedAmountUsd`·`depositExpiresAt`·`payments[]`·`cancellationPreview`가 이제 실제 값으로 채워진다.
     - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
   - **테스트로 확인한 버그 (블로커/버그, `it.fails`로 고정 — 기능 코드 미수정):**
     - **DevGuard 텔레그램 운영 채널 오발송:** `TELEGRAM_CHAT_ID_TEST`가 비어 있으면 `DevGuardTelegramAdapter`가 원래 대상(지점·본사 운영 chat)으로 `[DEV]` 메시지를 보낸다(`src/adapters/telegram/telegram.adapter.ts:51` `this.testChatId || input.chatId`). 문서(infrastructure.md 비운영 가드레일, notification 정책 6절)는 미설정 시 발송 스킵 — `adapters.unit.test.ts`.
     - **PayPal 비 JSON 오류 응답:** `PayPalPaymentAdapter.call()`이 `res.ok` 확인 전에 `JSON.parse`해서(`src/adapters/paypal/paypal.adapter.ts:66`) HTML/평문 오류 본문이면 `SyntaxError`가 난다. HTTP 상태와 4xx 영구 오류 → `DEAD` 규칙이 사라져 outbox가 8회 재시도한다 — `adapters.unit.test.ts`.
-    - **Rate limit 문서 불일치 (reservation-api.md 11.2):** OAuth start가 문서 30회/5분이 아닌 20회/15분(`src/infra/http/rate-limit.ts:70`), `POST /public/reservations/:code/paypal/authorize` 15회/10분 미적용(`src/modules/payments/routes.ts:68`), `/api/v1/admin/*` 세션당 300회/1분 미적용 — `rate-limit.int.test.ts`.
+    - **Rate limit 문서 불일치 (reservation-api.md 11.2):** ~~OAuth start가 문서 30회/5분이 아닌 20회/15분~~ — 해결: 전용 버킷 `oauthStartIp` 30회/5분(콜백은 `adminAuthIp` 유지), `POST /public/reservations/:code/paypal/authorize` 15회/10분 미적용(`src/modules/payments/routes.ts:68`), `/api/v1/admin/*` 세션당 300회/1분 미적용 — `rate-limit.int.test.ts`.
     - **문서 공백(기능 담당 확인 필요):** 멱등 요청 실패 시 동작(현재 `FAILED` 후 같은 키 재실행 허용) 미정의(reservation-api.md 1.5), `TELEGRAM_SEND` 작업 `DEAD` 시 `[시스템]` 경보 생략(문서는 예외 없음), 자동 메일 `ko` 로케일 미구현(notification 정책 4.1 — 현재 전부 `en` 폴백, `it.todo`), DevGuard 메일 허용 목록(`EMAIL_ALLOWLIST`) 문서 vs `EMAIL_DRY_RUN`만 검사하는 구현.
     - **Postgres 헬스체크 init 경합 (인프라, 미수정):** `compose.{local,dev,prod}.yml`의 `pg_isready -U … -d …`는 소켓으로 검사하는데, 빈 볼륨 첫 기동 때 이미지 init 단계의 임시 서버(소켓 전용)에서도 성공한다. 그래서 init 재시작 직전에 `healthy`가 되어 `depends_on: service_healthy`·`pnpm db:up --wait` 직후의 첫 접속(마이그레이션 등)이 실패할 수 있다(`ops-host-scripts.int.test.ts`가 전체 테스트 부하에서 간헐 실패한 원인 — 테스트는 `-h 127.0.0.1` TCP 검사로 고침). → compose 헬스체크에 `-h 127.0.0.1` 추가 검토. 같은 이유로 `ops/restore-db.sh`는 대기 60초를 넘겨도 오류 없이 진행한다(대기 실패 시 명확한 오류 종료 검토).
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
@@ -54,7 +54,8 @@
   - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 CSV를 아직 받지 못해 합성 CSV로만 검증했으므로, 수령 후 드라이런 리포트로 날짜 표시 형식(로캘)·`Responses` 컬럼 위치를 먼저 확인한다(data-model.md 8.4절).
   - **prod `.env` 필수값 추가:** `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않는다(Brevo 바운스 Webhook 시크릿 헤더 검증). dev 서버는 이미 설정되어 있다. `DEV_LOGIN_ENABLED`는 로컬 QA·E2E 전용이며 `dev`·`prod`에서 켜면 부팅 실패(README 7절).
   - **console 후속:** `/api/v1/admin/*` 429(`RATE_LIMITED`, `Retry-After`) 처리, SSE 재연결 시 `401`이면 로그인으로 이동·`429`면 탭 중복 안내.
-  - **공휴일 동기화 보완 필요:** `syncPublicHolidaysFromApi`(`admin-ops/service.ts`)는 원본에서 사라진 `API` 행을 `is_active = false`로 바꾸지 않고, 재동기화 시 `API` 행을 `is_active = true`로 덮어써 관리자가 비활성화한 공휴일이 되살아난다(backend-architecture 6.2 `sync-public-holidays`). 월 1회 자동 실행이 붙었으므로 우선 수정 대상.
+  - ~~공휴일 동기화 보완 필요~~ — 해결: 원본에서 사라진 `API` 행은 `is_active = false`, 다시 나타나면 재활성화. 관리자가 `API` 행 `is_active`를 바꾸면 `public_holidays.admin_override = true`(마이그레이션 `0006`)로 이후 동기화가 유지한다. `resultCode !== "00"`이면 기존 행을 건드리지 않고 실패, 페이지네이션(`totalCount`) 처리. 동기화 응답 `{ syncedCount, deactivatedCount }`, 목록에 `adminOverride` 추가(`jobs.int.test.ts`).
+  - **알림 로그 오류 전문:** `email_logs`·`telegram_logs.error_message`와 `outbox_jobs.last_error`가 500자 절단 대신 제공사 응답 본문 전체(8KB 상한, `…[truncated N chars]`)를 저장한다. 예약 상세 `emailLogs[]`에 `providerMessageId` 추가, `emailLogs[]`·`telegramLogs[]` OpenAPI 스키마 명시 — **`console` 반영 가능**.
 
 ---
 

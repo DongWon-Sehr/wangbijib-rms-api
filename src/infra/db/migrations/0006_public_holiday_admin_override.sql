@@ -1,0 +1,1 @@
+ALTER TABLE "public_holidays" ADD COLUMN "admin_override" boolean DEFAULT false NOT NULL;

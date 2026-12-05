@@ -217,15 +217,16 @@ export async function authorizePublicReservation(
       targetSummary: `${row.reservation.reservationCode} / $${expectedAmount.toFixed(2)} USD`,
     });
 
+    await enqueueReservationEventNotifications(tx, deps.notifications, {
+      reservation: updatedRes!,
+      branch: row.branch,
+      emailTemplate: 'BOOKING_CONFIRMED',
+      telegramTag: '[신규]',
+    });
+
     return updatedRes!;
   });
-
-  await enqueueReservationEventNotifications(deps.db, deps.notifications, {
-    reservation: updated,
-    branch: row.branch,
-    emailTemplate: 'BOOKING_CONFIRMED',
-    telegramTag: '[신규]',
-  });
+  triggerOutboxImmediate(deps.notifications.outbox);
 
   deps.notifications.outbox.eventBus.emit({
     type: 'RESERVATION_CHANGED',
@@ -488,6 +489,13 @@ export async function authorizeAdditionalPublicReservation(
         details: `Guest self-service modification with PayPal re-authorization $${expectedAmount.toFixed(2)} USD`,
       });
 
+      await enqueueReservationEventNotifications(tx, deps.notifications, {
+        reservation: updatedRes,
+        branch: b,
+        emailTemplate: 'BOOKING_MODIFIED',
+        telegramTag: '[변경]',
+      });
+
       return updatedRes;
     });
   } catch (err) {
@@ -495,13 +503,6 @@ export async function authorizeAdditionalPublicReservation(
     throw err;
   }
   triggerOutboxImmediate(deps.notifications.outbox);
-
-  await enqueueReservationEventNotifications(deps.db, deps.notifications, {
-    reservation: updated,
-    branch: b,
-    emailTemplate: 'BOOKING_MODIFIED',
-    telegramTag: '[변경]',
-  });
 
   deps.notifications.outbox.eventBus.emit({
     type: 'RESERVATION_CHANGED',

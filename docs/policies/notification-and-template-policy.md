@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.13  
-**최근작성일:** 2026.12.05 16:30:13  
+**버전:** Draft 0.14  
+**최근작성일:** 2026.12.05 16:54:31  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -105,11 +105,11 @@
 
 - 이메일(Brevo) 또는 텔레그램(Telegram Bot API)의 네트워크 장애, 지연, 일시적 5xx 오류는 **예약 생성·변경·취소·결제 DB 트랜잭션을 절대 롤백하지 않는다.**
 - 모든 외부 알림은 발송 의도를 도메인 변경과 **같은 DB 트랜잭션에서 `outbox_jobs`(`EMAIL_SEND`/`TELEGRAM_SEND`)로 기록** 한 뒤, 커밋 직후 즉시 1회 실행하고 실패·프로세스 중단 건은 `process-outbox` 잡(매 1분)이 지수 백오프(최대 1시간 간격)로 재시도한다(최대 8회, 4xx 영구 오류는 즉시 `DEAD`, `DEAD` 시 알림 채널 `[시스템]` 경보). 따라서 서버가 재시작되어도 알림이 유실되지 않는다([data-model.md](../architecture/data-model.md) 3.5절).
-  - **현재 구현 상태 (보완 예정):** 결제 작업(`PAYPAL_VOID`/`PAYPAL_CAPTURE`)은 상태 변경과 같은 트랜잭션에 기록하지만, 예약 알림 메일·텔레그램(`enqueueReservationEventNotifications`)은 고객 셀프·PayPal·관리자 흐름 모두 도메인 트랜잭션 **커밋 직후** 기록한다. 커밋과 enqueue 사이 프로세스 중단 시 해당 알림이 유실될 수 있으며, 전 흐름 공통으로 트랜잭션 내 기록으로 옮기는 것이 후속 과제다([dev-checklist.md](../checklists/dev-checklist.md)).
+  - **구현:** 예약 알림 메일·텔레그램(`enqueueReservationEventNotifications(tx, …)`)은 고객 셀프(생성·수정·취소)·PayPal 승인(최초·증원 재가승인)·관리자(생성·수정·상태 변경·지점 이동) 흐름 모두 도메인 트랜잭션 안에서 기록하고, 커밋 후 `triggerOutboxImmediate`로 즉시 실행한다. 트랜잭션이 롤백되면 알림 행도 남지 않는다(`transactional-outbox.int.test.ts`). 예외적으로 PayPal 결과 알림(`DEPOSIT_*`, `outbox-handler.ts`)은 PayPal 호출 성공 후 결제 상태 갱신 직후에 기록한다.
 
 ### 3.2 실패 가시성 (`telegram_logs` 전용 테이블 및 `MANAGER` 노출 보장)
 
-- **이메일 실패:** `email_logs` 테이블에 `status = 'FAILED'` 또는 `'BOUNCED'`와 `error_message`를 기록하고, `GET /admin/reservations/:id`의 `emailLogs` 배열로 반환한다.
+- **이메일 실패:** `email_logs` 테이블에 `status = 'FAILED'` 또는 `'BOUNCED'`와 `error_message`를 기록하고, `GET /admin/reservations/:id`의 `emailLogs` 배열(`providerMessageId` 포함)로 반환한다. `error_message`(`telegram_logs`·`outbox_jobs.last_error` 동일)는 제공사 응답 본문을 포함한 전체 오류를 저장하되 8KB(8,192자)를 넘으면 잘라 끝에 `…[truncated N chars]`를 붙인다. `[시스템]` 경보 본문에는 앞 500자만 싣는다(텔레그램 4,096자 제한).
 - **텔레그램 이력 (`telegram_logs`) 및 요약 상태:** 텔레그램 발송 이력은 전용 테이블 **`telegram_logs`** (`target_type`: `'BRANCH' | 'HQ' | 'ALERT'`, `status`: `'SENT' | 'FAILED' | 'SKIPPED'`, `error_message`, `sent_at`)에 채널별 건 단위로 기록한다. `reservations`에는 요약 컬럼을 두지 않으며, API 응답의 요약 상태는 조회 시 `telegram_logs`에서 산출한다.
   - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 최신 이벤트 발송 묶음 기준(`ALERT` 로그는 `telegramLogs[]`에만 표시하고 요약 상태·수동 재발송 대상에서 제외) — 전부 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전부 `FAILED` → `FAILED`, 로그 없음 → 발송 대상이 없으면 `SKIPPED`, 대상이 있으면 이벤트 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주).
   - **`telegramLastSentAt`:** `MAX(telegram_logs.sent_at)`.

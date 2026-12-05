@@ -65,7 +65,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
       },
     },
     async (req, reply) => {
-      opts.rateLimiter.enforce(RATE_LIMITS.adminAuthIp, req.ip, reply);
+      opts.rateLimiter.enforce(RATE_LIMITS.oauthStartIp, req.ip, reply);
       const { provider } = req.params;
       const { redirectUri } = req.query;
       const started = startOAuthFlow(

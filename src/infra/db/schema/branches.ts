@@ -86,6 +86,8 @@ export const publicHolidays = pgTable(
     name: text().notNull(),
     source: text({ enum: ['API', 'MANUAL'] }).notNull(),
     isActive: boolean().notNull().default(true),
+    // An admin toggled is_active on an API row: sync keeps that choice (reservation-and-slot-policy 4.1).
+    adminOverride: boolean().notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

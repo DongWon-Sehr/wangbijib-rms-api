@@ -484,6 +484,7 @@ export async function getAdminReservationDetail(
       recipientEmail: l.recipientEmail,
       subject: l.subject,
       provider: l.provider,
+      providerMessageId: l.providerMessageId,
       status: l.status,
       errorMessage: l.errorMessage,
       sentAt: l.sentAt ? l.sentAt.toISOString() : null,

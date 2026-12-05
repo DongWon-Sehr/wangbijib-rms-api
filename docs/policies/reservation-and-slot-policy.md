@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.04 10:00:30  
+**버전:** Draft 0.12  
+**최근작성일:** 2026.12.05 16:54:31  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -119,7 +119,7 @@
 - **공휴일 마스터:** 전 지점 공통 `public_holidays(holiday_date DATE PK, name TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('API','MANUAL')), is_active BOOLEAN NOT NULL DEFAULT true, created_at, updated_at)` 테이블에 한국 공휴일을 저장한다.
 - **지점별 적용 여부 (`branches.holiday_uses_sunday_hours BOOLEAN NOT NULL DEFAULT false`):** 공휴일에 일요일 영업시간을 쓰는 지점만 `true`로 둔다(시드: `jongno`만 `true`). 지점 정책 수정의 일부로 `MANAGER` 이상이 할당 지점에 대해 콘솔에서 변경한다.
 - **평가 규칙:** 4.2절 2순위(영업시간) 단계에서 `reserved_date`가 활성 공휴일(`is_active = true`)이고 지점 플래그가 `true`이면 해당 요일 대신 **일요일(`day_of_week = 0`) `branch_operating_hours` 행** 을 사용한다. 그 외(플래그 `false` 또는 비공휴일)에는 공휴일을 무시하고 실제 요일 행을 사용한다. `slot_overrides`(3순위)는 그 이후 그대로 적용된다.
-- **자동 동기화 배치 (`sync-public-holidays`):** 매년 12월 1일 `05:00 KST`에 다음 해, 매월 1일 `05:00 KST`에 올해·다음 해를 재동기화한다(임시공휴일·대체공휴일 반영). 출처는 공공데이터포털 한국천문연구원 특일정보 `SpcdeInfoService/getRestDeInfo`(`isHoliday = Y`, 환경변수 `DATA_GO_KR_SERVICE_KEY`)이다. `source = 'API'` 행만 upsert하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않고, 출처에서 사라진 `API` 행은 `is_active = false`로 전환한다. 실패 시 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도한다.
+- **자동 동기화 배치 (`sync-public-holidays`):** 매년 12월 1일 `05:00 KST`에 다음 해, 매월 1일 `05:00 KST`에 올해·다음 해를 재동기화한다(임시공휴일·대체공휴일 반영). 출처는 공공데이터포털 한국천문연구원 특일정보 `SpcdeInfoService/getRestDeInfo`(`isHoliday = Y`, 환경변수 `DATA_GO_KR_SERVICE_KEY`)이다. `source = 'API'` 행만 upsert하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않고, 출처에서 사라진 `API` 행은 `is_active = false`로 전환한다(다시 나타나면 재활성화). 관리자가 `API` 행의 `is_active`를 바꾸면 `admin_override = true`가 되어 이후 동기화는 그 행의 `is_active`를 바꾸지 않는다(관리자 보정 우선, 이름만 갱신). `header.resultCode !== "00"`이면 기존 행을 건드리지 않고 실패 처리한다. 실패 시 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도한다.
   - **응답 처리 규칙 (2026.12 실호출 확인):** `_type=json`, `numOfRows=100`으로 연도 전체를 1회 조회하고 `body.totalCount`가 더 크면 다음 페이지를 이어 받는다. `locdate`는 숫자(`20270101`)이므로 `YYYY-MM-DD`로 변환하며, `dateName`(예: `대체공휴일(설날)`)을 공휴일명으로 저장한다. **결과가 1건이면 `items.item`이 배열이 아닌 객체로, 0건이면 `items`가 빈 문자열로 오므로** 항상 배열로 정규화한다. `header.resultCode !== "00"`이면 실패로 처리한다(인증 오류는 `OpenAPI_ServiceResponse.cmmMsgHeader` 형식으로 반환됨).
 - **콘솔 관리 ("공휴일" 설정 탭):** 연도별 목록 조회(`GET /admin/holidays?year=`, `VIEWER` 이상), `MANUAL` 추가·수정·삭제, `API` 행 비활성화·재활성화, "지금 동기화"(`POST /admin/holidays/sync?year=`)를 제공하며 변경은 `ADMIN` 전용이다(`POST /admin/holidays`, `PATCH /admin/holidays/:date`, `DELETE /admin/holidays/:date` — `MANUAL`만 삭제). 변경 시 감사 로그(`HOLIDAY_UPSERT` / `HOLIDAY_DELETE` / `HOLIDAY_SYNC`)를 남기고 SSE `SLOT_CHANGED`를 발행한다.
 - **고객 화면:** 날짜 선택기에 작은 "Public holiday" 라벨을 표시하고, `GET /public/branches/:slug/availability` 응답에 `isPublicHoliday: boolean`, `holidayName`을 포함한다.
