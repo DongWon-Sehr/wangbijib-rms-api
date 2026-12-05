@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.25  
-**최근작성일:** 2026.12.05 16:08:15  
+**버전:** Draft 0.26  
+**최근작성일:** 2026.12.05 16:11:34  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -39,7 +39,7 @@
     - ~~매입(Capture) 미연동~~ — 해결: 상태 변경 `depositAction`(생략 시 KST D-Day 기본값, `NO_SHOW`는 항상 `CAPTURE_100`)이 같은 트랜잭션에서 `PAYPAL_VOID`/`PAYPAL_CAPTURE`(`capture:{paymentId}`)를 기록하고 즉시 실행, 응답 `depositProcessing`. 매입 후 환불까지 통합 테스트로 검증.
     - ~~관리자 취소·노쇼 예약의 보증금 미해제~~ — 해결: 취소·노쇼 전환 시 `depositAction` 기본값이 항상 적용되어 `AUTHORIZED` 보증금이 남지 않는다(자동 Void 배치 대상 확장 불필요).
     - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 커밋 직후 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 흐름과 동일하게 트랜잭션 밖 enqueue — 3.1절 "같은 트랜잭션" 원칙과의 차이는 전 흐름 공통 후속 과제)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` — **`console`에 `/reservations/:id` 딥링크 라우트 필요**.
-    - `manage-service.ts`: 9인+ 셀프 수정은 `feat/manage-group-modify`로 구현 완료(아래 4단계 참고). `depositStatus === 'AUTHORIZED'` 고객 셀프 취소(위약금 구간별 Void/Capture 아웃박스)만 `501 NOT_IMPLEMENTED`로 남아 있다(후속 PR `feat/manage-deposit-cancel`).
+    - `manage-service.ts`: 9인+ 셀프 수정(`feat/manage-group-modify`)과 보증금 보유 셀프 취소(`feat/manage-deposit-cancel` — KST 달력 일수 0%/50%/100%, 공용 `enqueueDepositAction`, `depositProcessing`) 모두 구현 완료. `501 NOT_IMPLEMENTED` 경로 없음.
     - `booking` `ManageDetailPage.tsx`: 새 탭/메일 링크 진입 시 가짜 Turnstile(`manage-...`)로 인해 슬롯 조회가 `422 TURNSTILE_FAILED`로 실패하는 문제 수정(Find My에서는 기존 세션 토큰 재사용으로 통과했으나 직접 링크 진입 시 실패, 8인 이하도 영향), 수정 폼 `(1–8)` 제한 해제 및 증원 재승인 모달(`authorize-additional`) 구현 필요. API 계약: `PATCH /public/manage/:token` 응답 `data.requiresAdditionalDeposit`로 분기 — `false`면 기존 상세 + `manageToken`, `true`면 `reauthorizationReason`(`PAX_INCREASE` \| `DATE_EXPIRY` \| `BOTH`) · `reservationCode` · `currentAuthorizedTotalUsd` · `newDepositAmountUsd` · `paymentExpiresAt` · `pendingChanges{reservedDate,slotTime,pax,notes}` · `paypal{orderId,currency,amount}` → PayPal JS SDK 승인 후 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key`) → 성공 시 `GET` 재조회. 신규 에러 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`(D-2 이후 보증금 예약 날짜 변경), `400 VALIDATION_ERROR`(재가승인 요청 + 이메일 동시 변경), `502 PAYMENT_PROVIDER_ERROR`, 확정 시 `409 PAYMENT_TTL_EXPIRED`/`SLOT_FULL`/`VERSION_CONFLICT`/`CUTOFF_EXCEEDED`, `422 PAYMENT_AUTHORIZATION_FAILED`. `GET` 응답의 `totalAuthorizedAmountUsd`·`depositExpiresAt`·`payments[]`·`cancellationPreview`가 이제 실제 값으로 채워진다.
     - **테스트 보강:** 통합/E2E가 `BypassBotProtectionAdapter` + `FakePaymentAdapter` + 8인 이하 해피패스 위주여서 실환경 누락 발생. `admin-reservations.int.test.ts`에 관리자 생성·수정·취소·노쇼·지점 이동 시 `outbox_jobs`(메일/텔레그램) 생성 검증과 상태 변경 `depositAction`에 따른 `PAYPAL_CAPTURE`/`PAYPAL_VOID` Outbox 생성 검증, `public-manage.int.test.ts`에 9인+ 수정·취소 검증, `booking` E2E에 새 탭 `/r/:token` 직접 진입(세션 미보유) 슬롯 조회 검증 추가 필요.
   - `console`의 영업시간·슬롯 오버라이드 편집 UI 및 활동 로그 상세보기 UI는 6단계 전 보완 가능.
@@ -130,7 +130,7 @@
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`
 - [x] `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수, `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋
 - [x] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) — `PAX_INCREASE`·`DATE_EXPIRY`·`BOTH`, D-2 이후 날짜 변경 `MODIFY_RESTRICTED_PENALTY_WINDOW`, 인원 축소 원보증금 유지, 확정 시 슬롯·버전·마감 재검증 및 실패 시 새 홀드 Void (`manage-deposit.int.test.ts`)
-- [ ] 보증금 보유 셀프 취소(위약금 Void/Capture) — 현재 `501` (후속 PR `feat/manage-deposit-cancel`)
+- [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, `BOOKING_CANCELLED` 메일에 위약금 결과 포함(매입 시 `DEPOSIT_CAPTURED` 추가)
 - [x] 고객 셀프 작업 활동 로그(`actorType = GUEST`): 8인 이하 온라인 생성 · 셀프 변경/이메일 수정 · 재가승인 확정 · 셀프 취소 → 콘솔 예약 알림 피드 노출
 - [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
 - [x] 방문일 +3일 자동 Void 등 정기 배치 (backend-architecture 6.2절)

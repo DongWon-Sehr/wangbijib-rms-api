@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.28  
-**최근작성일:** 2026.12.05 16:04:20  
+**버전:** Draft 0.29  
+**최근작성일:** 2026.12.05 16:10:35  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -566,6 +566,9 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 }
 ```
 - D-3 이전 취소(`Void`) 시 `depositStatus: "VOIDED"`, `penaltyRate: 0`, `capturedAmountUsd: 0`, `releasedAmountUsd: 200`(가승인액 전액)을 반환한다. 보증금이 없는 예약은 `depositStatus: "NA"`, `penaltyRate: 0`, `capturedAmountUsd: 0`, `releasedAmountUsd: 0`을 반환한다.
+- 위약금 구간·금액은 같은 시각의 `GET /public/manage/:token` `cancellationPreview`와 동일한 식(`penaltyAmountUsd` = `capturedAmountUsd`, `releaseAmountUsd` = `releasedAmountUsd`)으로 계산한다. Outbox 작업은 공용 헬퍼(`payments/deposit-actions.ts` `enqueueDepositAction`)로 `PAYPAL_VOID`(`requestKey = void:{paymentId}`) 또는 `PAYPAL_CAPTURE`(`requestKey = capture:{paymentId}`, `final_capture: true`, `capture_reason = LATE_CANCEL_50 | LATE_CANCEL_100`)를 기록하며, 같은 트랜잭션에서 결제 대기(`CREATED`) `INCREMENTAL` 재가승인 주문은 `EXPIRED` 처리한다.
+- `depositProcessing: "RETRYING"`이면 PayPal 호출이 실패해 결제 건이 `AUTHORIZED`로 남은 상태이며 응답 `depositStatus`도 `"AUTHORIZED"`다(취소 자체는 확정, `process-outbox`가 재시도). 매입 거절(`CAPTURE_DECLINED`)은 재시도 대상이 아니므로 `"COMPLETED"`와 `depositStatus: "CAPTURE_DECLINED"`를 반환한다.
+- 활동 로그 `RESERVATION_CANCEL`(actor `GUEST`, `changes_json.deposit`에 `penaltyRate`·`capturedAmountUsd`·`releasedAmountUsd`)을 기록한다. 메일: `BOOKING_CANCELLED`(커밋 시 확정한 위약금·해제 금액 표시) + 매입(50%/100%) 성공 시 outbox 핸들러가 `DEPOSIT_CAPTURED`를 추가 발송한다. 0% `Void`는 `DEPOSIT_VOIDED`를 별도 발송하지 않는다(notification-and-template-policy.md 보증금 처리 공통).
 - **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
 ### 4.9 `POST /public/manage/resend-link`
