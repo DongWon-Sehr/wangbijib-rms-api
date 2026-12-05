@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.31  
-**최근작성일:** 2026.12.06 02:10:06  
+**버전:** Draft 0.32  
+**최근작성일:** 2026.12.06 02:45:09  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -218,7 +218,9 @@ erDiagram
     CHECK ((status = 'PENDING_PAYMENT') = (pending_expires_at IS NOT NULL));
   ```
   - 모든 예약은 `status = 'PENDING_PAYMENT'`일 때만 `pending_expires_at IS NOT NULL`이며, `CONFIRMED`·`NO_SHOW`·`CANCELLED`·`EXPIRED` 전환 시 반드시 `pending_expires_at = NULL`로 초기화한다.
-- **직원 노출 상태 (`STAFF_VISIBLE_STATUSES`):** 직원용 API는 `CONFIRMED`·`NO_SHOW`·`CANCELLED`(한 번이라도 확정된 예약)만 반환한다. `PENDING_PAYMENT`·`EXPIRED` 행은 삭제하지 않고 DB에 남아 슬롯 점유 집계(5.2절)·`reservation_payments`·`webhook_events`·`activity_logs`가 참조하지만, 직원 목록·캘린더·상세·알림에는 노출하지 않는다(상세 계열은 `404`, [reservation-api.md](../api/reservation-api.md) 6장).
+- **직원 노출 상태 (`STAFF_VISIBLE_STATUSES`):** 직원용 API는 `CONFIRMED`·`NO_SHOW`·`CANCELLED`(한 번이라도 확정된 예약)만 반환한다. `PENDING_PAYMENT`·`EXPIRED` 행은 만료 직후 삭제하지 않고 DB에 남아 슬롯 점유 집계(5.2절)·`reservation_payments`·`webhook_events`·`activity_logs`가 참조하지만, 직원 목록·캘린더·상세·알림에는 노출하지 않는다(상세 계열은 `404`, [reservation-api.md](../api/reservation-api.md) 6장).
+- **미결제 만료 행 30일 후 삭제 (`purge-abandoned-holds`):** `status = 'EXPIRED'` 이고 `updated_at < NOW() - 30일`(`ABANDONED_HOLD_RETENTION_DAYS`)인 예약 중 결제 행에 `authorization_id`가 없고 상태가 모두 `CREATED`/`EXPIRED`이며 지점 이동 연결(`transferred_from_reservation_id` 또는 이를 참조하는 행)이 없는 예약만 한 트랜잭션에서 삭제한다. 자식 처리: `reservation_payments`(`ON DELETE RESTRICT`)·`outbox_jobs`(FK 없음)·`email_logs`(`SET NULL` 대신 PII 고아 방지로 삭제)는 명시 삭제, `telegram_logs`·`reservation_reads`는 FK `CASCADE`, `activity_logs`(텍스트 `target_id`)·`webhook_events`·`idempotency_keys`(24시간 만료 후 별도 정리)는 보관·무관. 가승인 이력이 있으면 5년 결제 증빙 보관 대상이라 삭제하지 않는다([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 2.4절).
+- **결제 대기 홀드 재사용·해제:** `POST /public/reservations`에 `resumePendingToken`(생성 응답의 `pendingToken`, `APP_SECRET` HMAC + 예약 ID, DB 저장 없음)이 오면 같은 `PENDING_PAYMENT` 행을 제자리 갱신(`version + 1`, `pending_expires_at` 유지)하고, `POST /public/reservations/:code/release`는 같은 토큰으로 TTL 만료와 동일한 `EXPIRED` 전이를 즉시 수행한다([reservation-api.md](../api/reservation-api.md) 4.3.1·4.3.2절).
 - **지점 이동 연결 (`POST /admin/reservations/:id/transfer`):** 한 트랜잭션에서 원래 예약(`CANCELLED`, `cancel_reason = 'BRANCH_TRANSFER'`, `transferred_to_reservation_id` 설정)과 대상 지점 새 예약(`transferred_from_reservation_id` 설정)을 양방향 연결하고, 활성 `AUTHORIZED` `reservation_payments` 행의 `reservation_id`를 새 예약으로 갱신한다(원래 예약 `deposit_status = 'TRANSFERRED'`, [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.2절).
   ```sql
   ALTER TABLE reservations
@@ -257,7 +259,7 @@ erDiagram
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 결제 이력 ID |
-| `reservation_id` | `UUID` | `NOT NULL FK -> reservations(id) ON DELETE RESTRICT` | 대상 예약 ID ( **5년 결제 증빙 보관 보호** 를 위해 물리 삭제 차단; 1개 예약당 활성 `AUTHORIZED` 건은 최대 1건, 교체·해제된 과거 건은 이력으로 보관) |
+| `reservation_id` | `UUID` | `NOT NULL FK -> reservations(id) ON DELETE RESTRICT` | 대상 예약 ID ( **5년 결제 증빙 보관 보호** 를 위해 물리 삭제 차단; 1개 예약당 활성 `AUTHORIZED` 건은 최대 1건, 교체·해제된 과거 건은 이력으로 보관. 예외: 가승인 이력 없는 `CREATED`/`EXPIRED` 행은 30일 정리 배치가 예약과 함께 명시 삭제) |
 | `provider` | `TEXT` | `NOT NULL CHECK (provider IN ('paypal','legacy_squarespace'))` | 결제 수단/제공사 (해외 고객 전용, 국내 고객은 캐치테이블·네이버예약 별도 운영) |
 | `payment_kind` | `TEXT` | `NOT NULL DEFAULT 'INITIAL' CHECK (payment_kind IN ('INITIAL', 'INCREMENTAL'))` | 결제 구분 (`INITIAL`: 최초 예약 시 가승인, `INCREMENTAL`: 증원 재가승인(교체) — 확정 예약 인원 증가로 보증금 구간 상승 시 새 전체 보증금액으로 받은 교체 가승인) |
 | `order_id` | `TEXT` | `NULL UNIQUE` | PG 주문 ID (PayPal Order ID 등) |
@@ -657,7 +659,7 @@ WHERE branch_id = $1
   3. **TTL 만료 처리 (신규 예약 + 증원 재가승인 주문 통합 배치):** 집계 쿼리 자체가 `pending_expires_at > NOW()`를 조건으로 하므로 10분이 지나면 즉시 슬롯이 풀리며, 별도 주기 배치(매 1분)가 ① 만료된 신규 `PENDING_PAYMENT` 건을 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`로 정리하고, ② 만료된 증원 재가승인(교체) 주문(`reservation_payments`의 `payment_kind = 'INCREMENTAL' AND status = 'CREATED' AND pending_expires_at <= NOW()`)도 `status = 'EXPIRED'`로 전환한다(이때 기존 확정 예약의 원래 인원·원래 가승인은 전혀 훼손되지 않고 그대로 유지).
   4. **TTL 만료 직후 지연 가승인 방어:** 신규 예약 또는 `INCREMENTAL` 재가승인 주문의 10분 만료 이후 `authorize` / `authorize-additional` 요청이 도착하면 PayPal authorize를 호출하지 않고(홀드 미생성) 결제 행을 `EXPIRED`로 정리해 `409 PAYMENT_TTL_EXPIRED`를 반환한다. 안전망으로, 만료 주문의 가승인 성사가 PayPal Webhook(`PAYMENT.AUTHORIZATION.CREATED`)으로 뒤늦게 확인되면 `PAYPAL_VOID` `outbox_jobs` 작업으로 자동 해제하고 `reservation_payments`(`VOIDED`) 및 `activity_logs`에 기록한다.
 - **일시 변경·지점 이동 시 원자적 잠금 (2-락):** 예약의 날짜·시간을 변경(`PATCH`)하거나 지점 이동(`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성)할 때는 단일 트랜잭션 내에서 변경 전/후 슬롯 키를 정렬된 순서로 `pg_advisory_xact_lock(hashtextextended(..., 0))` 획득(데드락 방지)한 뒤 신규 슬롯 정원을 검증하므로, 신규 슬롯 마감 시 롤백되어 기존 슬롯이 유실되지 않는다.
-- **고객당 방문 예정 활성 예약 1건 제한 (고객 식별 잠금):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키와 함께 `hashtextextended('cust-email:' || guest_email, 0)`(정규화 이메일)·`hashtextextended('cust-phone:' || guest_phone, 0)`(E.164) 키를 **슬롯 키와 함께 바이트 순서로 정렬** 해 `pg_advisory_xact_lock`으로 획득한 뒤, 같은 이메일 또는 같은 전화번호의 활성 예약(`status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`, 지점·날짜 무관, 이관 예약 포함)이 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 단, 충돌 예약이 `PENDING_PAYMENT`뿐이면 같은 트랜잭션에서 이를 `EXPIRED`(`status`·`deposit_status`, 슬롯 반환, 가승인이 성사돼 있으면 `PAYPAL_VOID` outbox)로 전환하고 새 예약을 생성한다(결제 단계에서 뒤로 가 정보를 고친 재제출). 같은 고객의 동시 제출 2건이 모두 통과할 수 없다. 관리자 수동 생성(`POST /admin/reservations`)·관리자 지점 이동(`POST /admin/reservations/:id/transfer`)과 기존 예약의 일시 변경은 이 검사·잠금 대상이 아니다.
+- **고객당 방문 예정 활성 예약 1건 제한 (고객 식별 잠금):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키와 함께 `hashtextextended('cust-email:' || guest_email, 0)`(정규화 이메일)·`hashtextextended('cust-phone:' || guest_phone, 0)`(E.164) 키를 **슬롯 키와 함께 바이트 순서로 정렬** 해 `pg_advisory_xact_lock`으로 획득한 뒤, 같은 이메일 또는 같은 전화번호의 활성 예약(`status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`, 지점·날짜 무관, 이관 예약 포함)이 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 단, 충돌 예약이 `PENDING_PAYMENT`뿐이면 같은 트랜잭션에서 이를 `EXPIRED`(`status`·`deposit_status`, 슬롯 반환)로 전환하고 진행한다. `resumePendingToken`으로 재사용하는 본인 홀드는 고객 식별 잠금 획득 후 `SELECT ... FOR UPDATE`로 잠그고 이 검사와 정원 집계(`id <> 본인`)에서 제외한 채 제자리 갱신한다. 같은 고객의 동시 제출 2건이 모두 통과할 수 없다. 관리자 수동 생성(`POST /admin/reservations`)·관리자 지점 이동(`POST /admin/reservations/:id/transfer`)과 기존 예약의 일시 변경은 이 검사·잠금 대상이 아니다.
 
 ---
 

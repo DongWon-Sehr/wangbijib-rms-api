@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.48  
-**최근작성일:** 2026.12.06 02:16:23  
+**버전:** Draft 0.49  
+**최근작성일:** 2026.12.06 02:48:29  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -156,7 +156,8 @@
 - [x] 고객 셀프 작업 활동 로그(`actorType = GUEST`): 8인 이하 온라인 생성 · 셀프 변경/이메일 수정 · 재가승인 확정 · 셀프 취소 → 콘솔 예약 알림 피드 노출
 - [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
 - [x] 방문일 +3일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
-- [x] 정기 배치 7종 완비: `cleanup-expired-sessions`(+만료 `idempotency_keys`), `purge-rejected-users`(7일 리마인더·30일 자동 거절·90일 마스킹 삭제), `anonymize-old-pii`(1년), `sync-public-holidays`(월 1회 자동), 만료 배치 `version + 1`·`INCREMENTAL` 만료 감사 로그, 리더 락 누수 수정(트랜잭션 범위 락), 배치 실패 `[시스템]` 경보, 관리자 가입 대기 `[업무]` 알림
+- [x] 정기 배치 8종 완비(`purge-abandoned-holds` 추가 — 아래 결제 대기 홀드 항목): `cleanup-expired-sessions`(+만료 `idempotency_keys`), `purge-rejected-users`(7일 리마인더·30일 자동 거절·90일 마스킹 삭제), `anonymize-old-pii`(1년), `sync-public-holidays`(월 1회 자동), 만료 배치 `version + 1`·`INCREMENTAL` 만료 감사 로그, 리더 락 누수 수정(트랜잭션 범위 락), 배치 실패 `[시스템]` 경보, 관리자 가입 대기 `[업무]` 알림
+- [ ] 결제 대기 홀드 수명주기(`feat/pending-hold-lifecycle`, 로컬 미커밋 — 사용자 검토 대기): ① 생성 응답 `pendingToken`(HMAC) + 재제출 `resumePendingToken`으로 같은 홀드 재사용(같은 예약번호·주문·TTL, 날짜·시간·인원 변경 시 본인 홀드 제외 정원 재검사, 금액 변경 시 주문 교체 → 이전 주문 authorize `409 PAYMENT_ORDER_SUPERSEDED`), ② `POST /public/reservations/:code/release` 이탈 즉시 해제(멱등 `204`, 확정 `409 RESERVATION_ALREADY_CONFIRMED`, SSE `CANCELLED`, 15회/10분), ③ `purge-abandoned-holds` 배치(가승인 이력 없는 `EXPIRED` 30일 후 삭제, Pino 로그), ④ authorize 진행 중 해제·TTL 만료 경합 방어(조건부 확정, 0행이면 새 가승인 `PAYPAL_VOID` + `409 PAYMENT_TTL_EXPIRED`, `authorize-additional` 동일) — `pending-hold.int.test.ts` (api 4.3.1·4.3.2절). booking 앱 연동 필요
 - [x] PayPal Webhook + `webhook_events` 멱등성 (9절, 5.3절) — 배포 후 PayPal 앱에 URL 등록 (setup-checklist)
 - [x] Webhook 이벤트 처리 확장: `AUTHORIZATION.CREATED`(TTL 경과 지연 승인 Void), `CAPTURE.COMPLETED`/`DENIED`/`REFUNDED`, `AUTHORIZATION.EXPIRED` 활성 가승인만 `deposit_status` 반영 (api 9.1절)
 - [x] `paypal/authorize` 금액·통화 불일치 응답을 문서대로 `422 PAYMENT_AUTHORIZATION_FAILED`로 정정(기존 `400`), 동시 재가승인 `PATCH`의 대기 주문 유니크 충돌(`500`)을 예약 행 잠금으로 직렬화

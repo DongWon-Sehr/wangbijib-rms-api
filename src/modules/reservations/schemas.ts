@@ -18,6 +18,8 @@ export const createPublicReservationBodySchema = z.object({
   policyAgreed: z.boolean(),
   policyVersion: z.string().trim().min(1).max(32),
   turnstileToken: z.string().trim().min(1),
+  // pendingToken from an earlier PENDING_PAYMENT response: resubmitting Step 3 reuses that hold (reservation-api.md 4.3.1).
+  resumePendingToken: z.string().trim().min(1).max(200).nullable().optional(),
 });
 
 export type CreatePublicReservationBody = z.infer<typeof createPublicReservationBodySchema>;
@@ -36,7 +38,12 @@ export const createPublicReservationResponseSchema = z.object({
         amount: z.string(),
       })
       .nullable(),
+    // Secret for resume/release of this PENDING_PAYMENT hold; null for CONFIRMED (1-8 pax).
+    pendingToken: z.string().nullable(),
   }),
 });
 
 export type CreatePublicReservationResponse = z.infer<typeof createPublicReservationResponseSchema>;
+
+export const releasePendingParamsSchema = z.object({ code: z.string().min(1).max(32) });
+export const releasePendingBodySchema = z.object({ pendingToken: z.string().trim().min(1).max(200) });

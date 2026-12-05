@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.06 02:10:06  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.06 02:45:09  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -54,6 +54,7 @@
 
 - ✅ booking #29 (Step 2~4 공용 하단 선택 바 `SelectionBar`, 입력칸 검증 스타일, 고객 문구 `Charged`·`Released (not charged)`, Step 4 제목에서 PayPal 제거) · #30 (결제 시간 만료 → Step 2 슬롯 재확인·입력 정보 유지, 단계 이동 시 맨 위로 스크롤) — `dev` 머지·배포 완료
 - 🔄 booking `feat/booking-floating-bar` (커밋 전, 사용자 UI 검토 대기): Step 4 위약금 동의 전 PayPal 버튼 비활성·클릭 시 안내, PayPal 카드 폼이 하단 바를 덮던 z-index 수정, 결제 완료 직후 Step 3 화면 깜빡임 수정, 공용 `CopyButton`·복사 토스트
+- 🔄 api `feat/pending-hold-lifecycle` (로컬 미커밋, 사용자 검토 대기): 9인+ 결제 단계 뒤로 가기 재제출 시 같은 홀드 재사용(`pendingToken` → `resumePendingToken`, 같은 예약번호·PayPal 주문·TTL), 이탈 즉시 해제 `POST /public/reservations/:code/release`, 가승인 이력 없는 `EXPIRED` 예약 30일 후 삭제 배치 `purge-abandoned-holds`. booking 연동(토큰 보관·재제출·이탈 시 해제 호출) 필요
 - 🔄 api·console `feat/hide-unpaid-holds` (커밋 전, 사용자 UI 검토 대기): 결제 대기(`PENDING_PAYMENT`)·결제 미완료(`EXPIRED`) 예약을 직원 화면(목록·캘린더·상세·Bell·반송 목록)에서 숨김(`STAFF_VISIBLE_STATUSES`, DB·로그에는 유지), 콘솔 텔레그램 배지 `TG` 접두어 제거
 
 ## 2. 배포 환경 현황
@@ -104,6 +105,7 @@
 - [ ] DNS `dev-admin.` CNAME 정리 및 Google·Kakao OAuth 실제 로그인 확인
 - [ ] prod 서버 `/opt/wangbijib/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`)
 - [ ] 로컬 UI 검토: booking `feat/booking-floating-bar`(동의 게이팅·복사 토스트 등)와 api·console `feat/hide-unpaid-holds`(직원 화면 결제 대기 숨김) — 확인 후 커밋·PR
+- [ ] api `feat/pending-hold-lifecycle` 검토 후 커밋·PR, booking Step 3·4 연동 작업 지시
 - [ ] Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (운영 오픈 전; 로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용)
 - [ ] 레거시 스프레드시트 CSV 전달 → 드라이런 → 이관
 - [ ] 한국어 고객 메일 문구 검토

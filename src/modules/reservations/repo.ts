@@ -65,6 +65,8 @@ export async function loadSingleSlotBookabilityData(
   reservedDate: string,
   slotTimeSec: string,
   now: Date,
+  // A resumed pending hold must not count against its own slot.
+  excludeReservationId?: string,
 ) {
   const [operatingHours, holidayRows, defaultRows, overrideRows, countRows] = await Promise.all([
     tx
@@ -101,6 +103,7 @@ export async function loadSingleSlotBookabilityData(
           eq(reservations.branchId, branchId),
           eq(reservations.reservedDate, reservedDate),
           eq(reservations.slotTime, slotTimeSec),
+          excludeReservationId ? ne(reservations.id, excludeReservationId) : undefined,
           or(
             eq(reservations.status, 'CONFIRMED'),
             and(eq(reservations.status, 'PENDING_PAYMENT'), gt(reservations.pendingExpiresAt, now)),

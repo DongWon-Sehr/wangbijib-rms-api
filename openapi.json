@@ -679,6 +679,18 @@
                   "turnstileToken": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "resumePendingToken": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -789,6 +801,12 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "pendingToken": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -797,7 +815,8 @@
                         "depositStatus",
                         "depositAmountUsd",
                         "paymentExpiresAt",
-                        "paypal"
+                        "paypal",
+                        "pendingToken"
                       ],
                       "additionalProperties": false
                     }
@@ -809,6 +828,51 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/public/reservations/{code}/release": {
+      "post": {
+        "summary": "Release a PENDING_PAYMENT hold early (idempotent)",
+        "tags": [
+          "public"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pendingToken": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "pendingToken"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "in": "path",
+            "name": "code",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
           }
         }
       }

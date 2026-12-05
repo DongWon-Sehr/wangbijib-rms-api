@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import { DEPOSIT_MIN_PAX, PAYMENT_TTL_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
@@ -9,6 +9,7 @@ import {
   ValidationError,
 } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
+import { issuePendingToken, verifyPendingToken } from '../../infra/http/pending-token.js';
 import {
   acquireAdvisoryLocks,
   customerEmailLockKey,
@@ -47,6 +48,7 @@ const MAX_CODE_RETRIES = 5;
 
 export interface CreatePublicReservationDeps {
   db: Db;
+  appSecret: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
   payment?: PaymentProviderPort;
@@ -75,6 +77,7 @@ export async function createPublicReservation(
   const notes = body.notes?.trim() ? body.notes.trim() : null;
   const slotTimeSec = `${body.slotTime}:00`;
   const now = clock.now();
+  const resumeId = verifyPendingToken(deps.appSecret, body.resumePendingToken);
 
   // Run idempotency BEFORE Turnstile verification so network retries return the cached 201 without re-verifying single-use tokens.
   const result = await runIdempotent<CreatePublicReservationResponse>({
@@ -93,6 +96,7 @@ export async function createPublicReservation(
       locale: body.locale,
       policyAgreed: body.policyAgreed,
       policyVersion: body.policyVersion,
+      resumePendingToken: body.resumePendingToken ?? null,
     },
     now,
     run: async () => {
@@ -122,13 +126,35 @@ export async function createPublicReservation(
 
         const requiresDeposit = body.pax >= DEPOSIT_MIN_PAX;
         const depositUsd = requiresDeposit ? calcDepositUsd(body.pax) : 0;
-        const pendingExpiresAt = requiresDeposit ? new Date(now.getTime() + PAYMENT_TTL_MS) : null;
 
         await acquireAdvisoryLocks(tx, [
           slotLockKey(branch.id, body.reservedDate, slotTimeSec),
           customerEmailLockKey(guestEmail),
           customerPhoneLockKey(guestPhone),
         ]);
+
+        // Live hold named by resumePendingToken (reservation-api.md 4.3.1). Same branch and still 9+ pax:
+        // update it in place, keeping its code and original TTL. Otherwise release it and create a new row.
+        const [held] = resumeId
+          ? await tx
+              .select()
+              .from(reservations)
+              .where(
+                and(
+                  eq(reservations.id, resumeId),
+                  eq(reservations.status, 'PENDING_PAYMENT'),
+                  gt(reservations.pendingExpiresAt, now),
+                ),
+              )
+              .for('update')
+              .limit(1)
+          : [];
+        const reuse = held && requiresDeposit && held.branchId === branch.id ? held : null;
+        const pendingExpiresAt = reuse
+          ? reuse.pendingExpiresAt
+          : requiresDeposit
+            ? new Date(now.getTime() + PAYMENT_TTL_MS)
+            : null;
 
         const activeCustomerReservations = await findCustomerActiveReservations(
           tx,
@@ -145,11 +171,14 @@ export async function createPublicReservation(
           );
         }
 
-        const pendingIds = activeCustomerReservations
-          .filter((r) => r.status === 'PENDING_PAYMENT')
-          .map((r) => r.id);
-        if (pendingIds.length) {
-          await expirePendingReservations(tx, pendingIds, now);
+        const pendingIds = new Set(
+          activeCustomerReservations
+            .filter((r) => r.status === 'PENDING_PAYMENT' && r.id !== reuse?.id)
+            .map((r) => r.id),
+        );
+        if (held && !reuse) pendingIds.add(held.id);
+        if (pendingIds.size) {
+          await expirePendingReservations(tx, [...pendingIds], now);
         }
 
         const slotData = await loadSingleSlotBookabilityData(
@@ -158,6 +187,7 @@ export async function createPublicReservation(
           body.reservedDate,
           slotTimeSec,
           now,
+          reuse?.id,
         );
         assertSlotBookable({
           now,
@@ -168,6 +198,30 @@ export async function createPublicReservation(
           holidayUsesSundayHours: branch.holidayUsesSundayHours,
           ...slotData,
         });
+
+        if (reuse) {
+          const [row] = await tx
+            .update(reservations)
+            .set({
+              reservedDate: body.reservedDate,
+              slotTime: slotTimeSec, // reserved_at follows via trg_reservations_sync_reserved_at
+              pax: body.pax,
+              guestName,
+              guestEmail,
+              guestPhone,
+              guestCountryCode,
+              locale: body.locale,
+              notes,
+              depositAmount: depositUsd.toFixed(2),
+              policyVersion: body.policyVersion,
+              policyAgreedAt: now,
+              version: sql`${reservations.version} + 1`,
+              updatedAt: now,
+            })
+            .where(eq(reservations.id, reuse.id))
+            .returning();
+          return { reservation: row!, branch, requiresDeposit, depositUsd, pendingExpiresAt, reused: true };
+        }
 
         for (let attempt = 0; attempt < MAX_CODE_RETRIES; attempt++) {
           const reservationCode = generateReservationCode();
@@ -217,7 +271,7 @@ export async function createPublicReservation(
                 });
               }
             }
-            return { reservation: row, branch, requiresDeposit, depositUsd, pendingExpiresAt };
+            return { reservation: row, branch, requiresDeposit, depositUsd, pendingExpiresAt, reused: false };
           }
         }
         throw new Error('Failed to generate unique reservation code');
@@ -228,23 +282,62 @@ export async function createPublicReservation(
           throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'Payment provider is not configured.');
         }
         try {
-          const order = await deps.payment.createOrder({
-            amountUsd: created.depositUsd,
-            referenceId: created.reservation.reservationCode,
-            description: `Wangbijib ${created.branch.nameI18n.en} Deposit (${body.pax} guests)`,
-            requestId: `order:${created.reservation.id}`,
-          });
-          await db.insert(reservationPayments).values({
-            reservationId: created.reservation.id,
-            provider: 'paypal',
-            paymentKind: 'INITIAL',
-            orderId: order.orderId,
-            authorizedAmount: created.depositUsd.toFixed(2),
-            currency: 'USD',
-            status: 'CREATED',
-            pendingExpiresAt: created.pendingExpiresAt,
-            rawPayload: order.raw ?? null,
-          });
+          const reservationId = created.reservation.id;
+          let orderId: string | null = null;
+          if (created.reused) {
+            const [current] = await db
+              .select()
+              .from(reservationPayments)
+              .where(
+                and(
+                  eq(reservationPayments.reservationId, reservationId),
+                  eq(reservationPayments.paymentKind, 'INITIAL'),
+                  eq(reservationPayments.status, 'CREATED'),
+                ),
+              )
+              .orderBy(desc(reservationPayments.createdAt))
+              .limit(1);
+            if (current?.orderId && Number(current.authorizedAmount) === created.depositUsd) {
+              orderId = current.orderId;
+            }
+          }
+          if (!orderId) {
+            const order = await deps.payment.createOrder({
+              amountUsd: created.depositUsd,
+              referenceId: created.reservation.reservationCode,
+              description: `Wangbijib ${created.branch.nameI18n.en} Deposit (${body.pax} guests)`,
+              // PayPal-Request-Id must change per replacement order or PayPal returns the old order.
+              requestId: created.reused
+                ? `order:${reservationId}:v${created.reservation.version}`
+                : `order:${reservationId}`,
+            });
+            await db.transaction(async (tx) => {
+              // Replaced order is abandoned: an unauthorized AUTHORIZE order holds no money, and a late
+              // approval is voided by the PAYMENT.AUTHORIZATION.CREATED webhook (status EXPIRED = late).
+              await tx
+                .update(reservationPayments)
+                .set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: now })
+                .where(
+                  and(
+                    eq(reservationPayments.reservationId, reservationId),
+                    eq(reservationPayments.paymentKind, 'INITIAL'),
+                    eq(reservationPayments.status, 'CREATED'),
+                  ),
+                );
+              await tx.insert(reservationPayments).values({
+                reservationId,
+                provider: 'paypal',
+                paymentKind: 'INITIAL',
+                orderId: order.orderId,
+                authorizedAmount: created.depositUsd.toFixed(2),
+                currency: 'USD',
+                status: 'CREATED',
+                pendingExpiresAt: created.pendingExpiresAt,
+                rawPayload: order.raw ?? null,
+              });
+            });
+            orderId = order.orderId;
+          }
           return {
             status: 201,
             body: {
@@ -255,10 +348,11 @@ export async function createPublicReservation(
                 depositAmountUsd: created.depositUsd,
                 paymentExpiresAt: created.pendingExpiresAt!.toISOString(),
                 paypal: {
-                  orderId: order.orderId,
+                  orderId,
                   currency: 'USD',
                   amount: created.depositUsd.toFixed(2),
                 },
+                pendingToken: issuePendingToken(deps.appSecret, reservationId),
               },
             },
           };
@@ -311,6 +405,7 @@ export async function createPublicReservation(
             depositAmountUsd: 0,
             paymentExpiresAt: null,
             paypal: null,
+            pendingToken: null,
           },
         },
       };
@@ -318,4 +413,67 @@ export async function createPublicReservation(
   });
 
   return { status: result.status, body: result.body };
+}
+
+// 4.3.2 POST /public/reservations/:code/release: guest left checkout, free the seat now (same transition as TTL expiry).
+// A PENDING_PAYMENT row never has an authorization (authorize confirms atomically), so there is nothing to void:
+// CREATED orders are abandoned, and a late approval is voided by the PAYMENT.AUTHORIZATION.CREATED webhook.
+export async function releasePendingReservation(
+  deps: Pick<CreatePublicReservationDeps, 'db' | 'appSecret' | 'clock' | 'notifications'>,
+  input: { reservationCode: string; pendingToken: string },
+): Promise<void> {
+  const { db } = deps;
+  const reservationId = verifyPendingToken(deps.appSecret, input.pendingToken);
+  const match = reservationId
+    ? and(eq(reservations.id, reservationId), eq(reservations.reservationCode, input.reservationCode))
+    : null;
+  if (!match) throw new NotFoundError('Reservation not found.', 'INVALID_PENDING_TOKEN');
+
+  const now = deps.clock.now();
+  const released = await db.transaction(async (tx) => {
+    const [r] = await tx
+      .update(reservations)
+      .set({
+        status: 'EXPIRED',
+        depositStatus: 'EXPIRED',
+        pendingExpiresAt: null,
+        version: sql`${reservations.version} + 1`,
+        updatedAt: now,
+      })
+      .where(and(match, eq(reservations.status, 'PENDING_PAYMENT')))
+      .returning();
+    if (!r) return null;
+    await tx
+      .update(reservationPayments)
+      .set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: now })
+      .where(and(eq(reservationPayments.reservationId, r.id), eq(reservationPayments.status, 'CREATED')));
+    await writeActivityLog(tx, {
+      actorType: 'GUEST',
+      action: 'RESERVATION_EXPIRE',
+      targetType: 'RESERVATION',
+      targetId: r.id,
+      targetSummary: r.reservationCode,
+      details: 'Pending hold released by guest (left checkout)',
+    });
+    return r;
+  });
+
+  if (!released) {
+    const [cur] = await db.select({ status: reservations.status }).from(reservations).where(match).limit(1);
+    if (!cur) throw new NotFoundError('Reservation not found.', 'INVALID_PENDING_TOKEN');
+    if (cur.status === 'EXPIRED') return;
+    throw new ConflictError(
+      'RESERVATION_ALREADY_CONFIRMED',
+      'This reservation is already confirmed and cannot be released.',
+    );
+  }
+
+  // Same event as TTL expiry (payments/jobs.ts) so consoles refresh seat counts.
+  deps.notifications?.outbox.eventBus.emit({
+    type: 'RESERVATION_CHANGED',
+    branchId: released.branchId,
+    reservationId: released.id,
+    changeType: 'CANCELLED',
+    occurredAt: now.toISOString(),
+  });
 }

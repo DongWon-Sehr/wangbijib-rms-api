@@ -1,4 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
 import { assertBookingSession } from '../../infra/http/booking-session.js';
 import { ValidationError } from '../../infra/http/errors.js';
@@ -11,8 +12,10 @@ import {
   createPublicReservationBodySchema,
   createPublicReservationHeadersSchema,
   createPublicReservationResponseSchema,
+  releasePendingBodySchema,
+  releasePendingParamsSchema,
 } from './schemas.js';
-import { createPublicReservation } from './service.js';
+import { createPublicReservation, releasePendingReservation } from './service.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,6 +65,7 @@ export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRou
       const result = await createPublicReservation(
         {
           db: opts.db,
+          appSecret: opts.appSecret,
           clock: opts.clock,
           botProtection: opts.botProtection,
           ...(opts.payment ? { payment: opts.payment } : {}),
@@ -75,6 +79,34 @@ export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRou
       );
 
       return reply.status(201).send(result.body);
+    },
+  );
+
+  // reservation-api.md 4.3.2: authorized by the pendingToken alone (no booking session; the guest may be leaving).
+  app.post(
+    '/api/v1/public/reservations/:code/release',
+    {
+      schema: {
+        tags: ['public'],
+        summary: 'Release a PENDING_PAYMENT hold early (idempotent)',
+        params: releasePendingParamsSchema,
+        body: releasePendingBodySchema,
+        response: { 204: z.null() },
+      },
+    },
+    async (req, reply) => {
+      opts.rateLimiter.enforce(RATE_LIMITS.releasePendingIp, req.ip, reply);
+      if (!opts.db) throw new Error('Database not configured');
+      await releasePendingReservation(
+        {
+          db: opts.db,
+          appSecret: opts.appSecret,
+          clock: opts.clock,
+          ...(opts.notifications ? { notifications: opts.notifications } : {}),
+        },
+        { reservationCode: req.params.code, pendingToken: req.body.pendingToken },
+      );
+      return reply.status(204).send(null);
     },
   );
 };
