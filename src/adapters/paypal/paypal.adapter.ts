@@ -252,6 +252,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
 export class FakePaymentAdapter implements PaymentProviderPort {
   public orders = new Map<string, { amountUsd: number; referenceId: string }>();
   public voidedIds: string[] = [];
+  public authorizedOrderIds: string[] = [];
   public capturedIds: Array<{ authorizationId: string; amountUsd: number }> = [];
   public refundedIds: Array<{ captureId: string; amountUsd: number }> = [];
   public failNext: Error | null = null;
@@ -297,6 +298,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
       this.failNext = null;
       throw err;
     }
+    this.authorizedOrderIds.push(input.orderId);
     const ord = this.orders.get(input.orderId);
     this.seq += 1;
     return {

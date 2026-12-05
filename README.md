@@ -3,8 +3,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **프로젝트 유형:** 음식점 예약 및 관리 시스템  
-**버전:** Draft 0.39  
-**최근작성일:** 2026.12.05 19:06:16  
+**버전:** Draft 0.40  
+**최근작성일:** 2026.12.05 22:27:10  
 **상태:** 아키텍처 및 상세설계 완료
 
 ---
@@ -139,7 +139,7 @@ flowchart LR
 - **Capture 자금 및 본사→지점 정산 흐름 (수수료 지점 부담):** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생한 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인(입금)** 되며, 이후 본사가 각 지점에 **PayPal 결제 수수료를 제외한 순수령액(`net_amount = captured_amount - paypal_fee`) 기준으로 정산** 한다(PayPal 수수료는 지점 부담).
 
 - **인원 증감 시 보증금 운영 규칙:**
-  - **인원 증가(보증금 구간 상승 — 8인 이하→9인+ 및 9인+→상위 구간):** 비회원 관리 페이지(`/r/:token`)에서 변경 마감(30분 전)까지 새 전체 보증금액으로 **증원 재가승인(교체)** 을 받아 셀프 증원할 수 있다. 성공 시 기존 가승인은 자동 해제되며(고객 카드에 잠시 두 홀드가 보일 수 있고 기존 홀드 해제에 영업일 3~7일 소요 가능), 결제 중 이탈·15분 TTL 초과·가승인 실패 시에는 **기존 확정 예약(원래 인원·원래 가승인)이 그대로 유지** 된다.
+  - **인원 증가(보증금 구간 상승 — 8인 이하→9인+ 및 9인+→상위 구간):** 비회원 관리 페이지(`/r/:token`)에서 변경 마감(30분 전)까지 새 전체 보증금액으로 **증원 재가승인(교체)** 을 받아 셀프 증원할 수 있다. 성공 시 기존 가승인은 자동 해제되며(고객 카드에 잠시 두 홀드가 보일 수 있고 기존 홀드 해제에 영업일 3~7일 소요 가능), 결제 중 이탈·10분 TTL 초과·가승인 실패 시에는 **기존 확정 예약(원래 인원·원래 가승인)이 그대로 유지** 된다.
   - **인원 축소(9인+ 구간 내 축소 및 9인+→8인 이하 축소 모두):** **보증금 감액·자동 `Void` 없이 원래 가승인 금액을 그대로 유지** 한다. 보증금 우회가 불가능하므로 D-2 이후에도 변경 마감(30분 전)까지 셀프 인원 축소가 허용되며, 정상 방문 시 원래 가승인 전체를 `Void`하고 늦은 취소(D-2 50% / D-1·당일 100%)·노쇼(100%) 시에도 원래 가승인액 기준으로 승인한다.
 - **보증금 예약 날짜 연기 시 필요할 때만 재가승인:** D-3 이전 보증금(`AUTHORIZED`) 예약의 날짜 연기는 `새 방문일 + 3일 <= 활성 가승인 만료일`이면 결제 절차 없이 반영하고, 넘으면 증원과 같은 재가승인(교체) 흐름으로 `MAX(새 인원 기준 보증금, 현재 활성 가승인액)`(인원 축소 시 감액 없음)을 다시 가승인받아 반영한다(새 가승인으로 29일 재시작, 실패·이탈 시 기존 예약 유지). 관리자 콘솔에서는 카드 재승인이 불가하므로 `409 REAUTHORIZATION_REQUIRED`로 막고 고객 셀프 변경을 안내한다.
 - **위약금 구간 날짜 연기 차단 및 관리자 예외:** D-2(00:00 KST) 이후 위약금 구간에 진입한 보증금(`AUTHORIZED`) 예약은 **고객 셀프 날짜 변경(연기)** 을 차단한다(동일 날짜 내 시간 변경·인원 증감·요청사항 수정은 허용, 날짜 연기는 매장 직접 문의 `wangbijib@gmail.com`). 관리자가 D-2~당일에 예약을 취소할 때는 정책 기본값(50%/100%)을 제안하되, 매장 귀책·불가항력 예외 시 위약금 면제(`VOID`)를 명시 선택할 수 있다.
@@ -204,7 +204,7 @@ flowchart LR
 | 데이터 모델 | [data-model.md](docs/architecture/data-model.md) | PostgreSQL 테이블 구조(`branch_operating_hours`, `public_holidays`, `booking_mode`, `telegram_logs`, `telegram_channels`, `reservation_reads`), 슬롯 동시성 제어, 9개 지점 시드, 과거 데이터 1회 이관 매핑 |
 | 백엔드 API | [reservation-api.md](docs/api/reservation-api.md) | 고객·관리자 REST API, Fastify SSE 실시간 이벤트, 월·주·일 캘린더·통계 API, PayPal·Brevo Webhook, `telegram_logs`, 에러 코드 |
 | 예약·슬롯 정책 | [reservation-and-slot-policy.md](docs/policies/reservation-and-slot-policy.md) | 5종 예약 상태, 마감 분리(6h/30m/1m), 21일 사전예약, `branch_operating_hours`·지점별 슬롯 오버라이드·동시성 규칙 |
-| 결제·보증금 정책 | [payment-and-deposit-policy.md](docs/policies/payment-and-deposit-policy.md) | 9인+ 보증금 공식, 인원 증가 증원 재가승인(교체), 인원 축소 시 원보증금 유지, 4단계 취소·노쇼 위약금, 본사→지점 순수령액 정산, 방문일 +3일 자동 `Void`, D-2 날짜 연기 차단, 15분 TTL, 날짜 연기 시 필요 시 재가승인(29일 홀드 보호), 사후 `Refund` 규칙 |
+| 결제·보증금 정책 | [payment-and-deposit-policy.md](docs/policies/payment-and-deposit-policy.md) | 9인+ 보증금 공식, 인원 증가 증원 재가승인(교체), 인원 축소 시 원보증금 유지, 4단계 취소·노쇼 위약금, 본사→지점 순수령액 정산, 방문일 +3일 자동 `Void`, D-2 날짜 연기 차단, 10분 TTL, 날짜 연기 시 필요 시 재가승인(29일 홀드 보호), 사후 `Refund` 규칙 |
 | 알림·템플릿 정책 | [notification-and-template-policy.md](docs/policies/notification-and-template-policy.md) | Brevo 트랜잭션 메일, 자동 발송 코드 템플릿·직원 수동 템플릿, 바운스 교정·토큰 회전, `telegram_logs` 기반 자동·수동 알림 |
 | 보안·권한·개인정보 | [security-rbac-and-privacy-policy.md](docs/policies/security-rbac-and-privacy-policy.md) | OAuth `state` 검증, 세션 즉시 무효화, RBAC(`VIEWER` 개인 읽음 제외 읽기 전용), 개인정보 마스킹 |
 | 통합 진행 현황 | [project-progress.md](docs/checklists/project-progress.md) | 3개 레포 단계별 진행 · 배포 환경 · 외부 세팅 · 이정표를 한 장으로 요약 |

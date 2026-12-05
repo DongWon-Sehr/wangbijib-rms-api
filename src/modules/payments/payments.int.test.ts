@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
@@ -8,14 +9,17 @@ import { FakePaymentAdapter } from '../../adapters/paypal/paypal.adapter.js';
 import { FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { BypassBotProtectionAdapter } from '../../adapters/turnstile/turnstile.adapter.js';
 import { buildApp, type App } from '../../app.js';
+import { PAYMENT_TTL_MINUTES, PAYMENT_TTL_MS } from '../../config/constants.js';
 import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
 import {
+  activityLogs,
   adminUsers,
   branchOperatingHours,
   branches,
+  outboxJobs,
   reservationPayments,
   reservations,
   slotDefaults,
@@ -179,6 +183,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(created.status).toBe('PENDING_PAYMENT');
     expect(created.depositAmountUsd).toBe(100);
     expect(created.paypal.orderId).toBeTruthy();
+    expect(created.paymentExpiresAt).toBe(new Date(clock.now().getTime() + PAYMENT_TTL_MS).toISOString());
 
     // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED
     const authRes = await app.inject({
@@ -190,6 +195,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(authRes.statusCode).toBe(200);
     expect(authRes.json().data.status).toBe('CONFIRMED');
     expect(authRes.json().data.depositStatus).toBe('AUTHORIZED');
+    expect(paymentAdapter.authorizedOrderIds).toContain(created.paypal.orderId);
 
     // 3. Admin detail shows payment record & depositExpiresAt
     const listRes = await app.inject({
@@ -305,5 +311,65 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(count).toBe(1);
     await processOutboxBatch(outboxDeps, 10);
     expect(paymentAdapter.voidedIds).toContain('AUTH-VIS-1');
+  });
+
+  it(`uses the ${PAYMENT_TTL_MINUTES}-minute TTL; approval after expiry -> 409 without PayPal authorize, void job or mail`, async () => {
+    expect(PAYMENT_TTL_MINUTES).toBe(10);
+    const start = clock.now();
+    const create = (email: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/public/reservations',
+        headers: {
+          'x-booking-session': issueBookingSessionToken(appSecret, clock.now()).bookingSessionToken,
+          'idempotency-key': randomUUID(),
+        },
+        payload: {
+          branchSlug: 'myeongdong-central',
+          reservedDate: '2026-12-11',
+          slotTime: '18:00',
+          pax: 12,
+          guestName: 'Late Leader',
+          guestEmail: email,
+          guestPhone: '+14155550112',
+          locale: 'en',
+          policyAgreed: true,
+          policyVersion: '2026-12-v1',
+          turnstileToken: 'test-token',
+        },
+      });
+    try {
+      const created = (await create('late-ttl@example.com')).json().data;
+      expect(created.paymentExpiresAt).toBe(new Date(start.getTime() + PAYMENT_TTL_MS).toISOString());
+
+      // One second before the deadline the expiry job leaves it alone.
+      clock.set(new Date(start.getTime() + PAYMENT_TTL_MS - 1000));
+      expect((await expirePendingPaymentsJob(db, clock, eventBus)).expiredReservations).toBe(0);
+
+      clock.set(new Date(start.getTime() + PAYMENT_TTL_MS));
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/public/reservations/${created.reservationCode}/paypal/authorize`,
+        headers: { 'idempotency-key': randomUUID() },
+        payload: { orderId: created.paypal.orderId },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe('PAYMENT_TTL_EXPIRED');
+      expect(paymentAdapter.authorizedOrderIds).not.toContain(created.paypal.orderId);
+
+      const [r] = await db.select().from(reservations).where(eq(reservations.reservationCode, created.reservationCode));
+      expect(r).toMatchObject({ status: 'EXPIRED', depositStatus: 'EXPIRED', pendingExpiresAt: null });
+      const [p] = await db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, r!.id));
+      expect(p).toMatchObject({ status: 'EXPIRED', authorizationId: null });
+      const jobs = await db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, r!.id));
+      expect(jobs.filter((j) => j.jobType === 'PAYPAL_VOID')).toHaveLength(0);
+      expect(
+        jobs.filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'PAYMENT_EXPIRED_VOIDED'),
+      ).toHaveLength(0);
+      const logs = await db.select().from(activityLogs).where(eq(activityLogs.targetId, p!.id));
+      expect(logs.map((l) => l.action)).toContain('PAYMENT_EXPIRE');
+    } finally {
+      clock.set(start);
+    }
   });
 });

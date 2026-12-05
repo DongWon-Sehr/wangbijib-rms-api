@@ -273,7 +273,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
       reauthorizationReason: 'PAX_INCREASE',
       currentAuthorizedTotalUsd: 100,
       newDepositAmountUsd: 200,
-      paymentExpiresAt: '2026-12-05T01:15:00.000Z',
+      paymentExpiresAt: '2026-12-05T01:10:00.000Z',
       pendingChanges: { reservedDate: '2026-12-10', slotTime: '18:00', pax: 22, notes: 'Bigger group' },
       paypal: { currency: 'USD', amount: '200.00' },
     });
@@ -449,7 +449,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     expect((await paymentsOf(s.id)).filter((p) => p.paymentKind === 'INCREMENTAL')).toHaveLength(0);
   });
 
-  it('authorize-additional: TTL expiry voids the new hold, failure marks FAILED, version change -> 409', async () => {
+  it('authorize-additional: TTL expiry rejects before PayPal authorize, failure marks FAILED, version change -> 409', async () => {
     const s = await seed({ reservedDate: '2026-12-13', pax: 12, depositUsd: 100 });
 
     const b1 = (await patch(s.token, { version: 1, pax: 22 })).json().data;
@@ -457,10 +457,8 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const ttl = await authorizeAdditional(s.token, b1.paypal.orderId);
     expect(ttl.statusCode).toBe(409);
     expect(ttl.json().error.code).toBe('PAYMENT_TTL_EXPIRED');
-    await vi.waitFor(async () => {
-      const row = (await paymentsOf(s.id)).find((p) => p.orderId === b1.paypal.orderId)!;
-      expect(row.status).toBe('VOIDED');
-    });
+    expect(payment.authorizedOrderIds).not.toContain(b1.paypal.orderId);
+    expect((await paymentsOf(s.id)).find((p) => p.orderId === b1.paypal.orderId)!.status).toBe('EXPIRED');
     expect(await reservationRow(s.id)).toMatchObject({ pax: 12, version: 1, depositStatus: 'AUTHORIZED' });
     expect((await paymentsOf(s.id)).find((p) => p.id === s.paymentId)!.status).toBe('AUTHORIZED');
 

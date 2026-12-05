@@ -15,6 +15,7 @@ import {
   ValidationError,
 } from '../../infra/http/errors.js';
 import { parseManageToken, verifyManageToken } from '../../infra/http/manage-token.js';
+import { PAYMENT_TTL_MINUTES } from '../../config/constants.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
@@ -40,6 +41,7 @@ import {
   reservationLabel,
   runDepositOutbox,
 } from './deposit-actions.js';
+import { expirePendingPaymentsJob } from './jobs.js';
 
 // 409 for a new request against a deposit that is already settled (payment-and-deposit-policy.md 6.2).
 function assertDepositNotSettled(depositStatus: string, alreadyProcessed: string[]): void {
@@ -103,50 +105,38 @@ export async function authorizePublicReservation(
     };
   }
 
-  // Late authorization guard (15-min TTL expired)
+  // Expiry guard runs BEFORE PayPal authorize: an approved-but-unauthorized AUTHORIZE order places no
+  // card hold, so a late approval needs no void or mail. A late PAYMENT.AUTHORIZATION.CREATED webhook
+  // still voids (handleLateAuthorizationWebhook) as the safety net.
   const isExpired =
     row.reservation.status === 'EXPIRED' ||
+    row.reservation.status === 'CANCELLED' ||
     (row.reservation.pendingExpiresAt != null && row.reservation.pendingExpiresAt <= now);
+  if (isExpired) {
+    // Converge the rows now instead of waiting for the 1-minute batch.
+    await expirePendingPaymentsJob(deps.db, deps.clock, deps.notifications.outbox.eventBus);
+    await deps.db
+      .update(reservationPayments)
+      .set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: now })
+      .where(and(eq(reservationPayments.id, payRow.id), eq(reservationPayments.status, 'CREATED')));
+    await writeActivityLog(deps.db, {
+      actorType: 'SYSTEM',
+      action: 'PAYMENT_EXPIRE',
+      targetType: 'PAYMENT',
+      targetId: payRow.id,
+      targetSummary: row.reservation.reservationCode,
+      details: `Approval arrived after the ${PAYMENT_TTL_MINUTES}-minute payment window; PayPal authorize skipped (no hold)`,
+    });
+    throw new ConflictError(
+      'PAYMENT_TTL_EXPIRED',
+      `Payment time (${PAYMENT_TTL_MINUTES} minutes) ran out. Nothing was charged. Please book again.`,
+    );
+  }
 
   const authRes = await deps.payment.authorizeOrder({
     orderId: input.orderId,
     requestId: `auth:${payRow.id}`,
   });
-
-  if (isExpired) {
-    await deps.db.transaction(async (tx) => {
-      await tx
-        .update(reservationPayments)
-        .set({
-          authorizationId: authRes.authorizationId,
-          status: 'VOID_PENDING',
-          rawPayload: authRes.raw ?? null,
-          updatedAt: now,
-        })
-        .where(eq(reservationPayments.id, payRow.id));
-      await enqueueDepositVoid(tx, {
-        reservationId: row.reservation.id,
-        branchId: row.reservation.branchId,
-        payment: { id: payRow.id, authorizationId: authRes.authorizationId },
-        keepReservationStatus: true,
-        notify: 'PAYMENT_EXPIRED_VOIDED',
-        now,
-      });
-      await writeActivityLog(tx, {
-        actorType: 'SYSTEM',
-        action: 'PAYMENT_LATE_AUTH_VOIDED',
-        targetType: 'PAYMENT',
-        targetId: payRow.id,
-        targetSummary: row.reservation.reservationCode,
-        details: 'Late authorization auto-voided after 15m TTL expiry',
-      });
-    });
-    triggerOutboxImmediate(deps.notifications.outbox);
-    throw new ConflictError(
-      'PAYMENT_TTL_EXPIRED',
-      'Payment checkout window (15 minutes) expired. Any temporary hold on your card has been automatically released, and you have not been charged.',
-    );
-  }
 
   // Verify amount & currency match server-computed deposit
   const expectedAmount = Number(payRow.authorizedAmount);
@@ -307,7 +297,14 @@ export async function authorizeAdditionalPublicReservation(
     throw new ConflictError('VERSION_CONFLICT', 'Reservation was modified while payment was pending.');
   }
 
-  const isExpired = incPay.pendingExpiresAt != null && incPay.pendingExpiresAt <= now;
+  // Same as the initial path: no PayPal authorize after the window, so no replacement hold exists.
+  if (incPay.pendingExpiresAt != null && incPay.pendingExpiresAt <= now) {
+    await deps.db
+      .update(reservationPayments)
+      .set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: now })
+      .where(and(eq(reservationPayments.id, incPay.id), eq(reservationPayments.status, 'CREATED')));
+    throw new ConflictError('PAYMENT_TTL_EXPIRED', 'Re-authorization checkout window expired.');
+  }
   let authRes: Awaited<ReturnType<PaymentProviderPort['authorizeOrder']>>;
   try {
     authRes = await deps.payment.authorizeOrder({
@@ -352,11 +349,6 @@ export async function authorizeAdditionalPublicReservation(
     });
     triggerOutboxImmediate(deps.notifications.outbox);
   };
-
-  if (isExpired) {
-    await voidNewAuthorization();
-    throw new ConflictError('PAYMENT_TTL_EXPIRED', 'Re-authorization checkout window expired.');
-  }
 
   const expectedAmount = Number(incPay.authorizedAmount);
   if (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01) {
@@ -702,7 +694,7 @@ function moneyValue(v: unknown): number | null {
   return value != null ? Number(value) : null;
 }
 
-// PAYMENT.AUTHORIZATION.CREATED: a hold approved after its 15-min TTL (or for a dead reservation)
+// PAYMENT.AUTHORIZATION.CREATED: a hold approved after its payment TTL (or for a dead reservation)
 // is released right away; in-TTL holds are left to the authorize call (api 9.1).
 async function handleLateAuthorizationWebhook(
   deps: PaymentServiceDeps,

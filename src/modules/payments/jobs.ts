@@ -7,7 +7,7 @@ import { writeActivityLog } from '../audit/activity-log.js';
 import { processOutboxBatch, type OutboxDeps } from '../notifications/outbox.js';
 import { enqueueDepositVoid } from './deposit-actions.js';
 
-// Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past 15-min TTL.
+// Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past the payment TTL (PAYMENT_TTL_MS, set at creation).
 export async function expirePendingPaymentsJob(
   db: Db,
   clock: ClockPort,
@@ -38,7 +38,7 @@ export async function expirePendingPaymentsJob(
       targetType: 'RESERVATION',
       targetId: r.id,
       targetSummary: r.code,
-      details: '15-minute payment TTL expired',
+      details: 'Payment TTL expired',
     });
     eventBus.emit({
       type: 'RESERVATION_CHANGED',
@@ -75,7 +75,7 @@ export async function expirePendingPaymentsJob(
       targetId: p.id,
       targetSummary: `reservation ${p.reservationId} / $${p.authorizedAmount} USD`,
       changes: { status: { before: 'CREATED', after: 'EXPIRED' }, paymentKind: 'INCREMENTAL' },
-      details: '15-minute re-authorization TTL expired',
+      details: 'Re-authorization TTL expired',
     });
   }
 

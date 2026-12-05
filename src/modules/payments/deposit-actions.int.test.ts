@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
 import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
@@ -470,7 +470,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(transfer.json().error.code).toBe('REAUTHORIZATION_REQUIRED');
   });
 
-  it('late approval after 15-min TTL -> 409 PAYMENT_TTL_EXPIRED, void + PAYMENT_EXPIRED_VOIDED mail + [업무]', async () => {
+  it('late approval after the payment TTL -> 409 PAYMENT_TTL_EXPIRED before PayPal authorize: no hold, void or mail', async () => {
     const [r] = await db
       .insert(reservations)
       .values({
@@ -504,17 +504,11 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     });
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe('PAYMENT_TTL_EXPIRED');
-    // The void runs in the background right after the 409 (triggerOutboxImmediate).
-    await vi.waitFor(async () => expect(await mails(r!.id)).toEqual(['PAYMENT_EXPIRED_VOIDED']));
-    expect((await payment(p!.id)).status).toBe('VOIDED');
-    expect((await reservation(r!.id)).depositStatus).toBe('PENDING');
-    await vi.waitFor(async () => {
-      const alerts = await db
-        .select()
-        .from(telegramLogs)
-        .where(eq(telegramLogs.eventType, 'PAYMENT_EXPIRED_VOIDED'));
-      expect(alerts.length).toBe(1);
-    });
+    expect(paypal.authorizedOrderIds).not.toContain('ORD-LATE');
+    expect(await payment(p!.id)).toMatchObject({ status: 'EXPIRED', authorizationId: null });
+    expect(await reservation(r!.id)).toMatchObject({ status: 'EXPIRED', depositStatus: 'EXPIRED' });
+    expect(await mails(r!.id)).toEqual([]);
+    expect((await jobs(r!.id)).filter((j) => j.jobType === 'PAYPAL_VOID')).toHaveLength(0);
   });
 
   it('authorize amount mismatch -> 422 PAYMENT_AUTHORIZATION_FAILED and the hold is voided', async () => {

@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { DEPOSIT_MIN_PAX } from '../../config/constants.js';
+import { DEPOSIT_MIN_PAX, PAYMENT_TTL_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import {
@@ -122,7 +122,7 @@ export async function createPublicReservation(
 
         const requiresDeposit = body.pax >= DEPOSIT_MIN_PAX;
         const depositUsd = requiresDeposit ? calcDepositUsd(body.pax) : 0;
-        const pendingExpiresAt = requiresDeposit ? new Date(now.getTime() + 15 * 60_000) : null;
+        const pendingExpiresAt = requiresDeposit ? new Date(now.getTime() + PAYMENT_TTL_MS) : null;
 
         await acquireAdvisoryLocks(tx, [
           slotLockKey(branch.id, body.reservedDate, slotTimeSec),
