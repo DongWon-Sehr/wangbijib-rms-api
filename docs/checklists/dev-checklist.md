@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.47  
-**최근작성일:** 2026.12.06 02:10:06  
+**버전:** Draft 0.48  
+**최근작성일:** 2026.12.06 02:16:23  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -32,7 +32,7 @@
 - **열린 결정·후속 메모:**
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
-  - **기존 실패 테스트 (후속):** `src/modules/reservations/manage-deposit.int.test.ts` "self-cancel with deposit: D-3 23:59 KST -> 0% Void"가 실패한다. 손대지 않은 `dev`에서도 같게 실패하며, 고정 시각(`2026-12-07T14:59:00Z`)을 쓰는 케이스라 실행 날짜에 따라 달라지는 것으로 보인다. 원인 확인·수정 필요(`feat/hide-unpaid-holds` 변경과 무관).
+  - [x] **즉시 처리 아웃박스 범위 한정 (해결):** 고객 셀프 취소·직원 보증금 처리·재시도 직후의 즉시 처리(`processOutboxBatch`)가 전역 대기 작업 중 오래된 N건만 집어, 대기 작업이 밀리면 해당 건의 PayPal Void/Capture가 처리되지 않고 `RETRYING`으로 남던 문제를 해당 예약·결제 건으로 범위를 한정해 수정했다(`manage-deposit.int.test.ts` "D-3 23:59 KST -> 0% Void"가 전체 실행 시에만 실패하던 원인).
   - 보증금 처리 공용 헬퍼 `src/modules/payments/deposit-actions.ts`: `enqueueDepositVoid` · `enqueueDepositCapture` · `enqueueDepositAction`(VOID/CAPTURE_50/CAPTURE_100 → 취소 메일용 위약금·해제 금액 반환) · `findActiveAuthorizedPayment` · `runDepositOutbox`(즉시 실행 후 `COMPLETED`/`RETRYING`) · `assertWithinAuthorizationValidity`(`409 REAUTHORIZATION_REQUIRED`) · `defaultDepositAction`. 셀프 취소·수정 구현 시 재사용한다. Outbox payload의 `notify`(`DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`PAYMENT_EXPIRED_VOIDED`)로 PayPal 성공 후 결과 메일·텔레그램을 보낸다.
   - **PayPal Sandbox 실검증:** 가승인·50% 부분 승인(`final_capture`)·Webhook 수신은 dev에서 확인 완료. 남음: 콘솔 [해제] Void(`WBJ-KPWHWS` 홀드)와 수동 환불(`/deposit/refund`, `seller_receivable_breakdown` 수수료·`PAYMENT.CAPTURE.REFUNDED` 수신) 확인.
   - ~~`console` 후속 (`Idempotency-Key` 필수·`depositAction` UI)~~ — 해결(console #19).

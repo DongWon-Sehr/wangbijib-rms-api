@@ -149,7 +149,7 @@ export async function runDepositOutbox(
   paymentId: string,
   doneStatuses: PaymentStatus[],
 ): Promise<'COMPLETED' | 'RETRYING'> {
-  await processOutboxBatch(outbox, 5);
+  await processOutboxBatch(outbox, 5, { paymentId });
   const [after] = await outbox.db
     .select({ status: reservationPayments.status })
     .from(reservationPayments)

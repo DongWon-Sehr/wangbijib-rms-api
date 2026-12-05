@@ -677,7 +677,7 @@ export async function adminRetryDeposit(
     details: `retried=${deadJobs.length}`,
   });
 
-  await processOutboxBatch(outboxDeps, 5);
+  await processOutboxBatch(outboxDeps, 5, { reservationId });
   return { reservationId, retriedCount: deadJobs.length };
 }
 
