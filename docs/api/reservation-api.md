@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.42  
-**최근작성일:** 2026.12.06 02:00:09  
+**버전:** Draft 0.43  
+**최근작성일:** 2026.12.06 02:48:29  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -166,6 +166,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 | `POST` | `/public/booking-session` | Turnstile + Rate Limit | 예약 흐름 진입 시 봇 검증 후 30분 예약 세션 토큰 발급 |
 | `GET` | `/public/branches/:slug/availability` | **예약 세션 토큰** (`X-Booking-Session`) + Rate Limit | 특정 날짜·인원 기준 시간대별 잔여 슬롯 조회 |
 | `POST` | `/public/reservations` | **예약 세션 토큰** + Turnstile + Rate Limit + `Idempotency-Key` | 신규 예약 생성 (<9인 즉시 확정, >=9인 결제 대기; 동일 고객의 방문 예정 활성 예약이 있으면 `409 ACTIVE_RESERVATION_EXISTS`) |
+| `POST` | `/public/reservations/:code/release` | `pendingToken` + Rate Limit | 결제 대기(`PENDING_PAYMENT`) 홀드 즉시 해제 (결제 화면 이탈, 멱등 `204`, 확정 예약은 `409`) |
 | `POST` | `/public/reservations/:code/paypal/authorize` | Rate Limit + `Idempotency-Key` | PayPal 가승인 완료 및 예약 확정 |
 | `GET` | `/public/manage/:token` | Manage Token | 비회원 전용 관리 링크로 예약 상세 및 결제 현황 조회 |
 | `PATCH` | `/public/manage/:token` | Manage Token | 고객 셀프 예약 변경 (날짜·시간·인원·요청사항·이메일; 보증금 구간 상승 시 새 전체 보증금액 PayPal 주문 반환, 이메일 변경 시 새 `manageToken` 반환) |
@@ -280,9 +281,9 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 ### 4.3 `POST /public/reservations`
 트랜잭션 내 PostgreSQL 슬롯 단위 Advisory Lock(`pg_advisory_xact_lock`, `data-model.md` 5.2절 참조)으로 오버부킹을 방지한다. 요청 헤더 `Idempotency-Key`(UUID, 1.5절 규약)를 적용한다.
 - **`pax < 9`:** 즉시 `status = "CONFIRMED"`, `depositStatus = "NA"`로 저장하고 확인 이메일(관리 링크 포함) 발송.
-- **`pax >= 9`:** `status = "PENDING_PAYMENT"`, `depositStatus = "PENDING"`으로 생성(10분 TTL)하고 PayPal Order(`intent: "AUTHORIZE"`)를 생성해 `paypal.orderId` 반환.
+- **`pax >= 9`:** `status = "PENDING_PAYMENT"`, `depositStatus = "PENDING"`으로 생성(10분 TTL)하고 PayPal Order(`intent: "AUTHORIZE"`)를 생성해 `paypal.orderId`와 홀드 재사용·해제용 `pendingToken`을 반환한다. 결제 단계에서 뒤로 가 다시 제출할 때 `resumePendingToken`을 보내면 같은 홀드를 재사용한다(4.3.1절).
 - **고객당 방문 예정 활성 예약 1건 제한:** 동일 고객(정규화 이메일 일치 **또는** E.164 전화번호 일치)에게 방문 예정 활성 예약(`status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`)이 지점·날짜와 무관하게 이미 있으면 **`409 ACTIVE_RESERVATION_EXISTS`** 로 거부한다(단, 결제 대기 건만 있는 경우는 아래 재제출 규칙). 메시지는 기존 예약 정보를 노출하지 않는 일반 안내(이미 방문 예정 예약이 있음 → 관리 링크 또는 예약 조회(예약번호 + 이메일 또는 전화번호, 4.10절)로 변경하거나, 이메일로 관리 링크 받기(4.9절))이며, 예약 UI는 `/manage/find` 이동 버튼을 표시한다.
-  - **결제 대기 건 재제출:** 충돌하는 동일 고객의 활성 예약이 `PENDING_PAYMENT`뿐이면(확정 `CONFIRMED` 없음) 거부하지 않고, 같은 트랜잭션에서 기존 결제 대기 예약을 `status = "EXPIRED"`, `depositStatus = "EXPIRED"`, `pending_expires_at = NULL`로 전환(슬롯 반환)한 뒤 새 예약을 생성한다(고객이 결제 단계에서 뒤로 가 정보를 고쳐 다시 제출하는 경우). 만료 처리한 예약에 PayPal 가승인이 이미 성사돼 있으면 Webhook 지연 승인 안전망(9.1절)과 동일하게 `PAYPAL_VOID` outbox로 해제한다. 방문 예정 `CONFIRMED` 예약이 있으면 기존대로 `409 ACTIVE_RESERVATION_EXISTS`.
+  - **결제 대기 건 재제출:** 충돌하는 동일 고객의 활성 예약이 `PENDING_PAYMENT`뿐이면(확정 `CONFIRMED` 없음) 거부하지 않는다. `resumePendingToken`으로 재사용하는 본인 홀드(4.3.1절)는 이 검사에서 제외하고, 그 밖의 결제 대기 예약은 같은 트랜잭션에서 `status = "EXPIRED"`, `depositStatus = "EXPIRED"`, `pending_expires_at = NULL`로 전환(슬롯 반환)한 뒤 진행한다. `PENDING_PAYMENT` 예약에는 가승인이 존재하지 않으므로(authorize가 확정과 원자적으로 처리) 해제할 홀드가 없고, 만료 후 뒤늦게 성사된 가승인은 Webhook 지연 승인 안전망(9.1절)이 `PAYPAL_VOID` outbox로 해제한다. 방문 예정 `CONFIRMED` 예약이 있으면 기존대로 `409 ACTIVE_RESERVATION_EXISTS`.
   - 방문 시각이 지났거나(`reserved_at <= NOW()`) 기존 예약이 `CANCELLED`/`EXPIRED`/`NO_SHOW`이면 신규 예약을 허용한다. 기존 예약의 날짜·시간 변경(4.6절)은 같은 예약이므로 영향이 없다.
   - 마이그레이션된 레거시 예약도 기존 예약으로 계산한다. 관리자 수동 생성(`POST /admin/reservations`)은 예외다.
   - **동시성:** 생성 트랜잭션 안에서 슬롯 키와 함께 `hashtextextended('cust-email:' || email, 0)`, `hashtextextended('cust-phone:' || phone, 0)` 고객 식별 Advisory Lock을 바이트 순서로 정렬해 `pg_advisory_xact_lock` 획득한 뒤 검사하므로, 같은 고객의 동시 제출 2건이 모두 통과할 수 없다(`data-model.md` 5.2절).
@@ -303,9 +304,11 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
   "locale": "en",
   "policyAgreed": true,
   "policyVersion": "2026-12-v1",
-  "turnstileToken": "0.xxx..."
+  "turnstileToken": "0.xxx...",
+  "resumePendingToken": null
 }
 ```
+- `resumePendingToken` (선택, `string | null`): 직전 `201` 응답의 `pendingToken`. 재사용 규칙은 4.3.1절.
 - `policyAgreed` (필수, 반드시 `true`) 및 `policyVersion` (필수, 고객이 동의한 약관·개인정보·보증금 정책 버전)이 누락되거나 `policyAgreed !== true`이면 `400 VALIDATION_ERROR`를 반환한다.
 
 **Response `201 Created` (`pax >= 9` 예시)**
@@ -321,16 +324,42 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
       "orderId": "5O190127TN364715T",
       "currency": "USD",
       "amount": "100.00"
-    }
+    },
+    "pendingToken": "MmY0Y2E...Q.k3J9xV..."
   }
 }
 ```
-- `pax < 9`인 경우 `status: "CONFIRMED"`, `depositStatus: "NA"`, `paypal: null`을 반환한다. (보안상 `manageToken` 원문은 응답에 노출하지 않고 확인 이메일로만 전달한다.)
+- `pendingToken`: 이 결제 대기 홀드에 묶인 HMAC 서명 토큰(`APP_SECRET`, 예약 ID 바인딩, 토큰 자체 만료 없음 — 홀드가 살아 있는 동안만 유효). 예약 앱은 결제 화면 동안 메모리(또는 `sessionStorage`)에만 보관하고 재제출(4.3.1절)·이탈 해제(4.3.2절)에 사용한다.
+- `pax < 9`인 경우 `status: "CONFIRMED"`, `depositStatus: "NA"`, `paypal: null`, `pendingToken: null`을 반환한다. (보안상 `manageToken` 원문은 응답에 노출하지 않고 확인 이메일로만 전달한다.)
 - **주요 에러:** `400 VALIDATION_ERROR`, `400 MAX_PAX_EXCEEDED`, `400 DATE_OUT_OF_RANGE`, `400 TURNSTILE_FAILED`, `409 CUTOFF_EXCEEDED` (`bookingCutoffHours` 경과), `409 SLOT_FULL`, `409 BRANCH_CLOSED`, `409 ACTIVE_RESERVATION_EXISTS` (동일 고객의 방문 예정 활성 예약 존재), `409 IDEMPOTENCY_MISMATCH` (`Idempotency-Key` payload 불일치), `409 IDEMPOTENCY_IN_PROGRESS` (in-flight `Idempotency-Key`), `429 RATE_LIMITED`, `502 PAYMENT_PROVIDER_ERROR`
+
+### 4.3.1 결제 대기 홀드 재사용 (`resumePendingToken`)
+결제 단계(Step 4)에서 뒤로 가 고객 정보(Step 3)를 다시 제출할 때 새 예약·새 PayPal 주문을 만들지 않고 기존 홀드를 재사용한다. 요청은 4.3절과 같고(새 `Idempotency-Key`, 새 `turnstileToken`, 예약 세션 토큰 필수) `resumePendingToken`만 추가한다.
+- **재사용 조건:** 토큰 서명이 유효하고, 대상 예약이 `PENDING_PAYMENT`이며 `pending_expires_at > NOW()`이고, 같은 지점이며 새 `pax >= 9`일 때. 대상 행은 `SELECT ... FOR UPDATE`로 잠근다.
+- **변경 없음(지점·날짜·시간·인원 동일):** 고객 필드(이름·이메일·전화·요청사항·언어·약관 동의 버전/시각)만 제자리 갱신하고 **같은 `reservationCode`, 같은 `paypal.orderId`, 같은 `paymentExpiresAt`** 을 반환한다. TTL은 **연장하지 않는다**.
+- **날짜·시간·인원 변경:** 정원을 **본인 홀드를 제외하고** 다시 검사(`SLOT_FULL` 등 4.3절 검사 동일)한 뒤 같은 행을 갱신한다. 보증금액이 바뀌면 새 PayPal 주문을 만들고 이전 `CREATED` 주문은 `EXPIRED`로 버린다(승인만 된 `AUTHORIZE` 주문은 홀드가 없으며, 뒤늦은 가승인은 9.1절 안전망이 `Void`). 금액이 같으면 기존 주문을 그대로 반환한다. `pending_expires_at`은 원래 값을 유지한다. 정원 초과 시 `409 SLOT_FULL`이며 홀드는 원래 슬롯에 그대로 남는다.
+- **지점 변경 또는 `pax < 9`로 변경:** 기존 홀드를 `EXPIRED`로 해제하고 4.3절 일반 생성으로 새 예약을 만든다.
+- **토큰 무효·위조·만료(홀드가 이미 `EXPIRED`/`CONFIRMED`):** 오류 없이 4.3절 일반 생성으로 처리한다. 확정된 본인 예약이 있으면 일반 규칙대로 `409 ACTIVE_RESERVATION_EXISTS`.
+- 교체되어 `EXPIRED`가 된 이전 주문으로 4.4절 authorize를 호출하면 `409 PAYMENT_ORDER_SUPERSEDED`를 반환한다. 예약 앱은 항상 마지막 `201` 응답의 `paypal.orderId`를 사용한다.
+- 응답은 4.3절과 같은 `201 Created` 형식이다.
+
+### 4.3.2 `POST /public/reservations/:code/release`
+고객이 결제 화면을 떠날 때(뒤로 가기·탭 닫기·취소) 결제 대기 홀드를 즉시 해제해 좌석을 반환한다. 예약 세션 토큰·Turnstile·`Idempotency-Key`는 요구하지 않고 `pendingToken`만으로 인가한다(이탈 중 호출이므로 `fetch(..., { keepalive: true })` 권장). Rate Limit은 IP 기준 15 req / 10분(11.2절).
+
+**Request**
+```json
+{
+  "pendingToken": "MmY0Y2E...Q.k3J9xV..."
+}
+```
+- **처리:** `PENDING_PAYMENT` → `EXPIRED`(`depositStatus = "EXPIRED"`, `pending_expires_at = NULL`), `CREATED` 결제 행은 `EXPIRED`. 10분 TTL 만료와 같은 전이이며 감사 로그 `RESERVATION_EXPIRE`(actor `GUEST`), SSE `RESERVATION_CHANGED`(`changeType: "CANCELLED"`)를 발행한다. 결제 대기 예약에는 가승인이 없으므로 `PAYPAL_VOID`는 만들지 않고, 뒤늦은 가승인은 9.1절 안전망이 해제한다.
+- **Response:** `204 No Content` (이미 `EXPIRED`인 경우도 `204`, 멱등).
+- **주요 에러:** `404 INVALID_PENDING_TOKEN` (토큰 위조·예약번호 불일치), `409 RESERVATION_ALREADY_CONFIRMED` (이미 확정·노쇼·취소된 예약은 절대 변경하지 않음), `400 VALIDATION_ERROR`, `429 RATE_LIMITED`
 
 ### 4.4 `POST /public/reservations/:code/paypal/authorize`
 프론트엔드 PayPal JS SDK 승인 완료 후 호출한다. 요청 헤더 `Idempotency-Key`(UUID, 1.5절 규약)를 적용한다. 백엔드가 PayPal `POST /v2/checkout/orders/{orderId}/authorize`를 실행하고 결과를 검증한 뒤 `PENDING_PAYMENT` → `CONFIRMED`, `depositStatus = "AUTHORIZED"`로 전이하고 확인 이메일을 발송한다.
 - **서버 측 완결과의 수렴:** 고객이 승인 후 이 호출을 보내지 못한 경우 백엔드가 `CHECKOUT.ORDER.APPROVED` Webhook으로 같은 처리를 먼저 완료할 수 있다(9.1절). 이미 같은 `orderId`로 확정된 예약이면 PayPal을 재호출하지 않고 확정 결과를 `200 OK`로 그대로 반환한다.
+- **authorize 진행 중 경합:** PayPal authorize 호출 도중 해제(4.3.2절)·TTL 만료·주문 교체가 먼저 반영되면 확정 갱신(조건부: 결제 행 `CREATED`, 예약 `PENDING_PAYMENT` + `pending_expires_at > NOW()`)이 0행이 되어 롤백되고, 방금 생긴 가승인은 `PAYPAL_VOID` outbox로 해제한 뒤 `409 PAYMENT_TTL_EXPIRED`를 반환한다. 예약은 확정되지 않는다.
 - **TTL 만료 경합 방어:** 예약이 이미 `EXPIRED`·`CANCELLED`이거나 `pending_expires_at <= NOW()`이면 PayPal authorize를 **호출하지 않고** (승인만 된 `AUTHORIZE` 주문은 카드 홀드가 없음) 예약·결제 행을 `EXPIRED`로 정리(감사 로그 `PAYMENT_EXPIRE`)한 뒤 `409 PAYMENT_TTL_EXPIRED`를 반환한다. `PAYPAL_VOID`·고객 메일은 만들지 않는다. 그래도 만료 주문에 가승인이 뒤늦게 성사되면 `PAYMENT.AUTHORIZATION.CREATED` Webhook(9.1절)이 안전망으로 자동 `Void`한다.
 
 **Request**
@@ -357,7 +386,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
   }
 }
 ```
-- **주요 에러:** `404 NOT_FOUND`, `409 PAYMENT_TTL_EXPIRED`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`, `422 PAYMENT_AUTHORIZATION_FAILED`, `502 PAYMENT_PROVIDER_ERROR`
+- **주요 에러:** `404 NOT_FOUND`, `409 PAYMENT_TTL_EXPIRED`, `409 PAYMENT_ORDER_SUPERSEDED` (4.3.1절 재사용으로 교체된 이전 주문), `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`, `422 PAYMENT_AUTHORIZATION_FAILED`, `502 PAYMENT_PROVIDER_ERROR`
 
 ### 4.5 `GET /public/manage/:token`
 URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조회하고, `manage_token_version` 일치와 HMAC 서명을 상수 시간 비교로 검증한다(DB에 토큰 저장 없음). 결제 이력을 `payments[]` 배열로, 현재 단일 활성 가승인 정보를 `totalAuthorizedAmountUsd`, `depositExpiresAt` 필드로 반환한다.
@@ -1811,6 +1840,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `ACCOUNT_DISABLED` | `403` | 관리자에 의해 비활성화된 계정 (`DISABLED`) |
 | `NOT_FOUND` | `404` | 존재하지 않는 지점(`HIDDEN` 지점의 Public 조회 포함)·예약·템플릿 |
 | `INVALID_MANAGE_TOKEN` | `404` | 서명이 맞지 않거나 버전이 올라가(관리자 이메일 교정·고객 이메일 수정·PII 마스킹) 폐기된 고객 관리 토큰 |
+| `INVALID_PENDING_TOKEN` | `404` | 결제 대기 홀드 해제(`POST /public/reservations/:code/release`)의 `pendingToken` 서명 불일치 또는 예약번호와 토큰의 예약 불일치 |
 | `RESERVATION_LOOKUP_FAILED` | `404` | 예약 조회(`POST /public/manage/lookup`) 불일치 — 예약번호 없음·이메일/전화번호 불일치 등 사유와 무관하게 동일한 일반 메시지 |
 | `SLOT_FULL` | `409` | 해당 시간대 잔여 예약 가능 팀 수 소진 |
 | `BRANCH_CLOSED` | `409` | `bookingMode !== "ONLINE"` 지점(`WALK_IN_ONLY` 등), 정기 휴무(`branch_operating_hours`), `slot_overrides`/`slot_defaults` 정원 `0` 마감, 브레이크타임/영업 외 시간대 예약 시도 |
@@ -1820,6 +1850,8 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `NO_SHOW_WINDOW_INVALID` | `409` | 노쇼 마킹 가능 구간(방문 시각 +10분 ~ 방문일 D+2 KST) 밖에서 `NO_SHOW` 전환 시도 |
 | `REAUTHORIZATION_REQUIRED` | `409` | 관리자 일시 변경(`PATCH /admin/reservations/:id`) 또는 지점 이동(`POST /admin/reservations/:id/transfer`) 시 보증금(`AUTHORIZED`) 보유 예약의 새 방문일이 단일 활성 PayPal 가승인 만료 범위 초과(`newReservedDate + 3일 > depositExpiresAt`) — 고객이 관리 링크에서 직접 변경·카드 재승인 필요 |
 | `PAYMENT_TTL_EXPIRED` | `409` | 10분 결제 대기 시간 초과로 신규 `PENDING_PAYMENT` 예약 또는 인원 증가 `INCREMENTAL` 증원 재가승인(교체) 주문 만료(`EXPIRED`). PayPal authorize를 호출하지 않으므로 청구·홀드 없음 |
+| `PAYMENT_ORDER_SUPERSEDED` | `409` | 결제 대기 홀드 재사용(4.3.1절)으로 보증금액이 바뀌어 교체(`EXPIRED`)된 이전 PayPal 주문으로 authorize 호출. PayPal authorize를 호출하지 않으므로 청구·홀드 없음 — 마지막 응답의 `paypal.orderId` 사용 |
+| `RESERVATION_ALREADY_CONFIRMED` | `409` | 이미 확정(또는 확정 후 노쇼·취소)된 예약에 결제 대기 홀드 해제 요청 — 상태 변경 없음 |
 | `IDEMPOTENCY_MISMATCH` | `409` | 동일 `Idempotency-Key` 헤더로 최초 요청과 상이한 payload 재전송 |
 | `VERSION_CONFLICT` | `409` | 낙관적 락 `version` 불일치 (다른 관리자가 먼저 수정함) |
 | `LAST_ADMIN_PROTECTED` | `409` | 시스템 내 마지막 활성 `ADMIN` 계정의 비활성화 또는 역할 강등 시도 |
@@ -1851,6 +1883,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `POST /public/booking-session` | 10 req / 10분 | Cloudflare Turnstile |
 | `GET /public/branches/:slug/availability` | 120 req / 1분 (IP) + 60 req / 1분 (세션 토큰) | 예약 세션 토큰 필수 |
 | `POST /public/reservations` | 10 req / 10분 | 예약 세션 토큰 + Cloudflare Turnstile + `Idempotency-Key` |
+| `POST /public/reservations/:code/release` | 15 req / 10분 | `pendingToken` HMAC 검증 |
 | `POST /public/reservations/:code/paypal/authorize` | 15 req / 10분 | 예약 코드·상태 검증 + `Idempotency-Key` |
 | `GET/PATCH/POST /public/manage/:token*` | 30 req / 5분 | 불투명 토큰 검증 (`paypal/authorize-additional`, `cancel`은 `Idempotency-Key`) |
 | `POST /public/manage/resend-link` | 5 req / 15분 (IP 및 이메일 기준) | Cloudflare Turnstile + 이메일당 3분 쿨다운 |

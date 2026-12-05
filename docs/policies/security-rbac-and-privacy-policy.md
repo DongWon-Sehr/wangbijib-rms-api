@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.05 19:06:16  
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.06 02:45:09  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -176,10 +176,17 @@
   - `email_logs`: 대상 예약에 연결된 로그의 `recipient_email = 'masked@deleted.local'`, `subject` 내 고객명 마스킹.
   - **`activity_logs` `changes_json` PII 마스킹:** 대상 예약(`target_type = 'RESERVATION'`, `target_id = reservation.id`)의 `target_summary` 내 고객명을 마스킹하고, 변경 필드 diff만 보관하는 **`changes_json`** JSONB 내부에 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes`, `guestName`, `guestEmail`, `guestPhone`)가 포함된 경우에만 해당 값을 `"[MASKED]"`로 재귀 치환한다. (전체 스냅샷 대신 변경 diff만 저장하므로 PII 마스킹 범위와 저장량이 크게 축소된다.)
 
+### 4.2.1 미결제 만료 예약 30일 삭제 (`purge-abandoned-holds`)
+
+- 9인 이상 결제 단계에서 이탈·TTL 만료로 끝나 **한 번도 확정되지 않은** 예약(`status = 'EXPIRED'`)은 운영상 쓸모가 없으므로 1년 비식별화를 기다리지 않고 만료 30일(`ABANDONED_HOLD_RETENTION_DAYS`) 후 행 자체를 삭제한다(보관 최소화).
+- **삭제 제외:** 결제 행에 `authorization_id`가 있거나 상태가 `CREATED`/`EXPIRED` 외인 예약(실제 가승인·승인·Void·환불 이력 — 4.3절 결제 증빙), 지점 이동으로 연결된 예약.
+- 함께 삭제: 미결제 `reservation_payments`, `outbox_jobs`, `email_logs`(고아 PII 방지), `telegram_logs`·`reservation_reads`(CASCADE). `activity_logs`는 감사 추적으로 보관하며(대상 요약은 예약번호뿐), 1년 비식별화 대상에서도 빠지므로 PII를 남기지 않는다.
+- 실행마다 Pino 구조화 로그(`job: 'purge-abandoned-holds'`, `purged` 건수)를 남긴다. 정본: [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) 2.4절.
+
 ### 4.3 결제 증빙 5년 분리 보관
 
 - 전자상거래 등에서의 소비자보호에 관한 법률 및 국세기본법 증빙 보관 요건에 따라 결제 이력(`reservation_payments`)은 **5년간 보관** 한다.
-- **`ON DELETE RESTRICT` 강제:** `reservation_payments.reservation_id` 외래키는 `ON DELETE RESTRICT`로 설정하여 결제 증빙이 연결된 예약의 물리 삭제(Hard Delete)를 DB 레벨에서 원천 차단한다.
+- **`ON DELETE RESTRICT` 강제:** `reservation_payments.reservation_id` 외래키는 `ON DELETE RESTRICT`로 설정하여 결제 증빙이 연결된 예약의 물리 삭제(Hard Delete)를 DB 레벨에서 원천 차단한다. 유일한 예외는 4.2.1절 배치가 자금 이력 없는 미결제 주문 행(`CREATED`/`EXPIRED`, `authorization_id` 없음)을 명시 삭제하는 경우다.
 - 1년 경과 비식별화 시에도 거래 식별자(`order_id`, `authorization_id`, `capture_id`), `authorized_amount`, `captured_amount`, `refunded_amount`, `currency`, `status`, 결제 시각 컬럼은 5년간 보존하며, `raw_payload` JSONB에 포함된 불필요한 고객 PII(이메일·성명·청구주소 등)만 1년 시점에 마스킹(또는 초기 저장 시 최소 필드만 발췌)한다.
 
 ### 4.4 감사 로그(`activity_logs`) 표준 규약

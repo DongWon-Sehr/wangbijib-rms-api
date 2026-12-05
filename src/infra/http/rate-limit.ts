@@ -61,6 +61,7 @@ export const RATE_LIMITS = {
   availabilityIp: { scope: 'pub:avail:ip', limit: 120, windowMs: 60_000 },
   availabilitySession: { scope: 'pub:avail:sess', limit: 60, windowMs: 60_000 },
   createReservationIp: { scope: 'pub:create:ip', limit: 10, windowMs: 10 * 60_000 },
+  releasePendingIp: { scope: 'pub:release:ip', limit: 15, windowMs: 10 * 60_000 },
   manageTokenIp: { scope: 'pub:manage:ip', limit: 30, windowMs: 5 * 60_000 },
   resendLinkIp: { scope: 'pub:resend:ip', limit: 5, windowMs: 15 * 60_000 },
   resendLinkEmail: { scope: 'pub:resend:email', limit: 5, windowMs: 15 * 60_000 },

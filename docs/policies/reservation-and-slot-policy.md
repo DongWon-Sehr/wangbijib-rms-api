@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.15  
-**최근작성일:** 2026.12.06 02:00:09  
+**버전:** Draft 0.16  
+**최근작성일:** 2026.12.06 02:45:09  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -32,12 +32,12 @@
 | `CONFIRMED` | 예약 확정 (1~8인 즉시 확정, 9인 이상 가승인 완료) | 점유 | `pending_expires_at IS NULL`. **정상 방문 시에도 `CONFIRMED` 유지** |
 | `NO_SHOW` | 미방문(노쇼) 확정 | 미점유(과거 집계 대상) | 매장이 수동으로만 마킹. 9인 이상은 보증금 승인(`Capture`) 연계 가능 |
 | `CANCELLED` | 고객 셀프 취소, 관리자 취소 또는 관리자 지점 이동(`cancel_reason = 'BRANCH_TRANSFER'`)의 원래 예약 | 미점유 | 확정 이후 취소된 건만 해당 (`EXPIRED`와 분리). 지점 이동 원래 예약은 취소율에서 제외(7.2절) |
-| `EXPIRED` | 9인 이상 결제 대기 10분 TTL 만료 | 미점유 | 미결제 자동 만료 전용 상태. 취소율(`cancelRate`) 모수에서 제외 |
+| `EXPIRED` | 9인 이상 결제 대기 10분 TTL 만료 또는 고객 이탈 해제 | 미점유 | 미결제 만료 전용 상태. 취소율(`cancelRate`) 모수에서 제외. 가승인 이력이 없으면 30일 후 삭제(2.4절) |
 
 > **직원 콘솔 노출 범위 (확정된 예약만):**
 > - 직원 콘솔은 한 번이라도 `CONFIRMED` 가 된 예약(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 보여 준다. 결제 대기 임시 점유(`PENDING_PAYMENT`)와 결제 미완료·카드 실패·이탈로 끝난 예약(`EXPIRED`)은 예약 목록·검색·캘린더·상세·알림(Bell)·반송 메일 목록에 나타나지 않고, DB와 시스템 로그(감사 로그·결제 이력·Webhook 로그)에만 남는다. 상세·수정·상태 변경·지점 이동·읽음 API는 해당 ID에 `404 NOT_FOUND` 를 반환한다([reservation-api.md](../api/reservation-api.md) 6장).
 > - 예약 상태 `EXPIRED` 는 "확정된 적 없음"을 뜻하며 보증금 상태 `deposit_status = 'EXPIRED'`(가승인 만료)와 다르다.
-> - 행은 삭제하지 않는다. 잔여 정원 집계(2.3절)와 결제 로그·Webhook이 이 행을 참조한다. 따라서 잔여 정원(콘솔 일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택)은 미만료 결제 대기 건을 계속 차감하며, 캘린더 집계의 `bookedTeams`(월간 `점유` 배지, 주간 슬롯 헤더)는 확정 예약만 센다.
+> - 만료 직후 행은 삭제하지 않는다(결제 로그·Webhook 지연 승인 안전망이 이 행을 참조). 가승인이 한 번도 성사되지 않은 `EXPIRED` 행만 30일 후 정리 배치가 삭제한다(2.4절). 따라서 잔여 정원(콘솔 일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택)은 미만료 결제 대기 건을 계속 차감하며, 캘린더 집계의 `bookedTeams`(월간 `점유` 배지, 주간 슬롯 헤더)는 확정 예약만 센다.
 
 > **방문 여부(`VISITED`) 미도입 원칙 (Implicit Visited):**
 > - 매장 현장의 반복적인 체크인 마킹 부담을 없애기 위해 **정상 방문한 예약은 별도 상태를 변경하지 않고 `CONFIRMED`를 유지** 한다.
@@ -51,7 +51,7 @@
 
 | From \ To | `PENDING_PAYMENT` | `CONFIRMED` | `NO_SHOW` | `CANCELLED` | `EXPIRED` |
 |---|:---:|:---:|:---:|:---:|:---:|
-| **`PENDING_PAYMENT`** | - | **허용** <br>(10분 내 PayPal `authorize` 성공) | 금지 | 금지<br>*(미결제 이탈은 `EXPIRED` 사용)* | **허용** <br>(10분 TTL 경과 배치 또는 만료 감지) |
+| **`PENDING_PAYMENT`** | - | **허용** <br>(10분 내 PayPal `authorize` 성공) | 금지 | 금지<br>*(미결제 이탈은 `EXPIRED` 사용)* | **허용** <br>(10분 TTL 경과 배치·만료 감지 또는 고객 이탈 해제 `POST /public/reservations/:code/release`) |
 | **`CONFIRMED`** | 금지 | - | **허용** <br>(관리자 수동 마킹, **서버 강제:** `reserved_at + 10분 <= NOW()` 이고 `today_kst <= reserved_date + 2일`인 경우만 — 위반 시 `409 NO_SHOW_WINDOW_INVALID`) | **허용** <br>(고객 셀프 취소 또는 관리자 취소 — 보증금 `AUTHORIZED` 보유 시 단일 활성 가승인에 KST D-Day 4단계 위약금: D-3 이전 `Void` / D-2 `50% Partial Capture` / D-1·당일 `100% Full Capture`, 관리자는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로 `VOID`/`CAPTURE_50`/`CAPTURE_100` 명시 선택. `NO_SHOW` 전환은 항상 `CAPTURE_100`) | 금지 |
 | **`NO_SHOW`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 노쇼 복구 시, 사유 필수·감사 로그 기록) | - | 금지 | 금지 |
 | **`CANCELLED`** | 금지 | 금지<br>*(종료 상태 — 재예약 필요)* | 금지 | - | 금지 |
@@ -63,6 +63,14 @@
 2. **즉시 슬롯 반환:** 잔여 정원 집계 쿼리는 `status = 'CONFIRMED' OR (status = 'PENDING_PAYMENT' AND pending_expires_at > NOW())` 조건을 사용하므로, 10분이 경과하는 즉시 배치 실행을 기다리지 않고 슬롯이 자동 해제된다.
 3. **비동기 상태 확정:** 정리 배치(매 1분)는 `status = 'PENDING_PAYMENT' AND pending_expires_at <= NOW()` 대상을 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`로 전환한다. 동일한 정리 배치는 증원 재가승인(교체) 대기 주문(`reservation_payments`의 `payment_kind = 'INCREMENTAL' AND status = 'CREATED' AND pending_expires_at <= NOW()`)도 `EXPIRED`로 전환하며, 이때 **기존 확정 예약(원래 인원·원래 가승인)은 전혀 훼손되지 않고 그대로 유지** 된다.
 4. **지연 승인 방어:** 신규 예약 또는 증원 재가승인(교체)의 TTL 경과 후 승인 요청이 도착하면 PayPal authorize 없이 `409 PAYMENT_TTL_EXPIRED`를 반환하며(홀드 미생성), Webhook 안전망의 자동 `Void` 처리는 [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.2절을 따른다.
+5. **같은 홀드 재사용:** 결제 단계에서 뒤로 가 고객 정보를 다시 제출하면 응답의 `pendingToken`(`resumePendingToken`)으로 기존 결제 대기 예약을 재사용한다. 같은 지점·`pax >= 9`면 같은 예약번호를 유지한 채 제자리 갱신하고, 날짜·시간·인원이 바뀌면 **본인 홀드를 제외하고** 정원을 다시 검사한다. `pending_expires_at`은 **절대 연장하지 않는다**. 지점이 바뀌거나 8인 이하로 줄면 기존 홀드를 `EXPIRED`로 해제하고 새로 생성한다([reservation-api.md](../api/reservation-api.md) 4.3.1절).
+6. **이탈 즉시 해제:** 고객이 결제 화면을 떠나면 예약 앱이 `POST /public/reservations/:code/release`(`pendingToken` 인가)로 홀드를 즉시 `EXPIRED` 처리해 슬롯을 반환한다. TTL 만료와 같은 전이이며 SSE `RESERVATION_CHANGED`(`CANCELLED`)를 발행한다. 확정된 예약은 `409 RESERVATION_ALREADY_CONFIRMED`로 거부하고 절대 변경하지 않는다([reservation-api.md](../api/reservation-api.md) 4.3.2절).
+
+### 2.4 미결제 만료 예약 30일 후 삭제 (`purge-abandoned-holds`)
+
+- `status = 'EXPIRED'` 이고 `updated_at`(만료 시각)이 30일(`ABANDONED_HOLD_RETENTION_DAYS`) 넘게 지난 예약을 정리 배치(매시간)가 삭제한다.
+- **삭제 제외:** 결제 행 중 하나라도 `authorization_id`가 있거나 상태가 `CREATED`/`EXPIRED` 외(가승인·승인·Void·환불 등 실제 자금 이력)인 예약, 지점 이동으로 연결된 예약은 삭제하지 않는다(결제 증빙 보관, [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md) 4.3절).
+- 함께 삭제: 미결제 `reservation_payments`(`CREATED`/`EXPIRED`), `outbox_jobs`, `email_logs`. `telegram_logs`·`reservation_reads`는 FK `CASCADE`로 삭제된다. `activity_logs`(감사 추적)와 `webhook_events`는 보관한다.
 
 ---
 
@@ -246,7 +254,7 @@ SELECT pg_advisory_xact_lock(
 - **활성 예정 예약:** `status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`인 예약.
 - **동일 고객 판정:** 정규화 이메일(소문자·trim) 일치 **또는** E.164 전화번호 일치.
 - **차단:** 동일 고객의 활성 예정 예약이 지점·날짜와 무관하게 1건이라도 있으면(아래 결제 대기 건 재제출 예외 제외) 신규 예약을 **`409 ACTIVE_RESERVATION_EXISTS`** 로 거부한다. 메시지는 기존 예약의 상세를 노출하지 않는 일반 문구로, 이미 예정된 예약이 있으며 관리 링크 또는 예약 조회(예약번호 + 이메일 또는 전화번호)에서 변경할 수 있고, 이메일로 관리 링크 목록을 다시 받을 수 있음(`POST /public/manage/resend-link`)을 안내한다. 예약 웹은 `/manage/find`로 이동하는 버튼을 표시한다.
-- **결제 대기 건 재제출:** 충돌하는 동일 고객의 활성 예약이 `PENDING_PAYMENT`뿐이면(`CONFIRMED` 예정 예약 없음) 차단하지 않고, 같은 트랜잭션에서 기존 결제 대기 예약을 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`로 전환(슬롯 반환)한 뒤 새 예약을 생성한다(고객이 결제 단계에서 뒤로 가 정보를 고쳐 다시 제출하는 경우). 만료 처리한 예약에 PayPal 가승인이 이미 성사돼 있으면 지연 승인 안전망과 동일하게 `PAYPAL_VOID` outbox로 해제한다. 방문 예정 `CONFIRMED` 예약이 있으면 위 차단(`409 ACTIVE_RESERVATION_EXISTS`)을 그대로 적용한다.
+- **결제 대기 건 재제출:** 충돌하는 동일 고객의 활성 예약이 `PENDING_PAYMENT`뿐이면(`CONFIRMED` 예정 예약 없음) 차단하지 않는다. `resumePendingToken`으로 재사용하는 본인 홀드(2.3절 5항)는 검사에서 제외하고 제자리 갱신하며, 그 밖의 결제 대기 예약은 같은 트랜잭션에서 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`로 전환(슬롯 반환)한다. 결제 대기 예약에는 가승인이 없으므로 해제할 홀드가 없고, 뒤늦게 성사된 가승인은 지연 승인 안전망이 `PAYPAL_VOID` outbox로 해제한다. 방문 예정 `CONFIRMED` 예약이 있으면 위 차단(`409 ACTIVE_RESERVATION_EXISTS`)을 그대로 적용한다.
 - **재예약 허용:** 기존 예약의 방문 시각이 지났거나(`reserved_at <= NOW()`) `CANCELLED`/`EXPIRED`/`NO_SHOW`가 되면 신규 예약이 가능하다.
 - **기존 예약 변경은 무관:** 관리 링크에서 같은 예약의 날짜·시간을 바꾸는 것은 신규 예약이 아니므로 이 제한을 적용하지 않는다.
 - **동시성:** 5.1절 고객 단위 락(이메일·전화 키)을 슬롯 키와 함께 정렬 획득한 뒤 검사·INSERT한다.

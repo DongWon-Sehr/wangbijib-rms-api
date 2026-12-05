@@ -28,6 +28,7 @@ import { BatchScheduler } from './modules/notifications/scheduler.js';
 import {
   anonymizeOldPiiJob,
   cleanupExpiredSessionsJob,
+  purgeAbandonedHoldsJob,
   purgeRejectedUsersJob,
   syncPublicHolidaysJob,
 } from './modules/system/jobs.js';
@@ -163,6 +164,7 @@ export async function buildApp(deps: AppDeps) {
     hourly('cleanup-expired-sessions', () => cleanupExpiredSessionsJob(db, adapters.clock));
     hourly('purge-rejected-users', () => purgeRejectedUsersJob(db, adapters.clock, adapters.telegram, env.CONSOLE_ORIGIN));
     hourly('anonymize-old-pii', () => anonymizeOldPiiJob(db, adapters.clock));
+    hourly('purge-abandoned-holds', () => purgeAbandonedHoldsJob(db, adapters.clock, app.log));
     hourly('sync-public-holidays', () =>
       syncPublicHolidaysJob(db, env.DATA_GO_KR_SERVICE_KEY, adapters.clock, eventBus),
     );

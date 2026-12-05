@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, sql, TransactionRollbackError } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
@@ -133,6 +133,14 @@ export async function authorizePublicReservation(
     );
   }
 
+  // A resumed hold whose amount changed replaced this order (reservation-api.md 4.3.1); only the latest may authorize.
+  if (payRow.status !== 'CREATED') {
+    throw new ConflictError(
+      'PAYMENT_ORDER_SUPERSEDED',
+      'This payment order was replaced by a newer checkout. Please use the latest one.',
+    );
+  }
+
   const authRes = await deps.payment.authorizeOrder({
     orderId: input.orderId,
     requestId: `auth:${payRow.id}`,
@@ -161,8 +169,9 @@ export async function authorizePublicReservation(
     ? new Date(authRes.expiresAt)
     : new Date(now.getTime() + 29 * 86_400_000);
 
+  // Conditional confirm: release, TTL expiry or an order replacement may have landed during the PayPal call.
   const updated = await deps.db.transaction(async (tx) => {
-    await tx
+    const [confirmedPay] = await tx
       .update(reservationPayments)
       .set({
         authorizationId: authRes.authorizationId,
@@ -173,20 +182,33 @@ export async function authorizePublicReservation(
         rawPayload: authRes.raw ?? null,
         updatedAt: now,
       })
-      .where(eq(reservationPayments.id, payRow.id));
+      .where(and(eq(reservationPayments.id, payRow.id), eq(reservationPayments.status, 'CREATED')))
+      .returning({ id: reservationPayments.id });
 
-    const [updatedRes] = await tx
-      .update(reservations)
-      .set({
-        status: 'CONFIRMED',
-        depositStatus: 'AUTHORIZED',
-        depositAmount: expectedAmount.toFixed(2),
-        pendingExpiresAt: null,
-        version: row.reservation.version + 1,
-        updatedAt: now,
-      })
-      .where(eq(reservations.id, row.reservation.id))
-      .returning();
+    const [updatedRes] = confirmedPay
+      ? await tx
+          .update(reservations)
+          .set({
+            status: 'CONFIRMED',
+            depositStatus: 'AUTHORIZED',
+            depositAmount: expectedAmount.toFixed(2),
+            pendingExpiresAt: null,
+            version: sql`${reservations.version} + 1`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(reservations.id, row.reservation.id),
+              eq(reservations.status, 'PENDING_PAYMENT'),
+              gt(reservations.pendingExpiresAt, deps.clock.now()),
+            ),
+          )
+          .returning()
+      : [];
+    if (!updatedRes) {
+      tx.rollback();
+      return null;
+    }
 
     await writeActivityLog(tx, {
       actorType: 'GUEST',
@@ -215,8 +237,49 @@ export async function authorizePublicReservation(
       telegramTag: '[신규]',
     });
 
-    return updatedRes!;
+    return updatedRes;
+  }).catch((err) => {
+    if (err instanceof TransactionRollbackError) return null;
+    throw err;
   });
+
+  if (!updated) {
+    // The hold ended while PayPal authorized: release the new card hold like a late authorization (3.2).
+    await deps.db.transaction(async (tx) => {
+      await tx
+        .update(reservationPayments)
+        .set({
+          authorizationId: authRes.authorizationId,
+          status: 'VOID_PENDING',
+          pendingExpiresAt: null,
+          rawPayload: authRes.raw ?? null,
+          updatedAt: now,
+        })
+        .where(eq(reservationPayments.id, payRow.id));
+      await enqueueDepositVoid(tx, {
+        reservationId: row.reservation.id,
+        branchId: row.reservation.branchId,
+        payment: { id: payRow.id, authorizationId: authRes.authorizationId },
+        keepReservationStatus: true,
+        notify: 'PAYMENT_EXPIRED_VOIDED',
+        now,
+      });
+      await writeActivityLog(tx, {
+        actorType: 'SYSTEM',
+        action: 'PAYMENT_LATE_AUTH_VOIDED',
+        targetType: 'PAYMENT',
+        targetId: payRow.id,
+        targetSummary: row.reservation.reservationCode,
+        details: 'Hold released or expired while PayPal authorize was in flight',
+      });
+    });
+    triggerOutboxImmediate(deps.notifications.outbox);
+    throw new ConflictError(
+      'PAYMENT_TTL_EXPIRED',
+      'The payment window closed before confirmation. The card hold is being released; nothing was charged. Please book again.',
+    );
+  }
+
   triggerOutboxImmediate(deps.notifications.outbox);
 
   deps.notifications.outbox.eventBus.emit({
@@ -447,7 +510,8 @@ export async function authorizeAdditionalPublicReservation(
         });
       }
 
-      await tx
+      // The TTL job may have expired the replacement order during the PayPal call: roll back, void the new hold.
+      const [confirmedInc] = await tx
         .update(reservationPayments)
         .set({
           authorizationId: authRes.authorizationId,
@@ -458,7 +522,11 @@ export async function authorizeAdditionalPublicReservation(
           rawPayload: authRes.raw ?? null,
           updatedAt: now,
         })
-        .where(eq(reservationPayments.id, incPay.id));
+        .where(and(eq(reservationPayments.id, incPay.id), eq(reservationPayments.status, 'CREATED')))
+        .returning({ id: reservationPayments.id });
+      if (!confirmedInc) {
+        throw new ConflictError('PAYMENT_TTL_EXPIRED', 'Re-authorization checkout window expired.');
+      }
 
       await writeActivityLog(tx, {
         actorType: 'GUEST',

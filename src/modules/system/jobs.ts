@@ -1,4 +1,6 @@
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
+import { ABANDONED_HOLD_RETENTION_DAYS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -6,6 +8,7 @@ import {
   adminUsers,
   emailLogs,
   idempotencyKeys,
+  outboxJobs,
   reservationPayments,
   reservations,
   telegramLogs,
@@ -261,4 +264,51 @@ export async function syncPublicHolidaysJob(
     results.push(await syncPublicHolidaysFromApi(db, serviceKey, y, clock, eventBus));
   }
   return { synced: results.reduce((s, r) => s + r.syncedCount, 0) };
+}
+
+// purge-abandoned-holds: EXPIRED holds (9+ pax checkout never completed) older than ABANDONED_HOLD_RETENTION_DAYS.
+// Never purged: rows whose payment ever got an authorization or left CREATED/EXPIRED (money moved or was held),
+// and rows linked by a branch transfer. activity_logs (text target ids, audit trail) and webhook_events are kept.
+export async function purgeAbandonedHoldsJob(
+  db: Db,
+  clock: ClockPort,
+  logger?: Pick<FastifyBaseLogger, 'info'>,
+  batchSize = 500,
+) {
+  const now = clock.now();
+  const cutoff = new Date(now.getTime() - ABANDONED_HOLD_RETENTION_DAYS * DAY_MS);
+  let total = 0;
+  for (;;) {
+    const due = await db
+      .select({ id: reservations.id })
+      .from(reservations)
+      .where(
+        and(
+          eq(reservations.status, 'EXPIRED'),
+          lt(reservations.updatedAt, cutoff),
+          isNull(reservations.transferredFromReservationId),
+          sql`NOT EXISTS (SELECT 1 FROM ${reservations} t WHERE t.transferred_from_reservation_id = ${reservations.id})`,
+          sql`NOT EXISTS (SELECT 1 FROM ${reservationPayments} p WHERE p.reservation_id = ${reservations.id}
+            AND (p.authorization_id IS NOT NULL OR p.status NOT IN ('CREATED', 'EXPIRED')))`,
+        ),
+      )
+      .limit(batchSize);
+    if (!due.length) break;
+    const ids = due.map((r) => r.id);
+    await db.transaction(async (tx) => {
+      // outbox_jobs has no FK; email_logs would be SET NULL and keep orphan PII. telegram_logs and
+      // reservation_reads cascade. reservation_payments (ON DELETE RESTRICT) are unpaid CREATED/EXPIRED orders.
+      await tx.delete(outboxJobs).where(inArray(outboxJobs.reservationId, ids));
+      await tx.delete(emailLogs).where(inArray(emailLogs.reservationId, ids));
+      await tx.delete(reservationPayments).where(inArray(reservationPayments.reservationId, ids));
+      await tx.delete(reservations).where(inArray(reservations.id, ids));
+    });
+    total += ids.length;
+    if (due.length < batchSize) break;
+  }
+  logger?.info(
+    { job: 'purge-abandoned-holds', purged: total, cutoff: cutoff.toISOString() },
+    'purged abandoned pending holds',
+  );
+  return { purged: total };
 }
