@@ -1,0 +1,350 @@
+import { randomUUID } from 'node:crypto';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { and, eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
+import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
+import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
+import { FakePaymentAdapter } from '../../adapters/paypal/paypal.adapter.js';
+import { FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
+import { BypassBotProtectionAdapter } from '../../adapters/turnstile/turnstile.adapter.js';
+import { buildApp, type App } from '../../app.js';
+import { loadEnv } from '../../config/env.js';
+import { fixtureEnvSource } from '../../config/fixture-env.js';
+import { createDb, type Db } from '../../infra/db/client.js';
+import { runMigrations } from '../../infra/db/migrate.js';
+import {
+  activityLogs,
+  branches,
+  outboxJobs,
+  reservationPayments,
+  reservations,
+  telegramChannels,
+  telegramLogs,
+} from '../../infra/db/schema/index.js';
+import { AppEventBus } from '../../infra/events/event-bus.js';
+import { processOutboxBatch } from '../notifications/outbox.js';
+import { createPayPalOutboxHandler } from './outbox-handler.js';
+
+describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration)', () => {
+  let container: StartedPostgreSqlContainer;
+  let database: ReturnType<typeof createDb>;
+  let db: Db;
+  let app: App;
+  let clock: FixedClockAdapter;
+  let paypal: FakePaymentAdapter;
+  let branchId: string;
+  let seq = 0;
+
+  beforeAll(async () => {
+    container = await new PostgreSqlContainer('postgres:16-alpine').start();
+    const uri = container.getConnectionUri();
+    database = createDb(uri);
+    db = database.db;
+    await runMigrations(db);
+    const [b] = await db
+      .insert(branches)
+      .values({ slug: 'central', nameI18n: { en: 'Central', ko: '왕비집 중앙점' }, address: 'Seoul' })
+      .returning();
+    branchId = b!.id;
+    await db.insert(telegramChannels).values([{ code: 'ALERT', chatId: '-100alert' }]);
+
+    clock = new FixedClockAdapter(new Date('2026-12-05T01:00:00Z'));
+    paypal = new FakePaymentAdapter();
+    app = await buildApp({
+      env: loadEnv({ ...fixtureEnvSource, NODE_ENV: 'test', DATABASE_URL: uri, PAYPAL_WEBHOOK_ID: 'WH-1' }),
+      db,
+      checkDb: async () => true,
+      enableScheduler: false,
+      adapters: {
+        clock,
+        botProtection: new BypassBotProtectionAdapter(),
+        oauth: new FakeOAuthAdapter(),
+        email: new FakeEmailAdapter(),
+        telegram: new FakeTelegramAdapter(),
+        payment: paypal,
+      },
+      logger: false,
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await database?.close();
+    await container?.stop();
+  });
+
+  async function seed(opts: {
+    status?: 'CONFIRMED' | 'PENDING_PAYMENT' | 'EXPIRED';
+    depositStatus?: string;
+    payment?: Partial<typeof reservationPayments.$inferInsert>;
+  } = {}) {
+    seq += 1;
+    const [r] = await db
+      .insert(reservations)
+      .values({
+        reservationCode: `WBJ-WH${String(seq).padStart(4, '0')}`,
+        branchId,
+        reservedDate: '2026-12-10',
+        slotTime: '18:00:00',
+        reservedAt: new Date('2026-12-10T09:00:00Z'),
+        pax: 12,
+        guestName: 'Webhook Guest',
+        guestEmail: `wh${seq}@example.com`,
+        guestPhone: '+14155550100',
+        guestCountryCode: 'US',
+        locale: 'en',
+        status: opts.status ?? 'CONFIRMED',
+        depositStatus: (opts.depositStatus ?? 'AUTHORIZED') as 'AUTHORIZED',
+        depositAmount: '100.00',
+        ...(opts.status === 'PENDING_PAYMENT'
+          ? { pendingExpiresAt: new Date(clock.now().getTime() + 5 * 60_000) }
+          : {}),
+      })
+      .returning();
+    const [p] = await db
+      .insert(reservationPayments)
+      .values({
+        reservationId: r!.id,
+        orderId: `ORD-WH-${seq}`,
+        authorizationId: `AUTH-WH-${seq}`,
+        authorizedAmount: '100.00',
+        status: 'AUTHORIZED',
+        ...opts.payment,
+      })
+      .returning();
+    return { reservation: r!, payment: p! };
+  }
+
+  const webhook = (event_type: string, resource: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/webhooks/paypal',
+      payload: { id: `WH-${randomUUID()}`, event_type, resource },
+    });
+  const pay = async (id: string) =>
+    (await db.select().from(reservationPayments).where(eq(reservationPayments.id, id)))[0]!;
+  const res = async (id: string) =>
+    (await db.select().from(reservations).where(eq(reservations.id, id)))[0]!;
+  const audit = async (action: string, targetId: string) =>
+    db
+      .select()
+      .from(activityLogs)
+      .where(and(eq(activityLogs.action, action), eq(activityLogs.targetId, targetId)));
+
+  it('AUTHORIZATION.CREATED after TTL voids the late hold and mails PAYMENT_EXPIRED_VOIDED', async () => {
+    const { reservation, payment } = await seed({
+      status: 'EXPIRED',
+      depositStatus: 'EXPIRED',
+      payment: { authorizationId: null, status: 'EXPIRED' },
+    });
+    const r = await webhook('PAYMENT.AUTHORIZATION.CREATED', {
+      id: 'AUTH-LATE-1',
+      supplementary_data: { related_ids: { order_id: payment.orderId } },
+    });
+    expect(r.json()).toMatchObject({ processed: true });
+    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    expect(paypal.voidedIds).toContain('AUTH-LATE-1');
+    expect((await res(reservation.id)).depositStatus).toBe('EXPIRED');
+    expect(await audit('PAYMENT_LATE_AUTH_VOIDED', payment.id)).toHaveLength(1);
+    await vi.waitFor(async () => {
+      const mails = await db
+        .select()
+        .from(outboxJobs)
+        .where(and(eq(outboxJobs.reservationId, reservation.id), eq(outboxJobs.jobType, 'EMAIL_SEND')));
+      expect(mails.map((m) => (m.payloadJson as { systemTemplateCode: string }).systemTemplateCode)).toEqual([
+        'PAYMENT_EXPIRED_VOIDED',
+      ]);
+    });
+  });
+
+  it('AUTHORIZATION.CREATED within TTL is left to the authorize call', async () => {
+    const { payment } = await seed({
+      status: 'PENDING_PAYMENT',
+      depositStatus: 'PENDING',
+      payment: {
+        authorizationId: null,
+        status: 'CREATED',
+        pendingExpiresAt: new Date(clock.now().getTime() + 5 * 60_000),
+      },
+    });
+    const r = await webhook('PAYMENT.AUTHORIZATION.CREATED', {
+      id: 'AUTH-INTIME-1',
+      supplementary_data: { related_ids: { order_id: payment.orderId } },
+    });
+    expect(r.json()).toMatchObject({ processed: false });
+    expect((await pay(payment.id)).status).toBe('CREATED');
+  });
+
+  it('CAPTURE.COMPLETED converges an unrecorded capture with fee breakdown', async () => {
+    const { reservation, payment } = await seed();
+    const r = await webhook('PAYMENT.CAPTURE.COMPLETED', {
+      id: 'CAP-WH-1',
+      amount: { value: '100.00', currency_code: 'USD' },
+      seller_receivable_breakdown: { paypal_fee: { value: '4.70' }, net_amount: { value: '95.30' } },
+      supplementary_data: { related_ids: { authorization_id: payment.authorizationId } },
+    });
+    expect(r.json()).toMatchObject({ processed: true });
+    expect(await pay(payment.id)).toMatchObject({
+      status: 'CAPTURED',
+      captureId: 'CAP-WH-1',
+      capturedAmount: '100.00',
+      paypalFee: '4.70',
+      netAmount: '95.30',
+    });
+    expect((await res(reservation.id)).depositStatus).toBe('CAPTURED');
+    expect(await audit('PAYMENT_RECONCILE', payment.id)).toHaveLength(1);
+  });
+
+  it('CAPTURE.DENIED marks CAPTURE_DECLINED with [업무] alert', async () => {
+    const { reservation, payment } = await seed();
+    const r = await webhook('PAYMENT.CAPTURE.DENIED', {
+      id: 'CAP-WH-DENIED',
+      supplementary_data: { related_ids: { authorization_id: payment.authorizationId } },
+    });
+    expect(r.json()).toMatchObject({ processed: true });
+    expect((await pay(payment.id)).status).toBe('CAPTURE_DECLINED');
+    expect((await res(reservation.id)).depositStatus).toBe('CAPTURE_DECLINED');
+    expect(await audit('PAYMENT_CAPTURE_DECLINED', payment.id)).toHaveLength(1);
+    const alerts = await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'CAPTURE_DECLINED'));
+    expect(alerts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('CAPTURE.REFUNDED syncs partial then full refund from total_refunded_amount', async () => {
+    const { reservation, payment } = await seed({
+      depositStatus: 'CAPTURED',
+      payment: { status: 'CAPTURED', captureId: 'CAP-WH-R', capturedAmount: '100.00' },
+    });
+    const refund = (id: string, amount: string, total: string) =>
+      webhook('PAYMENT.CAPTURE.REFUNDED', {
+        id,
+        amount: { value: amount },
+        seller_payable_breakdown: { total_refunded_amount: { value: total } },
+        links: [{ rel: 'up', href: 'https://api.paypal.com/v2/payments/captures/CAP-WH-R' }],
+      });
+    await refund('REF-1', '50.00', '50.00');
+    expect(await pay(payment.id)).toMatchObject({ status: 'PARTIALLY_REFUNDED', refundedAmount: '50.00' });
+    expect((await res(reservation.id)).depositStatus).toBe('PARTIALLY_REFUNDED');
+    await refund('REF-2', '50.00', '100.00');
+    expect(await pay(payment.id)).toMatchObject({ status: 'REFUNDED', refundedAmount: '100.00' });
+    expect((await res(reservation.id)).depositStatus).toBe('REFUNDED');
+  });
+
+  it('AUTHORIZATION.EXPIRED updates the reservation only for its active hold', async () => {
+    const active = await seed();
+    await webhook('PAYMENT.AUTHORIZATION.EXPIRED', { id: active.payment.authorizationId });
+    expect((await pay(active.payment.id)).status).toBe('EXPIRED');
+    expect((await res(active.reservation.id)).depositStatus).toBe('EXPIRED');
+    expect(await audit('PAYMENT_EXPIRE', active.payment.id)).toHaveLength(1);
+
+    // Superseded (already VOIDED) hold expiring must not touch the reservation's newer hold.
+    const current = await seed();
+    const [old] = await db
+      .insert(reservationPayments)
+      .values({
+        reservationId: current.reservation.id,
+        orderId: `ORD-OLD-${seq}`,
+        authorizationId: `AUTH-OLD-${seq}`,
+        authorizedAmount: '100.00',
+        status: 'VOIDED',
+      })
+      .returning();
+    await webhook('PAYMENT.AUTHORIZATION.EXPIRED', { id: old!.authorizationId });
+    expect((await res(current.reservation.id)).depositStatus).toBe('AUTHORIZED');
+  });
+
+  describe('outbox reconcile before re-calling PayPal', () => {
+    const outboxDeps = () => ({
+      db,
+      email: new FakeEmailAdapter(),
+      telegram: new FakeTelegramAdapter(),
+      eventBus: new AppEventBus(),
+      clock,
+      paypalJobHandler: createPayPalOutboxHandler(db, paypal, new AppEventBus(), clock, {
+        db,
+        telegram: new FakeTelegramAdapter(),
+        clock,
+      }),
+    });
+    // A job whose previous claim expired mid-flight (attempts already 1, lock in the past).
+    const strandedJob = async (
+      jobType: 'PAYPAL_VOID' | 'PAYPAL_CAPTURE' | 'PAYPAL_REFUND',
+      reservationId: string,
+      paymentId: string,
+      payload: Record<string, unknown>,
+    ) => {
+      await db.insert(outboxJobs).values({
+        jobType,
+        reservationId,
+        paymentId,
+        payloadJson: { paymentId, ...payload },
+        requestKey: `${jobType}:${paymentId}`,
+        status: 'RUNNING',
+        attempts: 1,
+        nextAttemptAt: new Date(clock.now().getTime() - 60_000),
+        lockedUntil: new Date(clock.now().getTime() - 1_000),
+      });
+    };
+    const jobStatus = async (paymentId: string) =>
+      (await db.select().from(outboxJobs).where(eq(outboxJobs.paymentId, paymentId)))[0]!.status;
+
+    it('void already done at PayPal: converges DB without a second void call', async () => {
+      const { reservation, payment } = await seed();
+      paypal.authStatus.set(payment.authorizationId!, 'VOIDED');
+      await strandedJob('PAYPAL_VOID', reservation.id, payment.id, {
+        authorizationId: payment.authorizationId,
+      });
+      const voidsBefore = paypal.voidedIds.length;
+      await processOutboxBatch(outboxDeps(), 10);
+      expect(paypal.voidedIds.length).toBe(voidsBefore);
+      expect((await pay(payment.id)).status).toBe('VOIDED');
+      expect((await res(reservation.id)).depositStatus).toBe('VOIDED');
+      expect(await jobStatus(payment.id)).toBe('DONE');
+      expect(await audit('PAYMENT_RECONCILE', payment.id)).toHaveLength(1);
+    });
+
+    it('void still open at PayPal: calls void normally', async () => {
+      const { reservation, payment } = await seed();
+      await strandedJob('PAYPAL_VOID', reservation.id, payment.id, {
+        authorizationId: payment.authorizationId,
+      });
+      await processOutboxBatch(outboxDeps(), 10);
+      expect(paypal.voidedIds).toContain(payment.authorizationId);
+      expect((await pay(payment.id)).status).toBe('VOIDED');
+    });
+
+    it('capture on an authorization already VOIDED at PayPal: no capture, PG-DB mismatch alert', async () => {
+      const { reservation, payment } = await seed();
+      paypal.authStatus.set(payment.authorizationId!, 'VOIDED');
+      await strandedJob('PAYPAL_CAPTURE', reservation.id, payment.id, {
+        authorizationId: payment.authorizationId,
+        amountUsd: 100,
+        penaltyRate: 100,
+      });
+      await processOutboxBatch(outboxDeps(), 10);
+      expect(paypal.capturedIds.map((c) => c.authorizationId)).not.toContain(payment.authorizationId);
+      expect((await pay(payment.id)).status).toBe('VOIDED');
+      expect(await jobStatus(payment.id)).toBe('DONE');
+      const alerts = await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'PG_DB_MISMATCH'));
+      expect(alerts.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('refund already done at PayPal: converges to REFUNDED without a second refund', async () => {
+      const { reservation, payment } = await seed({
+        depositStatus: 'CAPTURED',
+        payment: { status: 'CAPTURED', captureId: `CAP-REC-${seq + 1}`, capturedAmount: '100.00' },
+      });
+      paypal.captureStatus.set(payment.captureId!, 'REFUNDED');
+      await strandedJob('PAYPAL_REFUND', reservation.id, payment.id, {
+        captureId: payment.captureId,
+        amountUsd: 100,
+        isFull: true,
+      });
+      const refundsBefore = paypal.refundedIds.length;
+      await processOutboxBatch(outboxDeps(), 10);
+      expect(paypal.refundedIds.length).toBe(refundsBefore);
+      expect(await pay(payment.id)).toMatchObject({ status: 'REFUNDED', refundedAmount: '100.00' });
+      expect((await res(reservation.id)).depositStatus).toBe('REFUNDED');
+    });
+  });
+});

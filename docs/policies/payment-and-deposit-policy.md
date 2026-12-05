@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.12  
-**최근작성일:** 2026.12.05 15:53:52  
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.05 16:12:06  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -342,7 +342,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
 |---|---|
 | **PayPal API 호출 실패 / 타임아웃 / 5xx (동기 호출: Order 생성·`authorize`)** | DB 상태를 임의 변경하지 않고 클라이언트에게 **`502 PAYMENT_PROVIDER_ERROR`** 반환. `Void`/`Capture`/`Refund`는 outbox 경로이므로 `502` 대신 아래 부분 실패 규칙(`200 OK` + `depositProcessing`)을 따른다 (예약 생성 Step 3.5인 경우 선점 레코드를 즉시 `EXPIRED`로 보상 전환 + 감사 로그(행 삭제 금지), 증원 재가승인(교체) 주문 생성 실패 시 기존 확정 예약·기존 가승인 영향 없음) |
 | **`Void` / `Capture` / `Refund` outbox 실행 실패** (증원 교체 후 기존 가승인 해제 포함) | 1. 예약 상태 변경과 결제 `outbox_jobs`가 이미 한 트랜잭션으로 커밋되어 있으므로 예약 상태(`CANCELLED`/`NO_SHOW` 등) 및 증원 변경은 확정 유지된다.<br>2. 실패한 결제 건은 기존 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 보존한 채 `process-outbox`가 백오프 재시도한다.<br>3. API는 `200 OK` + `depositProcessing: "RETRYING"`을 반환하고, `DEAD` 전환 건만 알림 채널 `[시스템]` 경보 후 콘솔 `[재시도]`로 재대기열화한다. |
-| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 1. 해당 outbox 작업은 `RUNNING` 점유가 만료된 채 남는다.<br>2. `process-outbox`가 재시도 전에 PayPal `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다(동일 `PayPal-Request-Id` 재사용으로 중복 실행도 차단).<br>3. 비동기 **PayPal Webhook** 수신 시에도 같은 결과로 수렴한다. |
+| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 0. **조회 시점(구현):** 한 번이라도 점유된 작업(`attempts > 1` — 점유 만료·직전 실패 모두)은 PayPal 호출 전 상태를 조회한다. `Void`: 이미 `VOIDED`면 호출 없이 수렴, `EXPIRED`면 결제 행 `EXPIRED`, 그 외(`CAPTURED` 등)는 불일치. `Capture`: `CAPTURED`면 같은 `PayPal-Request-Id`로 재호출해 원 매입 결과를 재수신, `VOIDED`/`EXPIRED`면 결제 행만 그 상태로 맞추고 불일치. `Refund`: `GET /v2/payments/captures/{id}`가 `REFUNDED`(부분 환불 요청은 `PARTIALLY_REFUNDED` 포함)면 호출 없이 수렴. 수렴은 `PAYMENT_RECONCILE` 감사 로그, 불일치는 알림 채널 `[시스템]` `PG_DB_MISMATCH` 경보 후 작업 종료.<br>1. 해당 outbox 작업은 `RUNNING` 점유가 만료된 채 남는다.<br>2. `process-outbox`가 재시도 전에 PayPal `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다(동일 `PayPal-Request-Id` 재사용으로 중복 실행도 차단).<br>3. 비동기 **PayPal Webhook** 수신 시에도 같은 결과로 수렴한다. |
 
 ---
 

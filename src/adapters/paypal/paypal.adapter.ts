@@ -206,6 +206,22 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     };
   }
 
+  async getAuthorization(input: { authorizationId: string }): Promise<{ status: string }> {
+    const data = await this.call<{ status?: string }>(
+      'GET',
+      `/v2/payments/authorizations/${encodeURIComponent(input.authorizationId)}`,
+    );
+    return { status: data.status ?? 'UNKNOWN' };
+  }
+
+  async getCapture(input: { captureId: string }): Promise<{ status: string }> {
+    const data = await this.call<{ status?: string }>(
+      'GET',
+      `/v2/payments/captures/${encodeURIComponent(input.captureId)}`,
+    );
+    return { status: data.status ?? 'UNKNOWN' };
+  }
+
   async verifyWebhookSignature(input: {
     headers: Record<string, string | string[] | undefined>;
     body: Record<string, unknown>;
@@ -239,6 +255,9 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   public refundedIds: Array<{ captureId: string; amountUsd: number }> = [];
   public failNext: Error | null = null;
   public declineNextCapture = false;
+  // PayPal-side state for reconcile lookups; tests may preset it to simulate split-brain.
+  public authStatus = new Map<string, string>();
+  public captureStatus = new Map<string, string>();
   public webhookValid = true;
   private seq = 0;
 
@@ -288,6 +307,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   async voidAuthorization(input: { authorizationId: string }): Promise<void> {
     this.throwIfFailNext();
     this.voidedIds.push(input.authorizationId);
+    this.authStatus.set(input.authorizationId, 'VOIDED');
   }
 
   async captureAuthorization(input: {
@@ -305,6 +325,8 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     });
     this.seq += 1;
     const fee = Number((input.amountUsd * 0.044 + 0.3).toFixed(2));
+    this.authStatus.set(input.authorizationId, 'CAPTURED');
+    this.captureStatus.set(`FAKE-CAP-${this.seq}`, 'COMPLETED');
     return {
       captureId: `FAKE-CAP-${this.seq}`,
       capturedAmountUsd: input.amountUsd,
@@ -319,11 +341,22 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   }): Promise<RefundCaptureResult> {
     this.throwIfFailNext();
     this.refundedIds.push({ captureId: input.captureId, amountUsd: input.amountUsd });
+    this.captureStatus.set(input.captureId, 'REFUNDED');
     this.seq += 1;
     return {
       refundId: `FAKE-REF-${this.seq}`,
       refundedAmountUsd: input.amountUsd,
     };
+  }
+
+  async getAuthorization(input: { authorizationId: string }): Promise<{ status: string }> {
+    this.throwIfFailNext();
+    return { status: this.authStatus.get(input.authorizationId) ?? 'CREATED' };
+  }
+
+  async getCapture(input: { captureId: string }): Promise<{ status: string }> {
+    this.throwIfFailNext();
+    return { status: this.captureStatus.get(input.captureId) ?? 'COMPLETED' };
   }
 
   async verifyWebhookSignature(): Promise<boolean> {
