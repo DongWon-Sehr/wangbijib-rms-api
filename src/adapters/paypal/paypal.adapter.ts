@@ -89,6 +89,9 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
       '/v2/checkout/orders',
       {
         intent: 'AUTHORIZE',
+        application_context: {
+          shipping_preference: 'NO_SHIPPING',
+        },
         purchase_units: [
           {
             reference_id: input.referenceId,
