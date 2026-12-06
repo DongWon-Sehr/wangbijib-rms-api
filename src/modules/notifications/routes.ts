@@ -148,7 +148,6 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
               counts: z.object({
                 bouncedEmails: z.number().int(),
                 failedTelegram: z.number().int(),
-                upcomingVisits: z.number().int(),
                 pendingApprovalUsers: z.number().int(),
               }),
             }),
@@ -172,7 +171,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
         summary: 'GNB Bell notification items',
         querystring: z.object({
           category: z
-            .enum(['bouncedEmails', 'failedTelegram', 'upcomingVisits', 'pendingApprovalUsers'])
+            .enum(['bouncedEmails', 'failedTelegram', 'pendingApprovalUsers'])
             .optional(),
           limit: z.coerce.number().int().min(1).max(50).default(20),
         }),
@@ -185,7 +184,6 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
                   category: z.enum([
                     'bouncedEmails',
                     'failedTelegram',
-                    'upcomingVisits',
                     'pendingApprovalUsers',
                   ]),
                   reservationId: z.string().nullable(),

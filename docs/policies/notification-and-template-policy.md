@@ -2,16 +2,16 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.06 09:09:09
-**적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 다국어 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.06 10:44:47  
+**적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
 ---
 
 ## 1. 목적 및 채널 아키텍처 (Port / Adapter)
 
-본 문서는 고객 이메일(Brevo)과 매장 직원 텔레그램 알림의 발송 기준, 비롤백·재발송 규약, 다국어 메일 템플릿(코드 관리 자동 메일 + DB 수동 템플릿) 및 보안(XSS 방지), 이메일 오타 감지 및 바운스 복구, 비운영(`local`/`dev`) 오발송 차단 가드레일을 정의한다.
+본 문서는 고객 이메일(Brevo)과 매장 직원 텔레그램 알림의 발송 기준, 비롤백·재발송 규약, 메일 템플릿(코드 관리 자동 메일 + DB 수동 템플릿, 언어 개념 없음) 및 보안(XSS 방지), 이메일 오타 감지 및 바운스 복구, 비운영(`local`/`dev`) 오발송 차단 가드레일을 정의한다.
 
 ### 1.1 사용 제공사 및 추상화 경계
 
@@ -32,6 +32,7 @@
 
 - **`[업무]` 태그 (직원 조치 필요):** 관리자 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 이메일 반송(바운스), 위약금 승인 거절(`CAPTURE_DECLINED`), 보증금 환불(`Refund`) 실행, 지연 승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`).
   - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users&status=PENDING` — 콘솔이 `status`를 읽어 승인 대기 목록을 연다)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
+  - 예약에 연결된 경보(`CAPTURE_DECLINED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_REFUNDED`, `PG_DB_MISMATCH`(`[시스템]`), `EMAIL_BOUNCED`)는 HTML 모드(본문 이스케이프)로 보내고 마지막 줄에 콘솔 예약 상세 링크를 단다(링크 규칙은 2장 "예약 텔레그램 메시지 포맷"의 `consoleLinkLine`과 같음, outbox 의존성 `consoleOrigin` 사용).
 - **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, 배치 실패, PayPal 가승인 만료(`PAYMENT.AUTHORIZATION.EXPIRED` — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 생략하고 구조화 에러 로그를 남기며, 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
@@ -77,6 +78,7 @@
 | **예약 변경 (고객 셀프 / 관리자 수정)** | **발송** *(관리자 메모만 수정 시 미발송)* | **발송** *(일시·인원·요청 변경 시)* | **발송** | 미발송 | `BOOKING_MODIFIED` (증원 재가승인(교체) 시 기존 홀드 해제 반영 3~7영업일·일시적 홀드 2건 안내 포함) |
 | **관리자 지점 이동** (`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성) | **1통만 발송** (`BOOKING_TRANSFERRED`, `email_logs.reservation_id`는 새 예약) — `BOOKING_CANCELLED`/`BOOKING_CONFIRMED` 별도 발송 안 함 | **원래 지점 + 대상 지점 모두 발송** — 원래 지점 `[취소]` (사유: {새 지점}으로 이동), 대상 지점 `[신규]` ({원래 지점}에서 이동, 전체 예약 정보) | **1건 발송** `[지점 이동] {원래} → {새}` (원래·새 예약번호, 변경 항목) | 미발송 | 고객 메일: "Your reservation has been moved to {branch}" + 새 예약번호 + 새 관리 링크. 지점 채널 미설정 지점은 생략 |
 | **관리자 노쇼 처리** (`PATCH .../status` → `NO_SHOW`) | 미발송 *(보증금 승인 시 `DEPOSIT_CAPTURED`만)* | **발송** `[노쇼]` | **발송** `[노쇼]` | 미발송 | 텔레그램 `event_type = BOOKING_NO_SHOW`. `ADMIN`의 노쇼 → `CONFIRMED` 복구는 알림 없음 |
+| **관리자 취소 복구** (`PATCH .../status` `CANCELLED` → `CONFIRMED`, `ADMIN` 전용) | **발송** | **발송** `[취소 복구]` | **발송** `[취소 복구]` | 미발송 | `BOOKING_CONFIRMED`, 텔레그램 `event_type = BOOKING_RESTORED`. 취소 시 정리된 보증금은 재가승인하지 않음 |
 | **예약 취소 (고객 셀프 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (9인+ 보증금 4단계 위약금 결과 포함: **0% 전액 해제(`Void`) / 50% 위약금 승인 + 잔여 50% 홀드 해제(`Partial Capture`) / 100% 위약금 전액 승인(`Full Capture`)** 금액 명시) |
 | **비회원 관리 링크 재발송** (`resend-link`, 이메일만 입력) | **발송** | 미발송 | 미발송 | 미발송 | `MANAGE_LINK_RESEND` (요청 이메일의 예정된 활성 예약 **목록** — 각 예약번호와 현재 유효한 관리 링크 — 을 그 주소로만 발송, 기존 링크 무효화 없음) |
 | **이메일 오타 교정 및 재발송** (`correct-and-resend`) | **발송** | 미발송 | **발송** *(교정 이력)* | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화) |
@@ -92,11 +94,11 @@
 >
 > **변경 알림 본문 자동 생성 (수동 메모 대체):** 예약 변경 알림(고객 셀프·관리자 수정)과 본사 `[지점 이동]` 알림은 감사 로그 `changes_json`의 변경 전·후 값으로 "변경 내역"을 자동 생성한다(대상: 지점, 날짜, 시간, 인원, 고객 요청사항, 보증금 상태 — 예: `지점: 명동 중앙점 → 시청점`). 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다. 메시지 세부 포맷(태그 `[신규]`/`[변경]`/`[취소]`/`[노쇼]`/`[지점 이동]`, 변경 항목 `이전 → 이후` 나열 + 현재 상태 1줄 요약 + 콘솔 링크)은 초안이며 구현 단계에서 확정한다.
 >
-> **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} {태그} {지점} 예약알림` ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 보증금: {상태}` — **단체(9인+) 보증금 예약만** 표시하고 보증금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역·고객메모·관리자메모(있을 때) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약).
+> **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} {태그} {지점} 예약알림` ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 보증금: {상태}` — **단체(9인+) 보증금 예약만** 표시하고 보증금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역·고객메모·관리자메모(있을 때) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약). 링크 줄은 `consoleLinkLine` 이 만든다 — `CONSOLE_ORIGIN` 이 `https://` 면 HTML 링크 `<a href=…>예약 상세보기</a>`, `http://`(로컬)면 Telegram 이 localhost·http 링크를 클릭 가능하게 만들지 않으므로 복사 가능한 평문 `예약 상세보기: <url>`, 그 외 스킴이면 줄을 생략한다.
 
 > **직원 알림 용어 (확정):** 텔레그램 등 직원 알림에는 DB·PayPal 용어(`CAPTURED`, `CAPTURE_DECLINED` 등)와 "매입"을 쓰지 않는다. `- 보증금:` 줄은 다음 다섯 가지만 쓴다(`depositStatusKo`): 예약(가승인) `가승인 $100.00` / 50% 위약금 `부분 승인 ($100.00 중 $50.00)` / 노쇼·100% 위약금 `승인 $100.00` / 청구 없이 끝남(무료 취소·방문 후 해제·기한 만료·지점 이동으로 이전) `가승인 취소` / 카드사 거절 `승인 거절`. 관리자 수동 환불만 `부분 환불`·`전액 환불` 과 `- 환불 $X` 줄을 쓴다. `[업무]` 승인 거절·환불 완료 알림은 예약 UUID 대신 `예약: WBJ-XXXXXX (지점명)` 을 표시한다.
 >
-> **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 `변경 내역: 인원 4 → 5` 줄과 함께 보낸다. 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `local`/`dev`의 `[DEV]` 접두어는 그대로 유지된다.
+> **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 `변경 내역: 인원 4 → 5` 줄과 함께 보낸다. 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `local`/`dev`의 `[DEV]` 접두어는 그대로 유지된다. 상태 변경 알림(취소 `BOOKING_CANCELLED` 메일 + `[취소]`, 노쇼 `[노쇼]`, 취소 복구 `BOOKING_CONFIRMED` 메일 + `[취소 복구]`, 노쇼 복구는 없음)은 상태 변경과 같은 트랜잭션에서 outbox 에 적재하고 즉시 발송한다.
 >
 > **텔레그램 메시지 본문 보안 원칙:** 텔레그램 알림에는 예약번호, 지점명, 일시, 인원, 고객명, 연락처, 보증금 상태, `notes`(고객 요청사항), `internal_notes`(직원 공유 메모)를 포함할 수 있으나, **`private_notes`(내부 전용 비공개 메모)와 비회원 관리 링크 원본 토큰(`manage_url`)은 절대 포함하지 않는다.**
 
@@ -134,18 +136,18 @@
 
 ---
 
-## 4. 다국어 메일 템플릿 및 보안 정책
+## 4. 메일 템플릿 및 보안 정책
 
-### 4.1 자동 메일(코드 관리)과 수동 템플릿(DB) 분리, 다국어 폴백 및 `requires_alt_branch`
+### 4.1 자동 메일(코드 관리)과 수동 템플릿(DB) 분리, 언어 정책 및 `requires_alt_branch`
 
-- **자동 메일 (코드 관리):** 시스템이 자동 발송하는 메일은 API 코드베이스의 버전 관리 템플릿(로케일별 i18n 파일)으로 렌더링한다. DB에 저장하지 않으며 콘솔에서 조회·수정할 수 없고, 문구 변경은 코드 수정 후 배포로만 반영한다.
+- **자동 메일 (코드 관리):** 시스템이 자동 발송하는 메일은 API 코드베이스의 버전 관리 영문 템플릿(`src/modules/notifications/templates.ts`, 메일 코드당 1벌)으로 렌더링한다. DB에 저장하지 않으며 콘솔에서 조회·수정할 수 없고, 문구 변경은 코드 수정 후 배포로만 반영한다.
   - **자동 메일 코드:** `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED` (관리자 지점 이동 안내 — 새 지점·일시·인원, 새 예약번호, 새 관리 링크, 보증금 보유 시 "가승인은 새 예약으로 그대로 이전됨" 안내. 기존 관리 링크는 이동된 원래 예약 안내 화면만 표시)
   - **고객 문구 원칙 (영문):** 결제 업계 용어·enum을 쓰지 않는다 — captured → "charged to your card", voided → "released", authorization hold → "temporary hold on your card". 결제되지 않은 가승인 해제에는 "refund"를 쓰지 않고 "You have not been charged."로 안내하며, "refund"는 청구된 금액을 돌려줄 때(`DEPOSIT_REFUNDED`)만 쓴다. `DEPOSIT_CAPTURED`는 "a cancellation fee of $50 USD (50% of your $100 USD deposit) has been charged to your card for reservation {code}. The remaining $50 USD hold has been released and will not be charged."(100%면 둘째 문장 생략; 템플릿 컨텍스트에 취소/노쇼 구분이 없어 노쇼도 "cancellation fee"로 안내). 상세 표의 보증금 라벨은 `Deposit`.
   - **발송 이력:** `email_logs.system_template_code`에 코드를 기록하고 `email_logs.template_id`는 `NULL`로 둔다.
 - **직원 수동 템플릿 (DB):** `mail_templates` 테이블은 지점 운영·고객 응대 목적의 직원 수동 템플릿만 저장한다(구분 컬럼·시스템 코드 없음). 수동 발송 이력은 `email_logs.template_id`로 연결한다.
 - **대체 지점 필요 여부 명시 (`requires_alt_branch BOOLEAN`):** 대체 지점 선택 필수 여부는 명시적 DB 컬럼 **`requires_alt_branch BOOLEAN NOT NULL DEFAULT false`** 로 선언한다. `requires_alt_branch = true`인 템플릿 발송 시 `altBranchId`가 누락되면 `400 VALIDATION_ERROR`를 반환한다.
-- **지원 언어 (`locale`):** `en` (기본), `ko` (1차 지원), `ja`, `zh` (단계 확장).
-- **자동 메일 폴백 체인:** `reservation.locale`의 i18n 템플릿이 없으면 **`en`** 기본 영문 템플릿으로 자동 폴백한다. 영문 템플릿은 코드에 항상 포함된다. 현재 구현: `en`·`ko`(제목 `[왕비집] …`, 본문·표·푸터 한국어, `<html lang="ko">`) 9종 모두 제공, `ja`·`zh`는 `en` 폴백(`templates.ts`). 직원 수동 템플릿은 템플릿의 `locale`로 외곽(언어 속성·푸터)만 맞춘다.
+- **언어 개념 없음:** 메일에는 언어(로케일) 개념이 없다. 모든 메일은 정의·저장된 내용 그대로 발송하며, 번역이나 고객별 언어 선택을 하지 않는다. 운영 언어는 영어다 — 자동 메일은 코드의 영문 문구 1벌, 직원 수동 템플릿은 저장된 제목·본문 그대로(브랜드 외곽·푸터도 영문 고정, `<html>`에 `lang` 속성 없음). `reservations`·`mail_templates`에는 언어 컬럼이 없다(`locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제). 고객 예약 화면의 en/ko UI 번역은 화면 표시용일 뿐 메일과 무관하다.
+- **지점명은 번역하지 않음:** 자동 메일(상세 표·제목·본문)은 지점 영문명만 쓴다(예: `Myeongdong`, 한글명 괄호 병기 없음). 직원 수동 템플릿은 작성한 그대로 발송하므로 치환 변수는 이름 그대로의 값을 넣는다(`[[branch_name_en]]` 영문명, `[[branch_name_ko]]` 한글명). 직원용 텔레그램 메시지의 한글 지점명은 내부용이라 해당 없다.
 - **레거시 이관:** 레거시 `mail_template` 시트의 모든 행은 직원 수동 템플릿으로 이관한다. 레거시 `DEPOSIT_PENDING` 템플릿도 일반 수동 템플릿이 되며 더 이상 자동 발송에 사용하지 않는다.
 
 ### 4.2 수동 템플릿 권한 및 수동 발송 정책
@@ -169,7 +171,7 @@
 | `[[reservation_date]]` | 방문 일자 (`YYYY-MM-DD`, KST) | `reservations.reserved_date` | 날짜 포맷 |
 | `[[reservation_time]]` | 방문 시각 (`HH:mm`, KST) | `reservations.slot_time` | 시각 포맷 |
 | `[[branch_name_en]]` | 지점 영문명 | `branches.name_en` | HTML 이스케이프 |
-| `[[branch_name_ko]]` | 지점 한글명 | `branches.name_ko` | HTML 이스케이프 |
+| `[[branch_name_ko]]` | 지점 한글명 (템플릿 작성자가 쓴 그대로 치환) | `branches.name_i18n.ko` | HTML 이스케이프 |
 | `[[branch_address]]` | 지점 주소 | `branches.address` | HTML 이스케이프 |
 | `[[branch_google_link]]` | 지점 Google Maps URL | `branches.google_map_link` | `https://` 검증 + URL 인코딩 |
 | `[[deposit_amount]]` | 보증금 금액 (예: `$100 USD`) | `reservations.deposit_amount` | 포맷 문자열 |

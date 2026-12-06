@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.16  
-**최근작성일:** 2026.12.06 02:45:09  
+**버전:** Draft 0.17  
+**최근작성일:** 2026.12.06 10:40:08  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -54,7 +54,7 @@
 | **`PENDING_PAYMENT`** | - | **허용** <br>(10분 내 PayPal `authorize` 성공) | 금지 | 금지<br>*(미결제 이탈은 `EXPIRED` 사용)* | **허용** <br>(10분 TTL 경과 배치·만료 감지 또는 고객 이탈 해제 `POST /public/reservations/:code/release`) |
 | **`CONFIRMED`** | 금지 | - | **허용** <br>(관리자 수동 마킹, **서버 강제:** `reserved_at + 10분 <= NOW()` 이고 `today_kst <= reserved_date + 2일`인 경우만 — 위반 시 `409 NO_SHOW_WINDOW_INVALID`) | **허용** <br>(고객 셀프 취소 또는 관리자 취소 — 보증금 `AUTHORIZED` 보유 시 단일 활성 가승인에 KST D-Day 4단계 위약금: D-3 이전 `Void` / D-2 `50% Partial Capture` / D-1·당일 `100% Full Capture`, 관리자는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로 `VOID`/`CAPTURE_50`/`CAPTURE_100` 명시 선택. `NO_SHOW` 전환은 항상 `CAPTURE_100`) | 금지 |
 | **`NO_SHOW`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 노쇼 복구 시, 사유 필수·감사 로그 기록) | - | 금지 | 금지 |
-| **`CANCELLED`** | 금지 | 금지<br>*(종료 상태 — 재예약 필요)* | 금지 | - | 금지 |
+| **`CANCELLED`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 취소 복구 시, 사유 필수·감사 로그 기록. 지점 이동으로 취소된 예약은 `409 CONFLICT`(`TRANSFERRED`). 신규 관리자 예약처럼 슬롯 재검증 — 지난 슬롯 `400`, 휴무·영업시간 외 `409 BRANCH_CLOSED`, 정원 초과 `409 SLOT_FULL`, 오버부킹 옵션 없음. `cancelled_at`·`cancel_reason` 초기화, 취소 시 정리된 보증금은 재가승인하지 않음. 고객 `BOOKING_CONFIRMED` 메일 + 텔레그램 `[취소 복구]`) | 금지 | - | 금지 |
 | **`EXPIRED`** | 금지 | 금지<br>*(종료 상태 — 재예약 필요)* | 금지 | 금지 | - |
 
 ### 2.3 10분 TTL 만료(`EXPIRED`) 처리 규칙
@@ -200,7 +200,7 @@ SELECT pg_advisory_xact_lock(
 
 | 항목 | 고객 셀프 변경 (`PATCH /public/manage/:token`) | 관리자 수정 (`PATCH /admin/reservations/:id`) |
 |---|---|---|
-| **허용 예약 상태** | `CONFIRMED`만 가능 | `CONFIRMED` (필요 시 `NO_SHOW` → `CONFIRMED`는 `ADMIN` 예외 복구만) |
+| **허용 예약 상태** | `CONFIRMED`만 가능 | `CONFIRMED` (필요 시 `NO_SHOW`·`CANCELLED` → `CONFIRMED`는 `ADMIN` 예외 복구만) |
 | **마감 시간 제약** | 기존 방문 30분 전까지 + 새 일시는 6시간 전 이후 & 21일 이내 *(셀프 취소는 기존 방문 1분 전까지)* | **마감 경과 후에도 예외 수정 가능** (현장 대응 목적) |
 | **지점 변경** | 불가. 기본 안내는 "다른 지점으로 변경하려면 기존 예약을 취소한 뒤 새로 예약". 단, 지금 취소하면 위약금이 발생하는 경우(`cancellationPreview.penaltyAmountUsd > 0`)에는 매장 이메일(`wangbijib@gmail.com`) 문의를 안내하고 직원이 지점 이동(5.3.2절, 위약금 없음)으로 처리한다. 보증금 예약의 새 방문일이 활성 가승인 만료 범위를 넘으면 지점 이동도 `409 REAUTHORIZATION_REQUIRED`로 막힌다 | **`PATCH`로는 불가** (`branchId`는 수정 필드가 아님). 전용 지점 이동 API `POST /admin/reservations/:id/transfer`로만 처리 — 원래 예약 취소 + 대상 지점 새 예약 생성(5.3.2절) |
 | **방문 일시 변경** | D-3 이전(`daysUntilVisit >= 3`) 일시 변경 가능. 보증금 `AUTHORIZED` 예약은 `new reserved_date + 3일 <= 활성 가승인 expires_at`이면 그대로 변경, 초과하면 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 **재가승인(교체)** 후 반영(`requiresAdditionalDeposit: true`, `reauthorizationReason: "DATE_EXPIRY"`/`"BOTH"`, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 5절). **D-2 이후(`daysUntilVisit <= 2`) 보증금(`AUTHORIZED`) 보유 예약은 날짜 변경(연기)만 차단(`409 MODIFY_RESTRICTED_PENALTY_WINDOW`)**, 동일 날짜 내 시간 변경(6시간 전 충족)은 허용 | 가능. 단, `AUTHORIZED` 보유 건의 새 일시가 `new reserved_date + 3일 > 활성 가승인 expires_at`이면 관리자는 카드를 새로 승인받을 수 없으므로 `409 REAUTHORIZATION_REQUIRED`로 거절(고객이 관리 링크에서 직접 변경·재승인하도록 안내) |
@@ -232,7 +232,7 @@ SELECT pg_advisory_xact_lock(
 - **마감·기간:** 관리자 경로이므로 고객용 마감(6시간/30분)·21일 제한은 적용하지 않는다(과거 일시 불가). 단, 보증금(`AUTHORIZED`) 예약의 새 방문일이 `new reserved_date + 3일 > 활성 가승인 expires_at`이면 **`409 REAUTHORIZATION_REQUIRED`** (3.1절 재가승인 기준과 동일).
 - **단일 트랜잭션 처리:** 원래·새 슬롯 키 2개를 정렬 순서로 advisory lock(5.1절 2-락) 획득 후,
   1. 원래 예약 → `status = 'CANCELLED'`, `cancel_reason = 'BRANCH_TRANSFER'` (위약금 없음, PayPal 호출 없음)
-  2. 대상 지점에 새 예약 생성 — 새 `reservation_code`, `CONFIRMED`, `created_by_admin_id = 행위자`, 고객 정보·`notes`·`internal_notes`·`private_notes`·`locale`·약관 동의 필드(`policy_version`, `policy_agreed_at`) 복사, `manage_token_version = 1`(새 관리 링크). 슬롯 정원·`max_pax` 검증(초과 시 `allowOverbooking` + 사유)
+  2. 대상 지점에 새 예약 생성 — 새 `reservation_code`, `CONFIRMED`, `created_by_admin_id = 행위자`, 고객 정보·`notes`·`internal_notes`·`private_notes`·약관 동의 필드(`policy_version`, `policy_agreed_at`) 복사, `manage_token_version = 1`(새 관리 링크). 슬롯 정원·`max_pax` 검증(초과 시 `allowOverbooking` + 사유)
   3. 양방향 연결 — 원래 예약 `transferred_to_reservation_id` = 새 예약, 새 예약 `transferred_from_reservation_id` = 원래 예약
   4. 원래 예약에 활성 `AUTHORIZED` 결제 건이 있으면 그 `reservation_payments` 행의 `reservation_id`를 새 예약으로 옮긴다(가승인 그대로 유지, `Void`·신규 가승인 없음). 새 예약 `deposit_status = 'AUTHORIZED'`, `deposit_amount` 복사, 원래 예약 `deposit_status = 'TRANSFERRED'`. `VOIDED`·`EXPIRED` 등 과거 결제 이력 행은 원래 예약에 남는다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.5절).
 - **고객당 활성 예약 1건 제한 미적용:** 관리자 경로이며 원래 예약이 같은 트랜잭션에서 취소되므로 5.6절 검사를 하지 않는다.
@@ -277,14 +277,14 @@ SELECT pg_advisory_xact_lock(
 
 - **기준 시각 및 일자:** `Asia/Seoul (KST)` 기준 `reservations.reserved_date`로 기간 필터링한다.
 - **조회 기간 상한:** 최대 **366일** (`dateTo - dateFrom <= 365일`, 윤년 1년 허용). 초과 요청 시 `400 VALIDATION_ERROR`를 반환한다.
-- **분모 0 처리:** 모든 비율 지표(`bookingRate`, `noShowRate`, `cancelRate`, `share`)는 분모가 `0`일 때 `0`이 아닌 **`null`** 을 반환한다. (프론트엔드는 `-` 또는 `N/A`로 표시)
+- **분모 0 처리:** 모든 비율 지표(`noShowRate`, `cancelRate`, `share`)는 분모가 `0`일 때 `0`이 아닌 **`null`** 을 반환한다. (프론트엔드는 `-` 또는 `N/A`로 표시)
 - **권한 스코프:** `MANAGER`/`VIEWER`는 본인에게 할당된 지점 범위로만 집계된다.
 
 ### 7.2 핵심 지표 공식
 
 | 지표 | 산출 공식 | 포함 / 제외 기준 |
 |---|---|---|
-| **예약율 (`bookingRate`)** | `(CONFIRMED + NO_SHOW) / totalSlotCapacity` | - 분자: 기간 내 `CONFIRMED` + `NO_SHOW` 팀 수<br>- `EXPIRED`, `PENDING_PAYMENT`, `CANCELLED` 분자 제외<br>- 분모: 기간 내 각 지점·일자·슬롯의 유효 정원(`effective_capacity`) 총합 (`branch_operating_hours` 정기 휴무·영업시간 외·브레이크타임, 공휴일 일요일 영업시간 적용(4.1절) 및 `slot_overrides` 반영) |
+| **유효 예약 (`bookedTeams`)** | `CONFIRMED + NO_SHOW` | - 슬롯 정원이 운영 중 바뀌고 과거 정원 이력을 보관하지 않으므로 예약율(정원 대비)은 제공하지 않는다(2026.12.06 제거) |
 | **노쇼율 (`noShowRate`)** | `NO_SHOW / (도래한 CONFIRMED + NO_SHOW)` | - **도래 기준:** `reserved_at <= NOW()`인 비취소 예약만 분모에 포함 (Implicit Visited + `NO_SHOW`)<br>- 아직 방문 시각이 도래하지 않은 미래 `CONFIRMED` 예약은 분모에서 제외해 노쇼율 과소 추정 방지 |
 | **취소율 (`cancelRate`)** | `CANCELLED / (CONFIRMED + NO_SHOW + CANCELLED)` | - **`EXPIRED` 및 `PENDING_PAYMENT` 완전 제외** (결제 미완료 이탈을 고객 취소로 혼동하지 않음)<br>- **지점 이동 원래 예약(`cancel_reason = 'BRANCH_TRANSFER'`)은 분자·분모 모두 제외** (이동된 새 예약은 정상 집계) |
 | **국가별 분포 (`byCountry`)** | `COUNT(*)` 및 `SUM(pax)` by `guest_country_code` | - `libphonenumber-js` 파싱 결과(`ISO 3166-1 alpha-2`). `+1` 등 공통 국가번호는 지역번호로 구분하며, 식별 불가·비정상 번호는 기본 국가 추정 없이 **`UNKNOWN`** 으로 집계 |

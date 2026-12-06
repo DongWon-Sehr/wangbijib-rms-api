@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
+  boolean,
   check,
   index,
   jsonb,
@@ -32,6 +33,8 @@ export const adminUsers = pgTable(
     email: text().unique(),
     name: text().notNull(),
     role: text({ enum: ADMIN_ROLES }).notNull().default('VIEWER'),
+    // Super admin: an ADMIN with system-level access (migration, raw notification logs). BOOTSTRAP_ADMIN_EMAIL gets it automatically.
+    isSuperAdmin: boolean().notNull().default(false),
     approvalStatus: text({ enum: APPROVAL_STATUSES }).notNull().default('PENDING'),
     approvedBy: uuid().references((): AnyPgColumn => adminUsers.id, { onDelete: 'set null' }),
     approvedAt: timestamp({ withTimezone: true }),
@@ -43,6 +46,7 @@ export const adminUsers = pgTable(
   },
   (t) => [
     check('chk_admin_users_role', sql`${t.role} IN ('ADMIN','MANAGER','VIEWER')`),
+    check('chk_admin_users_super_admin', sql`NOT ${t.isSuperAdmin} OR ${t.role} = 'ADMIN'`),
     check(
       'chk_admin_users_approval_status',
       sql`${t.approvalStatus} IN ('PENDING','APPROVED','REJECTED','DISABLED')`,

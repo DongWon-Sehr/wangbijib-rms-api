@@ -306,6 +306,15 @@ export async function purgeAbandonedHoldsJob(
     total += ids.length;
     if (due.length < batchSize) break;
   }
+  if (total > 0) {
+    await writeActivityLog(db, {
+      actorType: 'SYSTEM',
+      action: 'RESERVATION_PURGE',
+      targetType: 'RESERVATION',
+      targetSummary: `결제 미완료 임시 점유 ${total}건 삭제 (${ABANDONED_HOLD_RETENTION_DAYS}일 경과)`,
+      changes: { purged: total, cutoff: cutoff.toISOString() },
+    });
+  }
   logger?.info(
     { job: 'purge-abandoned-holds', purged: total, cutoff: cutoff.toISOString() },
     'purged abandoned pending holds',

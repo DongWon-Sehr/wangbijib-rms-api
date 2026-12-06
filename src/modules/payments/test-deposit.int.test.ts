@@ -138,7 +138,6 @@ describe('PAYMENT_TEST_EMAILS deposit override (payment-and-deposit-policy.md 2.
         guestName: 'Test Leader',
         guestEmail,
         guestPhone: `+1415555${String(2000 + phoneSeq)}`,
-        locale: 'en',
         policyAgreed: true,
         policyVersion: '2026-12-v1',
         turnstileToken: 'test-token',

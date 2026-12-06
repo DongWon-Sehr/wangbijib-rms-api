@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.51  
-**최근작성일:** 2026.12.06 08:32:50  
+**버전:** Draft 0.52  
+**최근작성일:** 2026.12.06 10:40:08  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -124,6 +124,9 @@
 - [x] 예약 목록·검색·필터, 월·주·일 캘린더 (6절)
 - [x] 예약 상세·수정(`PATCH`, `allowOverbooking` + `reason`), 관리자 예약 생성
 - [x] 상태 변경(취소·노쇼 마킹·복구), 개인 읽음 상태(`reservation_reads`)
+- [x] 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN` 전용·`reason` 필수, 지점 이동 취소 `409 TRANSFERRED`, 슬롯 재검증 `BRANCH_CLOSED`/`SLOT_FULL`, `cancelled_at`·`cancel_reason` 초기화, 보증금 재가승인 없음, `BOOKING_CONFIRMED` 메일 + 텔레그램 `[취소 복구]`) — 🔄 로컬 미커밋
+- [x] 슈퍼 관리자 저장 플래그 `admin_users.is_super_admin`(마이그레이션 `0009_admin_users_super_admin`, 체크 `chk_admin_users_super_admin`) — `BOOTSTRAP_ADMIN_EMAIL` 로그인·`migrate.js` 자동 부여, `PATCH /admin/users/:id` `isSuperAdmin`(`403 FORBIDDEN_SUPER_ADMIN_ONLY`, `409 LAST_SUPER_ADMIN_PROTECTED`), 예약 상세 원본 알림 로그 슈퍼 관리자 전용 + `lastEmailSentAt`·`lastTelegramSentAt`·`branchTelegramChannelUnset` — 🔄 로컬 미커밋
+- [x] 본인 이름 변경 `PATCH /admin/auth/me`(`name` 1~50자, `USER_UPDATE`) — 🔄 로컬 미커밋
 - [x] 지점 이동(`POST /admin/reservations/:id/transfer`)
 - [x] 개인정보 마스킹
 - [ ] 직원 화면 노출 범위: 한 번이라도 `CONFIRMED` 가 된 예약(`STAFF_VISIBLE_STATUSES` = `CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 목록·검색·캘린더·중복 의심·Bell·반송 목록·통계에 노출, `PENDING_PAYMENT`·`EXPIRED`는 `status` 필터에서 무시하고 상세·수정·상태 변경·이동·읽음은 `404`, 관리자 취소는 `CONFIRMED`만. 캘린더 `bookedTeams`는 확정만, `GET /admin/slots/effective`는 임시 점유 계속 차감(reservation-api.md 6장) — 구현·테스트(`payments.int.test.ts`) 완료, 커밋 전(UI 검토 대기)
@@ -139,7 +142,9 @@
 - [x] 보안 보강: SSE 응답 CORS 헤더 유지, 로그아웃·계정 비활성·세션 폐기 시 스트림 종료, 세션당 동시 SSE 5개, `/api/v1/admin/*` 세션당 300회/분, Brevo Webhook 시크릿 검증(prod 필수), `Access-Control-Expose-Headers: Date`, 로컬 전용 dev-login (`security.int.test.ts`)
 - [x] 관리자 생성·수정·상태 변경(취소·노쇼)·지점 이동 시 고객 메일 + 텔레그램 알림 연동 (notification-and-template-policy 2절)
 - [x] 텔레그램 `예약 상세보기` 링크 예약 단위 딥링크(`{CONSOLE_ORIGIN}/reservations/<id>`)
+- [x] `consoleLinkLine`(https → HTML 링크, http 로컬 → 복사 가능한 평문 URL, 그 외 생략) + 예약 연결 경보(`CAPTURE_DECLINED`·`PAYMENT_EXPIRED_VOIDED`·`DEPOSIT_REFUNDED`·`PG_DB_MISMATCH`·`EMAIL_BOUNCED`) 콘솔 예약 링크 — 🔄 로컬 미커밋
 - [x] 고객 메일 헤더 왕비집 로고 — booking 호스팅 `/brand/wangbijib-logo.png`, `TemplateContext.logoUrl`·`brandLogoUrl()`, 자동·수동 템플릿 공통 (notification-and-template-policy 4.4절 5)
+- [x] 메일 언어 개념 제거(사용자 결정 2026.12.06) — 모든 메일은 정의된 내용 그대로, 영문 운영. 자동 메일 한국어 문구(`copyKo`)·`MailLocale`·`TemplateContext.locale` 삭제, `reservations.locale`·`mail_templates.locale` 컬럼 삭제(마이그레이션 `0008_drop_locale_columns`), 공개·관리자 생성 요청의 `locale`은 하위 호환으로 무시(strip, `400` 아님 — `public-api-contract.int.test.ts`, `transactional-outbox.int.test.ts`) (notification-and-template-policy 4.1절). 고객 메일 지점명은 영문만(자동 메일의 한글명 괄호 병기 제거). 직원 수동 템플릿은 작성한 그대로 발송 — `[[branch_name_ko]]`는 한글명 그대로 치환 — 텔레그램은 한글명 유지
 - [ ] 발신자 프로필 사진(BIMI) — DMARC `p=quarantine` 이상, SVG Tiny PS 로고, `default._bimi` TXT, Gmail·Apple Mail은 VMC/CMC (setup-checklist, 사용자 작업)
 
 ## 4. 9인 이상 보증금 (PayPal)
@@ -186,6 +191,12 @@
   - [ ] *(블로커 — prod 서버)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
 - [x] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8.4절) — `pnpm migrate:legacy --dry-run|--apply`, `prod` compose `migration` 서비스, 합성 CSV 테스트
   - [ ] *(블로커 — 실제 CSV)* 레거시 시트 CSV 수령 후 로컬(또는 dev) 드라이런으로 날짜 로캘·컬럼·거부 행 확인 → 필요 시 파서 보완 → `prod`에서 `docker compose run --rm migration --dry-run` → `--apply`
+  - [x] 콘솔 레거시 예약 CSV 업로드 API `POST /admin/migration/reservations`(`preview` 롤백 / `apply` 커밋, 슈퍼 관리자(`is_super_admin`) 전용, `GET /admin/auth/me` `isSuperAdmin`, 필수 컬럼 누락 `400 LEGACY_CSV_MISSING_COLUMNS`, CSV 메모리 전용·로그 미기록, DB 오류 `422 LEGACY_IMPORT_FAILED`, 감사 로그 `LEGACY_RESERVATION_IMPORT` 건수만) — CLI와 같은 `importReservations` 함수. 10분 단위가 아닌 시각은 정시로 보정해 `corrected`로 보고(CLI 공통, 기존 거부 규칙 대체) ([reservation-api.md](../api/reservation-api.md) 8.6절, [data-model.md](../architecture/data-model.md) 8.4절) — 로컬 미커밋, 콘솔 UI 별도
+  - [x] 통계 예약율 제거 — `bookingRate`·`slotCapacity`·`totalSlotCapacity` 응답 삭제(유효 슬롯 조회 제거), `trend` 빈 구간 0 포함
+  - [x] 이슈 알림 `upcomingVisits`(24시간 내 방문 예정) 제거 — counts·items·OpenAPI (텔레그램 자동 알림으로 대체)
+  - [x] 감사 로그 범위 보강: 이관 `apply` 실패 `FAILURE` 기록(오류 코드·세부값만)·성공 `target_summary`, `RESERVATION_PURGE`(미결제 홀드 삭제 배치, 건수만), `EMAIL_BOUNCE`(Brevo 반송 Webhook) + 통합 테스트
+  - [x] 원화 보증금 USD 환산: `deposit_amount >= 1000` 건은 실행일 기준 환율 1개(`krwPerUsd`, CLI `--krw-per-usd`)로 `round(krw / rate, 2)` 변환해 `deposit_amount`·이관 결제 `authorized_amount`에 저장, `internal_notes`에 `[이관] 예약금 원화 … (YYYY-MM-DD 기준 환율 …)` 줄 추가(신규 적재 시만). 환율 없는 미리보기는 `krwRateRequired: true` + 원문 금액, 환율 없는 `apply`는 `400 LEGACY_KRW_RATE_REQUIRED`(`details.count`, CLI 오류 종료). 리포트 `krwSuspects[].usd`·`krwConverted`, `depositAmounts`는 변환 후 기준 ([data-model.md](../architecture/data-model.md) 8.3절) — 로컬 미커밋
+  - [x] `pax` 전화번호 형식 값(숫자 7자리 이상): 거부 대신 `paxNeedsInput` 보고 → `paxOverrides[id]`(정수 1~100)로 인원 입력 후 적재, 원본 값은 빈 `guest_phone`으로 이동(있으면 유지) + 메모 줄. 미입력 `apply`는 `400 LEGACY_PAX_INPUT_REQUIRED`(`details.ids`). 콘솔 전용 — CLI는 종전대로 거부 — 로컬 미커밋
 - [ ] prod 서버 `/opt/wangbijib/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
 - [ ] 전환 절차는 [setup-checklist.md](setup-checklist.md) 3절

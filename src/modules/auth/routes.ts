@@ -12,7 +12,7 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import type { OAuthPort } from '../../ports/oauth.port.js';
 import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { authenticateAdminRequest } from './guard.js';
+import { authenticateAdminRequest, isSuperAdmin } from './guard.js';
 import {
   adminMeResponseSchema,
   logoutResponseSchema,
@@ -22,7 +22,12 @@ import {
   oauthStartResponseSchema,
 } from './schemas.js';
 import { completeOAuthLogin, startOAuthFlow } from './service.js';
-import { createAdminSession, loadAdminPrincipalBySessionToken, revokeAdminSession } from './session.js';
+import {
+  createAdminSession,
+  loadAdminPrincipalBySessionToken,
+  revokeAdminSession,
+  type AdminPrincipal,
+} from './session.js';
 
 export interface AdminAuthRoutesOptions {
   db?: Db;
@@ -44,6 +49,16 @@ export interface AdminAuthRoutesOptions {
 export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = async (app, opts) => {
   const oauthStateCookieName = `${opts.sessionCookieName}_oauth_state`;
   const isSecureCookie = opts.appEnv !== 'local';
+  const profile = (p: Omit<AdminPrincipal, 'sessionId'>) => ({
+    id: p.id,
+    email: p.email,
+    name: p.name,
+    role: p.role,
+    approvalStatus: p.approvalStatus,
+    providers: p.providers,
+    branchIds: p.branchIds,
+    isSuperAdmin: isSuperAdmin(p),
+  });
 
   const cookieAttrs = {
     httpOnly: true,
@@ -143,15 +158,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
           reply.header('Set-Cookie', [clearStateCookie, sessionCookie]);
 
           return {
-            data: {
-              id: result.principal.id,
-              email: result.principal.email,
-              name: result.principal.name,
-              role: result.principal.role,
-              approvalStatus: result.principal.approvalStatus,
-              providers: result.principal.providers,
-              branchIds: result.principal.branchIds,
-            },
+            data: profile(result.principal),
           };
         } catch (err) {
           reply.header('Set-Cookie', clearStateCookie);
@@ -231,15 +238,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
           serializeCookie(opts.sessionCookieName, session.rawToken, { ...cookieAttrs, maxAge: session.maxAgeSec }),
         );
         return {
-          data: {
-            id: principal!.id,
-            email: principal!.email,
-            name: principal!.name,
-            role: principal!.role,
-            approvalStatus: principal!.approvalStatus,
-            providers: principal!.providers,
-            branchIds: principal!.branchIds,
-          },
+          data: profile(principal!),
         };
       },
     );
@@ -264,16 +263,52 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
       });
       reply.header('Cache-Control', 'no-store');
       return {
-        data: {
-          id: principal.id,
-          email: principal.email,
-          name: principal.name,
-          role: principal.role,
-          approvalStatus: principal.approvalStatus,
-          providers: principal.providers,
-          branchIds: principal.branchIds,
-        },
+        data: profile(principal),
       };
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/auth/me',
+    {
+      schema: {
+        tags: ['admin-auth'],
+        summary: 'Update my display name (nickname)',
+        body: z.object({ name: z.string().trim().min(1).max(50) }),
+        response: { 200: adminMeResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      if (!opts.db) throw new Error('Database not configured');
+      const principal = await authenticateAdminRequest(req, {
+        db: opts.db,
+        clock: opts.clock,
+        sessionCookieName: opts.sessionCookieName,
+        consoleOrigin: opts.consoleOrigin,
+      });
+      const name = req.body.name;
+      if (name !== principal.name) {
+        await opts.db.transaction(async (tx) => {
+          await tx
+            .update(adminUsers)
+            .set({ name, updatedAt: opts.clock.now() })
+            .where(eq(adminUsers.id, principal.id));
+          await writeActivityLog(tx, {
+            actorType: 'ADMIN',
+            actorId: principal.id,
+            actorEmail: principal.email,
+            actorName: name,
+            ip: req.ip,
+            action: 'USER_UPDATE',
+            targetType: 'ADMIN_USER',
+            targetId: principal.id,
+            targetSummary: `${name}${principal.email ? ` (${principal.email})` : ''}`,
+            changes: { name: { before: principal.name, after: name } },
+          });
+        });
+      }
+      reply.header('Cache-Control', 'no-store');
+      return { data: profile({ ...principal, name }) };
     },
   );
 

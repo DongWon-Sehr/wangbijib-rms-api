@@ -21,18 +21,20 @@ describe('transactional outbox for reservation notifications', () => {
   let h: Harness;
   let deps: OutboxDeps;
   let cookie: string;
+  let plainAdminCookie: string;
   const branchId = 'f6a0f993-6641-4753-b5f9-25af364ce1ed'; // seeded jongno
   const origin = fixtureEnvSource.CONSOLE_ORIGIN!;
 
   beforeAll(async () => {
-    h = await startHarness({ now: '2026-12-20T00:00:00.000Z' });
+    h = await startHarness({ now: '2026-12-20T00:00:00.000Z', env: { BOOTSTRAP_ADMIN_EMAIL: 'owner@wangbijib.test' } });
     deps = { db: h.db, email: h.email, telegram: h.telegram, eventBus: h.eventBus, clock: h.clock };
     await h.db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, branchId));
     await h.db
       .insert(telegramChannels)
       .values({ code: 'HQ', chatId: '-100hq' })
       .onConflictDoUpdate({ target: telegramChannels.code, set: { chatId: '-100hq' } });
-    cookie = await sessionCookie(h, await createAdmin(h, 'ADMIN'));
+    cookie = await sessionCookie(h, await createAdmin(h, 'ADMIN', [], 'owner@wangbijib.test', true)); // super admin sees raw logs
+    plainAdminCookie = await sessionCookie(h, await createAdmin(h, 'ADMIN'));
   }, 120_000);
 
   afterAll(async () => {
@@ -62,7 +64,7 @@ describe('transactional outbox for reservation notifications', () => {
     }
   }
 
-  async function adminCreate(guestEmail: string, locale = 'en') {
+  async function adminCreate(guestEmail: string, extra: Record<string, unknown> = {}) {
     return h.app.inject({
       method: 'POST',
       url: '/api/v1/admin/reservations',
@@ -75,9 +77,9 @@ describe('transactional outbox for reservation notifications', () => {
         guestName: 'Outbox Guest',
         guestEmail,
         guestPhone: '+14155550123',
-        locale,
         allowOverbooking: true,
         reason: 'test',
+        ...extra,
       },
     });
   }
@@ -93,13 +95,13 @@ describe('transactional outbox for reservation notifications', () => {
     await drain();
   });
 
-  it('automatic mail follows reservations.locale (ko rendered in Korean, policy 4.1)', async () => {
-    const res = await adminCreate('ko-guest@example.com', 'ko');
+  it('automatic mail has no language concept: a legacy locale field is ignored and the English copy is sent (policy 4.1)', async () => {
+    const res = await adminCreate('ko-guest@example.com', { locale: 'ko' });
     expect(res.statusCode).toBe(201);
     const mail = (await jobsFor(res.json().data.id)).find((j) => j.jobType === 'EMAIL_SEND')!;
     const payload = mail.payloadJson as { subject: string; html: string };
-    expect(payload.subject.startsWith('[왕비집] 예약이 확정되었습니다')).toBe(true);
-    expect(payload.html).toContain('<html lang="ko">');
+    expect(payload.subject.startsWith('[Wangbijib] Reservation Confirmed')).toBe(true);
+    expect(payload.html).not.toContain('lang=');
     await drain();
   });
 
@@ -169,7 +171,6 @@ describe('transactional outbox for reservation notifications', () => {
           guestName: 'Public Rollback',
           guestEmail,
           guestPhone: '+14155550999',
-          locale: 'en',
           policyAgreed: true,
           policyVersion: '2026-12-v1',
           turnstileToken: 'ok',
@@ -219,5 +220,10 @@ describe('transactional outbox for reservation notifications', () => {
     const failedLog = logs.find((l) => l.status === 'FAILED');
     expect(failedLog!.providerMessageId).toBeNull();
     expect(failedLog!.errorMessage).toBe(failed!.errorMessage);
+    expect(detail.json().data.lastEmailSentAt).toEqual(expect.any(String));
+
+    // Other admins: no raw mail/Telegram logs, only the last-sent timestamps.
+    const plain = (await h.app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${id}`, headers: { cookie: plainAdminCookie, origin } })).json().data;
+    expect(plain).toMatchObject({ emailLogs: [], telegramLogs: [], lastEmailSentAt: detail.json().data.lastEmailSentAt });
   });
 });

@@ -824,20 +824,21 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
         noShowCount: 1,
         cancelledCount: 1,
         bookedTeams: 3,
-        totalSlotCapacity: 58 * 7,
-        bookingRate: Number((3 / (58 * 7)).toFixed(3)),
         noShowRate: 0.5,
         cancelRate: 0.25,
         depositCapturedUsd: 100,
         depositNetSettlementUsd: 92, // 96 + (46 - 50)
       });
       expect(d.byBranch).toHaveLength(1);
-      expect(d.byBranch[0]).toMatchObject({ branchId: b.id, bookedTeams: 3, slotCapacity: 406 });
+      expect(d.byBranch[0]).toMatchObject({ branchId: b.id, bookedTeams: 3 });
+      // Slot capacity changes over time, so no booking rate (2026.12.06).
+      expect(d.summary).not.toHaveProperty('bookingRate');
+      expect(d.byBranch[0]).not.toHaveProperty('slotCapacity');
       expect(d.byBranch[0]).not.toHaveProperty('count');
       expect(d.byCountry[0]).toMatchObject({ countryCode: 'US', reservations: 2, share: 0.5 });
       // 2026-12-01 is a Tuesday → ISO week starts Monday 2026-11-30; 12-07 starts the next week.
       expect(d.trend.map((t: { bucket: string }) => t.bucket)).toEqual(['2026-11-30', '2026-12-07']);
-      expect(d.bySlotTime.find((s: { slotTime: string }) => s.slotTime === '18:00')).toMatchObject({ bookedTeams: 2, slotCapacity: 7 });
+      expect(d.bySlotTime.find((s: { slotTime: string }) => s.slotTime === '18:00')).toEqual({ slotTime: '18:00', bookedTeams: 2 });
 
       const month = await app.inject({
         method: 'GET',

@@ -49,6 +49,17 @@ export async function authenticateAdminRequest(
   return principal;
 }
 
+// Super admin = admin_users.is_super_admin (DB check keeps it ADMIN-only; BOOTSTRAP_ADMIN_EMAIL is granted it at login/deploy).
+export function isSuperAdmin(principal: Pick<AdminPrincipal, 'isSuperAdmin' | 'role'>): boolean {
+  return principal.role === 'ADMIN' && principal.isSuperAdmin === true;
+}
+
+export function assertSuperAdmin(principal: AdminPrincipal): void {
+  if (!isSuperAdmin(principal)) {
+    throw new ForbiddenError('Super admin only.', 'FORBIDDEN_SUPER_ADMIN_ONLY');
+  }
+}
+
 export function assertBranchAccess(principal: AdminPrincipal, branchId: string): void {
   if (principal.role === 'ADMIN') return;
   if (!principal.branchIds.includes(branchId)) {

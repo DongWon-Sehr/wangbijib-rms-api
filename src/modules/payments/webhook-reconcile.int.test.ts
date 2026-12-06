@@ -93,7 +93,6 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
         guestEmail: `wh${seq}@example.com`,
         guestPhone: '+14155550100',
         guestCountryCode: 'US',
-        locale: 'en',
         status: opts.status ?? 'CONFIRMED',
         depositStatus: (opts.depositStatus ?? 'AUTHORIZED') as 'AUTHORIZED',
         depositAmount: '100.00',

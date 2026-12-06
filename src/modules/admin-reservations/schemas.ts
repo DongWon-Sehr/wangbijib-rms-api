@@ -71,7 +71,6 @@ export const adminReservationSummarySchema = z.object({
   guestEmail: z.string(),
   guestPhone: z.string(),
   guestCountryCode: z.string(),
-  locale: z.string(),
   // PENDING_PAYMENT / EXPIRED are never returned to staff (404 / filtered out).
   status: z.enum(STAFF_VISIBLE_STATUSES),
   depositStatus: z.enum(DEPOSIT_STATUSES),
@@ -111,6 +110,10 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
       updatedAt: z.string(),
     }),
   ),
+  lastEmailSentAt: z.string().nullable(),
+  lastTelegramSentAt: z.string().nullable(),
+  branchTelegramChannelUnset: z.boolean(),
+  // Super admin (admin_users.is_super_admin) only; [] for everyone else.
   emailLogs: z.array(
     z.object({
       id: z.string(),
@@ -174,7 +177,6 @@ export const adminCreateReservationBodySchema = z.object({
   guestName: z.string().min(2).max(80),
   guestEmail: z.email().max(255),
   guestPhone: z.string().min(7).max(20),
-  locale: z.enum(['en', 'ko', 'ja', 'zh']).default('en'),
   internalNotes: z.string().max(1000).nullable().optional(),
   privateNotes: z.string().max(1000).nullable().optional(),
   allowOverbooking: z.boolean().default(false),

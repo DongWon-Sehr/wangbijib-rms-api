@@ -170,7 +170,6 @@ describe('Stage 5 Admin Operations APIs (PostgreSQL integration)', () => {
       headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
       payload: {
         name: 'Alternative Branch',
-        locale: 'en',
         subject: 'Alternative Branch Available',
         bodyHtml: '<p>Hello [[customer_name]]</p><script>alert(1)</script>',
         requiresAltBranch: true,
@@ -210,7 +209,6 @@ describe('Stage 5 Admin Operations APIs (PostgreSQL integration)', () => {
       guestEmail: 'stats@example.com',
       guestPhone: '+14155550888',
       guestCountryCode: 'US',
-      locale: 'en',
       status: 'CONFIRMED',
       depositStatus: 'NA',
       depositAmount: '0',

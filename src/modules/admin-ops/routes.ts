@@ -4,7 +4,8 @@ import type { Db } from '../../infra/db/client.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ValidationError } from '../../infra/http/errors.js';
-import { authenticateAdminRequest } from '../auth/guard.js';
+import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
+import { importLegacyReservationsCsv } from './legacy-import.js';
 import {
   changeAdminUser,
   createAdminBranch,
@@ -444,7 +445,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         summary: 'Create a manual mail template (MANAGER+)',
         body: z.object({
           name: z.string().min(1).max(120),
-          locale: z.enum(['en', 'ko', 'ja', 'zh']).default('en'),
           subject: z.string().min(1).max(200),
           bodyHtml: z.string().min(1).max(20000),
           requiresAltBranch: z.boolean().default(false),
@@ -467,7 +467,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         params: z.object({ id: uuidSchema }),
         body: z.object({
           name: z.string().min(1).max(120).optional(),
-          locale: z.enum(['en', 'ko', 'ja', 'zh']).optional(),
           subject: z.string().min(1).max(200).optional(),
           bodyHtml: z.string().min(1).max(20000).optional(),
           requiresAltBranch: z.boolean().optional(),
@@ -483,7 +482,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         req.params.id,
         {
           ...(req.body.name ? { name: req.body.name } : {}),
-          ...(req.body.locale ? { locale: req.body.locale } : {}),
           ...(req.body.subject ? { subject: req.body.subject } : {}),
           ...(req.body.bodyHtml !== undefined ? { bodyHtml: req.body.bodyHtml } : {}),
           ...(req.body.requiresAltBranch !== undefined
@@ -721,6 +719,8 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         params: userIdParams,
         body: z.object({
           role: roleSchema.optional(),
+          // Super admin flag (role ADMIN only; super admin actor only).
+          isSuperAdmin: z.boolean().optional(),
           // Approve/reject/reopen use their own endpoints; PATCH only disables or reactivates.
           approvalStatus: z.enum(['APPROVED', 'DISABLED']).optional(),
           reason: z.string().trim().max(500).nullable().optional(),
@@ -737,6 +737,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         req.params.id,
         {
           ...(req.body.role ? { role: req.body.role } : {}),
+          ...(req.body.isSuperAdmin !== undefined ? { isSuperAdmin: req.body.isSuperAdmin } : {}),
           ...(req.body.approvalStatus ? { approvalStatus: req.body.approvalStatus } : {}),
           ...(req.body.branchIds ? { branchIds: req.body.branchIds } : {}),
           ...(req.body.allBranches ? { allBranches: true } : {}),
@@ -780,6 +781,34 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       const { page, pageSize, ...filters } = req.query;
       const defined = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined));
       return listActivityLogs(opts.db!, { ...defined, page, pageSize });
+    },
+  );
+
+  // 8.6 Legacy migration upload (super admin only, data-model.md 8.4). The CSV stays in memory and is never logged.
+  app.post(
+    '/api/v1/admin/migration/reservations',
+    {
+      // A few thousand legacy rows are ~1-2 MB; 10 MB leaves headroom (default limit is 1 MB).
+      bodyLimit: 10 * 1024 * 1024,
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Import the legacy GAS reservation sheet CSV: preview (rolled back) or apply (super admin)',
+        body: z.object({
+          mode: z.enum(['preview', 'apply']),
+          csv: z.string(),
+          // KRW per 1 USD; required for apply when deposit_amount >= 1000 rows (KRW suspects) exist.
+          krwPerUsd: z.number().positive().finite().optional(),
+          // Party size per legacy id for rows whose pax holds a phone number (report paxNeedsInput).
+          paxOverrides: z.record(z.string(), z.number().int().min(1).max(100)).optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      assertSuperAdmin(principal);
+      const { csv, mode, krwPerUsd, paxOverrides } = req.body;
+      const data = await importLegacyReservationsCsv(opts.db!, principal, csv, mode, krwPerUsd, paxOverrides);
+      return { data };
     },
   );
 

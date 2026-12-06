@@ -597,7 +597,6 @@ export async function listMailTemplates(db: Db) {
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
-    locale: r.locale,
     subject: r.subject,
     bodyHtml: r.bodyHtml,
     requiresAltBranch: r.requiresAltBranch,
@@ -611,7 +610,6 @@ export async function createMailTemplate(
   principal: AdminPrincipal,
   input: {
     name: string;
-    locale: string;
     subject: string;
     bodyHtml: string;
     requiresAltBranch: boolean;
@@ -621,7 +619,6 @@ export async function createMailTemplate(
     .insert(mailTemplates)
     .values({
       name: input.name.trim(),
-      locale: input.locale,
       subject: input.subject.trim(),
       bodyHtml: sanitizeTemplateHtml(input.bodyHtml),
       requiresAltBranch: input.requiresAltBranch,
@@ -647,7 +644,6 @@ export async function updateMailTemplate(
   id: string,
   patch: {
     name?: string;
-    locale?: string;
     subject?: string;
     bodyHtml?: string;
     requiresAltBranch?: boolean;
@@ -659,7 +655,6 @@ export async function updateMailTemplate(
     .update(mailTemplates)
     .set({
       ...(patch.name ? { name: patch.name.trim() } : {}),
-      ...(patch.locale ? { locale: patch.locale } : {}),
       ...(patch.subject ? { subject: patch.subject.trim() } : {}),
       ...(patch.bodyHtml !== undefined ? { bodyHtml: sanitizeTemplateHtml(patch.bodyHtml) } : {}),
       ...(patch.requiresAltBranch !== undefined
@@ -756,6 +751,7 @@ export async function listAdminUsers(db: Db, query: { approvalStatus?: ApprovalS
     email: u.email,
     name: u.name,
     role: u.role,
+    isSuperAdmin: u.isSuperAdmin,
     approvalStatus: u.approvalStatus,
     approvedBy: u.approvedBy,
     approvedAt: u.approvedAt?.toISOString() ?? null,
@@ -852,6 +848,8 @@ const USER_TRANSITIONS: Record<string, string> = {
 export interface AdminUserChange {
   approvalStatus?: ApprovalStatus;
   role?: AdminRole;
+  /** Super admin flag; requires role ADMIN and a super admin actor. */
+  isSuperAdmin?: boolean;
   branchIds?: string[];
   /** Grants every currently existing branch (overrides `branchIds`). */
   allBranches?: boolean;
@@ -900,6 +898,26 @@ export async function changeAdminUser(
     const newRole = change.role ?? target.role;
     const newStatus = to ?? from;
     const roleChanged = newRole !== target.role;
+    if (change.isSuperAdmin && newRole !== 'ADMIN') {
+      throw new ValidationError('Super admin requires role ADMIN.', { field: 'isSuperAdmin' });
+    }
+    // Leaving ADMIN or the active state drops the flag (DB check: super admin is always ADMIN).
+    const newSuper = newRole === 'ADMIN' && newStatus === 'APPROVED' && (change.isSuperAdmin ?? target.isSuperAdmin);
+    const superChanged = newSuper !== target.isSuperAdmin;
+    // Granting/revoking super admin, or changing a super admin at all, is for super admins only.
+    if ((superChanged || target.isSuperAdmin) && !principal.isSuperAdmin) {
+      throw new ForbiddenError('Only a super admin can change super admin accounts.', 'FORBIDDEN_SUPER_ADMIN_ONLY');
+    }
+    if (target.isSuperAdmin && !newSuper) {
+      const supers = await tx
+        .select({ id: adminUsers.id })
+        .from(adminUsers)
+        .where(and(eq(adminUsers.isSuperAdmin, true), eq(adminUsers.approvalStatus, 'APPROVED')))
+        .for('update');
+      if (supers.length <= 1) {
+        throw new ConflictError('LAST_SUPER_ADMIN_PROTECTED', 'Cannot remove the last active super admin.');
+      }
+    }
 
     const nextBranchIds = await resolvePermissionBranchIds(tx, change.branchIds, change.allBranches);
     let branchesChanged = false;
@@ -931,6 +949,7 @@ export async function changeAdminUser(
       .update(adminUsers)
       .set({
         ...(roleChanged ? { role: newRole } : {}),
+        ...(superChanged ? { isSuperAdmin: newSuper } : {}),
         ...(to ? { approvalStatus: to } : {}),
         ...(to === 'APPROVED' && from !== 'DISABLED' ? { approvedBy: principal.id, approvedAt: now } : {}),
         ...(to === 'APPROVED' || to === 'PENDING' ? { rejectedReason: null, rejectedAt: null } : {}),
@@ -961,6 +980,7 @@ export async function changeAdminUser(
     const changes: Record<string, unknown> = {};
     if (to) changes.approvalStatus = { before: from, after: to };
     if (roleChanged) changes.role = { before: target.role, after: newRole };
+    if (superChanged) changes.isSuperAdmin = { before: target.isSuperAdmin, after: newSuper };
     if (branchesChanged) changes.branchIds = { before: beforeBranchIds, after: [...nextBranchIds!].sort() };
 
     await writeActivityLog(tx, {
@@ -1246,7 +1266,6 @@ interface AnalyticsCounter {
   pastNoShow: number;
   captured: number;
   net: number;
-  slotCapacity: number;
 }
 
 export async function getAdminAnalytics(
@@ -1260,7 +1279,7 @@ export async function getAdminAnalytics(
   const now = clock.now();
   const allowed = resolveAllowedBranchFilter(principal, query.branchIds, query.branchId);
 
-  const [resRows, branchRows, effective] = allowed.length
+  const [resRows, branchRows] = allowed.length
     ? await Promise.all([
         db
           .select({
@@ -1289,9 +1308,8 @@ export async function getAdminAnalytics(
           .from(branches)
           .where(inArray(branches.id, allowed))
           .orderBy(asc(branches.displayOrder), asc(branches.slug)),
-        loadEffectiveSlots(db, allowed, query.dateFrom, query.dateTo, now),
       ])
-    : [[], [], []];
+    : [[], []];
 
   // Net captured = captured - refunded; net settlement = net_amount - refunded (negative on full refund).
   const paymentsByRes = new Map<string, { captured: number; net: number }>();
@@ -1326,7 +1344,6 @@ export async function getAdminAnalytics(
     pastNoShow: 0,
     captured: 0,
     net: 0,
-    slotCapacity: 0,
   });
   const at = (m: Map<string, AnalyticsCounter>, k: string) => {
     let c = m.get(k);
@@ -1339,14 +1356,8 @@ export async function getAdminAnalytics(
   const bySlot = new Map<string, AnalyticsCounter>();
   const byBucket = new Map<string, AnalyticsCounter>();
   const byCountry = new Map<string, AnalyticsCounter>();
-
-  for (const day of effective) {
-    const cap = day.slots.reduce((s, x) => s + x.effectiveCapacity, 0);
-    total.slotCapacity += cap;
-    at(byBranch, day.branchId).slotCapacity += cap;
-    at(byBucket, bucketOf(day.date, groupBy)).slotCapacity += cap;
-    for (const s of day.slots) at(bySlot, s.slotTime).slotCapacity += s.effectiveCapacity;
-  }
+  // Every bucket in range shows up, empty ones included, so the trend axis has no gaps.
+  if (allowed.length) for (let d = query.dateFrom; d <= query.dateTo; d = addDaysYmd(d, 1)) at(byBucket, bucketOf(d, groupBy));
 
   for (const r of resRows) {
     const past = r.reservedAt.getTime() <= now.getTime();
@@ -1382,9 +1393,7 @@ export async function getAdminAnalytics(
     summary: {
       totalReservations: total.reservations,
       totalPax: total.pax,
-      totalSlotCapacity: total.slotCapacity,
       bookedTeams: booked(total),
-      bookingRate: ratio(booked(total), total.slotCapacity),
       confirmedCount: total.confirmed,
       noShowCount: total.noShow,
       cancelledCount: total.cancelled,
@@ -1399,8 +1408,6 @@ export async function getAdminAnalytics(
         branchId: b.id,
         branchNameKo: b.nameI18n.ko ?? b.nameI18n.en,
         bookedTeams: booked(c),
-        slotCapacity: c.slotCapacity,
-        bookingRate: ratio(booked(c), c.slotCapacity),
         noShowRate: noShowRate(c),
         depositCapturedUsd: usd(c.captured),
         depositNetSettlementUsd: usd(c.net),
@@ -1411,8 +1418,6 @@ export async function getAdminAnalytics(
       .map(([slotTime, c]) => ({
         slotTime,
         bookedTeams: booked(c),
-        slotCapacity: c.slotCapacity,
-        bookingRate: ratio(booked(c), c.slotCapacity),
       })),
     byCountry: [...byCountry.entries()]
       .map(([countryCode, c]) => ({
@@ -1431,8 +1436,6 @@ export async function getAdminAnalytics(
         confirmed: c.confirmed,
         noShow: c.noShow,
         cancelled: c.cancelled,
-        slotCapacity: c.slotCapacity,
-        bookingRate: ratio(booked(c), c.slotCapacity),
       })),
   };
 }

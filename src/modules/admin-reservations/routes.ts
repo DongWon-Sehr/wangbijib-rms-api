@@ -3,7 +3,8 @@ import type { Db } from '../../infra/db/client.js';
 import { ValidationError } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
 import type { ClockPort } from '../../ports/clock.port.js';
-import { authenticateAdminRequest } from '../auth/guard.js';
+import { authenticateAdminRequest, isSuperAdmin } from '../auth/guard.js';
+import type { AdminPrincipal } from '../auth/session.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import {
   changeAdminReservationStatus,
@@ -65,6 +66,10 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       consoleOrigin: opts.consoleOrigin,
     };
   };
+
+  // Mail/Telegram delivery logs are for the super admin only; others get the last-sent timestamps.
+  const forViewer = <T extends { emailLogs: unknown[]; telegramLogs: unknown[] }>(principal: AdminPrincipal, d: T): T =>
+    isSuperAdmin(principal) ? d : { ...d, emailLogs: [], telegramLogs: [] };
 
   app.get(
     '/api/v1/admin/calendar',
@@ -147,7 +152,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       const principal = await authenticateAdminRequest(req, cfg, 'VIEWER');
       reply.header('Cache-Control', 'no-store');
       const data = await getAdminReservationDetail(cfg.db, principal, req.params.id);
-      return { data };
+      return { data: forViewer(principal, data) };
     },
   );
 
@@ -207,7 +212,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
             changeType: 'CREATED',
             occurredAt: cfg.clock.now().toISOString(),
           });
-          return { status: 201, body: { data } };
+          return { status: 201, body: { data: forViewer(principal, data) } };
         },
       });
       reply.header('Cache-Control', 'no-store');
@@ -246,7 +251,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         changeType: 'UPDATED',
         occurredAt: cfg.clock.now().toISOString(),
       });
-      return { data };
+      return { data: forViewer(principal, data) };
     },
   );
 
@@ -281,7 +286,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
         changeType: req.body.status === 'CANCELLED' ? 'CANCELLED' : 'UPDATED',
         occurredAt: cfg.clock.now().toISOString(),
       });
-      return { data };
+      return { data: forViewer(principal, data) };
     },
   );
 
@@ -336,7 +341,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
               occurredAt,
             });
           }
-          return { status: 201, body: { data } };
+          return { status: 201, body: { data: forViewer(principal, data) } };
         },
       });
       reply.header('Cache-Control', 'no-store');

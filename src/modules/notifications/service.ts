@@ -66,7 +66,7 @@ export async function enqueueReservationEventNotifications(
     reservation: typeof reservations.$inferSelect;
     branch: typeof branches.$inferSelect;
     emailTemplate?: SystemEmailTemplateCode;
-    telegramTag?: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]';
+    telegramTag?: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[취소 복구]';
     extraTelegramLine?: string | null;
     sendTelegram?: boolean;
     telegramTargets?: Array<'BRANCH' | 'HQ'>;
@@ -87,14 +87,12 @@ export async function enqueueReservationEventNotifications(
 
   if (input.emailTemplate) {
     const ctx: TemplateContext = {
-      locale: reservation.locale,
       customerName: reservation.guestName,
       pax: reservation.pax,
       reservationCode: reservation.reservationCode,
       reservationDate: reservation.reservedDate,
       reservationTime: slotTime,
       branchNameEn: branch.nameI18n.en,
-      branchNameKo: branch.nameI18n.ko,
       branchAddress: branch.address,
       branchGoogleLink: branch.googleMapLink,
       depositAmountUsd: Number(reservation.depositAmount),
@@ -182,11 +180,9 @@ export async function getNotificationCounts(db: Db, principal: AdminPrincipal, c
   const allowedBranches = principal.branchIds;
   const now = clock.now();
   const kstDate = new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
-  const next24h = new Date(now.getTime() + 24 * 3600_000);
 
   let bouncedEmails = 0;
   let failedTelegram = 0;
-  let upcomingVisits = 0;
 
   if (allowedBranches.length) {
     const recentRes = await db
@@ -239,18 +235,6 @@ export async function getNotificationCounts(db: Db, principal: AdminPrincipal, c
       }
     }
 
-    const [{ cnt }] = (await db
-      .select({ cnt: sql<number>`count(*)::int` })
-      .from(reservations)
-      .where(
-        and(
-          inArray(reservations.branchId, allowedBranches),
-          eq(reservations.status, 'CONFIRMED'),
-          gte(reservations.reservedAt, now),
-          lte(reservations.reservedAt, next24h),
-        ),
-      )) as [{ cnt: number }];
-    upcomingVisits = cnt;
   }
 
   let pendingApprovalUsers = 0;
@@ -263,11 +247,10 @@ export async function getNotificationCounts(db: Db, principal: AdminPrincipal, c
   }
 
   return {
-    totalBadgeCount: bouncedEmails + failedTelegram + upcomingVisits + pendingApprovalUsers,
+    totalBadgeCount: bouncedEmails + failedTelegram + pendingApprovalUsers,
     counts: {
       bouncedEmails,
       failedTelegram,
-      upcomingVisits,
       pendingApprovalUsers,
     },
   };
@@ -275,7 +258,7 @@ export async function getNotificationCounts(db: Db, principal: AdminPrincipal, c
 
 export interface NotificationItem {
   id: string;
-  category: 'bouncedEmails' | 'failedTelegram' | 'upcomingVisits' | 'pendingApprovalUsers';
+  category: 'bouncedEmails' | 'failedTelegram' | 'pendingApprovalUsers';
   reservationId: string | null;
   reservationCode: string | null;
   branchId: string | null;
@@ -297,7 +280,6 @@ export async function listNotificationItems(
   const allowedBranches = principal.branchIds;
   const now = clock.now();
   const kstDate = new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
-  const next24h = new Date(now.getTime() + 24 * 3600_000);
 
   if (allowedBranches.length) {
     if (!opts.category || opts.category === 'bouncedEmails' || opts.category === 'failedTelegram') {
@@ -368,38 +350,6 @@ export async function listNotificationItems(
       }
     }
 
-    if (!opts.category || opts.category === 'upcomingVisits') {
-      const upcoming = await db
-        .select({
-          reservation: reservations,
-          branchNameI18n: branches.nameI18n,
-        })
-        .from(reservations)
-        .innerJoin(branches, eq(branches.id, reservations.branchId))
-        .where(
-          and(
-            inArray(reservations.branchId, allowedBranches),
-            eq(reservations.status, 'CONFIRMED'),
-            gte(reservations.reservedAt, now),
-            lte(reservations.reservedAt, next24h),
-          ),
-        )
-        .orderBy(reservations.reservedAt)
-        .limit(opts.limit);
-
-      for (const r of upcoming) {
-        items.push({
-          id: `upcoming:${r.reservation.id}`,
-          category: 'upcomingVisits',
-          reservationId: r.reservation.id,
-          reservationCode: r.reservation.reservationCode,
-          branchId: r.reservation.branchId,
-          branchNameKo: r.branchNameI18n.ko ?? r.branchNameI18n.en,
-          summary: `방문 예정 — ${r.reservation.reservedDate} ${toHHMM(r.reservation.slotTime)} · ${r.reservation.guestName} (${r.reservation.pax}명)`,
-          occurredAt: r.reservation.reservedAt.toISOString(),
-        });
-      }
-    }
   }
 
   if (principal.role === 'ADMIN' && (!opts.category || opts.category === 'pendingApprovalUsers')) {
@@ -742,14 +692,12 @@ export async function correctEmailAndResend(
     nextTokenVersion,
   );
   const rendered = renderSystemEmail('BOOKING_CONFIRMED', {
-    locale: row.reservation.locale,
     customerName: row.reservation.guestName,
     pax: row.reservation.pax,
     reservationCode: row.reservation.reservationCode,
     reservationDate: row.reservation.reservedDate,
     reservationTime: toHHMM(row.reservation.slotTime),
     branchNameEn: row.branch.nameI18n.en,
-    branchNameKo: row.branch.nameI18n.ko,
     branchAddress: row.branch.address,
     branchGoogleLink: row.branch.googleMapLink,
     depositAmountUsd: Number(row.reservation.depositAmount),
@@ -871,7 +819,6 @@ export async function sendManualTemplateEmail(
   }
 
   const ctx: TemplateContext = {
-    locale: row.reservation.locale,
     customerName: row.reservation.guestName,
     pax: row.reservation.pax,
     reservationCode: row.reservation.reservationCode,
@@ -914,7 +861,7 @@ export async function sendManualTemplateEmail(
     }
     subject = renderVariables(tpl.subject, ctx, false);
     const body = renderVariables(tpl.bodyHtml, ctx, true);
-    html = wrapBrandEmailHtml(subject, body, tpl.locale, ctx.logoUrl);
+    html = wrapBrandEmailHtml(subject, body, ctx.logoUrl);
     templateId = tpl.id;
   }
 
@@ -1030,6 +977,17 @@ export async function handleBrevoWebhook(
         ...(isBounce ? { bouncedAt: now, errorMessage: reason } : {}),
       })
       .where(eq(emailLogs.id, matchedLog.id));
+    // Bounces change what staff see (이메일 오류); delivery receipts are per-mail noise and stay in email_logs only.
+    if (isBounce) {
+      await writeActivityLog(db, {
+        actorType: 'WEBHOOK',
+        action: 'EMAIL_BOUNCE',
+        targetType: 'RESERVATION',
+        targetId: matchedLog.reservationId,
+        changes: { eventType, emailLogId: matchedLog.id },
+        details: reason,
+      });
+    }
 
     if (matchedLog.reservationId) {
       const [res] = await db
@@ -1052,6 +1010,8 @@ export async function handleBrevoWebhook(
             outboxDeps,
             'EMAIL_BOUNCED',
             `[업무] 이메일 반송 발생\n예약번호: ${res.reservationCode}\n예약자: ${res.guestName}\n이메일: ${res.guestEmail}\n사유: ${reason}`,
+            undefined,
+            res.id,
           );
         }
       }

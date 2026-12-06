@@ -110,7 +110,6 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     guestEmail: r.guestEmail,
     guestPhone: r.guestPhone,
     notes: r.notes,
-    locale: r.locale,
     status: r.status,
     depositStatus: r.depositStatus,
     totalAuthorizedAmountUsd,
@@ -680,14 +679,12 @@ export async function resendManageLinks(
     const first = upcoming[0]!;
     const base = deps.bookingOrigin.replace(/\/$/, '');
     const rendered = renderSystemEmail('MANAGE_LINK_RESEND', {
-      locale: first.locale,
       customerName: first.guestName,
       pax: first.pax,
       reservationCode: first.reservationCode,
       reservationDate: first.reservedDate,
       reservationTime: toHHMM(first.slotTime),
       branchNameEn: first.branchNameEn,
-      branchNameKo: first.branchNameKo,
       branchAddress: first.branchAddress,
       logoUrl: brandLogoUrl(base),
       extraReservations: upcoming.map((u) => {

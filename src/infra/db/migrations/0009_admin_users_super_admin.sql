@@ -1,0 +1,2 @@
+ALTER TABLE "admin_users" ADD COLUMN "is_super_admin" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "admin_users" ADD CONSTRAINT "chk_admin_users_super_admin" CHECK (NOT "admin_users"."is_super_admin" OR "admin_users"."role" = 'ADMIN');

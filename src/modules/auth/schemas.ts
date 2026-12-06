@@ -31,6 +31,8 @@ export const adminProfileSchema = z.object({
   approvalStatus: z.enum(APPROVAL_STATUSES),
   providers: z.array(z.enum(OAUTH_PROVIDERS)),
   branchIds: z.array(z.uuid()),
+  // admin_users.is_super_admin: the console shows migration and raw notification logs only when true.
+  isSuperAdmin: z.boolean(),
 });
 
 export const adminMeResponseSchema = z.object({

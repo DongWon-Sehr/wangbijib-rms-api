@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   brandLogoUrl,
+  consoleLinkLine,
   consoleUserApprovalLine,
   escapeHtml,
   formatReservationTelegramText,
@@ -33,7 +34,6 @@ const base: TemplateContext = {
   reservationDate: '2026-12-26',
   reservationTime: '6:30 PM',
   branchNameEn: 'Myeongdong Central',
-  branchNameKo: '왕비집 명동중앙점',
   branchAddress: 'Seoul',
   branchGoogleLink: 'https://maps.google.com/?q=1',
   manageUrl: 'https://booking.wangbijib-restaurant.com/r/tok.1.sig',
@@ -49,7 +49,6 @@ const hostile: TemplateContext = {
   customerName: XSS,
   notes: XSS,
   branchNameEn: XSS,
-  branchNameKo: XSS,
   branchAddress: XSS,
   reservationDate: XSS,
   reservationTime: XSS,
@@ -62,11 +61,11 @@ const hostile: TemplateContext = {
 };
 
 describe('system email templates (notification-and-template-policy.md 4.1)', () => {
-  it.each(ALL_CODES)('%s renders a branded English (fallback) email with code-specific content', (code) => {
+  it.each(ALL_CODES)('%s renders the branded English email with code-specific content', (code) => {
     const { subject, html } = renderSystemEmail(code, base);
     expect(subject.startsWith('[Wangbijib] ')).toBe(true);
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
-    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<html>'); // policy 4.1: no language concept, single English copy
     expect(html).toContain('KST');
     if (code !== 'MANAGE_LINK_RESEND') {
       expect(subject).toContain(base.reservationCode);
@@ -128,30 +127,6 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(html).toContain('href="https://b/r/2"');
   });
 
-  it.each(ALL_CODES)('renders %s in ko for locale=ko and falls back to en for ja/zh (policy 4.1 지원 언어)', (code) => {
-    const ko = renderSystemEmail(code, { ...base, locale: 'ko' });
-    expect(ko.subject.startsWith('[왕비집] ')).toBe(true);
-    expect(ko.html).toContain('<html lang="ko">');
-    expect(ko.html).toContain('한국 표준시');
-    expect(ko.html).not.toContain('Dear ');
-    expect(ko.html).not.toContain('undefined');
-    expect(renderSystemEmail(code, { ...hostile, locale: 'ko' }).html).not.toContain('<script>');
-    if (code !== 'MANAGE_LINK_RESEND') {
-      expect(ko.subject).toContain(base.reservationCode);
-      expect(ko.html).toContain('Alice Kim님');
-      expect(ko.html).toContain('예약번호');
-    }
-    for (const locale of ['ja', 'zh', 'en', null]) {
-      expect(renderSystemEmail(code, { ...base, locale })).toEqual(renderSystemEmail(code, base));
-    }
-  });
-
-  it('ko amounts and deposit summary', () => {
-    const ko = { ...base, locale: 'ko' };
-    expect(renderSystemEmail('BOOKING_CANCELLED', ko).html).toContain('위약금 50% ($75 USD), 해제 $75 USD');
-    expect(renderSystemEmail('DEPOSIT_CAPTURED', ko).html).toContain('보증금 위약금 $75 USD (50%)');
-    expect(renderSystemEmail('BOOKING_CONFIRMED', ko).html).toContain('예약 확인 / 변경하기');
-  });
 });
 
 describe('manual template variables (policy 5 치환 변수)', () => {
@@ -161,6 +136,11 @@ describe('manual template variables (policy 5 치환 변수)', () => {
       `${escapeHtml(XSS)} / ${escapeHtml(XSS)} / ${escapeHtml(XSS)} /  /  / $150 USD`,
     );
     expect(renderVariables('[[customer_name]]', hostile, false)).toBe(XSS);
+  });
+
+  it('system mail shows the English branch name only; staff-template [[branch_name_ko]] stays Korean as written', () => {
+    expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).toContain('>Myeongdong Central</td>');
+    expect(renderVariables('[[branch_name_en]] / [[branch_name_ko]]', { ...base, branchNameKo: '왕비집 명동중앙점' }, true)).toBe('Myeongdong Central / 왕비집 명동중앙점');
   });
 
   it('escapeHtml covers & < > " \' and sanitizeHttpsUrl only allows https (and localhost for dev)', () => {
@@ -191,6 +171,16 @@ describe('Telegram reservation text (policy 3 예약 텔레그램 메시지 포�
     expect(text).not.toContain('<b>종로</b>');
     expect(text).not.toContain('javascript:');
     expect(text).not.toContain('보증금'); // NA → line omitted
+  });
+});
+
+describe('consoleLinkLine (Telegram console deep link)', () => {
+  it('links https, prints copyable text for local http (Telegram will not link localhost), drops other schemes', () => {
+    expect(consoleLinkLine('https://console.example.com/reservations/r1')).toBe(
+      '<a href="https://console.example.com/reservations/r1">예약 상세보기</a>',
+    );
+    expect(consoleLinkLine('http://localhost:5173/reservations/r1')).toBe('예약 상세보기: http://localhost:5173/reservations/r1');
+    expect(consoleLinkLine('javascript:alert(1)')).toBe('');
   });
 });
 

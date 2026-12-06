@@ -14,7 +14,7 @@ import { runMigrations } from '../../infra/db/migrate.js';
 import { branches, emailLogs, reservations, telegramChannels } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { createAdminSession, hashSessionToken } from '../auth/session.js';
-import { adminUsers } from '../../infra/db/schema/admin.js';
+import { activityLogs, adminUsers } from '../../infra/db/schema/admin.js';
 import { processOutboxBatch } from './outbox.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
@@ -133,7 +133,6 @@ describe('Stage 3 notifications, Brevo webhook, Telegram resend & activity feed 
         guestEmail: 'jane@gmial.com',
         guestPhone: '+14155550199',
         guestCountryCode: 'US',
-        locale: 'en',
         status: 'CONFIRMED',
         depositStatus: 'NA',
         depositAmount: '0',
@@ -177,6 +176,8 @@ describe('Stage 3 notifications, Brevo webhook, Telegram resend & activity feed 
     });
     expect(bounceRes.statusCode).toBe(200);
     expect(bounceRes.json()).toEqual({ ok: true, duplicate: false, processed: true });
+    const bounceLogs = await db.select().from(activityLogs).where(eq(activityLogs.action, 'EMAIL_BOUNCE'));
+    expect(bounceLogs).toMatchObject([{ actorType: 'WEBHOOK', targetType: 'RESERVATION', targetId: resId, details: 'Domain not found' }]);
 
     // Duplicate webhook is idempotent
     const dupRes = await app.inject({
