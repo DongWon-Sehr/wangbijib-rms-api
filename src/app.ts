@@ -267,6 +267,7 @@ export async function buildApp(deps: AppDeps) {
     eventBus,
     sessionCookieName: env.SESSION_COOKIE_NAME,
     consoleOrigin: env.CONSOLE_ORIGIN,
+    bookingOrigin: env.BOOKING_ORIGIN,
     ...(env.DATA_GO_KR_SERVICE_KEY ? { dataGoKrServiceKey: env.DATA_GO_KR_SERVICE_KEY } : {}),
   });
 

@@ -132,6 +132,11 @@ const ROUTES: Record<string, RouteSpec> = {
     doc: '수동 메일 템플릿',
     payload: () => ({ name: 'T', subject: 'S', bodyHtml: '<p>B</p>' }),
   },
+  'POST /api/v1/admin/mail-templates/preview': {
+    min: 'VIEWER',
+    doc: '수동 메일 템플릿 (조회만)',
+    payload: () => ({ subject: 'S', bodyHtml: '<p>B</p>' }),
+  },
   'PATCH /api/v1/admin/mail-templates/{id}': { min: 'MANAGER', doc: '수동 메일 템플릿', params: rid, payload: () => ({ name: 'T2' }) },
   'DELETE /api/v1/admin/mail-templates/{id}': { min: 'MANAGER', doc: '수동 메일 템플릿', params: rid },
   'GET /api/v1/admin/telegram-channels': { min: 'ADMIN', doc: '본사 텔레그램 채널 ID' },

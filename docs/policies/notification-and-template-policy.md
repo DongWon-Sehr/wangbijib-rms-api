@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.25  
-**최근작성일:** 2026.12.06 10:44:47  
+**버전:** Draft 0.26  
+**최근작성일:** 2026.12.06 13:07:09  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -157,6 +157,8 @@
 | **직원 수동 템플릿 (`mail_templates`)** | `ADMIN` / `MANAGER` / `VIEWER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` |
 | **자동 메일 (코드)** | 콘솔 미제공 | 배포 전용 | 배포 전용 | 불가 | 확정 메일(`BOOKING_CONFIRMED`) 재발송만 `ADMIN` / `MANAGER` |
 
+- **편집기 미리보기 (`POST /admin/mail-templates/preview`, `VIEWER` 이상):** 콘솔 편집 화면은 저장 전 초안을 샘플 고객 값과 실제 지점 정보로 서버 렌더링해(수동 발송과 같은 이스케이프·브랜드 외곽) 빈 `sandbox` iframe에 표시한다. 발송·저장하지 않는다.
+- **`requiresAltBranch` 자동 체크 (콘솔):** 제목·본문에 `[[alt_` 변수가 있으면 콘솔이 `requiresAltBranch`를 켜고 해제를 막는다(대체 지점 값 없이 발송되는 것을 방지). 변수가 없을 때는 직원이 직접 켜고 끌 수 있으며, 서버 판단 기준은 여전히 저장된 플래그다.
 - **수동 발송 요청 (`POST /admin/reservations/:id/email/send-template`):** 본문에 **`templateId`** (DB 수동 템플릿) 또는 **`systemTemplate: "BOOKING_CONFIRMED"`** (확정 메일 재발송) 중 **정확히 1개** 를 지정한다. 둘 다 없거나 둘 다 있으면 `400 VALIDATION_ERROR`를 반환한다.
 
 ### 4.3 치환 변수(`[[...]]`) 사전

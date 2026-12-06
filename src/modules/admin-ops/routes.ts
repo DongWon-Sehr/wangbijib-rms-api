@@ -24,6 +24,7 @@ import {
   listBouncedEmails,
   listHolidays,
   listMailTemplates,
+  previewMailTemplate,
   listTelegramChannels,
   patchSlotOverrides,
   replaceOperatingHours,
@@ -41,6 +42,8 @@ export interface AdminOpsRoutesOptions {
   eventBus: AppEventBus;
   sessionCookieName: string;
   consoleOrigin: string;
+  /** Booking site origin: brand logo and sample manage link in mail template previews. */
+  bookingOrigin?: string;
   dataGoKrServiceKey?: string;
 }
 
@@ -455,6 +458,25 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
       const data = await createMailTemplate(opts.db!, principal, req.body);
       return reply.status(201).send({ data });
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/mail-templates/preview',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Render a draft manual template with sample data (no send, no write)',
+        body: z.object({
+          subject: z.string().max(200),
+          bodyHtml: z.string().max(20000),
+        }),
+      },
+    },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await previewMailTemplate(opts.db!, opts.clock, opts.bookingOrigin ?? '', req.body);
+      return { data };
     },
   );
 
