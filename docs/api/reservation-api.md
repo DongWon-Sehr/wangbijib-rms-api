@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.46  
-**최근작성일:** 2026.12.06 11:52:21  
+**버전:** Draft 0.47  
+**최근작성일:** 2026.12.06 13:07:09  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1612,6 +1612,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `POST` | `/admin/mail-templates` | `MANAGER` | 수동 템플릿 생성 |
 | `PATCH` | `/admin/mail-templates/:id` | `MANAGER` | 템플릿 이름(`templateName`)·제목·본문·`requiresAltBranch`·`enabled` 수정 |
 | `DELETE` | `/admin/mail-templates/:id` | `MANAGER` | 수동 템플릿 삭제 |
+| `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤20,000자)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
+
+- **`POST /admin/mail-templates/preview`:** 실제 수동 발송과 같은 방식(저장 시와 같은 `<script>`·이벤트 핸들러 제거, 변수 HTML 이스케이프, 브랜드 외곽 `wrapBrandEmailHtml`)으로 렌더링해 `{ "data": { "subject": "...", "html": "<!DOCTYPE html>..." } }`를 반환한다. 샘플 값은 고객 `Jane Doe`·4명·`WBJ-SAMPLE`·오늘(KST)+7일 18:30이고, 지점 변수는 표시 순서 첫 번째 지점, 대체 지점 변수(`[[alt_*]]`)는 두 번째 지점의 실제 정보를 쓴다. 콘솔은 결과를 빈 `sandbox` iframe에 표시한다(스크립트 미실행).
 
 **`GET /admin/mail-templates` Response `200 OK`**
 ```json

@@ -36,8 +36,9 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { generateSlotTimes } from '../branches/policy.js';
 import { suggestEmailCorrection } from '../notifications/email-typo.js';
+import { brandLogoUrl, renderVariables, wrapBrandEmailHtml, type TemplateContext } from '../notifications/templates.js';
 import { deriveEmailBounceStatus } from '../notifications/status-helper.js';
-import { addDaysYmd, getKstDayOfWeek, isValidYmd, kstDateTimeToUtc, toHHMM } from '../slots/policy.js';
+import { addDaysYmd, formatKstDate, getKstDayOfWeek, isValidYmd, kstDateTimeToUtc, toHHMM } from '../slots/policy.js';
 import { loadEffectiveSlots } from '../slots/effective.js';
 
 function sanitizeTemplateHtml(html: string): string {
@@ -592,6 +593,47 @@ export async function syncPublicHolidaysFromApi(
 }
 
 // 8.1 Mail Templates
+/**
+ * Editor preview: renders a draft exactly like a manual template send (same variable escaping and brand
+ * layout) with sample guest data and real branch info (the first two branches by display order: base / alt).
+ */
+export async function previewMailTemplate(
+  db: Db,
+  clock: ClockPort,
+  bookingOrigin: string,
+  draft: { subject: string; bodyHtml: string },
+) {
+  const [base, alt] = await db
+    .select()
+    .from(branches)
+    .orderBy(asc(branches.displayOrder), asc(branches.slug))
+    .limit(2);
+  const visit = addDaysYmd(formatKstDate(clock.now()), 7);
+  const ctx: TemplateContext = {
+    customerName: 'Jane Doe',
+    pax: 4,
+    reservationCode: 'WBJ-SAMPLE',
+    reservationDate: visit,
+    reservationTime: '18:30',
+    branchNameEn: base?.nameI18n.en ?? 'Wangbijib',
+    branchNameKo: base?.nameI18n.ko ?? '왕비집',
+    branchAddress: base?.address ?? '',
+    branchGoogleLink: base?.googleMapLink ?? '',
+    depositAmountUsd: 100,
+    depositStatus: 'AUTHORIZED',
+    manageUrl: `${bookingOrigin.replace(/\/$/, '')}/manage/sample`,
+    logoUrl: brandLogoUrl(bookingOrigin),
+    notes: 'Window seat, please.',
+    altBranchNameEn: alt?.nameI18n.en ?? null,
+    altBranchAddress: alt?.address ?? null,
+    altBranchGoogleLink: alt?.googleMapLink ?? null,
+    customNote: '(직원 추가 메모 예시)',
+  };
+  const subject = renderVariables(draft.subject, ctx, false);
+  const body = renderVariables(sanitizeTemplateHtml(draft.bodyHtml), ctx, true); // same strip as save
+  return { subject, html: wrapBrandEmailHtml(subject, body, ctx.logoUrl) };
+}
+
 export async function listMailTemplates(db: Db) {
   const rows = await db.select().from(mailTemplates).orderBy(asc(mailTemplates.name));
   return rows.map((r) => ({

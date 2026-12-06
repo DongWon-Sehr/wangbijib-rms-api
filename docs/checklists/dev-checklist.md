@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.53  
-**최근작성일:** 2026.12.06 11:52:21  
+**버전:** Draft 0.54  
+**최근작성일:** 2026.12.06 13:07:09  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -318,7 +318,7 @@
 | S-11 | Low | api | `src/modules/auth/routes.ts:126`, `session.ts` | 세션 쿠키 `Max-Age`가 로그인 시 7일로 고정, 서버 슬라이딩 연장 시 쿠키를 다시 내려주지 않아 활동 중에도 7일 후 로그아웃 → 연장 시 쿠키 재발급 | 수정 (`fix/security-phase2` — 쿠키 `Max-Age`를 절대 만료 30일로, 서버 슬라이딩 7일이 실제 만료 기준) |
 | S-12 | 정보 | 3개 레포 | 커밋 히스토리, `.gitignore` | 시크릿 패턴(키·토큰·PEM·DB URL) 히스토리 검색 결과 플레이스홀더 외 없음, `.env`·`*.local.*` 커밋 이력 없음 | 이상 없음 |
 | S-13 | Low | api | `src/modules/auth/oauth-state.ts` | OAuth `state`가 무상태 HMAC이라 TTL(10분) 안에서 재사용 가능(정책 "1회 사용 즉시 폐기"와 차이), PKCE 미사용. 쿠키 바인딩·제공자 측 code 1회성으로 완화 | 위험 수용 (`state`는 HttpOnly 쿠키와 이중 바인딩·10분 TTL, 인가 code는 제공자에서 1회성 — 재사용하려면 피해자 쿠키와 state를 모두 탈취해야 함) |
-| S-14 | Low | api | `src/modules/admin-ops` (메일 템플릿) | 수동 메일 템플릿 HTML을 서버에서 sanitize하지 않음(`MANAGER`가 임의 HTML 발송 가능, console-spec은 sanitize 요구) → 저장 시 허용 태그 화이트리스트 | 위험 수용 (승인된 `MANAGER`·`ADMIN`만 작성·감사 로그 기록, 콘솔에 HTML 렌더링 싱크 없음, 메일 클라이언트가 스크립트 차단 — 콘솔 TipTap 에디터 도입 시 sanitize 함께 구현) |
+| S-14 | Low | api | `src/modules/admin-ops` (메일 템플릿) | 수동 메일 템플릿 HTML을 서버에서 sanitize하지 않음(`MANAGER`가 임의 HTML 발송 가능, console-spec은 sanitize 요구) → 저장 시 허용 태그 화이트리스트 | 위험 수용 (승인된 `MANAGER`·`ADMIN`만 작성·감사 로그 기록, 메일 클라이언트가 스크립트 차단. 콘솔 미리보기는 `<script>`·이벤트 핸들러 제거 후 빈 `sandbox` iframe에만 렌더링(스크립트·폼·동일 출처 접근 차단) — WYSIWYG 에디터 도입 시 화이트리스트 sanitize 함께 구현) |
 | S-15 | Low | api | `src/infra/http/rate-limit.ts` | Rate Limit 버킷이 프로세스 메모리(재시작 시 초기화, 단일 인스턴스 전제) | 위험 수용 (단일 VM 단일 컨테이너 구성) |
 | S-16 | Low | 3개 레포 | `.github/workflows/*` | 액션을 SHA가 아닌 메이저 태그로 참조, 배포 시 `ssh-keyscan` TOFU(Tailscale 사설망 내부) | 위험 수용 (공식·검증 게시자 액션, 사설망) — 호스트 키 고정은 후속 권장 |
 | S-17 | Low | api | `package.json` (dev) | `drizzle-kit`→esbuild ≤0.24(개발 서버 CORS), `testcontainers`→glob·minimatch(DoS) — 개발·테스트 전용, 운영 이미지 미포함(`pnpm audit --prod` 0건) | 위험 수용 |

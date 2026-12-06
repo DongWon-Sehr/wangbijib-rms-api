@@ -8273,6 +8273,43 @@
         }
       }
     },
+    "/api/v1/admin/mail-templates/preview": {
+      "post": {
+        "summary": "Render a draft manual template with sample data (no send, no write)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "bodyHtml": {
+                    "type": "string",
+                    "maxLength": 20000
+                  }
+                },
+                "required": [
+                  "subject",
+                  "bodyHtml"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/api/v1/admin/mail-templates/{id}": {
       "patch": {
         "summary": "Update a manual mail template (MANAGER+)",

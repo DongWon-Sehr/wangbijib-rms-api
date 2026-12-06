@@ -178,6 +178,18 @@ describe('Stage 5 Admin Operations APIs (PostgreSQL integration)', () => {
     expect(tplCreate.statusCode).toBe(201);
     expect(tplCreate.json().data.bodyHtml).not.toContain('<script>');
 
+    const preview = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/mail-templates/preview',
+      headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
+      payload: { subject: 'Hi [[customer_name]] <b>', bodyHtml: '<p>[[pax]] · [[alt_branch_name_en]]</p><script>x</script>' },
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json().data.subject).toBe('Hi Jane Doe <b>');
+    expect(preview.json().data.html).toContain('<p>4 · ');
+    expect(preview.json().data.html).not.toContain('<script>');
+    expect(preview.json().data.html).not.toContain('[[');
+
     // 5. Telegram channels
     const tgPatch = await app.inject({
       method: 'PATCH',
