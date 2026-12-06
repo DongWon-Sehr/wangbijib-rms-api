@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.06 10:40:08  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.07 06:49:22  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -95,7 +95,8 @@
 | **슬롯 목록 / 정원 / 오버라이드** | `slot_defaults`(지점 슬롯 목록, `PUT /admin/slots/defaults?branchId=` 전체 교체), `slot_overrides` 조회·저장 | 전 지점 | 할당 지점 | 조회만 | 전역 시간대 마스터 없음. 콘솔 "선택 지점에 일괄 적용"은 지점별 `PUT` 호출(지점마다 권한 검사) |
 | **공휴일 조회** | `GET /admin/holidays?year=` | 허용 | 허용 | 허용 | 전 지점 공통 마스터(`public_holidays`) |
 | **공휴일 관리 · 동기화** | `POST /admin/holidays`, `PATCH /admin/holidays/:date`, `DELETE /admin/holidays/:date`(`MANUAL`만), `POST /admin/holidays/sync?year=` | **전용** | **불가** | **불가** | 감사 로그 `HOLIDAY_UPSERT` / `HOLIDAY_DELETE` / `HOLIDAY_SYNC`, SSE `SLOT_CHANGED` 발행 |
-| **수동 메일 템플릿** | `mail_templates` 생성·수정·삭제 | 허용 | 허용 | 조회만 | 자동 메일은 API 코드 템플릿으로 관리(배포로만 변경, 콘솔 편집 불가) |
+| **수동 메일 템플릿** | `mail_templates` 생성·수정·삭제 | 허용 | 허용 | 조회만 | 자동 메일은 아래 행 |
+| **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정 | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 10종 고정(생성·삭제·비활성화 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
 | **예약 통계** | `GET /admin/analytics/overview` | 전 지점 | 할당 지점 | 할당 지점 | 최대 조회 366일 |
 | **사용자·권한·승인** | `/admin/users/*` (가입 승인·거절·역할·지점·비활성화) | **전용** | **불가** | **불가** | `user_branch_permissions(user_id, branch_id)` `DELETE` 회수 + 마지막 `ADMIN` 보호 |
 | **슈퍼 관리자 부여·회수** | `PATCH /admin/users/:id`의 `isSuperAdmin`, 슈퍼 관리자 계정의 수정·비활성화 | **슈퍼 관리자 전용** | **불가** | **불가** | 그 외 `ADMIN`은 `403 FORBIDDEN_SUPER_ADMIN_ONLY`, `role = ADMIN`만 부여 가능, 마지막 슈퍼 관리자 보호(1.3절), 감사 로그 `USER_UPDATE` `isSuperAdmin {before, after}` |
@@ -202,7 +203,7 @@
 - **표준 `action` Enum** (다른 문서는 이 목록의 이름만 사용한다):
   - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE` (`purge-abandoned-holds` 배치가 30일 지난 미결제 임시 점유를 삭제한 실행 1회당 1건, `actor_type = SYSTEM`, 건수만), `RESERVATION_TRANSFER` (지점 이동 — 원래·새 예약 양쪽에 기록, `changes_json`에 지점·일시·인원 전후 값과 연결 예약 ID)
   - 결제: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`, `PAYMENT_RECONCILE`
-  - 알림/메일: `EMAIL_SEND`, `EMAIL_BOUNCE` (Brevo 반송 Webhook, `actor_type = WEBHOOK`, `details` = 반송 사유; 전달 완료 이벤트는 `email_logs`에만), `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `TELEGRAM_SEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`
+  - 알림/메일: `EMAIL_SEND`, `EMAIL_BOUNCE` (Brevo 반송 Webhook, `actor_type = WEBHOOK`, `details` = 반송 사유; 전달 완료 이벤트는 `email_logs`에만), `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `TELEGRAM_SEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
   - 운영/슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
   - 계정/보안/배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `SESSION_REVOKE_ALL`, `PII_ANONYMIZE`
   - 이관: `LEGACY_RESERVATION_IMPORT` (콘솔 레거시 예약 CSV `apply`, `target_type = 'RESERVATION'`, `target_summary` = `레거시 예약 가져오기 · 신규 N건 · 기존 N건 · 거부 N건`, `changes_json`은 건수만. 실패한 `apply`도 `status = 'FAILURE'`·`details` = 오류 코드로 기록하며 `changes_json`에는 오류 코드와 세부값(누락 컬럼명·레거시 ID·건수)만. `preview`는 기록하지 않음)

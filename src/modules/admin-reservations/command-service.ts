@@ -17,6 +17,7 @@ import {
   ValidationError,
 } from '../../infra/http/errors.js';
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
+import { assertNoOtherActiveReservation, customerLockKeys } from '../reservations/repo.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { assertBranchAccess } from '../auth/guard.js';
@@ -222,7 +223,12 @@ export async function createAdminReservation(
       .limit(1);
     if (!branch) throw new NotFoundError('Branch not found.');
 
-    await acquireAdvisoryLocks(tx, [slotLockKey(branch.id, body.reservedDate, slotTimeSql)]);
+    await acquireAdvisoryLocks(tx, [
+      slotLockKey(branch.id, body.reservedDate, slotTimeSql),
+      ...customerLockKeys(guestEmail, guestPhone),
+    ]);
+    // Same rule as public booking; an in-flight customer payment also blocks (staff never expire it).
+    await assertNoOtherActiveReservation(tx, { email: guestEmail, phone: guestPhone }, now);
 
     await assertAdminSlotAllowed(tx, {
       branch,
@@ -375,6 +381,25 @@ export async function updateAdminReservation(
       nextDate !== existing.reservedDate ||
       nextSlotSql !== existing.slotTime ||
       nextPax !== existing.pax;
+    // A new phone, or a past visit moved into the future, could give the guest a second upcoming reservation.
+    const nextReservedAt = kstDateTimeToUtc(nextDate, nextSlotSql);
+    const checkGuest =
+      existing.status === 'CONFIRMED' &&
+      nextReservedAt > now &&
+      (nextGuestPhone !== existing.guestPhone || existing.reservedAt <= now);
+
+    await acquireAdvisoryLocks(tx, [
+      ...(slotOrPaxChanged
+        ? [
+            slotLockKey(existing.branchId, existing.reservedDate, existing.slotTime),
+            slotLockKey(existing.branchId, nextDate, nextSlotSql),
+          ]
+        : []),
+      ...(checkGuest ? customerLockKeys(existing.guestEmail, nextGuestPhone) : []),
+    ]);
+    if (checkGuest) {
+      await assertNoOtherActiveReservation(tx, { email: existing.guestEmail, phone: nextGuestPhone }, now, existing.id);
+    }
 
     if (slotOrPaxChanged) {
       const [branch] = await tx
@@ -383,11 +408,6 @@ export async function updateAdminReservation(
         .where(eq(branches.id, existing.branchId))
         .limit(1);
       if (!branch) throw new NotFoundError('Branch not found.');
-
-      await acquireAdvisoryLocks(tx, [
-        slotLockKey(existing.branchId, existing.reservedDate, existing.slotTime),
-        slotLockKey(existing.branchId, nextDate, nextSlotSql),
-      ]);
 
       await assertAdminSlotAllowed(tx, {
         branch,
@@ -405,7 +425,7 @@ export async function updateAdminReservation(
       .set({
         reservedDate: nextDate,
         slotTime: nextSlotSql,
-        reservedAt: kstDateTimeToUtc(nextDate, nextSlotSql),
+        reservedAt: nextReservedAt,
         pax: nextPax,
         guestName: nextGuestName,
         guestPhone: nextGuestPhone,
@@ -546,6 +566,9 @@ export async function changeAdminReservationStatus(
         });
       }
       if (existing.status === 'CANCELLED') {
+        // The guest may have booked again after cancelling: keep one upcoming reservation per guest.
+        await acquireAdvisoryLocks(tx, customerLockKeys(existing.guestEmail, existing.guestPhone));
+        await assertNoOtherActiveReservation(tx, { email: existing.guestEmail, phone: existing.guestPhone }, now, existing.id);
         // The cancel freed the seat: re-check past slot, hours and capacity like a new booking.
         const [branch] = await tx.select().from(branches).where(eq(branches.id, existing.branchId)).limit(1);
         if (!branch) throw new NotFoundError('Branch not found.');

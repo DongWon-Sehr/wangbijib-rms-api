@@ -199,6 +199,30 @@ describe('POST /api/v1/admin/migration/reservations', () => {
     });
   });
 
+  it('rejects a row that would give a guest a second upcoming reservation (same email or phone)', async () => {
+    const did = (n: number) => `dddddddd-0000-4000-8000-00000000000${n}`;
+    const head = 'id,branch_id,reservation_date,customer_name,pax,phone_number,email,status,created_at';
+    const row = (n: number, date: string, phone: string, email: string, status = 'confirm') =>
+      `${did(n)},${BRANCH},${date} 18:00:00,Guest ${n},2,'${phone},${email},${status},2026-01-01 10:00:00`;
+    const csv = [
+      head,
+      row(1, '2099-05-01', '+14155550801', 'dup.guest@example.com'),
+      row(2, '2099-05-02', '+14155550802', 'DUP.GUEST@example.com'), // same email
+      row(3, '2099-05-03', '+14155550801', 'other@example.com'), // same phone
+      row(4, '2020-05-01', '+14155550801', 'dup.guest@example.com'), // past visit: history, kept
+      row(5, '2099-05-04', '+14155550801', 'dup.guest@example.com', 'cancel'), // cancelled: kept
+    ].join('\n');
+    const data = (await upload(superCookie, 'apply', csv)).json().data;
+    expect(data.inserted).toBe(3);
+    const reason = ['guest already has an upcoming reservation (same email or phone)'];
+    expect(data.rejected).toEqual([
+      { row: 3, id: did(2), reasons: reason },
+      { row: 4, id: did(3), reasons: reason },
+    ]);
+    // Re-applying keeps the same rows: an already imported reservation does not block itself.
+    expect((await upload(superCookie, 'apply', csv)).json().data).toMatchObject({ inserted: 0, existing: 3 });
+  });
+
   it('turns a DB failure into a rolled-back 422 without echoing CSV content', async () => {
     // numeric(10,2) overflow: the driver error would carry every insert parameter.
     const csv = `id,branch_id,reservation_date,customer_name,pax,status,deposit_status,deposit_amount,created_at\n${legacyId(8).replace('0008', '0080')},${BRANCH},2025-04-02 18:00:00,${MARKER},2,confirm,confirm,9999999999,2025-03-01 10:00:00\n`;

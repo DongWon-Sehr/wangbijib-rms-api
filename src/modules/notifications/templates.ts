@@ -1,17 +1,20 @@
-import { PAYMENT_TTL_MINUTES } from '../../config/constants.js';
+import { PAYMENT_TTL_MINUTES, VISIT_REMINDER_KST_TIME } from '../../config/constants.js';
 import { maskPhone } from '../auth/pii-masking.js';
 import { getKstDayOfWeek } from '../slots/policy.js';
 
-export type SystemEmailTemplateCode =
-  | 'BOOKING_CONFIRMED'
-  | 'BOOKING_MODIFIED'
-  | 'BOOKING_CANCELLED'
-  | 'BOOKING_TRANSFERRED'
-  | 'MANAGE_LINK_RESEND'
-  | 'DEPOSIT_VOIDED'
-  | 'DEPOSIT_CAPTURED'
-  | 'DEPOSIT_REFUNDED'
-  | 'PAYMENT_EXPIRED_VOIDED';
+export const SYSTEM_EMAIL_TEMPLATE_CODES = [
+  'BOOKING_CONFIRMED',
+  'BOOKING_MODIFIED',
+  'BOOKING_CANCELLED',
+  'BOOKING_TRANSFERRED',
+  'VISIT_REMINDER',
+  'MANAGE_LINK_RESEND',
+  'DEPOSIT_VOIDED',
+  'DEPOSIT_CAPTURED',
+  'DEPOSIT_REFUNDED',
+  'PAYMENT_EXPIRED_VOIDED',
+] as const;
+export type SystemEmailTemplateCode = (typeof SYSTEM_EMAIL_TEMPLATE_CODES)[number];
 
 export interface TemplateContext {
   customerName: string;
@@ -30,6 +33,8 @@ export interface TemplateContext {
   penaltyAmountUsd?: number;
   releaseAmountUsd?: number;
   manageUrl?: string;
+  /** Booking site home (https), for [[booking_url]] "book again" links. */
+  bookingUrl?: string;
   /** Absolute https URL of the header logo (booking origin); omitted → text-only header. */
   logoUrl?: string;
   notes?: string | null;
@@ -37,14 +42,6 @@ export interface TemplateContext {
   altBranchAddress?: string | null;
   altBranchGoogleLink?: string | null;
   customNote?: string | null;
-  extraReservations?: Array<{
-    reservationCode: string;
-    branchNameEn: string;
-    reservationDate: string;
-    reservationTime: string;
-    pax: number;
-    manageUrl: string;
-  }>;
 }
 
 export function escapeHtml(raw: string): string {
@@ -87,7 +84,16 @@ function formatUsd(amount?: number): string {
   return `$${Number(amount ?? 0).toFixed(0)} USD`;
 }
 
-export function renderVariables(template: string, ctx: TemplateContext, isHtml: boolean): string {
+/**
+ * Replaces [[key]] tokens. Block tokens ([[reservation_details]], [[manage_button]], [[deposit_notice]])
+ * render HTML only, so they are empty in subjects.
+ */
+export function renderVariables(
+  template: string,
+  ctx: TemplateContext,
+  isHtml: boolean,
+  depositNoticeHtml = '',
+): string {
   const esc = (v: string) => (isHtml ? escapeHtml(v) : v);
   const notesRendered = ctx.notes
     ? isHtml
@@ -113,6 +119,7 @@ export function renderVariables(template: string, ctx: TemplateContext, isHtml: 
     penalty_amount: formatUsd(ctx.penaltyAmountUsd),
     release_amount: formatUsd(ctx.releaseAmountUsd),
     manage_url: isHtml ? sanitizeHttpsUrl(ctx.manageUrl) : (ctx.manageUrl ?? ''),
+    booking_url: isHtml ? sanitizeHttpsUrl(ctx.bookingUrl) : (ctx.bookingUrl ?? ''),
     notes: notesRendered,
     alt_branch_name_en: esc(ctx.altBranchNameEn ?? ''),
     alt_branch_address: esc(ctx.altBranchAddress ?? ''),
@@ -124,9 +131,26 @@ export function renderVariables(template: string, ctx: TemplateContext, isHtml: 
         ? escapeHtml(ctx.customNote).replaceAll('\n', '<br>')
         : ctx.customNote
       : '',
+    reservation_details: isHtml ? reservationDetailsTable(ctx) : '',
+    manage_button: isHtml ? manageButton(ctx.manageUrl) : '',
+    deposit_notice: isHtml && depositNoticeHtml
+      ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${depositNoticeHtml}</p>`
+      : '',
   };
 
-  return template.replace(/\[\[([a-z0-9_]+)\]\]/gi, (_, key: string) => map[key.toLowerCase()] ?? '');
+  // A $0 deposit renders "$0 USD", but a data-if="deposit_amount" row should still hide.
+  const isEmpty = (key: string) => key === 'deposit_amount' ? !(ctx.depositAmountUsd ?? 0) : !map[key];
+  // data-if="a,b": dropped only when every listed value is empty (a row holding several variables).
+  // shortcut: lazy match to the first closing tag of the same name, so nesting the same tag inside a data-if element breaks; fine for preset rows.
+  const dropEmpty = (html: string, tags: string) =>
+    html.replace(
+      new RegExp(`<(${tags})\\b[^>]*\\sdata-if="([a-z0-9_,]+)"[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi'),
+      (el: string, _tag: string, keys: string) =>
+        keys.toLowerCase().split(',').filter(Boolean).every(isEmpty) ? '' : el,
+    );
+  // Inline elements first so a data-if span inside a kept data-if row is still evaluated.
+  const visible = dropEmpty(dropEmpty(template, 'span|a'), 'tr|p|div');
+  return visible.replace(/\[\[([a-z0-9_]+)\]\]/gi, (_, key: string) => map[key.toLowerCase()] ?? '');
 }
 
 // notification-and-template-policy.md 4.1: mail has no language concept; one English copy is sent as defined.
@@ -139,7 +163,6 @@ const LABELS = {
   deposit: 'Deposit',
   notes: 'Special Request',
   manage: 'Manage / Modify Reservation',
-  openManage: 'Open Manage Page',
   tagline: 'Premium Korean BBQ Reservation',
   footer: 'All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.',
 } as const;
@@ -222,91 +245,135 @@ function reservationDetailsTable(ctx: TemplateContext): string {
 function manageButton(url: string | undefined): string {
   const safe = sanitizeHttpsUrl(url);
   if (!safe) return '';
-  return `<p style="margin:20px 0;"><a href="${safe}" style="display:inline-block;background:#8b2635;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px;font-size:13px;">${LABELS.manage}</a></p>`;
+  return `<p style="margin:20px 0;text-align:center;"><a href="${safe}" style="display:inline-block;background:#8b2635;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px;font-size:13px;">${LABELS.manage}</a></p>`;
 }
 
-interface MailCopy {
-  subject: string;
-  heading: string;
-  intro: string; // HTML, user values already escaped
-  extra?: string; // HTML placed after the details table
-  details?: boolean; // default true
-  manage?: boolean; // default false
+// Editor preset blocks (console "블록" menu): plain editable HTML with inline variables, same look as the
+// legacy [[reservation_details]] / [[manage_button]] blocks. Rows with data-if="<key>" are dropped when that value is empty.
+const TD_LABEL = 'padding:8px 12px;font-size:12px;color:#78716c;width:36%;border-bottom:1px solid #f5f5f4;';
+const TD_VALUE = 'padding:8px 12px;font-size:13px;color:#1c1917;border-bottom:1px solid #f5f5f4;';
+const presetRow = (label: string, value: string, dataIf?: string) =>
+  `<tr${dataIf ? ` data-if="${dataIf}"` : ''}><td style="${TD_LABEL}">${label}</td><td style="${TD_VALUE}">${value}</td></tr>`;
+
+export const MAIL_TEMPLATE_PRESETS = {
+  reservation_details: {
+    name: '예약 상세 표 (값이 없는 보증금·주소·요청사항 행은 발송 시 숨김)',
+    html: `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;border:1px solid #e7e2da;border-radius:10px;border-collapse:separate;"><tbody>${[
+      presetRow('Reservation Code', '<strong>[[reservation_code]]</strong>'),
+      presetRow('Branch', '[[branch_name_en]]'),
+      presetRow('Date &amp; Time (KST)', '[[reservation_date]] · [[reservation_time]]'),
+      presetRow('Guests', '[[pax]]'),
+      presetRow('Address', '[[branch_address]]<span data-if="branch_google_link"> (<a href="[[branch_google_link]]" style="color:#8b2635;">Google Maps</a>)</span>', 'branch_address'),
+      presetRow('Deposit', '[[deposit_amount]]', 'deposit_amount'),
+      presetRow('Special Request', '[[notes]]', 'notes'),
+    ].join('')}</tbody></table>`,
+  },
+  manage_button: {
+    name: '예약 관리 버튼 (링크는 고객별 관리 링크, 글자는 수정 가능)',
+    html: `<p data-if="manage_url" style="margin:20px 0;text-align:center;"><a href="[[manage_url]]" style="display:inline-block;background:#8b2635;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px;font-size:13px;">Manage / Modify Reservation</a></p>`,
+  },
+} as const;
+export type MailTemplatePresetKey = keyof typeof MAIL_TEMPLATE_PRESETS;
+
+const CUSTOMER_VARS = ['customer_name', 'pax', 'reservation_code', 'reservation_date', 'reservation_time', 'notes', 'manage_url', 'booking_url'];
+const BRANCH_VARS = ['branch_name_en', 'branch_name_ko', 'branch_address', 'branch_google_link'];
+const DEPOSIT_VARS = ['deposit_amount', 'deposit_status', 'penalty_rate', 'penalty_amount', 'release_amount'];
+const BASE_VARS = [...CUSTOMER_VARS, ...BRANCH_VARS, ...DEPOSIT_VARS];
+
+export interface SystemMailTemplateDef {
+  name: string;
+  description: string;
+  variables: string[];
 }
 
-function resendList(ctx: TemplateContext): string {
-  const open = LABELS.openManage;
-  const guests = (n: number) => `${n} guests`;
-  return ctx.extraReservations?.length
-    ? ctx.extraReservations
-        .map(
-          (r) =>
-            `<li style="margin-bottom:10px;"><strong>${escapeHtml(r.reservationCode)}</strong> · ${escapeHtml(r.branchNameEn)} · ${escapeHtml(r.reservationDate)} ${escapeHtml(r.reservationTime)} (${guests(r.pax)})<br><a href="${sanitizeHttpsUrl(r.manageUrl)}" style="color:#8b2635;">${open}</a></li>`,
-        )
-        .join('')
-    : `<li>${escapeHtml(ctx.reservationCode)} — <a href="${sanitizeHttpsUrl(ctx.manageUrl)}" style="color:#8b2635;">${open}</a></li>`;
-}
+// Automatic mail metadata (console name/description, allowed variables). The subject/body live only in
+// mail_templates (system_code rows, initial content in infra/db/seed-data/mail-templates.json).
+export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTemplateDef> = {
+  BOOKING_CONFIRMED: {
+    name: '예약 확정',
+    description: '고객이 예약을 마쳤을 때, 직원이 예약을 등록했을 때, 예약 상세에서 확정 메일을 재발송하거나 이메일을 정정했을 때 발송합니다.',
+    variables: BASE_VARS,
+  },
+  BOOKING_MODIFIED: {
+    name: '예약 변경',
+    description: '고객이 관리 링크에서 예약을 바꾸거나 직원이 날짜·시간·인원 등을 수정했을 때 발송합니다.',
+    variables: BASE_VARS,
+  },
+  BOOKING_CANCELLED: {
+    name: '예약 취소',
+    description: '고객 또는 직원이 예약을 취소했을 때 발송합니다. [[deposit_notice]]는 보증금이 있을 때만 위약금 청구·가승인 해제 안내 문단으로 채워집니다.',
+    variables: [...BASE_VARS, 'deposit_notice'],
+  },
+  BOOKING_TRANSFERRED: {
+    name: '지점 이동',
+    description: '직원이 예약을 다른 지점으로 옮겼을 때 새 예약번호·관리 링크와 함께 발송합니다.',
+    variables: BASE_VARS,
+  },
+  VISIT_REMINDER: {
+    name: '방문 전날 리마인더',
+    description: `방문 전날 ${VISIT_REMINDER_KST_TIME} KST부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. 방문일이 바뀌면 새 방문일 전날 다시 발송합니다.`,
+    variables: BASE_VARS,
+  },
+  MANAGE_LINK_RESEND: {
+    name: '예약 관리 링크 재발송',
+    description: '고객이 예약 조회 화면에서 관리 링크 재발송을 요청했을 때 다가오는 예약(고객당 1건)과 관리 링크를 보냅니다.',
+    variables: BASE_VARS,
+  },
+  DEPOSIT_VOIDED: {
+    name: '보증금 가승인 해제',
+    description: '보증금 가승인을 전액 해제했을 때(방문 후 자동 해제, 직원 해제 등) 발송합니다.',
+    variables: BASE_VARS,
+  },
+  DEPOSIT_CAPTURED: {
+    name: '취소 수수료 청구',
+    description: '취소·노쇼로 보증금 일부 또는 전액을 청구했을 때 발송합니다. [[deposit_notice]]는 일부만 청구해 나머지를 해제했을 때 채워집니다.',
+    variables: [...BASE_VARS, 'deposit_notice'],
+  },
+  DEPOSIT_REFUNDED: {
+    name: '보증금 환불',
+    description: '청구된 보증금을 환불했을 때 발송합니다.',
+    variables: BASE_VARS,
+  },
+  PAYMENT_EXPIRED_VOIDED: {
+    name: '결제 시간 초과 가승인 해제',
+    description: `결제 제한 시간(${PAYMENT_TTL_MINUTES}분)이 지나 예약이 만들어지지 않았는데 고객이 PayPal 승인을 늦게 완료해 카드 가승인이 잡힌 경우, 시스템이 가승인을 자동 해제하고 발송합니다(결제를 하지 않은 고객에게는 발송하지 않음). 확정 메일로 착각하지 않도록 예약 상세 표 대신 경고 상자와 다시 예약하기 버튼을 둡니다.`,
+    variables: BASE_VARS,
+  },
+};
 
-function copyEn(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
-  const name = escapeHtml(ctx.customerName);
-  const rc = escapeHtml(ctx.reservationCode);
-  switch (code) {
-    case 'BOOKING_CONFIRMED':
-      return { subject: `[Wangbijib] Reservation Confirmed (${ctx.reservationCode})`, heading: 'Reservation Confirmed', intro: `Dear ${name}, your reservation at Wangbijib has been confirmed.`, manage: true };
-    case 'BOOKING_MODIFIED':
-      return { subject: `[Wangbijib] Reservation Updated (${ctx.reservationCode})`, heading: 'Reservation Updated', intro: `Dear ${name}, your reservation details have been updated.`, manage: true };
-    case 'BOOKING_TRANSFERRED':
-      return { subject: `[Wangbijib] Reservation Moved to ${ctx.branchNameEn} (${ctx.reservationCode})`, heading: 'Reservation Branch Updated', intro: `Dear ${name}, your reservation has been moved to <strong>${escapeHtml(ctx.branchNameEn)}</strong>. Please note your new reservation code and link below.`, manage: true };
-    case 'BOOKING_CANCELLED':
-      return {
-        subject: `[Wangbijib] Reservation Cancelled (${ctx.reservationCode})`,
-        heading: 'Reservation Cancelled',
-        intro: `Dear ${name}, your reservation (${rc}) has been cancelled.`,
-        extra:
-          (ctx.depositAmountUsd ?? 0) > 0
-            ? `<strong>Deposit:</strong> ${
-                (ctx.penaltyAmountUsd ?? 0) > 0
-                  ? `Cancellation fee ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}) charged to your card.${(ctx.releaseAmountUsd ?? 0) > 0 ? ` The remaining ${formatUsd(ctx.releaseAmountUsd)} hold has been released and will not be charged.` : ''}`
-                  : `The temporary hold on your card (${formatUsd(ctx.releaseAmountUsd)}) has been released. You have not been charged.`
-              } Your card statement may take 3–7 business days to update.`
-            : '',
-      };
-    case 'MANAGE_LINK_RESEND':
-      return { subject: `[Wangbijib] Your Upcoming Reservation Link(s)`, heading: 'Manage Your Reservation', intro: 'Here are your active upcoming reservations at Wangbijib:', details: false };
-    case 'DEPOSIT_VOIDED':
-      return { subject: `[Wangbijib] Deposit Hold Released (${ctx.reservationCode})`, heading: 'Deposit Hold Released', intro: `Dear ${name}, the temporary hold on your card (${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}) has been fully released. You have not been charged. Your card statement may take 3–7 business days to update.` };
-    case 'DEPOSIT_CAPTURED': {
-      // Context has no capture reason (cancel vs no-show), so the fee name stays neutral.
-      const rate = ctx.penaltyRate ?? 100;
-      const remaining = (ctx.depositAmountUsd ?? 0) - (ctx.penaltyAmountUsd ?? 0);
-      const released = rate < 100 && remaining > 0 ? ` The remaining ${formatUsd(remaining)} hold has been released and will not be charged.` : '';
-      return { subject: `[Wangbijib] Cancellation Fee Charged (${ctx.reservationCode})`, heading: 'Cancellation Fee Charged', intro: `Dear ${name}, a cancellation fee of ${formatUsd(ctx.penaltyAmountUsd)} (${rate}% of your ${formatUsd(ctx.depositAmountUsd)} deposit) has been charged to your card for reservation ${rc}.${released}` };
-    }
-    case 'DEPOSIT_REFUNDED':
-      return { subject: `[Wangbijib] Deposit Refunded (${ctx.reservationCode})`, heading: 'Deposit Refunded', intro: `Dear ${name}, a refund of ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)} has been processed for reservation ${rc}.` };
-    case 'PAYMENT_EXPIRED_VOIDED':
-      return { subject: `[Wangbijib] Card Hold Released (${ctx.reservationCode})`, heading: 'Card Hold Released', intro: `Dear ${name}, because the ${PAYMENT_TTL_MINUTES}-minute checkout window expired before your reservation was confirmed, the temporary hold on your card (${formatUsd(ctx.depositAmountUsd)}) was automatically released. You have not been charged.` };
+/** Code-computed [[deposit_notice]] (empty unless the case applies) and per-code variable defaults. */
+function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { ctx: TemplateContext; depositNotice: string } {
+  const deposit = ctx.depositAmountUsd ?? 0;
+  if (code === 'BOOKING_CANCELLED' && deposit > 0) {
+    const notice =
+      (ctx.penaltyAmountUsd ?? 0) > 0
+        ? `Cancellation fee ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}) charged to your card.${(ctx.releaseAmountUsd ?? 0) > 0 ? ` The remaining ${formatUsd(ctx.releaseAmountUsd)} hold has been released and will not be charged.` : ''}`
+        : `The temporary hold on your card (${formatUsd(ctx.releaseAmountUsd)}) has been released. You have not been charged.`;
+    return { ctx, depositNotice: `<strong>Deposit:</strong> ${notice} Your card statement may take 3–7 business days to update.` };
   }
+  if (code === 'DEPOSIT_CAPTURED') {
+    // Context has no capture reason (cancel vs no-show), so the fee name stays neutral.
+    const rate = ctx.penaltyRate ?? 100;
+    const remaining = deposit - (ctx.penaltyAmountUsd ?? 0);
+    const notice = rate < 100 && remaining > 0 ? `The remaining ${formatUsd(remaining)} hold has been released and will not be charged.` : '';
+    return { ctx: { ...ctx, penaltyRate: rate }, depositNotice: notice };
+  }
+  if (code === 'DEPOSIT_VOIDED' || code === 'DEPOSIT_REFUNDED') {
+    return { ctx: { ...ctx, releaseAmountUsd: ctx.releaseAmountUsd ?? deposit }, depositNotice: '' };
+  }
+  return { ctx, depositNotice: '' };
 }
 
+/** Renders an automatic mail from its mail_templates row (system_code = code). */
 export function renderSystemEmail(
   code: SystemEmailTemplateCode,
   ctx: TemplateContext,
+  template: { subject: string; bodyHtml: string },
 ): { subject: string; html: string } {
-  const c = copyEn(code, ctx);
-  const list = code === 'MANAGE_LINK_RESEND' ? `<ul style="padding-left:18px;">${resendList(ctx)}</ul>` : '';
-  const extra = c.extra
-    ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${c.extra}</p>`
-    : '';
-  const html = wrapBrandEmailHtml(
-    c.subject,
-    `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">${c.heading}</h2>
-         <p style="margin:0 0 12px;">${c.intro}</p>
-         ${list}${c.details === false ? '' : reservationDetailsTable(ctx)}
-         ${extra}${c.manage ? manageButton(ctx.manageUrl) : ''}`,
-    ctx.logoUrl,
-  );
-  return { subject: c.subject, html };
+  const { ctx: c, depositNotice } = systemContext(code, ctx);
+  const subject = renderVariables(template.subject, c, false);
+  const body = renderVariables(template.bodyHtml, c, true, depositNotice);
+  return { subject, html: wrapBrandEmailHtml(subject, body, c.logoUrl) };
 }
 
 export interface TelegramReservationMessageInput {

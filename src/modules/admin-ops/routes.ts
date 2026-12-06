@@ -5,7 +5,11 @@ import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ValidationError } from '../../infra/http/errors.js';
 import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
+import { MAIL_TEMPLATE_PRESETS, SYSTEM_EMAIL_TEMPLATE_CODES } from '../notifications/templates.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
+
+// Editor HTML (inline styles, pasted mail markup) runs long; 100k chars stays far below the body limit.
+const TEMPLATE_BODY_MAX = 100_000;
 import {
   changeAdminUser,
   createAdminBranch,
@@ -24,7 +28,9 @@ import {
   listBouncedEmails,
   listHolidays,
   listMailTemplates,
+  listSystemMailTemplates,
   previewMailTemplate,
+  updateSystemMailTemplate,
   listTelegramChannels,
   patchSlotOverrides,
   replaceOperatingHours,
@@ -449,7 +455,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         body: z.object({
           name: z.string().min(1).max(120),
           subject: z.string().min(1).max(200),
-          bodyHtml: z.string().min(1).max(20000),
+          bodyHtml: z.string().min(1).max(TEMPLATE_BODY_MAX),
           requiresAltBranch: z.boolean().default(false),
         }),
       },
@@ -469,7 +475,8 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         summary: 'Render a draft manual template with sample data (no send, no write)',
         body: z.object({
           subject: z.string().max(200),
-          bodyHtml: z.string().max(20000),
+          bodyHtml: z.string().max(TEMPLATE_BODY_MAX),
+          systemCode: z.enum(SYSTEM_EMAIL_TEMPLATE_CODES).optional(),
         }),
       },
     },
@@ -490,7 +497,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         body: z.object({
           name: z.string().min(1).max(120).optional(),
           subject: z.string().min(1).max(200).optional(),
-          bodyHtml: z.string().min(1).max(20000).optional(),
+          bodyHtml: z.string().min(1).max(TEMPLATE_BODY_MAX).optional(),
           requiresAltBranch: z.boolean().optional(),
           isActive: z.boolean().optional(),
         }),
@@ -530,6 +537,48 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
       await deleteMailTemplate(opts.db!, principal, req.params.id);
       return reply.status(204).send(null);
+    },
+  );
+
+  // Editor preset blocks: editable HTML (details table, manage button) shared with the automatic mail defaults.
+  app.get(
+    '/api/v1/admin/mail-template-presets',
+    { schema: { tags: ['Admin Operations'], summary: 'List editor preset blocks (editable HTML with variables)' } },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = Object.entries(MAIL_TEMPLATE_PRESETS).map(([key, p]) => ({ key, name: p.name, html: p.html }));
+      return { data };
+    },
+  );
+
+  // 8.1.1 System (automatic) mail templates: edit only (no create/delete)
+  app.get(
+    '/api/v1/admin/system-mail-templates',
+    { schema: { tags: ['Admin Operations'], summary: 'List automatic mail templates (code default or admin override)' } },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await listSystemMailTemplates(opts.db!);
+      return { data };
+    },
+  );
+
+  app.put(
+    '/api/v1/admin/system-mail-templates/:code',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Save the subject/body of an automatic mail template (ADMIN)',
+        params: z.object({ code: z.enum(SYSTEM_EMAIL_TEMPLATE_CODES) }),
+        body: z.object({
+          subject: z.string().min(1).max(200),
+          bodyHtml: z.string().min(1).max(TEMPLATE_BODY_MAX),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await updateSystemMailTemplate(opts.db!, principal, req.params.code, req.body, opts.clock);
+      return { data };
     },
   );
 

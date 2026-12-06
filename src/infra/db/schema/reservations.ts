@@ -86,6 +86,8 @@ export const reservations = pgTable(
     cancelledAt: timestamp({ withTimezone: true }),
     noShowAt: timestamp({ withTimezone: true }),
     anonymizedAt: timestamp({ withTimezone: true }),
+    // Visit date the day-before reminder was sent for; a date change makes the new date eligible again.
+    reminderSentDate: date(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.49  
-**최근작성일:** 2026.12.07 02:38:08  
+**버전:** Draft 0.50  
+**최근작성일:** 2026.12.07 06:49:22  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -105,7 +105,7 @@
 | `paymentStatus` | `CREATED` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `FAILED` \| `CAPTURE_DECLINED` \| `VOID_PENDING` | 결제 트랜잭션 상태 (`PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `VOID_PENDING`: 증원 재가승인으로 교체되어 해제 대기 중) |
 | `paymentKind` | `INITIAL` \| `INCREMENTAL` | 결제 건 구분 (`INITIAL`: 최초 예약 가승인, `INCREMENTAL`: 증원 재가승인(교체) — 인원 증가로 보증금 구간 상승 시 새 전체 보증금액으로 받은 교체 가승인) |
 | `telegramStatus` | `PENDING` \| `SENT` \| `PARTIAL_FAILED` \| `FAILED` \| `SKIPPED` | 매장·본사 예약 채널 텔레그램 알림 발송 상태 (DB 컬럼 없이 `telegram_logs`에서 조회 시 계산, 6.4절) |
-| `systemTemplate` | `BOOKING_CONFIRMED` \| `BOOKING_MODIFIED` \| `BOOKING_CANCELLED` \| `DEPOSIT_VOIDED` \| `DEPOSIT_CAPTURED` \| `DEPOSIT_REFUNDED` \| `MANAGE_LINK_RESEND` \| `PAYMENT_EXPIRED_VOIDED` \| `BOOKING_TRANSFERRED` | 자동 발송 메일 코드 (API 코드베이스의 버전 관리 영문 템플릿 1벌, 언어 개념 없음. DB 저장·콘솔 편집 없음, 변경 시 배포 필요) |
+| `systemTemplate` | `BOOKING_CONFIRMED` \| `BOOKING_MODIFIED` \| `BOOKING_CANCELLED` \| `DEPOSIT_VOIDED` \| `DEPOSIT_CAPTURED` \| `DEPOSIT_REFUNDED` \| `MANAGE_LINK_RESEND` \| `PAYMENT_EXPIRED_VOIDED` \| `BOOKING_TRANSFERRED` \| `VISIT_REMINDER` | 자동 발송 메일 코드 (`mail_templates.system_code` 행의 영문 1벌, `ADMIN` 콘솔 수정, 언어 개념 없음, 8.1.1절) |
 | `role` | `ADMIN` \| `MANAGER` \| `VIEWER` | 관리자 권한 등급 |
 
 ### 2.2 예약 마감 · 사전예약 기간 · 단체 보증금 정책
@@ -172,7 +172,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 | `PATCH` | `/public/manage/:token` | Manage Token | 고객 셀프 예약 변경 (날짜·시간·인원·요청사항·이메일; 보증금 구간 상승 시 새 전체 보증금액 PayPal 주문 반환, 이메일 변경 시 새 `manageToken` 반환) |
 | `POST` | `/public/manage/:token/paypal/authorize-additional` | Manage Token + `Idempotency-Key` | 증원 재가승인(교체, `INCREMENTAL`) 확정, 보류 변경사항 원자적 반영 및 기존 가승인 해제 |
 | `POST` | `/public/manage/:token/cancel` | Manage Token + `Idempotency-Key` | 고객 셀프 예약 취소 (보증금 `AUTHORIZED` 시 활성 결제 건에 KST D-Day 4단계 위약금) |
-| `POST` | `/public/manage/resend-link` | Turnstile + Rate Limit | 이메일만으로 관리 링크 복구 — 해당 이메일의 방문 예정 활성 예약 목록(예약번호 + 현재 관리 링크, 토큰 버전 유지·무효화 없음)을 그 이메일로만 발송 |
+| `POST` | `/public/manage/resend-link` | Turnstile + Rate Limit | 이메일만으로 관리 링크 복구 — 해당 이메일의 방문 예정 활성 예약(고객당 1건, 예약 상세 + 현재 관리 링크, 토큰 버전 유지·무효화 없음)을 그 이메일로만 발송 |
 | `POST` | `/public/manage/lookup` | Turnstile + Rate Limit | 예약 조회 (예약번호 + 이메일 또는 전화번호 2요소 일치 시 `manageToken`·`manageUrl` 즉시 반환) |
 
 ### 4.1 `GET /public/branches`
@@ -285,7 +285,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 - **고객당 방문 예정 활성 예약 1건 제한:** 동일 고객(정규화 이메일 일치 **또는** E.164 전화번호 일치)에게 방문 예정 활성 예약(`status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`)이 지점·날짜와 무관하게 이미 있으면 **`409 ACTIVE_RESERVATION_EXISTS`** 로 거부한다(단, 결제 대기 건만 있는 경우는 아래 재제출 규칙). 메시지는 기존 예약 정보를 노출하지 않는 일반 안내(이미 방문 예정 예약이 있음 → 관리 링크 또는 예약 조회(예약번호 + 이메일 또는 전화번호, 4.10절)로 변경하거나, 이메일로 관리 링크 받기(4.9절))이며, 예약 UI는 `/manage/find` 이동 버튼을 표시한다.
   - **결제 대기 건 재제출:** 충돌하는 동일 고객의 활성 예약이 `PENDING_PAYMENT`뿐이면(확정 `CONFIRMED` 없음) 거부하지 않는다. `resumePendingToken`으로 재사용하는 본인 홀드(4.3.1절)는 이 검사에서 제외하고, 그 밖의 결제 대기 예약은 같은 트랜잭션에서 `status = "EXPIRED"`, `depositStatus = "EXPIRED"`, `pending_expires_at = NULL`로 전환(슬롯 반환)한 뒤 진행한다. `PENDING_PAYMENT` 예약에는 가승인이 존재하지 않으므로(authorize가 확정과 원자적으로 처리) 해제할 홀드가 없고, 만료 후 뒤늦게 성사된 가승인은 Webhook 지연 승인 안전망(9.1절)이 `PAYPAL_VOID` outbox로 해제한다. 방문 예정 `CONFIRMED` 예약이 있으면 기존대로 `409 ACTIVE_RESERVATION_EXISTS`.
   - 방문 시각이 지났거나(`reserved_at <= NOW()`) 기존 예약이 `CANCELLED`/`EXPIRED`/`NO_SHOW`이면 신규 예약을 허용한다. 기존 예약의 날짜·시간 변경(4.6절)은 같은 예약이므로 영향이 없다.
-  - 마이그레이션된 레거시 예약도 기존 예약으로 계산한다. 관리자 수동 생성(`POST /admin/reservations`)은 예외다.
+  - 마이그레이션된 레거시 예약도 기존 예약으로 계산한다. 관리자 수동 생성(`POST /admin/reservations`, 6.5.1절)도 같은 규칙으로 막되, 결제 대기 건도 차단하고 만료시키지 않는다.
   - **동시성:** 생성 트랜잭션 안에서 슬롯 키와 함께 `hashtextextended('cust-email:' || email, 0)`, `hashtextextended('cust-phone:' || phone, 0)` 고객 식별 Advisory Lock을 바이트 순서로 정렬해 `pg_advisory_xact_lock` 획득한 뒤 검사하므로, 같은 고객의 동시 제출 2건이 모두 통과할 수 없다(`data-model.md` 5.2절).
   - 이메일 오타로 예약했지만 전화번호가 같은 고객은 차단되며 예약 조회(예약번호 + 전화번호)로 진입한 뒤 4.6절 `guestEmail`로 이메일을 수정한다. 예약번호도 잃어버린 경우 매장에 문의한다. 중복 예약은 이 규칙으로 예약 단계에서만 막으며, 백오피스 중복 관리 기능은 두지 않는다.
 - **PayPal Order 생성 실패:** `PENDING_PAYMENT` 행을 삭제하지 않고 `status = "EXPIRED"`, `depositStatus = "EXPIRED"`, `pending_expires_at = NULL`로 전환(슬롯 반환)한 뒤 감사 로그를 남기고 `502 PAYMENT_PROVIDER_ERROR`를 반환한다.
@@ -468,7 +468,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 
 ### 4.6 `PATCH /public/manage/:token`
 `CONFIRMED` 예약에 대해 날짜·시간·인원·요청사항·이메일을 변경한다.
-- **고객 셀프 이메일 수정 (`guestEmail`, 선택):** 이메일 링크·예약 조회(4.10절) 어느 경로로 진입했든 `CONFIRMED` 예약이면 방문 시각 전까지 수정할 수 있다(이메일만 바꾸는 요청에는 30분 변경 마감을 적용하지 않는다). 변경 시 정규화(소문자·trim)·형식 검증 후 `guest_email`을 갱신하고 **`manage_token_version + 1`** (기존 링크 무효화), `version + 1`을 적용하며, 새 관리 링크를 담은 `BOOKING_CONFIRMED` 메일을 **새 주소** 로 outbox 발송하고 활동 로그 `RESERVATION_UPDATE`(actor `GUEST`, `changes_json.guestEmail` 전후 값)를 기록한다(콘솔 예약 알림 피드에 노출). 응답에 새 `manageToken`을 포함하므로 클라이언트는 URL을 `/r/:newToken`으로 교체해 현재 세션을 이어간다. 이름·전화번호는 고객이 수정할 수 없다(관리자 전용).
+- **고객 셀프 이메일 수정 (`guestEmail`, 선택):** 이메일 링크·예약 조회(4.10절) 어느 경로로 진입했든 `CONFIRMED` 예약이면 방문 시각 전까지 수정할 수 있다(이메일만 바꾸는 요청에는 30분 변경 마감을 적용하지 않는다). 변경 시 정규화(소문자·trim)·형식 검증 후 `guest_email`을 갱신하고 **`manage_token_version + 1`** (기존 링크 무효화), `version + 1`을 적용하며, 새 관리 링크를 담은 `BOOKING_CONFIRMED` 메일을 **새 주소** 로 outbox 발송하고 활동 로그 `RESERVATION_UPDATE`(actor `GUEST`, `changes_json.guestEmail` 전후 값)를 기록한다(콘솔 예약 알림 피드에 노출). 응답에 새 `manageToken`을 포함하므로 클라이언트는 URL을 `/r/:newToken`으로 교체해 현재 세션을 이어간다. 이름·전화번호는 고객이 수정할 수 없다(관리자 전용). 새 이메일로 다른 방문 예정 활성 예약이 이미 있으면 `409 ACTIVE_RESERVATION_EXISTS` (고객 잠금 안에서 검사, 기존 예약 상세 미노출).
 - **마감 및 기간 검증:**
   - 기존 예약 기준: `modifyCutoffMinutes`(기존 방문 30분 전) 이내여야 변경 가능 (`409 CUTOFF_EXCEEDED`).
   - 새 대상 슬롯 기준: 날짜·시간 변경 시 새 슬롯도 `bookingCutoffHours`(신규 예약 마감 6시간 전) 이전이어야 하며(`409 CUTOFF_EXCEEDED`), `maxAdvanceDays`(21일) 범위 내여야 한다(`400 DATE_OUT_OF_RANGE`).
@@ -601,7 +601,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
 ### 4.9 `POST /public/manage/resend-link`
-예약번호 없이 **이메일만으로 관리 링크를 복구** 한다. 해당 이메일(정규화: 소문자·trim)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 `PENDING_PAYMENT` + `pending_expires_at > NOW()` — 4.3절 1건 제한과 동일 정의) 목록을 각 예약번호와 **현재 유효한 관리 링크** 와 함께 **그 이메일 주소로만** 발송한다(코드 템플릿 `MANAGE_LINK_RESEND`, 목록형). 결과가 항상 같은 중립 응답이고 3분 쿨다운·Rate Limit으로 중복 발송을 막으므로 `Idempotency-Key`는 사용하지 않는다.
+예약번호 없이 **이메일만으로 관리 링크를 복구** 한다. 해당 이메일(정규화: 소문자·trim)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 `PENDING_PAYMENT` + `pending_expires_at > NOW()` — 4.3절 1건 제한과 동일 정의) 을 예약 상세와 **현재 유효한 관리 링크(관리 버튼)** 로 **그 이메일 주소로만** 발송한다(자동 메일 `MANAGE_LINK_RESEND`). 결과가 항상 같은 중립 응답이고 3분 쿨다운·Rate Limit으로 중복 발송을 막으므로 `Idempotency-Key`는 사용하지 않는다.
 - **무효화 없음 (DoS 방지):** 관리 토큰은 `HMAC(MANAGE_TOKEN_SECRET, id:manage_token_version)`으로 재계산되므로 재발송이 기존 링크를 무효화하지 않는다(버전 변경 없음). 제3자가 반복 요청해도 정상 사용자의 링크는 유지되며, 메일은 요청한 이메일 주소로만 발송된다. 동일 이메일 재발송은 3분 쿨다운을 적용한다.
 - **계정 열거(Enumeration) 방지:** 일치 예약 유무와 무관하게 항상 동일한 `200 OK` 중립 메시지를 반환한다.
 
@@ -1183,7 +1183,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 }
 ```
 - **Response `201 Created`:** `GET /admin/reservations/:id`와 동일 구조.
-- **주요 에러:** `400 VALIDATION_ERROR`, `400 MAX_PAX_EXCEEDED`, `403 FORBIDDEN_BRANCH`, `409 SLOT_FULL`, `409 BRANCH_CLOSED`
+- **고객당 활성 예약 1건:** 동일 고객(정규화 이메일 또는 E.164 전화번호)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)이 있으면 `409 ACTIVE_RESERVATION_EXISTS` (고객 생성과 같은 고객 잠금 안에서 검사, 결제 대기 건은 만료시키지 않음).
+- **주요 에러:** `400 VALIDATION_ERROR`, `400 MAX_PAX_EXCEEDED`, `403 FORBIDDEN_BRANCH`, `409 SLOT_FULL`, `409 BRANCH_CLOSED`, `409 ACTIVE_RESERVATION_EXISTS`
 
 ### 6.6 `PATCH /admin/reservations/:id`
 예약 날짜(`reservedDate`)·시간(`slotTime`)·인원(`pax`)·고객명(`guestName`)·전화번호(`guestPhone`, E.164)·내부 메모(`internalNotes`)·비공개 메모(`privateNotes`)를 부분 수정한다. 변경 필드 diff는 `activity_logs.changes_json`에 자동 기록된다.
@@ -1194,7 +1195,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **정원 초과 (`allowOverbooking`):** 새 일시·인원이 슬롯 정원 또는 지점 `maxPax`를 넘으면 기본적으로 `409 SLOT_FULL` / `400 MAX_PAX_EXCEEDED`로 막는다. 관리자 생성(6.5.1절)·지점 이동(6.6.1절)과 같이 `allowOverbooking: true` + `reason`(필수, 감사 로그 기록)이 있으면 허용하며, 이 경우에도 최대 100인이다.
 - **인원 변경 및 보증금 규칙:** 인원 축소 시 보증금 감액·자동 `Void` 없이 원래 가승인을 그대로 유지한다. 보증금 구간 상승이 필요한 증원은 고객에게 관리 링크(`/r/:token`)를 통한 셀프 증원 재가승인(교체, 새 전체 보증금액)을 안내한다.
 - **이메일 변경:** 고객 이메일 수정 및 재발송은 전용 엔드포인트 `POST /admin/reservations/:id/email/correct-and-resend`를 사용한다.
-- **주요 에러:** `400 VALIDATION_ERROR` (`allowOverbooking: true`인데 `reason` 누락 포함), `400 MAX_PAX_EXCEEDED` (`allowOverbooking` 없이 `maxPax` 초과 또는 100인 초과), `403 FORBIDDEN_BRANCH`, `409 VERSION_CONFLICT`, `409 REAUTHORIZATION_REQUIRED`, `409 SLOT_FULL` (`allowOverbooking` 없이 슬롯 정원 초과)
+- **고객당 방문 예정 예약 1건:** 방문 예정 `CONFIRMED` 예약의 전화번호를 바꾸거나 지난 방문을 미래로 옮기면, 고객 잠금(이메일·전화) 안에서 같은 고객의 다른 방문 예정 활성 예약(결제 대기 포함)을 검사해 있으면 `409 ACTIVE_RESERVATION_EXISTS` 를 반환한다.
+- **주요 에러:** `400 VALIDATION_ERROR` (`allowOverbooking: true`인데 `reason` 누락 포함), `400 MAX_PAX_EXCEEDED` (`allowOverbooking` 없이 `maxPax` 초과 또는 100인 초과), `403 FORBIDDEN_BRANCH`, `409 VERSION_CONFLICT`, `409 REAUTHORIZATION_REQUIRED`, `409 SLOT_FULL` (`allowOverbooking` 없이 슬롯 정원 초과) · `409 ACTIVE_RESERVATION_EXISTS`
 
 **Request**
 ```json
@@ -1269,6 +1271,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **취소 복구 (`CANCELLED`→`CONFIRMED`) 규칙:**
   - 지점 이동으로 취소된 예약은 복구할 수 없다(`409 CONFLICT`, `details.reason: "TRANSFERRED"`).
   - 신규 관리자 예약과 같이 슬롯을 재검증한다 — 지난 슬롯 `400 VALIDATION_ERROR`, 휴무·영업시간 외 `409 BRANCH_CLOSED`, 정원 초과 `409 SLOT_FULL`(오버부킹 옵션 없음).
+  - 고객당 방문 예정 예약 1건: 취소 후 같은 고객(이메일 또는 전화번호)이 다시 예약했으면 `409 ACTIVE_RESERVATION_EXISTS` 로 막는다(결제 대기 건 포함).
   - `cancelled_at`·`cancel_reason`을 비운다. 취소 시 이미 해제·승인된 보증금은 다시 가승인하지 않는다.
   - 활동 로그 `RESERVATION_STATUS_CHANGE`(상태 before/after)를 남긴다.
 - **상태 변경별 알림** (같은 트랜잭션에서 outbox 적재 후 즉시 발송):
@@ -1391,6 +1394,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ### 6.11 `POST /admin/reservations/:id/email/correct-and-resend`
 바운스 또는 도메인 오타(`gmial.com` 등) 이메일을 교정하고 확인 메일을 재발송한다.
 - **관리 링크 무효화(토큰 버전 +1):** 기존 잘못된 이메일 주소(타인 수신 가능성)로 발급된 관리 링크를 무효화하기 위해, 이메일 교정 시 **`manage_token_version`을 1 올려** 새 HMAC 관리 링크가 포함된 확인 메일을 발송한다.
+- **고객당 방문 예정 예약 1건:** 방문 예정 `CONFIRMED` 예약이면 고객 잠금 안에서 새 이메일(또는 기존 전화번호)로 다른 방문 예정 활성 예약을 검사해 있으면 `409 ACTIVE_RESERVATION_EXISTS` 를 반환하고 아무것도 바꾸지 않는다.
 - 이메일 주소 갱신과 `email_logs` 기록을 일관되게 처리한다. 예약에 바운스 상태를 따로 저장하지 않으며, 새 주소에 바운스가 없으면 `emailBounceStatus`는 자동으로 `CORRECTED`로 계산된다(6.4절).
 
 **Request**
@@ -1615,7 +1619,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 8.1 메일 템플릿 (`/api/v1/admin/mail-templates/...`)
 
-`mail_templates`에는 **직원 수동 발송용 템플릿만** 저장한다. 자동 발송 메일(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED`)은 API 코드베이스의 버전 관리 템플릿(로케일별 i18n 파일, `en` 폴백)으로 렌더링하며, DB에 저장하지 않고 콘솔에서 편집할 수 없다(변경 시 배포 필요). 대체 지점 선택이 필요한 템플릿은 `requiresAltBranch: true` 플래그로 표시한다.
+`mail_templates`에는 **직원 수동 발송용 템플릿만** 저장한다. 자동 발송 메일 10종은 8.1.1절(`system-mail-templates`)에서 조회·수정한다. 대체 지점 선택이 필요한 템플릿은 `requiresAltBranch: true` 플래그로 표시한다. 수동 템플릿 생성·수정의 `bodyHtml` 상한은 100,000자다.
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
@@ -1623,9 +1627,10 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `POST` | `/admin/mail-templates` | `MANAGER` | 수동 템플릿 생성 |
 | `PATCH` | `/admin/mail-templates/:id` | `MANAGER` | 템플릿 이름(`templateName`)·제목·본문·`requiresAltBranch`·`enabled` 수정 |
 | `DELETE` | `/admin/mail-templates/:id` | `MANAGER` | 수동 템플릿 삭제 |
-| `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤20,000자)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
+| `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤100,000자, 선택 `systemCode`)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
 
 - **`POST /admin/mail-templates/preview`:** 실제 수동 발송과 같은 방식(저장 시와 같은 `<script>`·이벤트 핸들러 제거, 변수 HTML 이스케이프, 브랜드 외곽 `wrapBrandEmailHtml`)으로 렌더링해 `{ "data": { "subject": "...", "html": "<!DOCTYPE html>..." } }`를 반환한다. 샘플 값은 고객 `Jane Doe`·4명·`WBJ-SAMPLE`·오늘(KST)+7일 18:30이고, 지점 변수는 표시 순서 첫 번째 지점, 대체 지점 변수(`[[alt_*]]`)는 두 번째 지점의 실제 정보를 쓴다. 콘솔은 결과를 빈 `sandbox` iframe에 표시한다(스크립트 미실행).
+- **`systemCode` (선택, 자동 메일 코드):** 지정하면 해당 자동 메일 컨텍스트로 렌더링한다(자동 메일 전용 블록 변수 포함). 샘플은 보증금 50% 일부 청구라 `[[deposit_notice]]` 가 보인다.
 
 **`GET /admin/mail-templates` Response `200 OK`**
 ```json
@@ -1639,6 +1644,37 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
       "requiresAltBranch": true,
       "enabled": true,
       "updatedAt": "2026-11-30T06:00:00.000Z"
+    }
+  ]
+}
+```
+
+### 8.1.1 자동 메일 템플릿 (`/api/v1/admin/system-mail-templates/...`)
+
+자동 발송 메일 10종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고, 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
+
+| Method | Path | 최소 권한 | 설명 |
+|---|---|---|---|
+| `GET` | `/admin/system-mail-templates` | `VIEWER` | 자동 메일 10종 조회 (저장된 발송 값) |
+| `PUT` | `/admin/system-mail-templates/:code` | `ADMIN` | 제목(`subject` 1~200자)·본문(`bodyHtml` 1~100,000자) 저장. HTML은 수동 템플릿과 같이 정화. 알 수 없는 `code` 는 `400` |
+| `GET` | `/admin/mail-template-presets` | `VIEWER` | 편집기 프리셋 블록 조회 `{ data: [{ key, name, html }] }` — `reservation_details`(예약 상세 표), `manage_button`(예약 관리 버튼). 인라인 변수가 든 **편집 가능한 HTML** 로, 자동 메일 시드 본문도 같은 HTML을 쓴다 |
+
+- **응답 항목:** `code`, `id` (`mail_templates` 행 id), `name`·`description` (한글 이름·발송 시점 설명), `subject`·`bodyHtml`, `updatedAt`, `variables[]` (허용 치환 변수). `PUT` 은 저장 후 같은 형태의 항목 1개를 `{ "data": {...} }` 로 반환한다.
+- **감사 로그:** `SYSTEM_MAIL_TEMPLATE_UPDATE` (`target_type = 'MAIL_TEMPLATE'`, `target_id` = 행 id, `target_summary` = `자동 메일 · <이름>`).
+
+**`GET /admin/system-mail-templates` Response `200 OK`**
+```json
+{
+  "data": [
+    {
+      "code": "VISIT_REMINDER",
+      "id": "6f1c2c1e-8a0b-4d4e-9d4b-2f7a1d3e5c90",
+      "name": "방문 전날 리마인더",
+      "description": "방문 전날 10:00 KST부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. ...",
+      "subject": "[Wangbijib] See You Tomorrow! Reservation Reminder ([[reservation_code]])",
+      "bodyHtml": "<h2 ...>See You Tomorrow</h2>\n<p ...>Dear [[customer_name]], ...</p>\n<table ...>...<tr data-if=\"notes\">...</tr></tbody></table>\n<p data-if=\"manage_url\" ...><a href=\"[[manage_url]]\" ...>Manage / Modify Reservation</a></p>",
+      "updatedAt": "2026-12-07T01:00:00.000Z",
+      "variables": ["customer_name", "pax", "reservation_code", "...", "release_amount"]
     }
   ]
 }
@@ -1708,7 +1744,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 **표준 `action` Enum** (정본: [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 4.4절):
 - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE`, `RESERVATION_TRANSFER`
 - 결제·보증금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`, `PAYMENT_RECONCILE`
-- 알림·이메일·템플릿: `EMAIL_SEND`, `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `TELEGRAM_SEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`
+- 알림·이메일·템플릿: `EMAIL_SEND`, `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `TELEGRAM_SEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
 - 지점·슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
 - 계정·보안·배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `SESSION_REVOKE_ALL`, `PII_ANONYMIZE`
 - 이관: `LEGACY_RESERVATION_IMPORT` (성공 `SUCCESS`, 실패 `FAILURE`)
@@ -1831,6 +1867,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `paxOverrides`(선택, 값은 정수 1~100): `pax` 칸에 전화번호 형식 값이 든 행(`paxNeedsInput`)의 실제 인원. 해당 행은 `pax = 입력값`으로 적재하고, 원본 값은 `phone_number`가 비어 있으면 `guest_phone`으로 옮기며(전화번호 정규화 동일) 이미 있으면 기존 전화번호를 유지한다. 관리자 메모에 `[이관] 원본 인원 칸의 전화번호 형식 값(9064206576)을 전화번호로 옮김, 인원 12명은 이관 시 입력` 또는 `[이관] 원본 인원 칸에 전화번호 형식 값(9064206576)이 있어 메모로 보존(기존 전화번호 유지), 인원 12명은 이관 시 입력` 줄을 덧붙인다.
 - **컬럼 검증(파일 전체):** 헤더는 이름으로 찾는다(공백 제거, 순서 무관, 추가 컬럼 무시). 필수 `id`·`branch_id`·`reservation_date`·`customer_name`·`pax`·`status` + `booking_request_date`/`created_at` 중 1개. 선택 `phone_number`·`email`·`notes`·`internal_notes`·`private_notes`·`deposit_status`·`deposit_amount`·`created_at`·`updated_at`. 나머지(`response_id`·`email_thread_id`·`calendar_id`·`event_id`·`is_read`·`message_sent_at`·`deposit_paid_at`·`deposit_refund_at` 등)는 무시한다.
 - **행 처리:** `data-model.md` 8.2~8.4절 CLI와 같은 함수다(원화 환산·`pax` 전화번호 처리는 8.3절. 메모 줄은 신규 적재 시에만 쓰므로 재업로드해도 중복되지 않음. 상태 매핑, 10분 단위가 아닌 시각은 정시로 보정해 `corrected`로 보고, 행 단위 거부, 기존 UUID 유지 `ON CONFLICT DO NOTHING`, 보증금 `confirm`/`refund`는 새로 적재된 예약에만 `legacy_squarespace` `VOIDED` 결제 행 생성). 시드는 실행하지 않으므로 `branches`에 없는 `branch_id` 행은 거부한다. 같은 파일을 다시 올리면 `inserted: 0`, 기존 건은 `existing`으로 보고한다. 고객 메일·텔레그램은 발송하지 않는다.
+- **고객당 방문 예정 예약 1건:** 미래 방문의 `CONFIRMED` 로 적재될 행이 같은 고객(정규화 이메일 또는 전화번호, 빈 값 제외)의 두 번째 방문 예정 예약이 되면 행 단위로 거부한다(`rejected` 사유 `guest already has an upcoming reservation (same email or phone)`). DB에 이미 있는 방문 예정 활성 예약이 우선이고, 다음은 시트에서 먼저 나온 행이다. 같은 `id` 로 이미 적재된 예약은 자기 자신을 막지 않는다. 지난 방문·취소 행은 이력이라 검사하지 않는다.
 - **`preview` / `apply`:** 둘 다 하나의 트랜잭션에서 같은 INSERT를 실행하며 `preview`는 끝에서 롤백한다(DB 제약 위반까지 미리보기에서 드러남). `apply`만 감사 로그 `LEGACY_RESERVATION_IMPORT`(`target_type = 'RESERVATION'`, `target_summary` = `레거시 예약 가져오기 · 신규 N건 · 기존 N건 · 거부 N건`, `changes_json`은 `rows`·`inserted`·`existing`·`rejected`·`paymentsInserted`·`krwConverted` 건수와 적용 환율 `krwPerUsd`만)를 같은 트랜잭션에 남긴다. `apply`가 실패하면(400·422) 트랜잭션 밖에서 `status = 'FAILURE'`, `details` = 오류 코드, `changes_json` = 오류 코드·세부값(누락 컬럼명·레거시 ID·건수, PII 없음)으로 따로 기록한다.
 - **업로드 데이터 취급:** CSV는 요청 처리 중 메모리에서만 다루며 디스크(임시 파일 포함)·DB·로그에 남기지 않는다. 요청 로그는 본문을 기록하지 않고, DB 오류는 쿼리 파라미터(고객 정보)가 담긴 드라이버 메시지 대신 `422 LEGACY_IMPORT_FAILED`(`details.dbCode`·`constraint`만)로 변환한다(보안 정책 4.5절).
 
@@ -1931,7 +1968,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `RESERVATION_LOOKUP_FAILED` | `404` | 예약 조회(`POST /public/manage/lookup`) 불일치 — 예약번호 없음·이메일/전화번호 불일치 등 사유와 무관하게 동일한 일반 메시지 |
 | `SLOT_FULL` | `409` | 해당 시간대 잔여 예약 가능 팀 수 소진 |
 | `BRANCH_CLOSED` | `409` | `bookingMode !== "ONLINE"` 지점(`WALK_IN_ONLY` 등), 정기 휴무(`branch_operating_hours`), `slot_overrides`/`slot_defaults` 정원 `0` 마감, 브레이크타임/영업 외 시간대 예약 시도 |
-| `ACTIVE_RESERVATION_EXISTS` | `409` | 고객 신규 예약 시 동일 고객(정규화 이메일 또는 E.164 전화번호 일치)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)이 이미 존재 — 기존 예약 정보 미노출 일반 메시지, 관리 링크·예약 조회·링크 재발송 안내 |
+| `ACTIVE_RESERVATION_EXISTS` | `409` | 고객 신규 예약·고객 이메일 변경, 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정 시 동일 고객(정규화 이메일 또는 E.164 전화번호 일치)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)이 이미 존재 — 기존 예약 정보 미노출 일반 메시지, 관리 링크·예약 조회·링크 재발송 안내 |
 | `CUTOFF_EXCEEDED` | `409` | 신규 예약 마감(`bookingCutoffHours`, 기본 6시간 전), 고객 셀프 변경 마감(`modifyCutoffMinutes`, 기본 30분 전), 또는 고객 셀프 취소 마감(`cancelCutoffMinutes`, 기본 1분 전) 경과 |
 | `MODIFY_RESTRICTED_PENALTY_WINDOW` | `409` | 보증금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간(`daysUntilVisit <= 2`, KST)에 진입하여 고객 셀프 날짜 변경(연기) 차단 |
 | `NO_SHOW_WINDOW_INVALID` | `409` | 노쇼 마킹 가능 구간(방문 시각 +10분 ~ 방문일 D+2 KST) 밖에서 `NO_SHOW` 전환 시도 |

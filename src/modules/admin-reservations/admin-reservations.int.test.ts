@@ -172,6 +172,21 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     });
     expect(res2.statusCode).toBe(201);
     expect(res2.json().data.id).toBe(created.id);
+
+    // Same guest (email or phone) with an upcoming active reservation → blocked, like public booking.
+    for (const dup of [
+      { guestEmail: 'OPS@abctravel.example', guestPhone: '+81399999999' },
+      { guestEmail: 'other@abctravel.example', guestPhone: '+81312345678' },
+    ]) {
+      const blocked = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/reservations',
+        headers: adminHeaders(managerCookie, { 'idempotency-key': randomUUID() }),
+        payload: { ...payload, ...dup, reservedDate: '2026-12-27' },
+      });
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json().error.code).toBe('ACTIVE_RESERVATION_EXISTS');
+    }
   });
 
   it('lists, searches, filters unread per user, serves month/week calendar, and marks read', async () => {
@@ -613,6 +628,70 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect((restoreTg[0]!.payloadJson as { text: string }).text).toContain('[취소 복구]');
   });
 
+  it('keeps one upcoming reservation per guest on restore, phone edit and email correction', async () => {
+    clock.set('2026-12-20T00:00:00.000Z');
+    const create = async (email: string, phone: string, slotTime: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/reservations',
+        headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
+        payload: { branchId: jongnoId, reservedDate: '2026-12-30', slotTime, pax: 2, guestName: 'Dup Guest', guestEmail: email, guestPhone: phone },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json().data.id as string;
+    };
+    const conflict = (res: { statusCode: number; json: () => { error: { code: string } } }) => {
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe('ACTIVE_RESERVATION_EXISTS');
+    };
+
+    // Cancelled, then the guest booked again: restoring the old one would make two.
+    const old = await create('rebook@example.com', '+14155550601', '18:00');
+    const cancel = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${old}/status`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 1, status: 'CANCELLED', reason: 'Guest called' },
+    });
+    expect(cancel.statusCode).toBe(200);
+    await create('rebook@example.com', '+14155550601', '18:30');
+    conflict(
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/reservations/${old}/status`,
+        headers: adminHeaders(adminCookie),
+        payload: { version: 2, status: 'CONFIRMED', reason: 'Mistake' },
+      }),
+    );
+
+    // Another guest: changing the phone or correcting the email onto the first guest's contact is blocked.
+    const other = await create('other-guest@example.com', '+14155550602', '19:00');
+    conflict(
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/reservations/${other}`,
+        headers: adminHeaders(adminCookie),
+        payload: { version: 1, guestPhone: '+14155550601' },
+      }),
+    );
+    conflict(
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/reservations/${other}/email/correct-and-resend`,
+        headers: adminHeaders(adminCookie),
+        payload: { newEmail: 'REBOOK@example.com' },
+      }),
+    );
+    // Own contact edits still work.
+    const ok = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/reservations/${other}`,
+      headers: adminHeaders(adminCookie),
+      payload: { version: 1, guestPhone: '+14155550603' },
+    });
+    expect(ok.statusCode).toBe(200);
+  });
+
   it('enqueues customer mail + branch/HQ telegram for admin create/update/cancel/no-show/transfer', async () => {
     clock.set('2026-12-24T00:00:00.000Z');
     await db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, jongnoId));
@@ -704,7 +783,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       method: 'POST',
       url: '/api/v1/admin/reservations',
       headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
-      payload: { ...createPayload, guestName: 'Legacy Guest', guestEmail: 'legacy@example.com' },
+      payload: { ...createPayload, guestName: 'Legacy Guest', guestEmail: 'legacy@example.com', guestPhone: '+14155550124' },
     });
     const legacyId = legacyCreated.json().data.id as string;
     await db.update(reservations).set({ guestName: '레거시 고객' }).where(eq(reservations.id, legacyId));
