@@ -1,0 +1,277 @@
+import { randomUUID } from 'node:crypto';
+import Fastify, { type FastifyServerOptions } from 'fastify';
+import swagger from '@fastify/swagger';
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from 'fastify-type-provider-zod';
+import { createAdapters, type AppAdapters } from './adapters/index.js';
+import type { Env } from './config/env.js';
+import { registerRequestContext } from './infra/context/request-context.js';
+import type { Db } from './infra/db/client.js';
+import { AppEventBus } from './infra/events/event-bus.js';
+import { registerCors } from './infra/http/cors.js';
+import { registerErrorHandlers } from './infra/http/errors.js';
+import { parseCookies } from './infra/http/cookies.js';
+import { RATE_LIMITS, RateLimiter } from './infra/http/rate-limit.js';
+import { hashSessionToken } from './modules/auth/session.js';
+import { loggerOptions } from './infra/logger/pino.js';
+import { adminOpsRoutes } from './modules/admin-ops/routes.js';
+import { adminReservationRoutes } from './modules/admin-reservations/routes.js';
+import { adminAuthRoutes } from './modules/auth/routes.js';
+import { publicBranchRoutes } from './modules/branches/routes.js';
+import { processOutboxBatch, sendSystemAlertTelegram } from './modules/notifications/outbox.js';
+import { notificationRoutes } from './modules/notifications/routes.js';
+import { BatchScheduler } from './modules/notifications/scheduler.js';
+import {
+  anonymizeOldPiiJob,
+  cleanupExpiredSessionsJob,
+  purgeAbandonedHoldsJob,
+  purgeRejectedUsersJob,
+  syncPublicHolidaysJob,
+} from './modules/system/jobs.js';
+import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
+import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './modules/payments/jobs.js';
+import { createPayPalOutboxHandler } from './modules/payments/outbox-handler.js';
+import { paymentRoutes } from './modules/payments/routes.js';
+import { publicManageRoutes } from './modules/reservations/manage-routes.js';
+import { publicReservationRoutes } from './modules/reservations/routes.js';
+import { publicSlotRoutes } from './modules/slots/routes.js';
+import { systemRoutes } from './modules/system/routes.js';
+
+export interface AppDeps {
+  env: Env;
+  db?: Db;
+  checkDb: () => Promise<boolean>;
+  adapters?: Partial<AppAdapters>;
+  eventBus?: AppEventBus;
+  enableScheduler?: boolean;
+  logger?: FastifyServerOptions['logger'];
+}
+
+// App factory + composition root (backend-architecture.md 3.1). Tests build it with fakes.
+export async function buildApp(deps: AppDeps) {
+  const { env } = deps;
+  const base = Fastify({
+    logger: deps.logger ?? loggerOptions(env) ?? false,
+    trustProxy: env.TRUST_PROXY,
+    routerOptions: { maxParamLength: 200 },
+    genReqId: () => `req_${randomUUID()}`,
+  });
+  base.setValidatorCompiler(validatorCompiler);
+  base.setSerializerCompiler(serializerCompiler);
+  registerRequestContext(base);
+  registerCors(base, [env.BOOKING_ORIGIN, env.CONSOLE_ORIGIN]);
+  registerErrorHandlers(base);
+  const app = base.withTypeProvider<ZodTypeProvider>();
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: { title: 'Wangbijib RMS API', version: '1.0.0' },
+    },
+    transform: jsonSchemaTransform,
+  });
+  // /openapi.json is exposed only outside prod (backend-architecture.md 7.1).
+  if (env.APP_ENV !== 'prod') {
+    app.get('/openapi.json', { schema: { hide: true } }, () => app.swagger());
+  }
+
+  const adapters: AppAdapters = { ...createAdapters(env), ...deps.adapters };
+  const rateLimiter = new RateLimiter(adapters.clock);
+  // reservation-api.md 11.2: /api/v1/admin/* 300 req/min per session (per IP before login).
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS' || !req.url.startsWith('/api/v1/admin/')) return;
+    const token = parseCookies(req.headers.cookie)[env.SESSION_COOKIE_NAME];
+    rateLimiter.enforce(RATE_LIMITS.adminSession, token ? hashSessionToken(token) : `ip:${req.ip}`, reply);
+  });
+  const eventBus = deps.eventBus ?? new AppEventBus();
+
+  const paymentTestDeposit = env.PAYMENT_TEST_EMAILS.length
+    ? { emails: new Set(env.PAYMENT_TEST_EMAILS), usd: env.PAYMENT_TEST_DEPOSIT_USD }
+    : undefined;
+  if (paymentTestDeposit) {
+    // Count only: the emails are PII (payment-and-deposit-policy.md 2.1.1).
+    app.log.warn(
+      `payment test deposit override active for ${paymentTestDeposit.emails.size} email(s) ($${paymentTestDeposit.usd})`,
+    );
+  }
+
+  const notificationConfig: NotificationRuntimeConfig | undefined = deps.db
+    ? {
+        manageTokenSecret: env.MANAGE_TOKEN_SECRET,
+        bookingOrigin: env.BOOKING_ORIGIN,
+        consoleOrigin: env.CONSOLE_ORIGIN,
+        outbox: {
+          db: deps.db,
+          email: adapters.email,
+          telegram: adapters.telegram,
+          eventBus,
+          clock: adapters.clock,
+          logger: app.log,
+          consoleOrigin: env.CONSOLE_ORIGIN,
+          paypalJobHandler: createPayPalOutboxHandler(
+            deps.db,
+            adapters.payment,
+            eventBus,
+            adapters.clock,
+            { db: deps.db, telegram: adapters.telegram, clock: adapters.clock, consoleOrigin: env.CONSOLE_ORIGIN },
+            () => notificationConfig,
+          ),
+        },
+      }
+    : undefined;
+
+  if (deps.db && notificationConfig && (deps.enableScheduler ?? env.NODE_ENV !== 'test')) {
+    const db = deps.db;
+    const lastAlertAt = new Map<string, number>();
+    // [시스템] alert on batch failure, throttled to one per job per hour (minute jobs could otherwise spam).
+    const scheduler = new BatchScheduler(db, app.log, async (jobName, err) => {
+      const nowMs = adapters.clock.now().getTime();
+      if (nowMs - (lastAlertAt.get(jobName) ?? 0) < 3_600_000) return;
+      lastAlertAt.set(jobName, nowMs);
+      const reason = err instanceof Error ? err.message : String(err);
+      await sendSystemAlertTelegram(
+        notificationConfig.outbox,
+        'BATCH_JOB_FAILED',
+        `[시스템] 배치 실패\n작업: ${jobName}\n사유: ${reason.slice(0, 300)}`,
+      );
+    });
+    scheduler.register(
+      {
+        name: 'process-outbox',
+        intervalMs: 60_000,
+        run: async () => {
+          await processOutboxBatch(notificationConfig.outbox);
+        },
+      },
+      true,
+    );
+    scheduler.register(
+      {
+        name: 'expire-pending-payments',
+        intervalMs: 60_000,
+        run: async () => {
+          await expirePendingPaymentsJob(deps.db!, adapters.clock, eventBus);
+        },
+      },
+      true,
+    );
+    scheduler.register(
+      {
+        name: 'auto-void-visited-deposits',
+        intervalMs: 3_600_000,
+        run: async () => {
+          await autoVoidVisitedDepositsJob(deps.db!, adapters.clock, notificationConfig.outbox);
+        },
+      },
+      true,
+    );
+    // Daily jobs (backend-architecture.md 6.2) run hourly + on start: their queries only pick due rows.
+    const hourly = (name: string, run: () => Promise<unknown>) =>
+      scheduler.register({ name, intervalMs: 3_600_000, run: async () => void (await run()) }, true);
+    hourly('cleanup-expired-sessions', () => cleanupExpiredSessionsJob(db, adapters.clock));
+    hourly('purge-rejected-users', () => purgeRejectedUsersJob(db, adapters.clock, adapters.telegram, env.CONSOLE_ORIGIN));
+    hourly('anonymize-old-pii', () => anonymizeOldPiiJob(db, adapters.clock));
+    hourly('purge-abandoned-holds', () => purgeAbandonedHoldsJob(db, adapters.clock, app.log));
+    hourly('sync-public-holidays', () =>
+      syncPublicHolidaysJob(db, env.DATA_GO_KR_SERVICE_KEY, adapters.clock, eventBus),
+    );
+    app.addHook('onClose', async () => {
+      await scheduler.stop();
+    });
+  }
+
+  await app.register(systemRoutes, { checkDb: deps.checkDb });
+  await app.register(publicBranchRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    rateLimiter,
+  });
+  await app.register(publicSlotRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    appSecret: env.APP_SECRET,
+    clock: adapters.clock,
+    botProtection: adapters.botProtection,
+    rateLimiter,
+  });
+  await app.register(publicReservationRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    appSecret: env.APP_SECRET,
+    clock: adapters.clock,
+    botProtection: adapters.botProtection,
+    rateLimiter,
+    payment: adapters.payment,
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
+    ...(paymentTestDeposit ? { paymentTestDeposit } : {}),
+  });
+  await app.register(publicManageRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    manageTokenSecret: env.MANAGE_TOKEN_SECRET,
+    bookingOrigin: env.BOOKING_ORIGIN,
+    clock: adapters.clock,
+    botProtection: adapters.botProtection,
+    rateLimiter,
+    payment: adapters.payment,
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
+    ...(paymentTestDeposit ? { paymentTestDeposit } : {}),
+  });
+
+  await app.register(adminAuthRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    oauth: adapters.oauth,
+    rateLimiter,
+    appSecret: env.APP_SECRET,
+    appEnv: env.APP_ENV,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    cookieDomain: env.COOKIE_DOMAIN,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    ...(env.BOOTSTRAP_ADMIN_EMAIL ? { bootstrapAdminEmail: env.BOOTSTRAP_ADMIN_EMAIL } : {}),
+    telegram: adapters.telegram,
+    eventBus,
+    devLoginEnabled: env.DEV_LOGIN_ENABLED,
+  });
+  await app.register(adminReservationRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
+  });
+  await app.register(notificationRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    eventBus,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    ...(env.EMAIL_WEBHOOK_SECRET ? { emailWebhookSecret: env.EMAIL_WEBHOOK_SECRET } : {}),
+    appEnv: env.APP_ENV,
+    ...(notificationConfig ? { runtimeConfig: notificationConfig } : {}),
+  });
+  await app.register(paymentRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    payment: adapters.payment,
+    manageTokenSecret: env.MANAGE_TOKEN_SECRET,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    ...(env.PAYPAL_WEBHOOK_ID ? { paypalWebhookId: env.PAYPAL_WEBHOOK_ID } : {}),
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
+    rateLimiter,
+  });
+  await app.register(adminOpsRoutes, {
+    ...(deps.db ? { db: deps.db } : {}),
+    clock: adapters.clock,
+    eventBus,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    consoleOrigin: env.CONSOLE_ORIGIN,
+    bookingOrigin: env.BOOKING_ORIGIN,
+    ...(env.DATA_GO_KR_SERVICE_KEY ? { dataGoKrServiceKey: env.DATA_GO_KR_SERVICE_KEY } : {}),
+  });
+
+  return app;
+}
+
+export type App = Awaited<ReturnType<typeof buildApp>>;

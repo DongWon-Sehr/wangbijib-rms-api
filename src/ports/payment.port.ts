@@ -1,0 +1,70 @@
+export interface CreateOrderResult {
+  orderId: string;
+  approvalUrl: string | null;
+  raw?: Record<string, unknown>;
+}
+
+export interface AuthorizeOrderResult {
+  authorizationId: string;
+  amountUsd: number;
+  currency: string;
+  expiresAt: string | null;
+  raw?: Record<string, unknown>;
+}
+
+export interface CaptureAuthorizationResult {
+  captureId: string;
+  capturedAmountUsd: number;
+  paypalFeeUsd: number | null;
+  netAmountUsd: number | null;
+  declined?: boolean;
+  raw?: Record<string, unknown>;
+}
+
+export interface RefundCaptureResult {
+  refundId: string;
+  refundedAmountUsd: number;
+  // PayPal fee returned to the merchant by this refund; null when PayPal did not report it.
+  refundedFeeUsd: number | null;
+  raw?: Record<string, unknown>;
+}
+
+export interface PaymentProviderPort {
+  createOrder(input: {
+    amountUsd: number;
+    referenceId: string;
+    description: string;
+    requestId: string;
+  }): Promise<CreateOrderResult>;
+
+  authorizeOrder(input: { orderId: string; requestId: string }): Promise<AuthorizeOrderResult>;
+
+  voidAuthorization(input: { authorizationId: string; requestId: string }): Promise<void>;
+
+  captureAuthorization(input: {
+    authorizationId: string;
+    amountUsd: number;
+    finalCapture: boolean;
+    requestId: string;
+  }): Promise<CaptureAuthorizationResult>;
+
+  refundCapture(input: {
+    captureId: string;
+    amountUsd: number;
+    note?: string;
+    requestId: string;
+  }): Promise<RefundCaptureResult>;
+
+  // Read-only status lookups used to reconcile retried outbox jobs (payment-and-deposit-policy.md 6.4).
+  // PayPal statuses, e.g. authorization CREATED | CAPTURED | PARTIALLY_CAPTURED | VOIDED | EXPIRED | DENIED,
+  // capture COMPLETED | DECLINED | PARTIALLY_REFUNDED | REFUNDED | PENDING.
+  getAuthorization(input: { authorizationId: string }): Promise<{ status: string }>;
+
+  getCapture(input: { captureId: string }): Promise<{ status: string }>;
+
+  verifyWebhookSignature(input: {
+    headers: Record<string, string | string[] | undefined>;
+    body: Record<string, unknown>;
+    webhookId: string;
+  }): Promise<boolean>;
+}

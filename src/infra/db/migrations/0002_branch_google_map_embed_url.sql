@@ -1,0 +1,1 @@
+ALTER TABLE "branches" ADD COLUMN "google_map_embed_url" text;

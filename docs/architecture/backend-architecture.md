@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.9  
-**최근작성일:** 2026.12.04 10:00:30  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.06 02:45:09  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -40,7 +40,7 @@
 flowchart LR
     subgraph IN["Inbound (HTTP / SSE / Webhook / Scheduler)"]
         Routes["Fastify Routes & SSE (GET /api/v1/admin/events)"]
-        Webhooks["Webhook Endpoints (POST /webhooks/paypal · /webhooks/brevo)"]
+        Webhooks["Webhook Endpoints (POST /api/v1/webhooks/paypal · /api/v1/webhooks/brevo)"]
         Jobs["Internal Cron Scheduler (Advisory Leader Lock)"]
     end
 
@@ -81,12 +81,12 @@ flowchart LR
 
 | Port 인터페이스 | 책임 | `prod` (Real) | `dev` / `local` (Dev-Guard) | `test` (Fake) |
 |---|---|---|---|---|
-| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 매입(`capture`, 부분 매입 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
+| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
 | `EmailProviderPort` | 트랜잭션 이메일 발송, 제공사 메시지 ID 반환, 바운스 Webhook 검증 | `BrevoEmailAdapter` | `DevGuardEmailAdapter` (화이트리스트 외 Dry-Run 차단) | `FakeEmailAdapter` (메모리 아웃박스 수집) |
 | `TelegramNotifierPort` | 지점·본사 예약·본사 알림 채널 발송 | `TelegramBotAdapter` | `DevGuardTelegramAdapter` (`TELEGRAM_CHAT_ID_TEST` 강제 리다이렉트) | `FakeTelegramAdapter` (발송 내역 기록) |
 | `OAuthProviderPort` | Google / Kakao 인가 코드 교환 및 사용자 프로필 조회 | `GoogleKakaoOAuthAdapter` | `GoogleKakaoOAuthAdapter` (개발용 OAuth 앱 자격증명) | `FakeOAuthAdapter` |
 | `BotProtectionPort` | Cloudflare Turnstile 토큰 서버 검증 | `TurnstileAdapter` | `TurnstileAdapter` (테스트 키 또는 `local` 전용 `BypassBotProtectionAdapter`) | `FakeBotProtectionAdapter` |
-| `ClockPort` | 현재 UTC/KST 시각 제공 | `SystemClockAdapter` | `SystemClockAdapter` | `FixedClockAdapter` (마감 6시간/30분/1분, 15분 TTL, 1년 마스킹 결정적 검증) |
+| `ClockPort` | 현재 UTC/KST 시각 제공 | `SystemClockAdapter` | `SystemClockAdapter` | `FixedClockAdapter` (마감 6시간/30분/1분, 10분 TTL, 1년 마스킹 결정적 검증) |
 
 ### 2.3 `local`/`dev` 오발송 원천 차단 DI 전략
 
@@ -96,10 +96,10 @@ flowchart LR
    - `APP_ENV !== 'prod'`인데 `PAYPAL_ENV === 'live'`이면 프로세스 즉시 종료.
    - `APP_ENV === 'prod'`인데 필수 시크릿(`APP_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_API_KEY`, `TELEGRAM_BOT_TOKEN`)이 누락되면 부팅 실패. 텔레그램 채널 chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`) 값이므로 기동 검증 대상이 아니다. 런타임에 `ALERT`가 `NULL`이면 알림 채널 메시지를 태그 유지한 채 `HQ`로 폴백 발송하고, `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
 2. **이메일 가드레일 (`DevGuardEmailAdapter`):**
-   - `EMAIL_DRY_RUN=true`이거나 수신자 이메일이 `EMAIL_ALLOWLIST` / `EMAIL_WHITELIST_DOMAINS`에 포함되지 않으면 Brevo API를 호출하지 않고 `[DRY-RUN]` 구조화 로그 및 `email_logs` 기록만 수행한다. 허용 목록에 포함된 수신자에게는 제목에 `[DEV]` 접두사를 붙여 실제 발송한다.
+   - `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 Dry-Run(로그·`email_logs` 기록만), `false`이면 제목에 `[DEV]` 접두사를 붙여 실제 발송한다(수신자 허용 목록은 두지 않음 — PR #24 결정, 실발송 점검 시에만 `false`로 잠시 전환).
 3. **텔레그램 가드레일 (`DevGuardTelegramAdapter`):**
-   - `APP_ENV !== 'prod'`에서는 호출자가 어떤 `chatId`(본사 `telegram_channels`의 `HQ`·`ALERT` 또는 지점별 `branches.telegram_chat_id` — 모두 환경변수 없이 DB에서만 관리)를 전달하더라도 **무조건 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트** 하며, 메시지 상단에 `[DEV]` / `[LOCAL]` 접두사와 원래 대상 지점명을 표기한다.
-   - `TELEGRAM_CHAT_ID_TEST`가 비어 있으면 발송을 생략하고 Dry-Run 로그만 출력한다.
+   - `APP_ENV !== 'prod'`에서는 호출자가 어떤 `chatId`(본사 `telegram_channels`의 `HQ`·`ALERT` 또는 지점별 `branches.telegram_chat_id` — 모두 환경변수 없이 DB에서만 관리)를 전달하더라도 **무조건 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트** 하며, 원본 메시지 앞에 `[DEV]` 접두어만 붙여 보낸다(원래 대상·환경 줄 없음 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절).
+   - `TELEGRAM_CHAT_ID_TEST`가 비어 있으면 발송을 생략하고(`telegram_logs.status = 'SKIPPED'`) 원래 대상 chat으로 폴백하지 않는다.
 
 ---
 
@@ -113,14 +113,14 @@ src/
 ├── server.ts                    # 엔트리포인트 (listen, 스케줄러 시작, Graceful Shutdown)
 ├── config/
 │   ├── env.ts                   # Zod 환경변수 스키마 검증 및 Fail-Fast 가드
-│   └── constants.ts             # 정책 상수 (보증금 구간, TTL 15분, 최대 79인 등)
+│   └── constants.ts             # 정책 상수 (보증금 구간, TTL 10분, 최대 79인 등)
 ├── infra/
 │   ├── db/
 │   │   ├── client.ts            # postgres/pg 풀 + Drizzle 인스턴스 + withTransaction()
 │   │   ├── schema/              # 테이블별 Drizzle 스키마 정의
 │   │   └── migrations/          # drizzle-kit 생성 SQL 마이그레이션
 │   ├── lock/
-│   │   └── advisory-lock.ts     # 64-bit pg_advisory_xact_lock / pg_try_advisory_lock 헬퍼
+│   │   └── advisory-lock.ts     # 64-bit pg_advisory_xact_lock 헬퍼 (배치 리더 락은 pg_try_advisory_xact_lock)
 │   ├── logger/
 │   │   └── pino.ts              # Pino 설정 + PII 자동 레닥션 경로 정의
 │   ├── context/
@@ -153,14 +153,14 @@ src/
 │   ├── holidays/                # public_holidays CRUD(ADMIN)·공공데이터포털 특일정보(getRestDeInfo) 동기화 — 읽기 전용 공공 API라 Port 없이 모듈 내부 클라이언트로 호출(DATA_GO_KR_SERVICE_KEY, 테스트는 응답 fixture 주입)
 │   ├── slots/                   # slot_defaults(지점 슬롯 목록), slot_overrides, 잔여 정원 계산(공휴일 일요일 영업시간 적용 포함)
 │   ├── reservations/            # 예약 생성·조회·변경·취소·노쇼, 비회원 토큰 관리
-│   ├── payments/                # PayPal 가승인·매입·해제, reservation_payments 관리
+│   ├── payments/                # PayPal 가승인·승인·해제, reservation_payments 관리
 │   ├── notifications/           # 고객 이메일(email_logs)·직원 텔레그램(telegram_logs, telegramStatus·emailBounceStatus 파생 계산)·예약 열람(reservation_reads)·콘솔 SSE(GET /api/v1/admin/events)·예약 알림 피드(activity_logs 기반, admin_users.activity_feed_seen_at)·본사 텔레그램 채널 설정(telegram_channels HQ/ALERT, ADMIN 전용)
 │   ├── templates/               # 자동 발송 코드 템플릿(로케일별 i18n 파일, en 폴백) 렌더링 + 직원 수동 mail_templates CRUD 및 치환 변수 렌더링
 │   ├── admin-auth/              # Google·Kakao OAuth, admin_sessions, 쿠키 인증
 │   ├── admin-users/             # 가입 승인·거절·재심사(허용 상태 전이표 검증, 그 외 409), RBAC, 지점 권한
 │   ├── analytics/               # 예약율·노쇼율·국가별 통계 읽기 전용 집계
 │   ├── audit/                   # activity_logs(changes_json) 기록 및 조회
-│   └── webhooks/                # PayPal(POST /webhooks/paypal) / Brevo(POST /webhooks/brevo) Webhook 수신·서명 검증·멱등 처리
+│   └── webhooks/                # PayPal(POST /api/v1/webhooks/paypal) / Brevo(POST /api/v1/webhooks/brevo) Webhook 수신·서명 검증·멱등 처리
 ├── jobs/                        # 내장 배치 스케줄러 (Advisory Leader Lock)
 │   ├── scheduler.ts
 │   ├── expire-pending-payments.job.ts
@@ -172,7 +172,8 @@ src/
 │   └── process-outbox.job.ts    # outbox_jobs 대기열 처리 (PayPal·메일·텔레그램 재시도)
 └── scripts/
     ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드(holiday_uses_sunday_hours는 jongno만 true) + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert (자동 발송 메일은 코드 템플릿이므로 시드 없음)
-    ├── migrate-legacy.ts        # Google Sheets → PostgreSQL 과거 데이터 1회 이관 (드라이런: 이상치·deposit_amount 분포/KRW 의심값 리포트 + Responses↔reservation 대조 미이관 행 출력, data-model.md 8.3절)
+    ├── migrate-legacy.ts        # Google Sheets CSV → PostgreSQL 과거 데이터 1회 이관 CLI (--dry-run|--apply, 드라이런: 이상치·deposit_amount 분포/KRW 의심값 리포트 + Responses↔reservation 대조 미이관 행 출력, data-model.md 8.3·8.4절)
+    ├── migrate-legacy-lib.ts    # 이관 본체(CSV 파서·정규화·적재·리포트)
     └── export-openapi.ts        # openapi.json 추출 CLI (CI drift 검사)
 ```
 
@@ -224,7 +225,7 @@ sequenceDiagram
     Client->>API: POST /api/v1/public/reservations (9인+, Idempotency-Key)
     Note over API: Turnstile 검증 (TX 밖)
     API->>PG: BEGIN TX + pg_advisory_xact_lock(slotKey·cust-email·cust-phone 정렬)
-    API->>PG: 고객 활성 예약 검사(있으면 409 ACTIVE_RESERVATION_EXISTS) + 잔여 슬롯 확인 + INSERT PENDING_PAYMENT (TTL 15분)
+    API->>PG: 고객 활성 예약 검사(있으면 409 ACTIVE_RESERVATION_EXISTS) + 잔여 슬롯 확인 + INSERT PENDING_PAYMENT (TTL 10분)
     API->>PG: COMMIT (락 즉시 해제)
     API->>PayPal: Create Order (intent=AUTHORIZE, TX 밖)
     PayPal-->>API: orderId
@@ -233,24 +234,26 @@ sequenceDiagram
 
     Client->>PayPal: 카드 입력 및 승인 (JS SDK)
     Client->>API: POST /api/v1/public/reservations/:code/paypal/authorize (Idempotency-Key)
-    API->>PG: 상태·TTL 사전 검증 (TX 밖 호출 전 확인)
-    API->>PayPal: Authorize Order (TX 밖)
-    PayPal-->>API: authorizationId, expiresAt(+29d)
-    API->>PG: BEGIN TX + version 낙관적 락 확인
+    API->>PG: 상태·TTL 사전 검증 (PayPal 호출 전)
 
-    alt 15분 TTL 내 정상 상태
+    alt 10분 TTL 내 정상 상태
+        API->>PayPal: Authorize Order (TX 밖)
+        PayPal-->>API: authorizationId, expiresAt(+29d)
+        API->>PG: BEGIN TX + version 낙관적 락 확인
         API->>PG: UPDATE reservations(CONFIRMED, AUTHORIZED, pending_expires_at=NULL)
         API->>PG: UPDATE reservation_payments(AUTHORIZED) + audit + outbox_jobs(확정 메일·텔레그램)
         API->>PG: COMMIT
         API--)Notify: process-outbox가 확정 이메일 + 직원 텔레그램 발송 (실패 시 재시도, 비롤백)
         API-->>Client: 200 OK
-    else 15분 TTL 만료 직후 지연 가승인 도착
-        API->>PG: 짧은 TX: outbox_jobs(PAYPAL_VOID) + audit 기록 (예약 확정 불가)
-        API--)PayPal: process-outbox가 보상 Void Authorization 실행
+    else 10분 TTL 만료 후 승인 요청 도착
+        Note over API,PayPal: PayPal Authorize 호출 안 함 (승인만 된 주문은 홀드 없음)
+        API->>PG: 예약·결제 행 EXPIRED 정리 + audit(PAYMENT_EXPIRE)
         API-->>Client: 409 Conflict (PAYMENT_TTL_EXPIRED)
+        Note over API,PayPal: 뒤늦은 PAYMENT.AUTHORIZATION.CREATED Webhook은 안전망으로 PAYPAL_VOID
     end
 ```
 
+- **결제 대기 홀드 재사용·이탈 해제:** `201` 응답의 `pendingToken`(`APP_SECRET` HMAC, 예약 ID 바인딩)을 `resumePendingToken`으로 다시 보내면 같은 TX 안에서 고객 식별 락 획득 후 기존 홀드를 `FOR UPDATE`로 잠그고, 정원을 본인 홀드 제외로 재검사한 뒤 제자리 갱신한다(`pending_expires_at` 유지). 금액이 바뀐 경우에만 TX 밖에서 새 PayPal 주문을 만들고 짧은 TX로 이전 `CREATED` 주문 `EXPIRED` + 새 결제 행 INSERT. `POST /public/reservations/:code/release`는 같은 토큰으로 TTL 만료와 같은 `EXPIRED` 전이 + SSE `RESERVATION_CHANGED`(`CANCELLED`)를 즉시 수행한다([reservation-api.md](../api/reservation-api.md) 4.3.1·4.3.2절).
 - **고객 승인 후 `/authorize` 호출 유실 대비 (서버 측 완결):** 고객이 PayPal에서 승인한 직후 탭을 닫거나 네트워크가 끊겨 위 `authorize` 호출이 도착하지 않을 수 있다. 백엔드는 PayPal `CHECKOUT.ORDER.APPROVED` Webhook을 수신하면 해당 주문의 예약이 아직 `PENDING_PAYMENT`(또는 `INCREMENTAL` 주문이 `CREATED`)이고 TTL 이내인 경우 **클라이언트 호출과 동일한 authorize 처리를 서버가 직접 수행** 한다. 두 경로는 같은 `PayPal-Request-Id`(`auth:{paymentId}`)와 결제 행 상태 검사로 멱등하게 수렴하며, 늦게 도착한 쪽은 이미 확정된 결과를 그대로 반환한다.
 
 ### 4.3 외부 호출 실패 및 비핵심 사이드이펙트 원칙
@@ -298,7 +301,7 @@ sequenceDiagram
 
 ### 5.2 `Idempotency-Key` 미들웨어
 
-예약 생성, 결제 가승인/매입/해제 등 중복 실행 시 이중 예약·이중 결제를 유발할 수 있는 변경 API는 `Idempotency-Key` 헤더를 지원(결제 관련 엔드포인트는 필수)한다.
+예약 생성, 결제 가승인/승인/해제 등 중복 실행 시 이중 예약·이중 결제를 유발할 수 있는 변경 API는 `Idempotency-Key` 헤더를 지원(결제 관련 엔드포인트는 필수)한다.
 
 1. `(key, scope)`를 `idempotency_keys`에 `INSERT ... ON CONFLICT DO NOTHING` (`status = 'IN_PROGRESS'`, `request_hash = SHA256(canonicalBody)`).
 2. 이미 레코드가 존재하면:
@@ -310,7 +313,7 @@ sequenceDiagram
 
 ### 5.3 `webhook_events` 기반 Webhook 멱등성
 
-PayPal(`POST /webhooks/paypal`) 및 Brevo(`POST /webhooks/brevo`) Webhook은 네트워크 재전송으로 동일 이벤트가 여러 번 도착할 수 있다.
+PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) Webhook은 네트워크 재전송으로 동일 이벤트가 여러 번 도착할 수 있다.
 
 1. 원문 바디(`rawBody`) 기반으로 제공사 서명 헤더를 우선 검증한다(실패 시 `401`/`400` 즉시 반환).
 2. `INSERT INTO webhook_events (provider, external_event_id, event_type, payload_json, status) VALUES (...) ON CONFLICT (provider, external_event_id) DO NOTHING`.
@@ -341,13 +344,16 @@ PayPal(`POST /webhooks/paypal`) 및 Brevo(`POST /webhooks/brevo`) Webhook은 네
 
 ### 6.1 리더 락 실행 규율
 
-- 각 배치 잡은 고유 64-bit 락 키(`hashtextextended('job:' || jobName, 0)`)로 `pg_try_advisory_lock`을 시도한다.
+- 각 배치 잡은 고유 64-bit 락 키(`hashtextextended('job:' || jobName, 0)`)로 **트랜잭션 범위** `pg_try_advisory_xact_lock`을 시도한다. 잡 실행 동안 트랜잭션이 커넥션 1개를 점유하므로 락 획득·해제가 항상 같은 세션에서 일어난다(세션 락 `pg_try_advisory_lock` + 별도 `pg_advisory_unlock` 호출은 풀에서 다른 커넥션에 배정되면 해제에 실패해 락이 누수되므로 사용하지 않는다).
 - 배포 전환 중 일시적으로 컨테이너가 2대 떠 있거나 향후 수평 확장되더라도 락을 획득한 **단 하나의 인스턴스만** 잡을 실행하고, 나머지는 즉시 스킵한다.
-- 잡 종료(`finally`) 시 `pg_advisory_unlock`을 호출하며, `SIGTERM` Graceful Shutdown 시 진행 중인 잡의 안전한 종료를 대기한다.
+- 잡 종료 시 트랜잭션 커밋·롤백과 함께 락이 자동 해제되며, `SIGTERM` Graceful Shutdown 시 진행 중인 잡의 안전한 종료를 대기한다.
+- **실패 경보:** 잡이 예외로 끝나면 알림 채널 `[시스템] 배치 실패`(`telegram_logs.event_type = 'BATCH_JOB_FAILED'`)를 보낸다. 매분 잡의 반복 실패로 인한 폭주를 막기 위해 잡별 1시간에 1회로 제한한다.
 
 - **놓친 실행 보정:** 일 단위 잡은 "실행 시각"이 아니라 "조건을 만족하는 미처리 대상"을 조회하는 멱등 쿼리로 작성한다. 배포·재시작으로 정해진 시각을 놓쳐도 서버 기동 직후 1회 즉시 실행하고 다음 주기에 남은 대상을 처리한다.
 
-### 6.2 정기 배치 잡 7종
+### 6.2 정기 배치 잡 8종
+
+> **실행 주기 구현:** 스케줄러는 고정 간격만 지원하므로 아래 "매일 HH:mm KST" 잡(`cleanup-expired-sessions`, `purge-rejected-users`, `anonymize-old-pii`, `purge-abandoned-holds`)과 `sync-public-holidays`는 **기동 직후 1회 + 1시간 간격** 으로 실행하고, 모든 쿼리를 "조건을 만족하는 미처리 대상"만 고르는 멱등 쿼리로 작성한다(같은 날 여러 번 실행돼도 결과 동일). `auto-void-visited-deposits`도 기동 직후 1회 실행한다. `sync-public-holidays`는 당월 1일 `05:00 KST` 이후 `SYSTEM` 행위자의 성공한 `HOLIDAY_SYNC` 기록이 없을 때만 당해·다음 해를 동기화하며 `DATA_GO_KR_SERVICE_KEY`가 없으면 건너뛴다. `purge-rejected-users`의 7일 리마인더는 직전 리마인더 발송 시각 기준으로 "그 뒤 7일을 넘긴 계정"만 모아 1건으로 보내므로 계정당 1회가 보장된다. `anonymize-old-pii`는 `reservation_payments.raw_payload`의 `payer`·`shipping`·`payee`·`name`·`address`·`phone`·`email_address` 키 값을 `"[MASKED]"`로 치환한다(거래 ID·금액 보존).
 
 | 잡 이름 | 실행 주기 | 대상 및 처리 로직 | 비고 |
 |---|---|---|---|
@@ -355,6 +361,7 @@ PayPal(`POST /webhooks/paypal`) 및 Brevo(`POST /webhooks/brevo`) Webhook은 네
 | `cleanup-expired-sessions` | 매일 `03:00 KST` | 만료(`expires_at`) 또는 철회(`revoked_at`) 후 **30일** 경과한 `admin_sessions` 물리 삭제 + 만료된 `idempotency_keys` 삭제 | 테이블 비대화 방지 |
 | `purge-rejected-users` | 매일 `03:15 KST` | **가입 대기 정리 및 거절 계정 삭제:** ① `approval_status = 'PENDING' AND created_at <= NOW() - INTERVAL '7 days'`이면서 직전 `USER_PENDING_REMINDER` 발송 이후 새로 7일을 넘긴 계정을 모아 알림 채널 `[업무]` 리마인더 1건 발송(`telegram_logs.event_type = 'USER_PENDING_REMINDER'`, `reservation_id = NULL`, 계정당 1회)<br>② `PENDING AND created_at <= NOW() - INTERVAL '30 days'` → `approval_status = 'REJECTED'`, `rejected_reason = '가입 승인 기한 만료(30일)'`, `rejected_at = NOW()` + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'USER_REJECT'`)<br>③ `REJECTED AND rejected_at < NOW() - INTERVAL '90 days'` → 해당 사용자가 행위자인 `activity_logs`(`actor_id = user.id`)의 `actor_email`·`actor_name`과 해당 사용자가 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹(`actor_id`·`target_id` 유지) 후 `admin_users` 물리 삭제(`user_oauth_accounts`·`admin_sessions` CASCADE) + `activity_logs`(`SYSTEM`, `PII_ANONYMIZE`) | 정본: [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 1.2절 |
 | `anonymize-old-pii` | 매일 `03:30 KST` | `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '1 year' AND anonymized_at IS NULL`인 예약(이관 과거 데이터 포함) 마스킹(`guest_name='MASKED'`, `guest_email='masked@deleted.local'`, `guest_phone=''`, `notes=NULL`, `manage_token_version=manage_token_version+1`, `anonymized_at=NOW()`) + 연관 `email_logs`·`activity_logs`(`changes_json`) JSONB PII 키 비식별화 | `reservation_payments`는 5년 증빙 보관 보호(`raw_payload` 내 불필요 PII만 제거) |
+| `purge-abandoned-holds` | 매일 (기동 직후 1회 + 1시간 간격) | `status = 'EXPIRED' AND updated_at < NOW() - 30일`(`ABANDONED_HOLD_RETENTION_DAYS`, `src/config/constants.ts`)이고 결제 행에 `authorization_id`가 없고 상태가 모두 `CREATED`/`EXPIRED`이며 지점 이동 연결이 없는 예약을 500건 단위 트랜잭션으로 삭제: `outbox_jobs`·`email_logs`·`reservation_payments` 명시 삭제 후 `reservations` 삭제(`telegram_logs`·`reservation_reads` CASCADE). 실행마다 Pino 구조화 로그 1줄(`{ job: 'purge-abandoned-holds', purged, cutoff }`) | 가승인 이력이 있으면 5년 결제 증빙 보관으로 제외. `activity_logs`·`webhook_events` 보관. 정본: [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 2.4절 |
 | `auto-void-visited-deposits` | 매일 `04:00 KST` | `reservations`에서 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '3 days'` 조회 → 방문일 +3일 내 노쇼 미처리 건을 정상 방문으로 판단해 해당 예약의 단일 활성 `AUTHORIZED` 결제 건에 대한 `PAYPAL_VOID` `outbox_jobs`를 기록(`request_key = void:{paymentId}` 유니크로 중복 생성 방지) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록 → 실제 PayPal `Void`(수수료 `$0`)와 `reservation_payments`(`VOIDED`, `penalty_rate = 0`, `voided_at`)·`deposit_status = 'VOIDED'` 반영은 `process-outbox`가 수행 | 현장 요청 시 콘솔 수동 즉시 `Void` 병행 가능. 실패 건은 `process-outbox` 백오프 재시도, `DEAD` 전환 시 알림 채널 `[시스템]` 경보 |
 | `process-outbox` | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`에서 `status IN ('PENDING','RUNNING') AND next_attempt_at <= NOW()`이고 점유가 만료된 작업을 `FOR UPDATE SKIP LOCKED`로 점유해 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송 실행. 성공 시 결과를 도메인 테이블·`email_logs`·`telegram_logs`에 반영하고 `DONE`, 일시 오류는 지수 백오프 재시도, 4xx 영구 오류·8회 초과는 `DEAD` + 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`) | 점유 만료된 PayPal 작업은 재호출 전 `GET` 조회로 실제 상태를 확인해 DB를 수렴(Split-brain 보정). `DEAD` 결제 작업은 `POST /admin/reservations/:id/deposit/retry`로 재큐잉. [data-model.md](./data-model.md) 3.5절 |
 | `sync-public-holidays` | 매년 12월 1일 `05:00 KST`(다음 해 적재) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화 — 임시공휴일·대체공휴일 반영; 12월 1일은 1회 실행으로 겸함) | 공공데이터포털 한국천문연구원 특일정보 `SpcdeInfoService/getRestDeInfo`(`DATA_GO_KR_SERVICE_KEY`)에서 `isHoliday = Y` 항목 조회 → `public_holidays`에 `source = 'API'` 행 UPSERT(`MANUAL` 행은 덮어쓰기·삭제 금지), 원본에서 사라진 `API` 행은 `is_active = false` 전환 → 변경 시 `activity_logs`(`HOLIDAY_SYNC`) 기록 + `SLOT_CHANGED` SSE 발행 | 실패 시 기존 행 유지 + 알림 채널 `[시스템]` 경보, 다음 실행에서 재시도. 콘솔 "지금 동기화"(`POST /admin/holidays/sync`)도 같은 로직 사용 |
@@ -384,5 +391,5 @@ flowchart LR
 | 테스트 계층 | 도구 / 환경 | 주요 검증 대상 |
 |---|---|---|
 | **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 보증금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일 + `holiday_uses_sunday_hours` 시 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
-| **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 7종 배치 잡·`outbox_jobs` 재시도 |
-| **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +3일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 매입(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |
+| **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 8종 배치 잡·`outbox_jobs` 재시도 |
+| **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +3일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |

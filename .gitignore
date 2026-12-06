@@ -2,5 +2,9 @@
 .env
 .env.*
 !.env.example
-seed/*.local.json
+seed/*.local.*
+seed/legacy/
 graphify-out/
+node_modules/
+dist/
+coverage/

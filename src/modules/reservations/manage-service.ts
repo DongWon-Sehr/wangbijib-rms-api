@@ -1,0 +1,765 @@
+import { randomUUID } from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import { PAYMENT_TTL_MS } from '../../config/constants.js';
+import type { Db } from '../../infra/db/client.js';
+import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
+import {
+  ConflictError,
+  DomainError,
+  NotFoundError,
+  ValidationError,
+} from '../../infra/http/errors.js';
+import { runIdempotent } from '../../infra/http/idempotency.js';
+import { issueManageToken, parseManageToken, verifyManageToken } from '../../infra/http/manage-token.js';
+import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
+import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
+import type { ClockPort } from '../../ports/clock.port.js';
+import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { writeActivityLog } from '../audit/activity-log.js';
+import { defaultDepositAction, enqueueDepositAction } from '../payments/deposit-actions.js';
+import { enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
+import {
+  enqueueReservationEventNotifications,
+  type NotificationRuntimeConfig,
+} from '../notifications/service.js';
+import { brandLogoUrl, formatDateEn, formatTime12, renderSystemEmail } from '../notifications/templates.js';
+import {
+  calcCancelPenaltyRate,
+  calcDepositUsd,
+  calcReauthorizationAmountUsd,
+  diffCalendarDays,
+  type PaymentTestDeposit,
+} from '../payments/policy.js';
+import {
+  addDaysYmd,
+  assertAvailabilityPreconditions,
+  formatKstDate,
+  kstDateTimeToUtc,
+  toHHMM,
+} from '../slots/policy.js';
+import {
+  findReservationByCode,
+  findReservationWithBranchById,
+  findUpcomingActiveReservationsByEmail,
+} from './manage-repo.js';
+import type {
+  CancelManageResponse,
+  LookupBody,
+  ManageReservationDetail,
+  PatchManageBody,
+  PatchManageResponse,
+  ReauthorizationReason,
+} from './manage-schemas.js';
+import { assertSlotBookable, normalizeGuestEmail, validateE164Phone } from './policy.js';
+import { loadSingleSlotBookabilityData } from './repo.js';
+
+const CANCEL_IDEMPOTENCY_SCOPE = 'POST:/api/v1/public/manage/:token/cancel';
+const NEUTRAL_RESEND_MESSAGE =
+  'If there are upcoming reservations for this email address, their management links have been sent to it.';
+
+export interface ManageServiceDeps {
+  db: Db;
+  manageTokenSecret: string;
+  bookingOrigin: string;
+  clock: ClockPort;
+  botProtection: BotProtectionPort;
+  payment?: PaymentProviderPort;
+  notifications?: NotificationRuntimeConfig;
+  paymentTestDeposit?: PaymentTestDeposit;
+}
+
+type LoadedReservation = NonNullable<Awaited<ReturnType<typeof findReservationWithBranchById>>>;
+
+const activeAuthorization = (payments: LoadedReservation['payments']) =>
+  payments.find((p) => p.status === 'AUTHORIZED') ?? null;
+
+const reservationSummary = (r: { reservationCode: string; guestName: string; pax: number }) =>
+  `${r.reservationCode} / ${r.guestName} (${r.pax})`;
+
+function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservationDetail {
+  const { reservation: r, branch: b, transferredToBranchNameI18n, payments } = loaded;
+  const modifyCutoffAt = new Date(r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000);
+  const cancelCutoffAt = new Date(r.reservedAt.getTime() - b.cancelCutoffMinutes * 60_000);
+  const isConfirmed = r.status === 'CONFIRMED';
+  const active = activeAuthorization(payments);
+  const totalAuthorizedAmountUsd = active ? Number(active.authorizedAmount) : 0;
+  const todayKst = formatKstDate(now);
+  const daysUntilVisit = diffCalendarDays(r.reservedDate, todayKst);
+  const penaltyRate = calcCancelPenaltyRate(r.reservedDate, todayKst);
+  const penaltyAmountUsd = Number(((totalAuthorizedAmountUsd * penaltyRate) / 100).toFixed(2));
+
+  return {
+    reservationCode: r.reservationCode,
+    version: r.version,
+    branch: {
+      id: b.id,
+      slug: b.slug,
+      nameI18n: b.nameI18n,
+      address: b.address,
+      googleMapLink: b.googleMapLink,
+      maxPax: b.maxPax,
+      bookingCutoffHours: b.bookingCutoffHours,
+      modifyCutoffMinutes: b.modifyCutoffMinutes,
+      cancelCutoffMinutes: b.cancelCutoffMinutes,
+      maxAdvanceDays: b.maxAdvanceDays,
+    },
+    reservedDate: r.reservedDate,
+    slotTime: toHHMM(r.slotTime),
+    pax: r.pax,
+    guestName: r.guestName,
+    guestEmail: r.guestEmail,
+    guestPhone: r.guestPhone,
+    notes: r.notes,
+    status: r.status,
+    depositStatus: r.depositStatus,
+    totalAuthorizedAmountUsd,
+    depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
+    payments: payments.map((p) => ({
+      id: p.id,
+      paymentKind: p.paymentKind,
+      currency: p.currency,
+      authorizedAmountUsd: Number(p.authorizedAmount),
+      capturedAmountUsd: p.capturedAmount != null ? Number(p.capturedAmount) : null,
+      status: p.status,
+      expiresAt: p.expiresAt ? p.expiresAt.toISOString() : null,
+    })),
+    cancellationPreview:
+      isConfirmed && r.depositStatus === 'AUTHORIZED' && active
+        ? {
+            tier:
+              daysUntilVisit >= 3 ? 'D3_OR_EARLIER' : daysUntilVisit === 2 ? 'D2' : daysUntilVisit === 1 ? 'D1' : 'SAME_DAY',
+            penaltyRate,
+            penaltyAmountUsd,
+            releaseAmountUsd: Number((totalAuthorizedAmountUsd - penaltyAmountUsd).toFixed(2)),
+          }
+        : null,
+    transferredTo: transferredToBranchNameI18n ? { branchNameI18n: transferredToBranchNameI18n } : null,
+    canModify: isConfirmed && now.getTime() <= modifyCutoffAt.getTime(),
+    canCancel: isConfirmed && now.getTime() <= cancelCutoffAt.getTime(),
+    modifyCutoffAt: modifyCutoffAt.toISOString(),
+    cancelCutoffAt: cancelCutoffAt.toISOString(),
+  };
+}
+
+function invalidManageTokenError() {
+  return new NotFoundError('Invalid or expired management link.', 'INVALID_MANAGE_TOKEN');
+}
+
+export async function getManageReservation(
+  deps: ManageServiceDeps,
+  token: string,
+): Promise<ManageReservationDetail> {
+  const parsed = parseManageToken(token);
+  if (!parsed) throw invalidManageTokenError();
+
+  const loaded = await findReservationWithBranchById(deps.db, parsed.reservationId);
+  if (
+    !loaded ||
+    !verifyManageToken(
+      deps.manageTokenSecret,
+      token,
+      loaded.reservation.id,
+      loaded.reservation.manageTokenVersion,
+    )
+  ) {
+    throw invalidManageTokenError();
+  }
+
+  return buildManageDetail(loaded, deps.clock.now());
+}
+
+export async function patchManageReservation(
+  deps: ManageServiceDeps,
+  token: string,
+  body: PatchManageBody,
+): Promise<PatchManageResponse['data']> {
+  const parsed = parseManageToken(token);
+  if (!parsed) throw invalidManageTokenError();
+
+  const now = deps.clock.now();
+  const normalizedNewEmail = body.guestEmail !== undefined ? normalizeGuestEmail(body.guestEmail) : undefined;
+
+  const outcome = await deps.db.transaction(async (tx) => {
+    const loaded = await findReservationWithBranchById(tx, parsed.reservationId);
+    if (
+      !loaded ||
+      !verifyManageToken(
+        deps.manageTokenSecret,
+        token,
+        loaded.reservation.id,
+        loaded.reservation.manageTokenVersion,
+      )
+    ) {
+      throw invalidManageTokenError();
+    }
+
+    const { reservation: r, branch: b } = loaded;
+    if (r.status !== 'CONFIRMED') {
+      throw new ConflictError(
+        'RESERVATION_NOT_MODIFIABLE',
+        'Only confirmed reservations can be modified.',
+      );
+    }
+    if (r.version !== body.version) {
+      throw new ConflictError(
+        'VERSION_CONFLICT',
+        'Reservation was modified by another request. Please reload and try again.',
+      );
+    }
+
+    const nextDate = body.reservedDate ?? r.reservedDate;
+    const nextSlotSec = body.slotTime ? `${body.slotTime}:00` : r.slotTime;
+    const nextPax = body.pax ?? r.pax;
+    const nextNotes =
+      body.notes === undefined ? r.notes : body.notes?.trim() ? body.notes.trim() : null;
+    const emailChanged = normalizedNewEmail !== undefined && normalizedNewEmail !== r.guestEmail;
+    const dateChanged = nextDate !== r.reservedDate;
+    const slotChanged = dateChanged || nextSlotSec !== r.slotTime;
+    const nonEmailChanged = slotChanged || nextPax !== r.pax || nextNotes !== r.notes;
+
+    // reservation-api.md 4.6: email-only edit is allowed until visit time; other edits enforce modifyCutoffMinutes.
+    if (nonEmailChanged) {
+      const modifyCutoffAt = r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000;
+      if (now.getTime() > modifyCutoffAt) {
+        throw new ConflictError(
+          'CUTOFF_EXCEEDED',
+          `Modifications must be made at least ${b.modifyCutoffMinutes} minutes before the visit time.`,
+        );
+      }
+    } else if (emailChanged && now.getTime() >= r.reservedAt.getTime()) {
+      throw new ConflictError('CUTOFF_EXCEEDED', 'Past reservations cannot be modified.');
+    }
+
+    // payment-and-deposit-policy.md 3.4 / 4.2 / 5: deposit reauthorization (replacement) decision.
+    const active = activeAuthorization(loaded.payments);
+    const currentAuthorizedUsd = active ? Number(active.authorizedAmount) : 0;
+    if (dateChanged && active && diffCalendarDays(r.reservedDate, formatKstDate(now)) <= 2) {
+      throw new ConflictError(
+        'MODIFY_RESTRICTED_PENALTY_WINDOW',
+        'Date changes are not available within 2 days of a visit with a deposit hold. Please contact the restaurant.',
+      );
+    }
+    const paxReauth = nextPax > r.pax && calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > currentAuthorizedUsd;
+    // The hold must outlive the no-show window: the (newDate + 3d) 04:00 KST auto-void runs before expiry.
+    const dateReauth =
+      dateChanged &&
+      active?.expiresAt != null &&
+      kstDateTimeToUtc(addDaysYmd(nextDate, 3), '04:00') > active.expiresAt;
+    const reauthorizationReason: ReauthorizationReason | null =
+      paxReauth && dateReauth ? 'BOTH' : paxReauth ? 'PAX_INCREASE' : dateReauth ? 'DATE_EXPIRY' : null;
+    if (reauthorizationReason && emailChanged) {
+      throw new ValidationError(
+        'Please change your email separately from changes that require a new deposit authorization.',
+        { field: 'guestEmail' },
+      );
+    }
+
+    if (slotChanged || nextPax !== r.pax) {
+      assertAvailabilityPreconditions({
+        now,
+        branchSlug: b.slug,
+        date: nextDate,
+        pax: nextPax,
+        branch: b,
+      });
+    }
+
+    if (slotChanged) {
+      await acquireAdvisoryLocks(tx, [
+        slotLockKey(b.id, r.reservedDate, r.slotTime),
+        slotLockKey(b.id, nextDate, nextSlotSec),
+      ]);
+
+      const slotData = await loadSingleSlotBookabilityData(tx, b.id, nextDate, nextSlotSec, now);
+      assertSlotBookable({
+        now,
+        branchSlug: b.slug,
+        reservedDate: nextDate,
+        slotTime: nextSlotSec,
+        bookingCutoffHours: b.bookingCutoffHours,
+        holidayUsesSundayHours: b.holidayUsesSundayHours,
+        ...slotData,
+      });
+    }
+
+    if (reauthorizationReason) {
+      // Two-phase commit: the confirmed reservation is untouched until authorize-additional succeeds.
+      return {
+        kind: 'REAUTH' as const,
+        reservation: r,
+        branch: b,
+        reauthorizationReason,
+        currentAuthorizedUsd,
+        newDepositAmountUsd: calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd, r.guestEmail, deps.paymentTestDeposit),
+        pendingChanges: {
+          reservedDate: nextDate,
+          slotTime: toHHMM(nextSlotSec),
+          pax: nextPax,
+          notes: nextNotes,
+        },
+      };
+    }
+
+    const nextTokenVersion = emailChanged ? r.manageTokenVersion + 1 : r.manageTokenVersion;
+    const [updated] = await tx
+      .update(reservations)
+      .set({
+        reservedDate: nextDate,
+        slotTime: nextSlotSec,
+        pax: nextPax,
+        notes: nextNotes,
+        guestEmail: emailChanged ? normalizedNewEmail : r.guestEmail,
+        manageTokenVersion: nextTokenVersion,
+        version: r.version + 1,
+        updatedAt: now,
+      })
+      .where(and(eq(reservations.id, r.id), eq(reservations.version, body.version)))
+      .returning();
+
+    if (!updated) {
+      throw new ConflictError(
+        'VERSION_CONFLICT',
+        'Reservation was modified by another request. Please reload and try again.',
+      );
+    }
+
+    if (emailChanged || nonEmailChanged) {
+      // policy 3.4: any version change invalidates a pending replacement order.
+      await expirePendingReplacementOrders(tx, r.id, now);
+
+      const changes: Record<string, { before: unknown; after: unknown }> = {};
+      if (dateChanged) changes.reservedDate = { before: r.reservedDate, after: nextDate };
+      if (nextSlotSec !== r.slotTime) {
+        changes.slotTime = { before: toHHMM(r.slotTime), after: toHHMM(nextSlotSec) };
+      }
+      if (nextPax !== r.pax) changes.pax = { before: r.pax, after: nextPax };
+      if (nextNotes !== r.notes) changes.notes = { before: r.notes, after: nextNotes };
+      if (emailChanged) changes.guestEmail = { before: r.guestEmail, after: normalizedNewEmail };
+      await writeActivityLog(tx, {
+        actorType: 'GUEST',
+        actorEmail: updated.guestEmail,
+        actorName: updated.guestName,
+        action: 'RESERVATION_UPDATE',
+        targetType: 'RESERVATION',
+        targetId: updated.id,
+        targetSummary: reservationSummary(updated),
+        changes,
+        details: nonEmailChanged ? 'Guest self-service modification' : 'Guest self-service email change',
+      });
+    }
+
+    if (deps.notifications && (emailChanged || nonEmailChanged)) {
+      await enqueueReservationEventNotifications(tx, deps.notifications, {
+        reservation: updated,
+        branch: b,
+        emailTemplate: emailChanged ? 'BOOKING_CONFIRMED' : 'BOOKING_MODIFIED',
+        telegramTag: '[변경]',
+        sendTelegram: nonEmailChanged,
+      });
+    }
+
+    const detail = buildManageDetail({ ...loaded, reservation: updated }, now);
+    const newManageToken = emailChanged
+      ? issueManageToken(deps.manageTokenSecret, updated.id, updated.manageTokenVersion)
+      : null;
+
+    return {
+      kind: 'APPLIED' as const,
+      response: {
+        ...detail,
+        requiresAdditionalDeposit: false as const,
+        manageToken: newManageToken,
+      },
+      updated,
+      branch: b,
+      emailChanged,
+      nonEmailChanged,
+    };
+  });
+
+  if (outcome.kind === 'REAUTH') return createReauthorizationOrder(deps, outcome, now);
+
+  if (deps.notifications && (outcome.emailChanged || outcome.nonEmailChanged)) {
+    triggerOutboxImmediate(deps.notifications.outbox);
+    deps.notifications.outbox.eventBus.emit({
+      type: 'RESERVATION_CHANGED',
+      branchId: outcome.branch.id,
+      reservationId: outcome.updated.id,
+      changeType: 'UPDATED',
+      occurredAt: now.toISOString(),
+    });
+  }
+
+  return outcome.response;
+}
+
+async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservationId: string, now: Date) {
+  await tx
+    .update(reservationPayments)
+    .set({ status: 'EXPIRED', updatedAt: now })
+    .where(
+      and(
+        eq(reservationPayments.reservationId, reservationId),
+        eq(reservationPayments.paymentKind, 'INCREMENTAL'),
+        eq(reservationPayments.status, 'CREATED'),
+      ),
+    );
+}
+
+// reservation-api.md 4.6 Case B: create the INCREMENTAL replacement order outside the DB transaction.
+async function createReauthorizationOrder(
+  deps: ManageServiceDeps,
+  plan: {
+    reservation: LoadedReservation['reservation'];
+    branch: LoadedReservation['branch'];
+    reauthorizationReason: ReauthorizationReason;
+    currentAuthorizedUsd: number;
+    newDepositAmountUsd: number;
+    pendingChanges: { reservedDate: string; slotTime: string; pax: number; notes: string | null };
+  },
+  now: Date,
+): Promise<PatchManageResponse['data']> {
+  const { reservation: r, branch: b, newDepositAmountUsd } = plan;
+  if (!deps.payment) {
+    throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'Payment provider is not configured.');
+  }
+  let order: Awaited<ReturnType<PaymentProviderPort['createOrder']>>;
+  try {
+    order = await deps.payment.createOrder({
+      amountUsd: newDepositAmountUsd,
+      referenceId: r.reservationCode,
+      description: `Wangbijib ${b.nameI18n.en} Deposit (${plan.pendingChanges.pax} guests)`,
+      requestId: `order-inc:${r.id}:${randomUUID()}`,
+    });
+  } catch {
+    throw new DomainError(
+      502,
+      'PAYMENT_PROVIDER_ERROR',
+      'Failed to initialize PayPal deposit checkout. Please try again.',
+    );
+  }
+
+  const paymentExpiresAt = new Date(now.getTime() + PAYMENT_TTL_MS);
+  await deps.db.transaction(async (tx) => {
+    // policy 3.4: at most one pending replacement order per reservation (unique partial index).
+    // Row lock serializes concurrent PATCHes so the later one replaces the earlier pending order.
+    await tx.select({ id: reservations.id }).from(reservations).where(eq(reservations.id, r.id)).for('update');
+    await expirePendingReplacementOrders(tx, r.id, now);
+    await tx.insert(reservationPayments).values({
+      reservationId: r.id,
+      provider: 'paypal',
+      paymentKind: 'INCREMENTAL',
+      orderId: order.orderId,
+      authorizedAmount: newDepositAmountUsd.toFixed(2),
+      currency: 'USD',
+      status: 'CREATED',
+      pendingChangesJson: plan.pendingChanges,
+      baseVersion: r.version,
+      pendingExpiresAt: paymentExpiresAt,
+      rawPayload: order.raw ?? null,
+    });
+  });
+
+  return {
+    requiresAdditionalDeposit: true as const,
+    reauthorizationReason: plan.reauthorizationReason,
+    reservationCode: r.reservationCode,
+    currentAuthorizedTotalUsd: plan.currentAuthorizedUsd,
+    newDepositAmountUsd,
+    paymentExpiresAt: paymentExpiresAt.toISOString(),
+    pendingChanges: plan.pendingChanges,
+    paypal: {
+      orderId: order.orderId,
+      currency: 'USD' as const,
+      amount: newDepositAmountUsd.toFixed(2),
+    },
+  };
+}
+
+export async function cancelManageReservation(
+  deps: ManageServiceDeps,
+  token: string,
+  idempotencyKey: string,
+  reason?: string,
+): Promise<CancelManageResponse> {
+  const parsed = parseManageToken(token);
+  if (!parsed) throw invalidManageTokenError();
+
+  const now = deps.clock.now();
+  const normalizedReason = reason?.trim() ? reason.trim() : null;
+
+  const result = await runIdempotent<CancelManageResponse>({
+    db: deps.db,
+    key: idempotencyKey,
+    scope: `${CANCEL_IDEMPOTENCY_SCOPE}:${parsed.reservationId}`,
+    payload: { reservationId: parsed.reservationId, reason: normalizedReason },
+    now,
+    run: async () => {
+      const cancelled = await deps.db.transaction(async (tx) => {
+        const loaded = await findReservationWithBranchById(tx, parsed.reservationId);
+        if (
+          !loaded ||
+          !verifyManageToken(
+            deps.manageTokenSecret,
+            token,
+            loaded.reservation.id,
+            loaded.reservation.manageTokenVersion,
+          )
+        ) {
+          throw invalidManageTokenError();
+        }
+
+        const { reservation: r, branch: b } = loaded;
+        if (r.status === 'CANCELLED') {
+          throw new ConflictError('ALREADY_CANCELLED', 'This reservation is already cancelled.');
+        }
+        if (r.status !== 'CONFIRMED') {
+          throw new ConflictError(
+            'RESERVATION_NOT_CANCELLABLE',
+            'Only confirmed reservations can be cancelled.',
+          );
+        }
+
+        const cancelCutoffAt = r.reservedAt.getTime() - b.cancelCutoffMinutes * 60_000;
+        if (now.getTime() > cancelCutoffAt) {
+          throw new ConflictError(
+            'CUTOFF_EXCEEDED',
+            `Cancellations must be made at least ${b.cancelCutoffMinutes} minute(s) before the visit time.`,
+          );
+        }
+
+        // payment-and-deposit-policy.md 4.1: KST calendar-day penalty on the single active hold.
+        const active = r.depositStatus === 'AUTHORIZED' ? activeAuthorization(loaded.payments) : null;
+        const authorizedUsd = active ? Number(active.authorizedAmount) : 0;
+        const penaltyRate = active ? calcCancelPenaltyRate(r.reservedDate, formatKstDate(now)) : 0;
+        const capturedAmountUsd = Number(((authorizedUsd * penaltyRate) / 100).toFixed(2));
+        const releasedAmountUsd = Number((authorizedUsd - capturedAmountUsd).toFixed(2));
+
+        const [updated] = await tx
+          .update(reservations)
+          .set({
+            status: 'CANCELLED',
+            cancelReason: normalizedReason,
+            cancelledAt: now,
+            version: r.version + 1,
+            updatedAt: now,
+          })
+          .where(and(eq(reservations.id, r.id), eq(reservations.status, 'CONFIRMED')))
+          .returning();
+
+        if (!updated) {
+          throw new ConflictError('ALREADY_CANCELLED', 'This reservation is already cancelled.');
+        }
+
+        // Cancellation and the PayPal outbox job commit together; PayPal runs right after commit.
+        if (active?.authorizationId) {
+          await expirePendingReplacementOrders(tx, r.id, now);
+          // Void with a cancellation sends no DEPOSIT_VOIDED (BOOKING_CANCELLED covers it); capture sends DEPOSIT_CAPTURED.
+          await enqueueDepositAction(tx, {
+            reservationId: r.id,
+            branchId: r.branchId,
+            payment: active,
+            action: defaultDepositAction(penaltyRate),
+            captureReason: penaltyRate === 50 ? 'LATE_CANCEL_50' : 'LATE_CANCEL_100',
+            now,
+          });
+        }
+
+        await writeActivityLog(tx, {
+          actorType: 'GUEST',
+          actorEmail: updated.guestEmail,
+          actorName: updated.guestName,
+          action: 'RESERVATION_CANCEL',
+          targetType: 'RESERVATION',
+          targetId: updated.id,
+          targetSummary: reservationSummary(updated),
+          changes: {
+            status: { before: r.status, after: 'CANCELLED' },
+            ...(active ? { deposit: { penaltyRate, capturedAmountUsd, releasedAmountUsd } } : {}),
+          },
+          details: normalizedReason ?? 'Guest self-service cancellation',
+        });
+        if (deps.notifications) {
+          await enqueueReservationEventNotifications(tx, deps.notifications, {
+            reservation: updated,
+            branch: b,
+            emailTemplate: 'BOOKING_CANCELLED',
+            telegramTag: '[취소]',
+            penaltyRate,
+            penaltyAmountUsd: capturedAmountUsd,
+            releaseAmountUsd: releasedAmountUsd,
+          });
+        }
+        return {
+          updated,
+          branch: b,
+          paymentId: active?.authorizationId ? active.id : null,
+          penaltyRate,
+          capturedAmountUsd,
+          releasedAmountUsd,
+        };
+      });
+
+      // Run PayPal right after commit (the batch may also send the queued cancellation mail).
+      // Customer always gets 200; a failed PayPal call stays queued for process-outbox (RETRYING).
+      let depositStatus = cancelled.updated.depositStatus;
+      let depositProcessing: 'COMPLETED' | 'RETRYING' = 'COMPLETED';
+      if (cancelled.paymentId) {
+        if (deps.notifications) {
+          await processOutboxBatch(deps.notifications.outbox, 10, { reservationId: cancelled.updated.id }).catch(() => undefined);
+        }
+        const [after] = await deps.db
+          .select({ payStatus: reservationPayments.status, depositStatus: reservations.depositStatus })
+          .from(reservationPayments)
+          .innerJoin(reservations, eq(reservations.id, reservationPayments.reservationId))
+          .where(eq(reservationPayments.id, cancelled.paymentId))
+          .limit(1);
+        depositStatus = after?.depositStatus ?? depositStatus;
+        depositProcessing =
+          after && ['VOIDED', 'CAPTURED', 'CAPTURE_DECLINED'].includes(after.payStatus) ? 'COMPLETED' : 'RETRYING';
+      }
+
+      if (deps.notifications) {
+        triggerOutboxImmediate(deps.notifications.outbox);
+        deps.notifications.outbox.eventBus.emit({
+          type: 'RESERVATION_CHANGED',
+          branchId: cancelled.branch.id,
+          reservationId: cancelled.updated.id,
+          changeType: 'CANCELLED',
+          occurredAt: now.toISOString(),
+        });
+      }
+
+      return {
+        status: 200,
+        body: {
+          data: {
+            reservationCode: cancelled.updated.reservationCode,
+            status: 'CANCELLED',
+            depositStatus,
+            penaltyRate: cancelled.penaltyRate,
+            capturedAmountUsd: cancelled.capturedAmountUsd,
+            releasedAmountUsd: cancelled.releasedAmountUsd,
+            depositProcessing,
+            cancelledAt: (cancelled.updated.cancelledAt ?? now).toISOString(),
+          },
+        },
+      };
+    },
+  });
+
+  return result.body;
+}
+
+export async function resendManageLinks(
+  deps: ManageServiceDeps,
+  input: { guestEmail: string; turnstileToken: string; remoteIp?: string; withinCooldown: boolean },
+): Promise<{ message: string; matchedCount: number }> {
+  const verified = await deps.botProtection.verify(input.turnstileToken, input.remoteIp);
+  if (!verified.ok) {
+    throw new ValidationError(
+      'Bot verification failed.',
+      verified.errorCodes ? { errorCodes: verified.errorCodes } : undefined,
+      'TURNSTILE_FAILED',
+    );
+  }
+
+  if (input.withinCooldown) {
+    return { message: NEUTRAL_RESEND_MESSAGE, matchedCount: 0 };
+  }
+
+  const normalizedEmail = normalizeGuestEmail(input.guestEmail);
+  const upcoming = await findUpcomingActiveReservationsByEmail(
+    deps.db,
+    normalizedEmail,
+    deps.clock.now(),
+  );
+
+  if (upcoming.length > 0 && deps.notifications) {
+    const first = upcoming[0]!;
+    const base = deps.bookingOrigin.replace(/\/$/, '');
+    const rendered = renderSystemEmail('MANAGE_LINK_RESEND', {
+      customerName: first.guestName,
+      pax: first.pax,
+      reservationCode: first.reservationCode,
+      reservationDate: formatDateEn(first.reservedDate),
+      reservationTime: formatTime12(toHHMM(first.slotTime)),
+      branchNameEn: first.branchNameEn,
+      branchAddress: first.branchAddress,
+      logoUrl: brandLogoUrl(base),
+      extraReservations: upcoming.map((u) => {
+        const tok = issueManageToken(deps.manageTokenSecret, u.id, u.manageTokenVersion);
+        return {
+          reservationCode: u.reservationCode,
+          branchNameEn: u.branchNameEn,
+          reservationDate: formatDateEn(u.reservedDate),
+          reservationTime: formatTime12(toHHMM(u.slotTime)),
+          pax: u.pax,
+          manageUrl: `${base}/r/${tok}`,
+        };
+      }),
+    });
+    await enqueueOutboxJob(deps.db, {
+      jobType: 'EMAIL_SEND',
+      reservationId: first.id,
+      payload: {
+        to: normalizedEmail,
+        subject: rendered.subject,
+        html: rendered.html,
+        systemTemplateCode: 'MANAGE_LINK_RESEND',
+        tags: ['MANAGE_LINK_RESEND'],
+      },
+    });
+    triggerOutboxImmediate(deps.notifications.outbox);
+  }
+
+  return { message: NEUTRAL_RESEND_MESSAGE, matchedCount: upcoming.length };
+}
+
+export async function lookupManageReservation(
+  deps: ManageServiceDeps,
+  body: LookupBody,
+  remoteIp?: string,
+): Promise<{ manageToken: string; manageUrl: string }> {
+  const hasEmail = Boolean(body.guestEmail);
+  const hasPhone = Boolean(body.guestPhone);
+  if (hasEmail === hasPhone) {
+    throw new ValidationError(
+      'Provide exactly one of guestEmail or guestPhone.',
+      { field: 'guestEmail' },
+    );
+  }
+
+  const normalizedEmail = body.guestEmail ? normalizeGuestEmail(body.guestEmail) : undefined;
+  const normalizedPhone = body.guestPhone ? validateE164Phone(body.guestPhone) : undefined;
+  const normalizedCode = body.reservationCode.trim().toUpperCase();
+
+  const verified = await deps.botProtection.verify(body.turnstileToken, remoteIp);
+  if (!verified.ok) {
+    throw new ValidationError(
+      'Bot verification failed.',
+      verified.errorCodes ? { errorCodes: verified.errorCodes } : undefined,
+      'TURNSTILE_FAILED',
+    );
+  }
+
+  const row = await findReservationByCode(deps.db, normalizedCode);
+  const matched =
+    row !== null &&
+    ((normalizedEmail !== undefined && row.guestEmail.toLowerCase() === normalizedEmail) ||
+      (normalizedPhone !== undefined && row.guestPhone === normalizedPhone));
+
+  if (!matched) {
+    throw new NotFoundError(
+      'No reservation matched the provided details.',
+      'RESERVATION_LOOKUP_FAILED',
+    );
+  }
+
+  const manageToken = issueManageToken(deps.manageTokenSecret, row.id, row.manageTokenVersion);
+  const base = deps.bookingOrigin.replace(/\/$/, '');
+  return {
+    manageToken,
+    manageUrl: `${base}/r/${manageToken}`,
+  };
+}

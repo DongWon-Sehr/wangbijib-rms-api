@@ -1,0 +1,139 @@
+import {
+  boolean,
+  index,
+  jsonb,
+  pgTable,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
+import { reservations } from './reservations.js';
+
+export const EMAIL_LOG_STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'] as const;
+export type EmailLogStatus = (typeof EMAIL_LOG_STATUSES)[number];
+
+export const TELEGRAM_TARGET_TYPES = ['BRANCH', 'HQ', 'ALERT'] as const;
+export type TelegramTargetType = (typeof TELEGRAM_TARGET_TYPES)[number];
+
+export const TELEGRAM_LOG_STATUSES = ['SENT', 'FAILED', 'SKIPPED'] as const;
+export type TelegramLogStatus = (typeof TELEGRAM_LOG_STATUSES)[number];
+
+export const WEBHOOK_PROVIDERS = ['paypal', 'brevo'] as const;
+export type WebhookProvider = (typeof WEBHOOK_PROVIDERS)[number];
+
+export const WEBHOOK_STATUSES = ['RECEIVED', 'PROCESSED', 'IGNORED', 'FAILED'] as const;
+export type WebhookStatus = (typeof WEBHOOK_STATUSES)[number];
+
+export const OUTBOX_JOB_TYPES = [
+  'PAYPAL_VOID',
+  'PAYPAL_CAPTURE',
+  'PAYPAL_REFUND',
+  'EMAIL_SEND',
+  'TELEGRAM_SEND',
+] as const;
+export type OutboxJobType = (typeof OUTBOX_JOB_TYPES)[number];
+
+export const OUTBOX_JOB_STATUSES = ['PENDING', 'RUNNING', 'DONE', 'DEAD'] as const;
+export type OutboxJobStatus = (typeof OUTBOX_JOB_STATUSES)[number];
+
+export const mailTemplates = pgTable('mail_templates', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  subject: text('subject').notNull(),
+  bodyHtml: text('body_html').notNull(),
+  requiresAltBranch: boolean('requires_alt_branch').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const emailLogs = pgTable(
+  'email_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    reservationId: uuid('reservation_id').references(() => reservations.id, {
+      onDelete: 'set null',
+    }),
+    templateId: uuid('template_id').references(() => mailTemplates.id, {
+      onDelete: 'set null',
+    }),
+    systemTemplateCode: text('system_template_code'),
+    recipientEmail: text('recipient_email').notNull(),
+    subject: text('subject').notNull(),
+    provider: text('provider').notNull().default('brevo'),
+    providerMessageId: text('provider_message_id'),
+    status: text('status').$type<EmailLogStatus>().notNull(),
+    errorMessage: text('error_message'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    bouncedAt: timestamp('bounced_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_email_logs_res_recipient_created').on(
+      t.reservationId,
+      t.recipientEmail,
+      t.createdAt,
+    ),
+    index('idx_email_logs_provider_msg_id').on(t.providerMessageId),
+  ],
+);
+
+export const telegramLogs = pgTable(
+  'telegram_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    reservationId: uuid('reservation_id').references(() => reservations.id, {
+      onDelete: 'cascade',
+    }),
+    targetType: text('target_type').$type<TelegramTargetType>().notNull(),
+    chatId: text('chat_id').notNull(),
+    eventType: text('event_type').notNull(),
+    status: text('status').$type<TelegramLogStatus>().notNull(),
+    errorMessage: text('error_message'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_telegram_logs_res_created').on(t.reservationId, t.createdAt)],
+);
+
+export const webhookEvents = pgTable(
+  'webhook_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    provider: text('provider').$type<WebhookProvider>().notNull(),
+    externalEventId: text('external_event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    payloadJson: jsonb('payload_json').$type<Record<string, unknown>>().notNull(),
+    status: text('status').$type<WebhookStatus>().notNull().default('RECEIVED'),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('uq_webhook_events_provider_ext').on(t.provider, t.externalEventId)],
+);
+
+export const outboxJobs = pgTable(
+  'outbox_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    jobType: text('job_type').$type<OutboxJobType>().notNull(),
+    reservationId: uuid('reservation_id'),
+    paymentId: uuid('payment_id'),
+    payloadJson: jsonb('payload_json').$type<Record<string, unknown>>().notNull(),
+    requestKey: text('request_key').notNull().unique(),
+    status: text('status').$type<OutboxJobStatus>().notNull().default('PENDING'),
+    attempts: smallint('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_outbox_jobs_status_next').on(t.status, t.nextAttemptAt),
+    // data-model.md 3.5: per-reservation lookups (telegramStatus derivation, deposit job state).
+    index('idx_outbox_jobs_reservation').on(t.reservationId, t.createdAt.desc()),
+  ],
+);

@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { EnvError, loadEnv } from './env.js';
+import { fixtureEnvSource } from './fixture-env.js';
+
+describe('loadEnv', () => {
+  it('parses a valid local env with defaults', () => {
+    const env = loadEnv(fixtureEnvSource);
+    expect(env.PORT).toBe(3000);
+    expect(env.TRUST_PROXY).toBe(false);
+    expect(env.EMAIL_DRY_RUN).toBe(true);
+  });
+
+  it('parses booleans', () => {
+    const env = loadEnv({ ...fixtureEnvSource, TRUST_PROXY: 'true' });
+    expect(env.TRUST_PROXY).toBe(true);
+  });
+
+  it('fails when APP_SECRET is shorter than 32 chars', () => {
+    expect(() => loadEnv({ ...fixtureEnvSource, APP_SECRET: 'short' })).toThrow(EnvError);
+  });
+
+  it('blocks PAYPAL_ENV=live outside prod', () => {
+    expect(() => loadEnv({ ...fixtureEnvSource, APP_ENV: 'dev', PAYPAL_ENV: 'live' })).toThrow(/only allowed/);
+  });
+
+  it('requires prod secrets when APP_ENV=prod', () => {
+    expect(() => loadEnv({ ...fixtureEnvSource, APP_ENV: 'prod' })).toThrow(
+      /PAYPAL_WEBHOOK_ID, EMAIL_API_KEY, EMAIL_WEBHOOK_SECRET, TELEGRAM_BOT_TOKEN/,
+    );
+    const env = loadEnv({
+      ...fixtureEnvSource,
+      APP_ENV: 'prod',
+      PAYPAL_ENV: 'live',
+      PAYPAL_WEBHOOK_ID: 'w',
+      EMAIL_API_KEY: 'k',
+      EMAIL_WEBHOOK_SECRET: 's',
+      TELEGRAM_BOT_TOKEN: 't',
+    });
+    expect(env.PAYPAL_ENV).toBe('live');
+    expect(env.DEV_LOGIN_ENABLED).toBe(false);
+  });
+
+  it('allows DEV_LOGIN_ENABLED only with APP_ENV=local', () => {
+    expect(loadEnv({ ...fixtureEnvSource, DEV_LOGIN_ENABLED: 'true' }).DEV_LOGIN_ENABLED).toBe(true);
+    expect(() => loadEnv({ ...fixtureEnvSource, APP_ENV: 'dev', DEV_LOGIN_ENABLED: 'true' })).toThrow(/DEV_LOGIN_ENABLED/);
+    expect(() =>
+      loadEnv({
+        ...fixtureEnvSource,
+        APP_ENV: 'prod',
+        DEV_LOGIN_ENABLED: 'true',
+        PAYPAL_WEBHOOK_ID: 'w',
+        EMAIL_API_KEY: 'k',
+        EMAIL_WEBHOOK_SECRET: 's',
+        TELEGRAM_BOT_TOKEN: 't',
+      }),
+    ).toThrow(/DEV_LOGIN_ENABLED/);
+  });
+
+  it('parses PAYMENT_TEST_EMAILS into a normalized list with a $2 default', () => {
+    const empty = loadEnv(fixtureEnvSource);
+    expect(empty.PAYMENT_TEST_EMAILS).toEqual([]);
+    expect(empty.PAYMENT_TEST_DEPOSIT_USD).toBe(2);
+    const env = loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_EMAILS: ' A@X.com, ,b@y.com ', PAYMENT_TEST_DEPOSIT_USD: '' });
+    expect(env.PAYMENT_TEST_EMAILS).toEqual(['a@x.com', 'b@y.com']);
+    expect(env.PAYMENT_TEST_DEPOSIT_USD).toBe(2);
+    expect(loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '1.5' }).PAYMENT_TEST_DEPOSIT_USD).toBe(1.5);
+    expect(() => loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '0' })).toThrow(EnvError);
+  });
+});

@@ -1,0 +1,1 @@
+ALTER TABLE "reservation_payments" ADD COLUMN "refunded_fee" numeric(10, 2);

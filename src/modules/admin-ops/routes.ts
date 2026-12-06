@@ -1,0 +1,872 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import type { Db } from '../../infra/db/client.js';
+import type { AppEventBus } from '../../infra/events/event-bus.js';
+import type { ClockPort } from '../../ports/clock.port.js';
+import { ValidationError } from '../../infra/http/errors.js';
+import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
+import { importLegacyReservationsCsv } from './legacy-import.js';
+import {
+  changeAdminUser,
+  createAdminBranch,
+  createAdminUser,
+  createMailTemplate,
+  createManualHoliday,
+  deleteMailTemplate,
+  deleteManualHoliday,
+  getAdminAnalytics,
+  getEffectiveSlots,
+  getSlotDefaults,
+  getSlotOverrides,
+  listActivityLogs,
+  listAdminBranches,
+  listAdminUsers,
+  listBouncedEmails,
+  listHolidays,
+  listMailTemplates,
+  previewMailTemplate,
+  listTelegramChannels,
+  patchSlotOverrides,
+  replaceOperatingHours,
+  replaceSlotDefaults,
+  syncPublicHolidaysFromApi,
+  updateAdminBranch,
+  updateHoliday,
+  updateMailTemplate,
+  updateTelegramChannel,
+} from './service.js';
+
+export interface AdminOpsRoutesOptions {
+  db?: Db;
+  clock: ClockPort;
+  eventBus: AppEventBus;
+  sessionCookieName: string;
+  consoleOrigin: string;
+  /** Booking site origin: brand logo and sample manage link in mail template previews. */
+  bookingOrigin?: string;
+  dataGoKrServiceKey?: string;
+}
+
+const uuidSchema = z.uuid();
+const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const hhmmSchema = z.string().regex(/^\d{2}:\d{2}$/);
+const roleSchema = z.enum(['ADMIN', 'MANAGER', 'VIEWER']);
+const approvalStatusSchema = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'DISABLED']);
+// reservation-api.md: `branchIds` CSV with single `branchId` alias.
+const branchFilterSchema = { branchIds: z.string().optional(), branchId: uuidSchema.optional() };
+const userIdParams = z.object({ id: uuidSchema });
+// Branch links are rendered as href/iframe src on the booking site: https only.
+const httpsUrlSchema = z.url({ protocol: /^https$/ }).max(500);
+const partialI18nSchema = z.object({
+  en: z.string().max(500).optional(),
+  ko: z.string().max(500).optional(),
+  ja: z.string().max(500).optional(),
+  zh: z.string().max(500).optional(),
+});
+const branchPatchSchema = z.object({
+  nameI18n: z
+    .object({
+      en: z.string().min(1).max(100),
+      ko: z.string().min(1).max(100),
+      ja: z.string().max(100).optional(),
+      zh: z.string().max(100).optional(),
+    })
+    .optional(),
+  address: z.string().max(300).optional(),
+  googleMapLink: httpsUrlSchema.nullable().optional(),
+  googleMapEmbedUrl: httpsUrlSchema.nullable().optional(),
+  descriptionI18n: partialI18nSchema.optional(),
+  promoTextI18n: partialI18nSchema.nullable().optional(),
+  isNew: z.boolean().optional(),
+  displayOrder: z.number().int().min(0).max(999).optional(),
+  maxPax: z.number().int().min(0).max(79).optional(),
+  bookingCutoffHours: z.number().int().min(0).max(720).optional(),
+  modifyCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
+  cancelCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
+  maxAdvanceDays: z.number().int().min(1).max(26).optional(),
+  bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
+  holidayUsesSundayHours: z.boolean().optional(),
+  telegramChatId: z.string().trim().min(1).max(64).nullable().optional(),
+});
+
+export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = async (app, opts) => {
+  const authCfg = () => {
+    if (!opts.db) throw new Error('Database not configured');
+    return {
+      db: opts.db,
+      clock: opts.clock,
+      sessionCookieName: opts.sessionCookieName,
+      consoleOrigin: opts.consoleOrigin,
+    };
+  };
+
+  // 7.1 Branches & Operating Hours
+  app.get(
+    '/api/v1/admin/branches',
+    { schema: { tags: ['Admin Operations'], summary: 'List permitted branches and operating hours' } },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await listAdminBranches(opts.db!, principal);
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/branches',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Create a branch with default 7-day hours and 10-minute slots (ADMIN)',
+        body: z.object({
+          slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(50),
+          nameI18n: z.object({
+            en: z.string().min(1).max(100),
+            ko: z.string().min(1).max(100),
+            ja: z.string().max(100).optional(),
+            zh: z.string().max(100).optional(),
+          }),
+          address: z.string().max(300).optional(),
+          googleMapLink: httpsUrlSchema.nullable().optional(),
+          displayOrder: z.number().int().min(0).max(999).optional(),
+          maxPax: z.number().int().min(0).max(79).optional(),
+          bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
+          holidayUsesSundayHours: z.boolean().optional(),
+        }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await createAdminBranch(opts.db!, principal, req.body, opts.clock, opts.eventBus);
+      return reply.status(201).send({ data });
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/branches/:id',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Update branch settings/policies (MANAGER+, telegramChatId ADMIN only)',
+        params: z.object({ id: uuidSchema }),
+        body: branchPatchSchema,
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const data = await updateAdminBranch(
+        opts.db!,
+        principal,
+        req.params.id,
+        req.body,
+        opts.clock,
+        opts.eventBus,
+      );
+      return { data };
+    },
+  );
+
+  app.put(
+    '/api/v1/admin/branches/:id/operating-hours',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Atomically replace 7-day operating hours for a branch (MANAGER+)',
+        params: z.object({ id: uuidSchema }),
+        body: z.object({
+          hours: z
+            .array(
+              z.object({
+                dayOfWeek: z.number().int().min(0).max(6),
+                isClosed: z.boolean(),
+                openTime: hhmmSchema,
+                closeTime: hhmmSchema,
+                breakStartTime: hhmmSchema.nullable().optional(),
+                breakEndTime: hhmmSchema.nullable().optional(),
+              }),
+            )
+            .length(7),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      await replaceOperatingHours(
+        opts.db!,
+        principal,
+        req.params.id,
+        req.body.hours,
+        opts.clock,
+        opts.eventBus,
+      );
+      return { ok: true };
+    },
+  );
+
+  // 7.1.1 & 7.2 Slots Defaults & Overrides
+  app.get(
+    '/api/v1/admin/slots/defaults',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Get default 10-minute slots for a branch',
+        querystring: z.object({ branchId: uuidSchema }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await getSlotDefaults(opts.db!, principal, req.query.branchId);
+      return { data };
+    },
+  );
+
+  app.put(
+    '/api/v1/admin/slots/defaults',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Replace default 10-minute slots for a branch (MANAGER+)',
+        querystring: z.object({ branchId: uuidSchema }),
+        body: z.object({
+          slots: z.array(
+            z.object({ slotTime: hhmmSchema, capacity: z.number().int().min(0).max(50) }),
+          ),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      await replaceSlotDefaults(
+        opts.db!,
+        principal,
+        req.query.branchId,
+        req.body.slots,
+        opts.clock,
+        opts.eventBus,
+      );
+      return { ok: true };
+    },
+  );
+
+  app.get(
+    '/api/v1/admin/slots/overrides',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Get date-specific slot overrides',
+        querystring: z.object({
+          branchId: uuidSchema,
+          dateFrom: ymdSchema,
+          dateTo: ymdSchema,
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await getSlotOverrides(
+        opts.db!,
+        principal,
+        req.query.branchId,
+        req.query.dateFrom,
+        req.query.dateTo,
+      );
+      return { data };
+    },
+  );
+
+  app.get(
+    '/api/v1/admin/slots/effective',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Effective slot capacity and booked teams per branch/date (max 42 days)',
+        querystring: z.object({ ...branchFilterSchema, dateFrom: ymdSchema, dateTo: ymdSchema }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const { dateFrom, dateTo, branchIds, branchId } = req.query;
+      const data = await getEffectiveSlots(
+        opts.db!,
+        principal,
+        { dateFrom, dateTo, ...(branchIds ? { branchIds } : {}), ...(branchId ? { branchId } : {}) },
+        opts.clock,
+      );
+      return { data };
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/slots/overrides',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Bulk update/clear date-specific slot overrides (MANAGER+)',
+        body: z.object({
+          branchId: uuidSchema,
+          dates: z.array(ymdSchema).min(1).max(31),
+          slotTimes: z.array(hhmmSchema).min(1),
+          capacity: z.number().int().min(0).max(50).nullable(),
+          reason: z.string().max(200).optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      await patchSlotOverrides(
+        opts.db!,
+        principal,
+        {
+          branchId: req.body.branchId,
+          dates: req.body.dates,
+          slotTimes: req.body.slotTimes,
+          capacity: req.body.capacity,
+          ...(req.body.reason ? { reason: req.body.reason } : {}),
+        },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { ok: true };
+    },
+  );
+
+  // 7.4 Public Holidays
+  app.get(
+    '/api/v1/admin/holidays',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'List Korean public holidays',
+        querystring: z.object({ year: z.coerce.number().int().min(2020).max(2100).optional() }),
+      },
+    },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await listHolidays(opts.db!, req.query.year);
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/holidays',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Add a manual public holiday (ADMIN)',
+        body: z.object({ holidayDate: ymdSchema, name: z.string().min(1).max(100) }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      await createManualHoliday(opts.db!, principal, req.body, opts.clock, opts.eventBus);
+      return reply.status(201).send({ ok: true });
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/holidays/:date',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Toggle holiday active state or edit manual holiday name (ADMIN)',
+        params: z.object({ date: ymdSchema }),
+        body: z.object({ name: z.string().min(1).max(100).optional(), isActive: z.boolean().optional() }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      await updateHoliday(
+        opts.db!,
+        principal,
+        req.params.date,
+        {
+          ...(req.body.name ? { name: req.body.name } : {}),
+          ...(req.body.isActive !== undefined ? { isActive: req.body.isActive } : {}),
+        },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { ok: true };
+    },
+  );
+
+  app.delete(
+    '/api/v1/admin/holidays/:date',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Delete a manual public holiday (ADMIN)',
+        params: z.object({ date: ymdSchema }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      await deleteManualHoliday(opts.db!, principal, req.params.date, opts.clock, opts.eventBus);
+      return reply.status(204).send(null);
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/holidays/sync',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Sync Korean public holidays from data.go.kr (ADMIN)',
+        body: z.object({ year: z.number().int().min(2020).max(2100) }).optional(),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const year = req.body?.year ?? opts.clock.now().getUTCFullYear();
+      const data = await syncPublicHolidaysFromApi(
+        opts.db!,
+        opts.dataGoKrServiceKey,
+        year,
+        opts.clock,
+        opts.eventBus,
+        principal,
+      );
+      return { data };
+    },
+  );
+
+  // 8.1 Mail Templates
+  app.get(
+    '/api/v1/admin/mail-templates',
+    { schema: { tags: ['Admin Operations'], summary: 'List manual mail templates' } },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await listMailTemplates(opts.db!);
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/mail-templates',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Create a manual mail template (MANAGER+)',
+        body: z.object({
+          name: z.string().min(1).max(120),
+          subject: z.string().min(1).max(200),
+          bodyHtml: z.string().min(1).max(20000),
+          requiresAltBranch: z.boolean().default(false),
+        }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const data = await createMailTemplate(opts.db!, principal, req.body);
+      return reply.status(201).send({ data });
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/mail-templates/preview',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Render a draft manual template with sample data (no send, no write)',
+        body: z.object({
+          subject: z.string().max(200),
+          bodyHtml: z.string().max(20000),
+        }),
+      },
+    },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const data = await previewMailTemplate(opts.db!, opts.clock, opts.bookingOrigin ?? '', req.body);
+      return { data };
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/mail-templates/:id',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Update a manual mail template (MANAGER+)',
+        params: z.object({ id: uuidSchema }),
+        body: z.object({
+          name: z.string().min(1).max(120).optional(),
+          subject: z.string().min(1).max(200).optional(),
+          bodyHtml: z.string().min(1).max(20000).optional(),
+          requiresAltBranch: z.boolean().optional(),
+          isActive: z.boolean().optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const data = await updateMailTemplate(
+        opts.db!,
+        principal,
+        req.params.id,
+        {
+          ...(req.body.name ? { name: req.body.name } : {}),
+          ...(req.body.subject ? { subject: req.body.subject } : {}),
+          ...(req.body.bodyHtml !== undefined ? { bodyHtml: req.body.bodyHtml } : {}),
+          ...(req.body.requiresAltBranch !== undefined
+            ? { requiresAltBranch: req.body.requiresAltBranch }
+            : {}),
+          ...(req.body.isActive !== undefined ? { isActive: req.body.isActive } : {}),
+        },
+        opts.clock,
+      );
+      return { data };
+    },
+  );
+
+  app.delete(
+    '/api/v1/admin/mail-templates/:id',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Delete a manual mail template (MANAGER+)',
+        params: z.object({ id: uuidSchema }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      await deleteMailTemplate(opts.db!, principal, req.params.id);
+      return reply.status(204).send(null);
+    },
+  );
+
+  // 8.5 Telegram Channels
+  app.get(
+    '/api/v1/admin/telegram-channels',
+    { schema: { tags: ['Admin Operations'], summary: 'List HQ/ALERT Telegram channels (ADMIN)' } },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await listTelegramChannels(opts.db!);
+      return { data };
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/telegram-channels/:code',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Update HQ or ALERT Telegram chat ID (ADMIN)',
+        params: z.object({ code: z.enum(['HQ', 'ALERT']) }),
+        body: z.object({ chatId: z.string().max(64).nullable() }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await updateTelegramChannel(
+        opts.db!,
+        principal,
+        req.params.code,
+        req.body.chatId,
+        opts.clock,
+      );
+      return { data };
+    },
+  );
+
+  // 8.2 Bounced emails
+  app.get(
+    '/api/v1/admin/emails/bounced',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Reservations whose email bounced/failed (resolved=true → corrected) with typo suggestion',
+        querystring: z.object({
+          ...branchFilterSchema,
+          resolved: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const { resolved, branchIds, branchId } = req.query;
+      const data = await listBouncedEmails(opts.db!, principal, {
+        resolved,
+        ...(branchIds ? { branchIds } : {}),
+        ...(branchId ? { branchId } : {}),
+      });
+      return { data };
+    },
+  );
+
+  // 8.3 Users & Approvals (security-rbac-and-privacy-policy.md 1.2)
+  app.get(
+    '/api/v1/admin/users',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'List admin users and branch permissions (ADMIN)',
+        querystring: z.object({ approvalStatus: approvalStatusSchema.optional() }),
+      },
+    },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await listAdminUsers(
+        opts.db!,
+        req.query.approvalStatus ? { approvalStatus: req.query.approvalStatus } : {},
+      );
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Pre-register an admin user (immediately APPROVED, ADMIN)',
+        body: z.object({
+          email: z.email().max(254),
+          name: z.string().trim().min(1).max(100),
+          role: roleSchema,
+          branchIds: z.array(uuidSchema).default([]),
+          allBranches: z.boolean().optional(),
+        }),
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const { allBranches, ...rest } = req.body;
+      const data = await createAdminUser(
+        opts.db!,
+        principal,
+        { ...rest, ...(allBranches ? { allBranches } : {}) },
+        opts.clock,
+        opts.eventBus,
+      );
+      return reply.status(201).send({ data });
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users/:id/approve',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Approve a PENDING/REJECTED user with role and branches (REJECTED requires reason, ADMIN)',
+        params: userIdParams,
+        body: z.object({
+          role: roleSchema.default('VIEWER'),
+          branchIds: z.array(uuidSchema).default([]),
+          allBranches: z.boolean().optional(),
+          reason: z.string().trim().max(500).optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      // MANAGER/VIEWER must get branch access at approval (ADMIN implicitly covers every branch).
+      if (req.body.role !== 'ADMIN' && !req.body.allBranches && !req.body.branchIds.length) {
+        throw new ValidationError('Select branchIds or allBranches for a MANAGER/VIEWER approval.', {
+          field: 'branchIds',
+        });
+      }
+      const data = await changeAdminUser(
+        opts.db!,
+        principal,
+        req.params.id,
+        {
+          approvalStatus: 'APPROVED',
+          role: req.body.role,
+          branchIds: req.body.branchIds,
+          ...(req.body.allBranches ? { allBranches: true } : {}),
+          reason: req.body.reason ?? null,
+          allowedFrom: ['PENDING', 'REJECTED'],
+          reasonRequiredFor: ['REJECTED->APPROVED'],
+        },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users/:id/reject',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Reject a PENDING signup (reason ≥ 5 chars, internal only, ADMIN)',
+        params: userIdParams,
+        body: z.object({ reason: z.string().trim().min(5).max(500) }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await changeAdminUser(
+        opts.db!,
+        principal,
+        req.params.id,
+        { approvalStatus: 'REJECTED', reason: req.body.reason },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { data };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/users/:id/reopen',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Reopen a REJECTED user for review → PENDING (reason required, ADMIN)',
+        params: userIdParams,
+        body: z.object({ reason: z.string().trim().min(1).max(500) }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await changeAdminUser(
+        opts.db!,
+        principal,
+        req.params.id,
+        { approvalStatus: 'PENDING', reason: req.body.reason },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { data };
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/users/:id',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Update role/branches or disable/reactivate an admin user (ADMIN)',
+        params: userIdParams,
+        body: z.object({
+          role: roleSchema.optional(),
+          // Super admin flag (role ADMIN only; super admin actor only).
+          isSuperAdmin: z.boolean().optional(),
+          // Approve/reject/reopen use their own endpoints; PATCH only disables or reactivates.
+          approvalStatus: z.enum(['APPROVED', 'DISABLED']).optional(),
+          reason: z.string().trim().max(500).nullable().optional(),
+          branchIds: z.array(uuidSchema).optional(),
+          allBranches: z.boolean().optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const data = await changeAdminUser(
+        opts.db!,
+        principal,
+        req.params.id,
+        {
+          ...(req.body.role ? { role: req.body.role } : {}),
+          ...(req.body.isSuperAdmin !== undefined ? { isSuperAdmin: req.body.isSuperAdmin } : {}),
+          ...(req.body.approvalStatus ? { approvalStatus: req.body.approvalStatus } : {}),
+          ...(req.body.branchIds ? { branchIds: req.body.branchIds } : {}),
+          ...(req.body.allBranches ? { allBranches: true } : {}),
+          reason: req.body.reason ?? null,
+          // APPROVED here only means reactivation (DISABLED -> APPROVED), which needs a reason.
+          ...(req.body.approvalStatus === 'APPROVED' ? { allowedFrom: ['DISABLED' as const] } : {}),
+          ...(req.body.approvalStatus === 'DISABLED' ? { allowedFrom: ['APPROVED' as const] } : {}),
+          reasonRequiredFor: ['DISABLED->APPROVED'],
+        },
+        opts.clock,
+        opts.eventBus,
+      );
+      return { ok: true, data };
+    },
+  );
+
+  // 8.4 Activity Logs
+  app.get(
+    '/api/v1/admin/activity-logs',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'List paginated audit activity logs with filters (ADMIN)',
+        querystring: z.object({
+          action: z.string().max(64).optional(),
+          actorType: z.enum(['ADMIN', 'GUEST', 'SYSTEM', 'WEBHOOK']).optional(),
+          actorId: uuidSchema.optional(),
+          targetType: z.string().max(64).optional(),
+          targetId: z.string().max(200).optional(),
+          status: z.enum(['SUCCESS', 'FAILURE']).optional(),
+          search: z.string().trim().min(1).max(200).optional(),
+          dateFrom: ymdSchema.optional(),
+          dateTo: ymdSchema.optional(),
+          page: z.coerce.number().int().min(1).default(1),
+          pageSize: z.coerce.number().int().min(1).max(100).default(50),
+        }),
+      },
+    },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const { page, pageSize, ...filters } = req.query;
+      const defined = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined));
+      return listActivityLogs(opts.db!, { ...defined, page, pageSize });
+    },
+  );
+
+  // 8.6 Legacy migration upload (super admin only, data-model.md 8.4). The CSV stays in memory and is never logged.
+  app.post(
+    '/api/v1/admin/migration/reservations',
+    {
+      // A few thousand legacy rows are ~1-2 MB; 10 MB leaves headroom (default limit is 1 MB).
+      bodyLimit: 10 * 1024 * 1024,
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Import the legacy GAS reservation sheet CSV: preview (rolled back) or apply (super admin)',
+        body: z.object({
+          mode: z.enum(['preview', 'apply']),
+          csv: z.string(),
+          // KRW per 1 USD; required for apply when deposit_amount >= 1000 rows (KRW suspects) exist.
+          krwPerUsd: z.number().positive().finite().optional(),
+          // Party size per legacy id for rows whose pax holds a phone number (report paxNeedsInput).
+          paxOverrides: z.record(z.string(), z.number().int().min(1).max(100)).optional(),
+        }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      assertSuperAdmin(principal);
+      const { csv, mode, krwPerUsd, paxOverrides } = req.body;
+      const data = await importLegacyReservationsCsv(opts.db!, principal, csv, mode, krwPerUsd, paxOverrides);
+      return { data };
+    },
+  );
+
+  // 8.5 Analytics
+  {
+    app.get(
+      '/api/v1/admin/analytics/overview',
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: 'Reservation analytics overview: booking/no-show/cancel rates, trend (max 366 days)',
+          querystring: z.object({
+            ...branchFilterSchema,
+            dateFrom: ymdSchema,
+            dateTo: ymdSchema,
+            groupBy: z.enum(['day', 'week', 'month']).default('day'),
+          }),
+        },
+      },
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+        const { dateFrom, dateTo, groupBy, branchIds, branchId } = req.query;
+        const data = await getAdminAnalytics(
+          opts.db!,
+          principal,
+          {
+            dateFrom,
+            dateTo,
+            groupBy,
+            ...(branchIds ? { branchIds } : {}),
+            ...(branchId ? { branchId } : {}),
+          },
+          opts.clock,
+        );
+        return { data };
+      },
+    );
+  }
+};

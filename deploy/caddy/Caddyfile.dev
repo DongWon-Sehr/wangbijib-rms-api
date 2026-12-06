@@ -1,0 +1,21 @@
+dev-api.wangbijib-restaurant.com {
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+        -Server
+    }
+
+    handle /api/v1/admin/events {
+        reverse_proxy api-dev:3000 {
+            flush_interval -1
+        }
+    }
+
+    handle {
+        encode gzip zstd
+        reverse_proxy api-dev:3000
+    }
+}

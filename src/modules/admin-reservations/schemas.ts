@@ -1,0 +1,249 @@
+import { z } from 'zod';
+import {
+  EMAIL_LOG_STATUSES,
+  OUTBOX_JOB_STATUSES,
+  TELEGRAM_LOG_STATUSES,
+  TELEGRAM_TARGET_TYPES,
+} from '../../infra/db/schema/notifications.js';
+import { DEPOSIT_STATUSES, STAFF_VISIBLE_STATUSES } from '../../infra/db/schema/reservations.js';
+
+const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const hhmmSchema = z.string().regex(/^\d{2}:\d{2}$/);
+const uuidSchema = z.uuid();
+
+export const reservationIdParamsSchema = z.object({
+  id: uuidSchema,
+});
+
+export const adminListReservationsQuerySchema = z.object({
+  branchIds: z.string().optional(),
+  branchId: uuidSchema.optional(),
+  dateType: z.enum(['reserved', 'created']).default('reserved'),
+  dateFrom: ymdSchema.optional(),
+  dateTo: ymdSchema.optional(),
+  // CSV of CONFIRMED,NO_SHOW,CANCELLED (default all three). PENDING_PAYMENT/EXPIRED are ignored.
+  status: z.string().optional(),
+  depositStatus: z.string().optional(),
+  search: z.string().max(120).optional(),
+  unreadOnly: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+  duplicatesOnly: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+  emailBounceStatus: z.enum(['BOUNCED', 'CORRECTED', 'NONE']).optional(),
+  // CSV of PENDING,SENT,PARTIAL_FAILED,FAILED,SKIPPED (derived like the row's telegramStatus).
+  telegramStatus: z.string().optional(),
+  sortBy: z.enum(['reservedAt', 'createdAt', 'pax']).default('reservedAt'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const adminCalendarQuerySchema = z.object({
+  view: z.enum(['month', 'week', 'day']).default('month'),
+  dateFrom: ymdSchema,
+  dateTo: ymdSchema,
+  branchIds: z.string().optional(),
+  branchId: uuidSchema.optional(),
+  // CSV of CONFIRMED,NO_SHOW,CANCELLED (default CONFIRMED,NO_SHOW). PENDING_PAYMENT/EXPIRED are ignored.
+  status: z.string().optional(),
+});
+
+export const transferSummarySchema = z.object({
+  id: uuidSchema,
+  reservationCode: z.string(),
+  branchId: uuidSchema,
+  branchNameKo: z.string(),
+});
+
+export const adminReservationSummarySchema = z.object({
+  id: uuidSchema,
+  reservationCode: z.string(),
+  branchId: uuidSchema,
+  branchNameKo: z.string(),
+  reservedDate: ymdSchema,
+  slotTime: hhmmSchema,
+  pax: z.number().int(),
+  guestName: z.string(),
+  guestEmail: z.string(),
+  guestPhone: z.string(),
+  guestCountryCode: z.string(),
+  // PENDING_PAYMENT / EXPIRED are never returned to staff (404 / filtered out).
+  status: z.enum(STAFF_VISIBLE_STATUSES),
+  depositStatus: z.enum(DEPOSIT_STATUSES),
+  totalAuthorizedAmountUsd: z.number(),
+  depositAmountUsd: z.number(),
+  depositCapturedAmountUsd: z.number().nullable(),
+  depositExpiresAt: z.string().nullable(),
+  isRead: z.boolean(),
+  isDuplicateSuspect: z.boolean(),
+  emailBounceStatus: z.enum(['NONE', 'BOUNCED', 'CORRECTED']),
+  telegramStatus: z.enum(['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED']),
+  telegramLastSentAt: z.string().nullable(),
+  version: z.number().int(),
+  notes: z.string().nullable(),
+  internalNotes: z.string().nullable(),
+  privateNotes: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const adminReservationDetailSchema = adminReservationSummarySchema.extend({
+  suggestedEmail: z.string().nullable(),
+  transferredFrom: transferSummarySchema.nullable(),
+  transferredTo: transferSummarySchema.nullable(),
+  payments: z.array(z.record(z.string(), z.unknown())),
+  // Deposit (PAYPAL_*) outbox jobs, newest first. Console shows [재시도] only when one is DEAD.
+  depositJobs: z.array(
+    z.object({
+      id: z.string(),
+      paymentId: z.string().nullable(),
+      jobType: z.enum(['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND']),
+      status: z.enum(OUTBOX_JOB_STATUSES),
+      attempts: z.number().int(),
+      nextAttemptAt: z.string(),
+      lastError: z.string().nullable(),
+      createdAt: z.string(),
+      updatedAt: z.string(),
+    }),
+  ),
+  lastEmailSentAt: z.string().nullable(),
+  lastTelegramSentAt: z.string().nullable(),
+  branchTelegramChannelUnset: z.boolean(),
+  // Super admin (admin_users.is_super_admin) only; [] for everyone else.
+  emailLogs: z.array(
+    z.object({
+      id: z.string(),
+      templateId: z.string().nullable(),
+      systemTemplateCode: z.string().nullable(),
+      recipientEmail: z.string(),
+      subject: z.string(),
+      provider: z.string(),
+      providerMessageId: z.string().nullable(),
+      status: z.enum(EMAIL_LOG_STATUSES),
+      // Full provider error/bounce reason, capped at 8KB with a `…[truncated N chars]` marker.
+      errorMessage: z.string().nullable(),
+      sentAt: z.string().nullable(),
+      bouncedAt: z.string().nullable(),
+      createdAt: z.string(),
+    }),
+  ),
+  telegramLogs: z.array(
+    z.object({
+      id: z.string(),
+      targetType: z.enum(TELEGRAM_TARGET_TYPES),
+      eventType: z.string(),
+      status: z.enum(TELEGRAM_LOG_STATUSES),
+      errorMessage: z.string().nullable(),
+      sentAt: z.string().nullable(),
+      createdAt: z.string(),
+    }),
+  ),
+});
+
+export const adminListReservationsResponseSchema = z.object({
+  data: z.array(adminReservationSummarySchema),
+  meta: z.object({
+    page: z.number().int(),
+    pageSize: z.number().int(),
+    total: z.number().int(),
+    totalPages: z.number().int(),
+    duplicateCount: z.number().int(),
+    bouncedCount: z.number().int(),
+  }),
+});
+
+export const adminDuplicateGroupsQuerySchema = z.object({
+  branchIds: z.string().optional(),
+  branchId: uuidSchema.optional(),
+});
+
+export const adminDuplicateGroupsResponseSchema = z.object({
+  data: z.array(
+    z.object({
+      key: z.string(),
+      matchedEmails: z.array(z.string()),
+      matchedPhones: z.array(z.string()),
+      reservations: z.array(adminReservationSummarySchema),
+    }),
+  ),
+});
+
+export const adminReservationDetailResponseSchema = z.object({
+  data: adminReservationDetailSchema,
+});
+
+export const adminCalendarResponseSchema = z.object({
+  data: z.object({
+    view: z.enum(['month', 'week', 'day']),
+    dateFrom: ymdSchema,
+    dateTo: ymdSchema,
+    days: z.array(z.record(z.string(), z.unknown())),
+  }),
+});
+
+export const adminCreateReservationBodySchema = z.object({
+  branchId: uuidSchema,
+  reservedDate: ymdSchema,
+  slotTime: hhmmSchema,
+  pax: z.number().int().min(1).max(100),
+  guestName: z.string().min(2).max(80),
+  guestEmail: z.email().max(255),
+  guestPhone: z.string().min(7).max(20),
+  internalNotes: z.string().max(1000).nullable().optional(),
+  privateNotes: z.string().max(1000).nullable().optional(),
+  allowOverbooking: z.boolean().default(false),
+  reason: z.string().max(500).nullable().optional(),
+});
+
+export const adminUpdateReservationBodySchema = z
+  .object({
+    version: z.number().int().min(1),
+    reservedDate: ymdSchema.optional(),
+    slotTime: hhmmSchema.optional(),
+    pax: z.number().int().min(1).max(100).optional(),
+    guestName: z.string().min(2).max(80).optional(),
+    guestPhone: z.string().min(7).max(20).optional(),
+    internalNotes: z.string().max(1000).nullable().optional(),
+    privateNotes: z.string().max(1000).nullable().optional(),
+    allowOverbooking: z.boolean().default(false),
+    reason: z.string().max(500).nullable().optional(),
+    // Explicitly capture forbidden fields so we return 400 VALIDATION_ERROR per spec 6.6.
+    branchId: z.unknown().optional(),
+    notes: z.unknown().optional(),
+  })
+  .strict();
+
+export const adminChangeStatusBodySchema = z.object({
+  version: z.number().int().min(1),
+  status: z.enum(['CONFIRMED', 'NO_SHOW', 'CANCELLED']),
+  depositAction: z.enum(['VOID', 'CAPTURE_50', 'CAPTURE_100']).optional(),
+  reason: z.string().max(500).nullable().optional(),
+});
+
+export const adminChangeStatusResponseSchema = z.object({
+  data: adminReservationDetailSchema.extend({
+    depositProcessing: z.enum(['COMPLETED', 'RETRYING']).optional(),
+  }),
+});
+
+export const adminTransferBodySchema = z.object({
+  version: z.number().int().min(1),
+  targetBranchId: uuidSchema,
+  reservedDate: ymdSchema.optional(),
+  slotTime: hhmmSchema.optional(),
+  pax: z.number().int().min(1).max(100).optional(),
+  allowOverbooking: z.boolean().default(false),
+  reason: z.string().trim().min(5).max(500),
+});
+
+export const markReadResponseSchema = z.object({
+  data: z.object({
+    reservationId: uuidSchema,
+    isRead: z.literal(true),
+    readAt: z.string(),
+  }),
+});

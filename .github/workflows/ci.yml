@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # ops/ host scripts: lint + `age` for src/scripts/ops-host-scripts.int.test.ts
+      - run: sudo apt-get update -q && sudo apt-get install -yq age shellcheck
+      - run: shellcheck -x -S warning ops/*.sh
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm openapi:check
+      - run: docker build -t wangbijib-rms-api:ci .

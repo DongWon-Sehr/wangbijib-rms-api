@@ -1,0 +1,63 @@
+import { sql } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
+import type { Db } from '../../infra/db/client.js';
+
+export interface ScheduledJob {
+  name: string;
+  intervalMs: number;
+  run: () => Promise<void>;
+}
+
+// Single-instance advisory-locked scheduler (backend-architecture.md 6.1).
+export class BatchScheduler {
+  private readonly timers: NodeJS.Timeout[] = [];
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private stopped = false;
+
+  constructor(
+    private readonly db: Db,
+    private readonly logger?: FastifyBaseLogger,
+    private readonly onJobError?: (jobName: string, err: unknown) => void | Promise<void>,
+  ) {}
+
+  register(job: ScheduledJob, runOnStart = false): void {
+    const tick = () => {
+      if (this.stopped) return;
+      const p = this.runWithLeaderLock(job).finally(() => {
+        this.inFlight.delete(p);
+      });
+      this.inFlight.add(p);
+    };
+
+    if (runOnStart) tick();
+    const timer = setInterval(tick, job.intervalMs);
+    timer.unref();
+    this.timers.push(timer);
+  }
+
+  // Transaction-scoped lock: acquired and released on the same connection that the transaction
+  // reserves, so it can never leak onto another pooled session (backend-architecture.md 6.1).
+  async runWithLeaderLock(job: ScheduledJob): Promise<boolean> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const lockRes = await tx.execute<{ acquired: boolean }>(
+          sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${`job:${job.name}`}, 0)) AS acquired`,
+        );
+        if (!lockRes[0]?.acquired) return false;
+        await job.run();
+        return true;
+      });
+    } catch (err) {
+      this.logger?.error({ job: job.name, err }, 'scheduled job error');
+      await Promise.resolve(this.onJobError?.(job.name, err)).catch(() => undefined);
+      return false;
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    for (const t of this.timers) clearInterval(t);
+    this.timers.length = 0;
+    await Promise.allSettled([...this.inFlight]);
+  }
+}

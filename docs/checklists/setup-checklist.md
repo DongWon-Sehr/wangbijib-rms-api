@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.13  
-**최근작성일:** 2026.12.04 10:01:41  
+**버전:** Draft 0.26  
+**최근작성일:** 2026.12.06 10:40:08  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -19,7 +19,7 @@
   - Live 앱 생성: `wangbijib-rms-prod`
   - Features 설정: `Transaction search`, `JavaScript SDK` 활성화 (나머지 해제)
   - 구현 방식 확정: 한국 비즈니스 계정 기준 표준 JS SDK `Debit or Credit Card` 게스트 카드 폼 + Orders v2 `intent: "AUTHORIZE"`
-  - [ ] *(후속 — API 배포 후)* Sandbox / Live 각 앱에 Webhook URL 등록 (`https://dev-api.<도메인>/webhooks/paypal`, `https://api.<도메인>/webhooks/paypal`) — 구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`
+  - [ ] *(후속 — API 배포 후)* Sandbox(2026.12.05 완료) / Live 각 앱에 Webhook URL 등록 (`https://dev-api.<도메인>/api/v1/webhooks/paypal`, `https://api.<도메인>/api/v1/webhooks/paypal`) — 구독 이벤트: `Checkout order approved`, `Payment authorization created/voided`, `Payment capture completed/declined/denied/refunded`
 - [x] **Kakao Developers 설정 및 비즈앱 연동** *(2026.12.02 완료)*
   - 기존 비즈앱 전환 완료된 앱 하위에 전용 플랫폼 키(REST API 키) **`wangbijib-rms-console`** 추가
   - Redirect URI 3개 등록:
@@ -71,13 +71,21 @@
   - [x] Tailscale SSH 접속 확인 후 **OCI Security List에서 TCP `22` 인바운드 삭제** (80·443 규칙이 없던 것도 이때 추가)
   - [x] `/opt/wangbijib/` 디렉터리 생성(`ubuntu`, `750`), `.env`(`600`)에 `COMPOSE_FILE` 지정 (`compose.prod.yml` / `compose.dev.yml`) *(2026.12.04 완료, prod·dev)*
   - [ ] **인수인계 대비:** 서버 `~/.ssh/authorized_keys`에 등록된 키 목록 관리 — 담당자 교체 시 새 담당자 공개키 추가 후 기존 개인 키 삭제 (Tailscale 멤버 교체와 함께 진행)
-- [ ] **서버 시크릿 생성 (서버 `/opt/wangbijib/.env`)**
+- [x] **CI 배포 준비 (api 레포 `deploy.yml`)** *(2026.12.04 완료, dev 첫 배포 성공)* ([infrastructure.md](../architecture/infrastructure.md) 7.1절)
+  - [x] Tailscale 콘솔 → Settings → Trust credentials(OAuth): `github-deploy-dev`(태그 `tag:ci-dev`)·`github-deploy-prod`(태그 `tag:ci-prod`) 2개, Custom scopes `Auth Keys: Write`만
+  - [x] 배포 전용 SSH 키 dev·prod 분리 생성 → 공개키를 각 서버 `~ubuntu/.ssh/authorized_keys`에 `from="100.64.0.0/10"`(Tailscale 대역만) 제한으로 추가, 개인키는 GitHub 등록 후 맥에서 삭제
+  - [x] GitHub api 레포 → Settings → Environments `dev`·`prod` 생성. 각각 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`(개인키), Variables `DEPLOY_HOST`(Tailscale 호스트명 `wangbijib-rms-dev-api` / `wangbijib-rms-prod-api`)·`PUBLIC_HOST`(`dev-api.<도메인>` / `api.<도메인>`)
+  - [x] 배포 결과 알림 시크릿: `dev`·`prod` 모두 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEPLOY_CHAT_ID`(`dev`·`prod` 모두 테스트 채널 ID — 추후 개발 알림 채널로 교체)
+  - [x] GHCR 이미지 pull 확인 — dev 서버가 로그인 없이 pull 성공(별도 공개 설정 불필요)
+- [ ] **서버 시크릿 생성 (서버 `/opt/wangbijib/.env`)** *(dev 2026.12.04 완료 — 서버에서 `openssl rand`로 생성, 로컬 API 키 복사, Redirect URI는 dev 주소 / prod는 첫 운영 배포 전)*
   - `APP_SECRET`, `MANAGE_TOKEN_SECRET`(비회원 관리 링크 HMAC 전용, 32바이트 이상, `APP_SECRET`과 분리) 각각 별도 난수로 생성
+  - `EMAIL_WEBHOOK_SECRET`: prod는 **필수** (없으면 부팅 실패) — Brevo Webhook 헤더(`X-Brevo-Webhook-Secret` 또는 `Authorization: Bearer`)와 같은 값. `DEV_LOGIN_ENABLED`는 서버에 넣지 않는다
 - [ ] **서버별 텔레그램 채널 시드 (`prod` / `dev` OCI VM)** ([infrastructure.md](../architecture/infrastructure.md) 4.6절)
   - [ ] `prod`: 운영자가 SSH로 접속해 `seed/telegram-channels.local.json`을 직접 작성(실제 `HQ`·`ALERT`·지점별 chat ID, `chmod 600`, Git·CI에 올리지 않음) → `api-prod` 컨테이너에서 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 값 확인
-  - [ ] `dev`: 같은 절차로 `dev`용 파일 작성 → `api-dev`에서 `scripts/seed.ts` 실행 (`dev`는 어차피 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트)
+  - [x] `dev`: 로컬 시드 파일을 `/opt/wangbijib/seed/`(`ubuntu` 소유 `700`, 파일 `600`)로 복사 → `docker compose run --rm --no-deps -T --user root api-dev node dist/scripts/seed.js` 실행 *(2026.12.04)* — `seed` 폴더가 없으면 첫 배포 때 Docker가 root 소유로 만들므로 미리 만들어 둘 것
 - [ ] **Cloudflare 무료 계정 세팅 (Pages · R2 · Turnstile)** *(Turnstile · R2 2026.12.02 완료)*
   - [x] **Turnstile:** `wangbijib-rms-booking` 위젯 생성 (`booking.`, `dev-booking.`, `localhost`, `Managed`) → 로컬 `.env` `TURNSTILE_SECRET_KEY` 확보
+    - 로컬 UI 검토용으로 허용 호스트에 `127.0.0.1` 추가(2026.12.06, 운영·dev 위젯 공용) — 운영 오픈 전 제거(3절 전환 준비)
   - [x] **R2:** 백업 버킷 생성 (`APAC`, `Standard`, 전체 객체 30일 자동 삭제 규칙 적용)
   - [ ] **Pages:** `wangbijib-rms-booking`, `wangbijib-rms-console` 프로젝트 생성 및 GitHub 연결 *(프론트 스캐폴딩 직후 연결 예정)*
   - [x] **R2 API 토큰:** Account API token(Object Read & Write, 백업 버킷 한정, TTL Forever) 발급 → `R2_ENDPOINT`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY` 확보 *(2026.12.04 완료)*
@@ -85,14 +93,20 @@
   - [x] age 비밀키 2차 보관 *(2026.12.04 완료)* — 유실 시 기존 백업 복구 불가
 - [ ] **호스트 스크립트용 값 (서버 `.env`에 함께 입력)** ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
   - [ ] `prod` 서버 `.env`: `R2_ENDPOINT`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일). `dev` 서버 `.env`: `TELEGRAM_CHAT_ID_ALERT`만
-  - [ ] 첫 배포 후 `/opt/wangbijib/ops/`에 스크립트·systemd 유닛이 복사되었는지, 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머가 활성화되었는지 확인(`systemctl list-timers`)
+  - [ ] 첫 배포 후 `/opt/wangbijib/ops/`에 스크립트·systemd 유닛이 복사되었는지 확인 → 운영자가 SSH로 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`, 호스트 점검만) 실행 → 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머 활성화 확인(`systemctl list-timers 'wangbijib-*'`). 배포는 `ops/`를 복사만 하므로 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행
+  - [ ] `prod` 타이머 설치 직후 수동 1회 실행(`sudo systemctl start wangbijib-backup.service` → `journalctl -u wangbijib-backup -n 20`)으로 R2 `db/`·`dr-config/` 객체 생성 확인, 운영자 맥에서 `ops/restore-db.sh --identity <age 비밀키> <내려받은 .dump.age>`로 복구 검증(최초 오픈 전 필수, 이후 분기 1회 — [infrastructure.md](../architecture/infrastructure.md) 5.2절)
   - [ ] 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`도 함께 갱신
 - [x] **트랜잭션 이메일 서비스 가입 (Brevo 확정)** *(2026.12.02 완료)*
   - `wangbijib@gmail.com` Free 플랜 (일 300통 무료)
   - Squarespace DNS 4개 레코드 등록(Brevo code, DKIM 1/2, DMARC) → `<도메인>` **`Authenticated`** 완료
   - Sender 등록: `Wangbijib Reservation <noreply@<도메인>>`
   - Restricted API Key(`wangbijib-rms-api`, `Transactional email: All`, `Webhooks: Read`) 발급 → 로컬 `.env` 기입 완료
-  - [ ] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 및 Gmail·iCloud·Outlook 실계정 수신 테스트
+  - [ ] **발신자 프로필 사진 (받은편지함 아바타, 선택)** — Brevo에는 발신자 사진 설정이 없고, 수신 메일 앱이 BIMI로 표시한다. 메일 본문 로고는 코드로 적용 완료.
+    1. 벡터 로고 준비: 정사각형 배경의 SVG Tiny Portable/Secure(SVG Tiny PS) 형식(래스터 이미지 삽입 불가 → 현재 PNG 로고를 디자이너가 벡터로 다시 그려야 함), `https://<도메인>/…/bimi-logo.svg` 처럼 HTTPS로 공개
+    2. DMARC 강화: `_dmarc` TXT를 `p=none` → `p=quarantine`(또는 `reject`)·`pct=100`으로 변경. 변경 전 Brevo DMARC 리포트(`rua`)로 우리 도메인 명의로 보내는 다른 서비스가 모두 DKIM/SPF 정렬되는지 확인한다. 정렬 안 된 발송은 스팸함으로 간다
+    3. BIMI 레코드: `default._bimi` TXT `v=BIMI1; l=https://<로고 SVG 주소>; a=<인증서 PEM 주소>`
+    4. Gmail·Apple Mail 표시에는 VMC(상표 등록 필요) 또는 CMC(상표 불필요, 로고 1년 이상 공개 사용 이력 필요) 인증서가 필요하다(DigiCert·Sectigo 등, 연 수십만~100만 원대). 인증서 없이도 Yahoo·AOL 등 일부는 표시된다
+  - [ ] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 (dev 2026.12.05 완료, prod 대기) 및 Gmail·iCloud·Outlook 실계정 수신 테스트
 - [ ] **Squarespace Domains DNS 레코드 추가**
   - `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME`)
   - [x] `api.` (`A` → `prod` VM Reserved IP), `dev-api.` (`A` → `dev` VM Reserved IP) *(2026.12.03 등록)*
@@ -102,7 +116,9 @@
   - [x] 서비스키(Decoding)를 로컬 `.env`에 기입 완료(로컬 테스트) *(2026.12.03)* — 서버 `.env`에는 API 첫 배포 시 기입 — 마이페이지에서 **Decoding 키** 사용(HTTP 클라이언트가 쿼리 파라미터를 다시 인코딩하므로 Encoding 키를 쓰면 이중 인코딩으로 인증 오류)
   - [x] 키 호출 확인 *(2026.12.03, 승인 후 약 1시간 뒤 정상 — 직후엔 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`)*: `getRestDeInfo?solYear=2027&_type=json` → 대체공휴일 포함 반환. 구현 메모: `locdate`는 숫자(`20270101`), **결과 1건이면 `items.item`이 배열이 아닌 객체**, `numOfRows=100`으로 `totalCount` 확인
 - [x] **외부 업타임 모니터링 가입 (UptimeRobot)** *(2026.12.04 가입, 왕비집 계정 Free)*
-  - [ ] *(후속 — API 배포 후)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
+  - [x] dev `https://dev-api.<도메인>/health` Monitor 등록(5분 간격, 이메일 알림) *(2026.12.04)* — 웹의 New monitor 화면이 열렸다 목록으로 되돌아가는 문제로 API(`POST https://api.uptimerobot.com/v2/newMonitor`, Main API key)로 등록. prod도 같은 방법 사용 가능
+  - [ ] *(후속 — 운영 배포 후)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
+  - [ ] *(선택)* UptimeRobot 텔레그램 알림 연결: Integrations(Alert contacts) → Telegram → UptimeRobot 봇을 테스트 채널(추후 개발 알림 채널)에 연결 → 각 Monitor 알림 대상으로 선택. 현재는 이메일 알림만 등록. 메시지 형식은 UptimeRobot 고정([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절)
 
 ---
 
@@ -122,6 +138,29 @@
   - [ ] 오픈 전 직원 역할별 권한 브리핑 — 레거시 어드민은 서버에서 권한을 강제하지 않았으므로, 신규 콘솔에서 할 수 있는 일·없는 일을 역할별로 안내 (`VIEWER` 읽기 전용, `MANAGER` 할당 지점만, 보증금 환불 등 금전 처리·사용자 관리 제한)
   - [ ] 마이그레이션 드라이런 대조 리포트 확인 — Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 이관되지 않은 행(`Group Reservation` 행, 지점명 불일치 행 등) 출력 → 추가 이관 여부 운영자 판단 ([data-model.md](../architecture/data-model.md) 8.3절)
   - [ ] 마이그레이션 드라이런 `deposit_amount` 분포 확인 — 원화 의심 값(예: `>= 1000`) 수동 검토 후 정제
+  - [ ] 예약 시트: `reservation` 시트 CSV를 내려받아 콘솔 **마이그레이션** 메뉴(슈퍼 관리자로 로그인 — `BOOTSTRAP_ADMIN_EMAIL` 계정은 로그인·배포 마이그레이션 시 자동 부여, 그 외는 콘솔 사용자 관리에서 부여)에서 업로드 → **미리보기** 리포트(거부 행·시각 보정 `corrected`·원화 의심) 확인 → **적재** → 같은 파일 재업로드 시 `inserted 0` 확인 → 내려받은 CSV는 PC에서 삭제(서버에는 남지 않음) ([reservation-api.md](../api/reservation-api.md) 8.6절)
+  - [ ] 그 외 시트(`branch`·`user`·`user_branch_permission`·`mail_template`·`activity_log`·`Responses`)를 이관할 경우: 시트별 CSV 내보내기 → `prod` 서버 `/opt/wangbijib/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음)
+  - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
-  - Squarespace `/reservations`에서 Elfsight 제거 → `https://booking.<도메인>` 교체
-  - 전환 안정화 후 **Elfsight 구독 해지** 및 기존 Google Sheets / GAS 아카이브
+  - [ ] *(오픈 전)* Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용) — `localhost`는 로컬 개발용으로 유지 여부를 함께 판단
+  - [ ] **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — `PAYMENT_TEST_EMAILS` 오버라이드로 보증금을 `$2`로 낮춰 본인 실제 카드로 진행한다(실제 청구 최대 `$2` + PayPal 수수료, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절). 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
+    1. 준비: 서버 `/opt/wangbijib/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `payment test deposit override active for 1 email(s)` WARN 확인
+    2. 노쇼 100% 승인 (청구 $2): 그 이메일로 9인 예약 생성 → 4단계 결제 금액 `$2` 확인 → PayPal 승인 → 예약 확정·카드 홀드 $2 확인 → 방문 시각 10분 후 콘솔에서 노쇼 확정 → `$2` 승인(`승인` 표시)·`DEPOSIT_CAPTURED` 메일·웹훅 `PAYMENT.CAPTURE.COMPLETED` 수신 확인
+    3. D-2 취소 50% 부분 승인 → 환불 (청구 $1 후 환불): 같은 이메일로 방문 2일 전 날짜의 9인 예약 → 결제 → 콘솔 `[예약 취소 + 보증금 처리]` → `부분 승인 (50%)` → 카드에 $1 청구·`부분 승인 ($2.00 중 $1.00)` 표시·메일·웹훅 확인 → `[보증금 환불]` 100% → `전액 환불` 표시·환불 메일·카드 환불 확인
+    4. 결제 시간 초과 (비용 $0, 선택): 4단계에서 10분 카운트다운이 끝날 때까지 기다린 뒤 만료 화면 확인 → 카드에 홀드가 생기지 않았는지 확인
+    5. 정리: 콘솔 활동 로그·PayPal 거래 내역·지점 정산액(`netAmountUsd`)이 서로 맞는지 확인하고, 테스트 예약은 취소/노쇼 상태로 남긴다(삭제하지 않음)
+    6. **(필수, 고객 오픈 전)** `PAYMENT_TEST_EMAILS=`를 비우고 API 재시작 → 부팅 WARN이 사라졌는지 확인 → 다른 이메일로 9인 예약 4단계까지 진행해 `$100`이 표시되는지 확인(결제하지 않고 이탈). 게스트 이메일은 검증되지 않으므로 값이 남아 있으면 그 이메일을 아는 누구나 `$2`로 예약할 수 있다.
+  - [ ] **Squarespace 전환 (전환 절차의 맨 마지막 단계)** — Squarespace는 미리보기 없이 저장 즉시 운영에 반영되므로, 아래 사전 검증이 모두 끝난 뒤 손님이 적은 시간대에 한 번에 적용한다.
+    - [ ] 사전 조건: `prod` 배포(`main`) 완료, `https://booking.<도메인>`에서 예약 생성·조회·변경·취소 직접 검증, 레거시 데이터 이관(`--apply`) 후 콘솔에서 미래 예약 확인
+    - [ ] 사전 준비(전환일 이전): 내비게이션 `Not Linked` 영역에 **Link** 항목 `Reservations` → `https://booking.<도메인>`("Open in new tab" 끔)을 미리 만들어 둔다
+    - [ ] 적용(한 번에 처리):
+      1. 메인 내비게이션에서 기존 `Reservations` 페이지를 빼고, 준비해 둔 Link 항목을 같은 자리에 배치
+      2. 헤더 버튼 `Reservations`(모바일 메뉴 상단 노출) URL을 `https://booking.<도메인>`으로 변경, "Open in new tab" 끔
+      3. 기존 Reservations 페이지(Elfsight 포함)의 URL slug를 `/reservations-old`로 바꾸거나 비활성화(Disabled) — **삭제하지 않는다** (같은 주소에 페이지가 있으면 URL 매핑보다 페이지가 우선함)
+      4. Settings → Developer Tools(Advanced) → **URL Mappings** 에 `/reservations -> https://booking.<도메인> 301` 추가
+    - [ ] 확인: 시크릿 창에서 데스크톱·모바일 메뉴 클릭과 `https://www.<도메인>/reservations` 직접 접속이 모두 같은 탭에서 `booking.`으로 이동하는지 확인
+    - [ ] 롤백 절차: URL 매핑 한 줄 삭제 → 기존 페이지 slug `/reservations` 복원(또는 활성화) → 내비게이션 Link를 기존 페이지로 되돌림
+  - [ ] 전환 후 외부 링크 교체(리다이렉트로 동작은 하지만 한 단계 줄이기 위해): Google 비즈니스 프로필(지도) 예약 링크, Instagram 등 SNS 프로필 링크, 안내 메일·템플릿 내 예약 링크
+  - [ ] 전환 안정화(수일 모니터링) 후 **Elfsight 위젯 제거 · 구독 해지** 및 기존 Google Sheets / GAS 아카이브
+  - [ ] **현재 주의:** 운영 Squarespace 헤더 버튼 `Reservations`가 `https://dev-booking.<도메인>/`을 가리키고 있음(2026.12.05 확인) — 실제 고객이 dev 환경에서 예약할 수 있으므로 운영 전환 전까지 버튼을 숨기거나 기존 예약 페이지로 되돌린다
+  - [ ] 메인 사이트 담당자 확인 요청: 헤더 Instagram 아이콘이 Squarespace 기본값(`instagram.com/squarespace`)으로 연결됨, 영업시간 표기 불일치(푸터 11AM / 흐르는 문구 11:30AM), 사이트 제목 미설정("— Your Site Title"), 교차 도메인 분석 도구(GA4 등) 설정 여부
