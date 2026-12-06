@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.18  
-**최근작성일:** 2026.12.06 02:45:09  
+**버전:** Draft 0.19  
+**최근작성일:** 2026.12.07 06:49:22  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -155,7 +155,7 @@ src/
 │   ├── reservations/            # 예약 생성·조회·변경·취소·노쇼, 비회원 토큰 관리
 │   ├── payments/                # PayPal 가승인·승인·해제, reservation_payments 관리
 │   ├── notifications/           # 고객 이메일(email_logs)·직원 텔레그램(telegram_logs, telegramStatus·emailBounceStatus 파생 계산)·예약 열람(reservation_reads)·콘솔 SSE(GET /api/v1/admin/events)·예약 알림 피드(activity_logs 기반, admin_users.activity_feed_seen_at)·본사 텔레그램 채널 설정(telegram_channels HQ/ALERT, ADMIN 전용)
-│   ├── templates/               # 자동 발송 코드 템플릿(로케일별 i18n 파일, en 폴백) 렌더링 + 직원 수동 mail_templates CRUD 및 치환 변수 렌더링
+│   ├── templates/               # 메일 렌더링(자동 메일·직원 템플릿 모두 mail_templates 행, 자동 메일은 system_code) + 치환 변수·블록 변수·data-if 처리
 │   ├── admin-auth/              # Google·Kakao OAuth, admin_sessions, 쿠키 인증
 │   ├── admin-users/             # 가입 승인·거절·재심사(허용 상태 전이표 검증, 그 외 409), RBAC, 지점 권한
 │   ├── analytics/               # 예약율·노쇼율·국가별 통계 읽기 전용 집계
@@ -168,10 +168,11 @@ src/
 │   ├── purge-rejected-users.job.ts  # 가입 대기 정리(7일 리마인더·30일 자동 거절) + 거절 90일 경과 계정 삭제
 │   ├── anonymize-old-pii.job.ts
 │   ├── auto-void-visited-deposits.job.ts
+│   ├── send-visit-reminders     # 방문 전날 리마인더 VISIT_REMINDER (notifications/visit-reminder.ts)
 │   ├── sync-public-holidays.job.ts  # 공공데이터포털 특일정보 → public_holidays 동기화
 │   └── process-outbox.job.ts    # outbox_jobs 대기열 처리 (PayPal·메일·텔레그램 재시도)
 └── scripts/
-    ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드(holiday_uses_sunday_hours는 jongno만 true) + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert (자동 발송 메일은 코드 템플릿이므로 시드 없음)
+    ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드(holiday_uses_sunday_hours는 jongno만 true) + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert + seed-data/mail-templates.json 의 메일 템플릿(자동 메일 10종 + 직원 템플릿 `지점 변경 문의`, 없는 행만 삽입). 자동 메일 10종은 배포 마이그레이션(infra/db/migrate.ts)도 매번 같은 파일에서 없는 행만 넣는다
     ├── migrate-legacy.ts        # Google Sheets CSV → PostgreSQL 과거 데이터 1회 이관 CLI (--dry-run|--apply, 드라이런: 이상치·deposit_amount 분포/KRW 의심값 리포트 + Responses↔reservation 대조 미이관 행 출력, data-model.md 8.3·8.4절)
     ├── migrate-legacy-lib.ts    # 이관 본체(CSV 파서·정규화·적재·리포트)
     └── export-openapi.ts        # openapi.json 추출 CLI (CI drift 검사)
@@ -205,7 +206,7 @@ PostgreSQL 커넥션 풀 고갈, Advisory Lock 장기 점유, 외부 API 지연�
 - 슬롯 경합 제어는 32-bit `hashtext`의 충돌 가능성을 제거한 **64-bit `hashtextextended(..., 0)`** 를 사용한다.
 - 잠금 키 형식: `${branchId}:${reservedDate}:${slotTime}` (예: `550e8400-...:2026-12-24:18:00:00`).
 - **다중 슬롯 변경 시 데드락 방지:** 예약의 날짜·시간 변경(`PATCH`)이나 관리자 지점 이동(`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성 + 활성 결제 행 재연결을 한 트랜잭션으로 처리)처럼 기존 슬롯과 신규 슬롯 2개를 함께 검증·갱신할 때는 두 슬롯 키를 **사전순(`localeCompare`가 아닌 UTF-8 코드포인트 오름차순 `a < b ? -1 : 1`)으로 정렬** 하고 중복을 제거한 뒤 순차적으로 `pg_advisory_xact_lock`을 획득한다.
-- **고객 식별 잠금 (고객당 방문 예정 활성 예약 1건 제한):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키에 더해 `cust-email:${normalizedEmail}`, `cust-phone:${e164Phone}` 키를 **슬롯 키와 한 배열로 합쳐 같은 바이트 순서로 정렬** 한 뒤 순차 획득하고, 잠금 안에서 동일 이메일 또는 전화번호의 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)을 검사해 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 같은 고객의 동시 제출이 모두 통과하지 못한다. 관리자 수동 생성·지점 이동은 이 잠금·검사를 하지 않는다.
+- **고객 식별 잠금 (고객당 방문 예정 활성 예약 1건 제한):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키에 더해 `cust-email:${normalizedEmail}`, `cust-phone:${e164Phone}` 키를 **슬롯 키와 한 배열로 합쳐 같은 바이트 순서로 정렬** 한 뒤 순차 획득하고, 잠금 안에서 동일 이메일 또는 전화번호의 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)을 검사해 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 같은 고객의 동시 제출이 모두 통과하지 못한다. 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정과 고객 셀프 이메일 변경도 공용 `assertNoOtherActiveReservation` (`reservations/repo.ts`, 자기 예약 제외)으로 같은 잠금·검사를 하며, 관리자 경로는 결제 대기 건도 차단한다(만료시키지 않음). 고객 잠금 키는 슬롯 키와 한 배열로 정렬해 획득한다. 레거시 CSV 이관은 해당 행을 거부한다. 지점 이동은 검사하지 않는다.
 
 ```sql
 SELECT pg_advisory_xact_lock(hashtextextended($1, 0));
@@ -351,7 +352,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 
 - **놓친 실행 보정:** 일 단위 잡은 "실행 시각"이 아니라 "조건을 만족하는 미처리 대상"을 조회하는 멱등 쿼리로 작성한다. 배포·재시작으로 정해진 시각을 놓쳐도 서버 기동 직후 1회 즉시 실행하고 다음 주기에 남은 대상을 처리한다.
 
-### 6.2 정기 배치 잡 8종
+### 6.2 정기 배치 잡 9종
 
 > **실행 주기 구현:** 스케줄러는 고정 간격만 지원하므로 아래 "매일 HH:mm KST" 잡(`cleanup-expired-sessions`, `purge-rejected-users`, `anonymize-old-pii`, `purge-abandoned-holds`)과 `sync-public-holidays`는 **기동 직후 1회 + 1시간 간격** 으로 실행하고, 모든 쿼리를 "조건을 만족하는 미처리 대상"만 고르는 멱등 쿼리로 작성한다(같은 날 여러 번 실행돼도 결과 동일). `auto-void-visited-deposits`도 기동 직후 1회 실행한다. `sync-public-holidays`는 당월 1일 `05:00 KST` 이후 `SYSTEM` 행위자의 성공한 `HOLIDAY_SYNC` 기록이 없을 때만 당해·다음 해를 동기화하며 `DATA_GO_KR_SERVICE_KEY`가 없으면 건너뛴다. `purge-rejected-users`의 7일 리마인더는 직전 리마인더 발송 시각 기준으로 "그 뒤 7일을 넘긴 계정"만 모아 1건으로 보내므로 계정당 1회가 보장된다. `anonymize-old-pii`는 `reservation_payments.raw_payload`의 `payer`·`shipping`·`payee`·`name`·`address`·`phone`·`email_address` 키 값을 `"[MASKED]"`로 치환한다(거래 ID·금액 보존).
 
@@ -364,6 +365,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 | `purge-abandoned-holds` | 매일 (기동 직후 1회 + 1시간 간격) | `status = 'EXPIRED' AND updated_at < NOW() - 30일`(`ABANDONED_HOLD_RETENTION_DAYS`, `src/config/constants.ts`)이고 결제 행에 `authorization_id`가 없고 상태가 모두 `CREATED`/`EXPIRED`이며 지점 이동 연결이 없는 예약을 500건 단위 트랜잭션으로 삭제: `outbox_jobs`·`email_logs`·`reservation_payments` 명시 삭제 후 `reservations` 삭제(`telegram_logs`·`reservation_reads` CASCADE). 실행마다 Pino 구조화 로그 1줄(`{ job: 'purge-abandoned-holds', purged, cutoff }`) | 가승인 이력이 있으면 5년 결제 증빙 보관으로 제외. `activity_logs`·`webhook_events` 보관. 정본: [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 2.4절 |
 | `auto-void-visited-deposits` | 매일 `04:00 KST` | `reservations`에서 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '3 days'` 조회 → 방문일 +3일 내 노쇼 미처리 건을 정상 방문으로 판단해 해당 예약의 단일 활성 `AUTHORIZED` 결제 건에 대한 `PAYPAL_VOID` `outbox_jobs`를 기록(`request_key = void:{paymentId}` 유니크로 중복 생성 방지) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록 → 실제 PayPal `Void`(수수료 `$0`)와 `reservation_payments`(`VOIDED`, `penalty_rate = 0`, `voided_at`)·`deposit_status = 'VOIDED'` 반영은 `process-outbox`가 수행 | 현장 요청 시 콘솔 수동 즉시 `Void` 병행 가능. 실패 건은 `process-outbox` 백오프 재시도, `DEAD` 전환 시 알림 채널 `[시스템]` 경보 |
 | `process-outbox` | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`에서 `status IN ('PENDING','RUNNING') AND next_attempt_at <= NOW()`이고 점유가 만료된 작업을 `FOR UPDATE SKIP LOCKED`로 점유해 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송 실행. 성공 시 결과를 도메인 테이블·`email_logs`·`telegram_logs`에 반영하고 `DONE`, 일시 오류는 지수 백오프 재시도, 4xx 영구 오류·8회 초과는 `DEAD` + 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`) | 점유 만료된 PayPal 작업은 재호출 전 `GET` 조회로 실제 상태를 확인해 DB를 수렴(Split-brain 보정). `DEAD` 결제 작업은 `POST /admin/reservations/:id/deposit/retry`로 재큐잉. [data-model.md](./data-model.md) 3.5절 |
+| `send-visit-reminders` | 매 1시간 (기동 직후 1회 포함) | 방문 전날 `10:00 KST`(`VISIT_REMINDER_KST_TIME`) 이후, 다음 날(KST) 방문하는 `status = 'CONFIRMED'`·`anonymized_at IS NULL`·`guest_email <> ''` 이고 `reminder_sent_date` 가 `NULL` 이거나 `reserved_date` 와 다른 예약을 조회 → 예약별 트랜잭션에서 `reminder_sent_date = reserved_date` 를 조건부 선점한 뒤 `VISIT_REMINDER` 메일을 outbox에 적재(텔레그램 없음) | 잡이 겹쳐도 1통, 방문일 변경 시 새 방문일 기준 재발송, 10:00 이후 잡힌 내일 예약은 다음 실행에서 발송 (`src/modules/notifications/visit-reminder.ts`) |
 | `sync-public-holidays` | 매년 12월 1일 `05:00 KST`(다음 해 적재) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화 — 임시공휴일·대체공휴일 반영; 12월 1일은 1회 실행으로 겸함) | 공공데이터포털 한국천문연구원 특일정보 `SpcdeInfoService/getRestDeInfo`(`DATA_GO_KR_SERVICE_KEY`)에서 `isHoliday = Y` 항목 조회 → `public_holidays`에 `source = 'API'` 행 UPSERT(`MANUAL` 행은 덮어쓰기·삭제 금지), 원본에서 사라진 `API` 행은 `is_active = false` 전환 → 변경 시 `activity_logs`(`HOLIDAY_SYNC`) 기록 + `SLOT_CHANGED` SSE 발행 | 실패 시 기존 행 유지 + 알림 채널 `[시스템]` 경보, 다음 실행에서 재시도. 콘솔 "지금 동기화"(`POST /admin/holidays/sync`)도 같은 로직 사용 |
 
 ---

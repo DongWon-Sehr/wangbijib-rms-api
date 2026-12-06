@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.55  
-**최근작성일:** 2026.12.07 02:52:10  
+**버전:** Draft 0.56  
+**최근작성일:** 2026.12.07 07:11:01  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -146,6 +146,8 @@
 - [x] `consoleLinkLine`(https → HTML 링크, http 로컬 → 복사 가능한 평문 URL, 그 외 생략) + 예약 연결 경보(`CAPTURE_DECLINED`·`PAYMENT_EXPIRED_VOIDED`·`DEPOSIT_REFUNDED`·`PG_DB_MISMATCH`·`EMAIL_BOUNCED`) 콘솔 예약 링크 — 🔄 로컬 미커밋
 - [x] 고객 메일 헤더 왕비집 로고 — booking 호스팅 `/brand/wangbijib-logo.png`, `TemplateContext.logoUrl`·`brandLogoUrl()`, 자동·수동 템플릿 공통 (notification-and-template-policy 4.4절 5)
 - [x] 메일 언어 개념 제거(사용자 결정 2026.12.06) — 모든 메일은 정의된 내용 그대로, 영문 운영. 자동 메일 한국어 문구(`copyKo`)·`MailLocale`·`TemplateContext.locale` 삭제, `reservations.locale`·`mail_templates.locale` 컬럼 삭제(마이그레이션 `0008_drop_locale_columns`), 공개·관리자 생성 요청의 `locale`은 하위 호환으로 무시(strip, `400` 아님 — `public-api-contract.int.test.ts`, `transactional-outbox.int.test.ts`) (notification-and-template-policy 4.1절). 고객 메일 지점명은 영문만(자동 메일의 한글명 괄호 병기 제거). 직원 수동 템플릿은 작성한 그대로 발송 — `[[branch_name_ko]]`는 한글명 그대로 치환 — 텔레그램은 한글명 유지
+- [x] 자동 메일 콘솔 편집·방문 전날 리마인더 (`feat/system-mail-templates`) — 🔄 로컬 미커밋, 미배포: 자동 메일 10종(`VISIT_REMINDER` 추가)을 DB 단일 소스 `mail_templates.system_code` 행으로 저장(마이그레이션 `0011_mail_template_system_code`, 초기 문구 `src/infra/db/seed-data/mail-templates.json` — 배포마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않음, 수정만·생성·삭제 없음), 모든 발송 경로 `renderSystemEmail(code, ctx, template)` (행 없으면 메일 건너뛰고 오류 로그), 블록 변수 `[[reservation_details]]`·`[[manage_button]]` (자동·수동 공통)·`[[deposit_notice]]`·`[[reservation_list]]` (자동 전용), API `GET /admin/system-mail-templates` (`VIEWER`+)·`PUT /admin/system-mail-templates/:code` (`ADMIN`, 감사 `SYSTEM_MAIL_TEMPLATE_UPDATE`)·미리보기 `systemCode`, 수동 템플릿 `bodyHtml` 상한 100,000자, 매시 잡 `send-visit-reminders` (전날 10:00 KST부터, `reservations.reminder_sent_date` 선점), 레거시 템플릿은 `지점 변경 문의` 1개만 시드 스크립트(`node dist/scripts/seed.js`, 1회)로 추가 — 삭제 후 배포해도 되살아나지 않음 (`system-mail-templates.int.test.ts`, `templates.unit.test.ts`)
+- [x] 관리자 수동 예약 생성 중복 차단 + 링크 재발송 1건화 — 🔄 로컬 미커밋: 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정, 고객 셀프 이메일 변경이 공용 `assertNoOtherActiveReservation` 으로 고객 잠금(이메일·전화) 안에서 다른 방문 예정 활성 예약(관리자 경로는 결제 대기 포함, 만료시키지 않음)을 검사해 `409 ACTIVE_RESERVATION_EXISTS`, 레거시 CSV 이관은 해당 행 거부 (`admin-reservations.int.test.ts`, `public-manage.int.test.ts`, `legacy-import.int.test.ts`). 렌더러 `data-if` 다중 변수(`a,b` — 모두 비었을 때만 숨김, `templates.unit.test.ts`). 콘솔 메일 편집기 placeholder를 Jodit 오버레이 대신 본문 CSS(`data-empty`)로 그려 테두리·불러온 내용과 겹치던 문제 수정 `MANAGE_LINK_RESEND` 는 고객의 예약 1건을 상세 표 + 관리 버튼으로 발송(제목 `Your Reservation Link ([[reservation_code]])`), 블록 변수 `[[reservation_list]]` 삭제
 - [ ] 발신자 프로필 사진(BIMI) — DMARC `p=quarantine` 이상, SVG Tiny PS 로고, `default._bimi` TXT, Gmail·Apple Mail은 VMC/CMC (setup-checklist, 사용자 작업)
 
 ## 4. 9인 이상 보증금 (PayPal)

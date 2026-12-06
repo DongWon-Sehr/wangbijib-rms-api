@@ -67,6 +67,10 @@ export async function findUpcomingActiveReservationsByEmail(
       guestName: reservations.guestName,
       branchNameEn: sql<string>`${branches.nameI18n}->>'en'`,
       branchAddress: branches.address,
+      branchGoogleLink: branches.googleMapLink,
+      depositAmount: reservations.depositAmount,
+      depositStatus: reservations.depositStatus,
+      notes: reservations.notes,
     })
     .from(reservations)
     .innerJoin(branches, eq(branches.id, reservations.branchId))
@@ -78,5 +82,6 @@ export async function findUpcomingActiveReservationsByEmail(
           and(eq(reservations.status, 'PENDING_PAYMENT'), gt(reservations.pendingExpiresAt, now)),
         ),
       ),
-    );
+    )
+    .orderBy(asc(reservations.reservedAt));
 }

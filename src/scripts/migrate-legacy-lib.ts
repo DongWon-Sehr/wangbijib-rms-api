@@ -16,6 +16,7 @@ import {
 } from '../infra/db/schema/index.js';
 import { seedDatabase } from '../modules/branches/seed.js';
 import { generateReservationCode } from '../modules/reservations/policy.js';
+import { upcomingActive } from '../modules/reservations/repo.js';
 import { formatKstDate } from '../modules/slots/policy.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -431,6 +432,18 @@ export async function importReservations(
   const seen = new Set<string>();
   const responseIds = new Set<string>();
   const runDate = formatKstDate(new Date()); // the rate is the one on the execution date (KST)
+  // One upcoming active reservation per guest (email or phone): rows that would add a second one are rejected.
+  // The DB's existing upcoming reservations win, then the first such row in the sheet.
+  const now = new Date();
+  const takenEmail = new Map<string, string>(); // contact -> reservation id holding it
+  const takenPhone = new Map<string, string>();
+  for (const r of await tx
+    .select({ id: reservations.id, email: reservations.guestEmail, phone: reservations.guestPhone })
+    .from(reservations)
+    .where(upcomingActive(now))) {
+    if (r.email) takenEmail.set(r.email.toLowerCase(), r.id);
+    if (r.phone) takenPhone.set(r.phone, r.id);
+  }
   for (const { row, v } of resCsv?.rows ?? []) {
     const id = clean(v.id).toLowerCase();
     const branchId = clean(v.branch_id).toLowerCase();
@@ -473,6 +486,16 @@ export async function importReservations(
     if (slotTime !== when!.time) stats.corrected.push({ row, id, from: when!.time!.slice(0, 5), to: slotTime.slice(0, 5) });
     const hasPhone = clean(v.phone_number) !== '';
     const phone = normalizePhone(paxPhone && !hasPhone ? paxRaw : (v.phone_number ?? ''));
+    const email = clean(v.email).toLowerCase();
+    if (status === 'CONFIRMED' && new Date(`${when!.date}T${slotTime}+09:00`) > now) {
+      const holder = (email && takenEmail.get(email)) || (phone.phone && takenPhone.get(phone.phone));
+      if (holder && holder !== id) {
+        sheet.rejected.push({ row, id, reasons: ['guest already has an upcoming reservation (same email or phone)'] });
+        continue;
+      }
+      if (email) takenEmail.set(email, id);
+      if (phone.phone) takenPhone.set(phone.phone, id);
+    }
     if (!phone.parsed) stats.phoneUnparsed++;
     inc((stats.byBranch[slugById.get(branchId)!] ??= {}), status);
     inc(stats.byLegacyStatus, legacyStatus);
@@ -520,7 +543,7 @@ export async function importReservations(
       reservedAt: new Date(`${when!.date}T${slotTime}+09:00`), // the DB trigger recomputes it anyway
       pax,
       guestName: clean(v.customer_name),
-      guestEmail: clean(v.email).toLowerCase(),
+      guestEmail: email,
       guestPhone: phone.phone,
       guestCountryCode: phone.country,
       notes: orNull(clean(v.notes)),

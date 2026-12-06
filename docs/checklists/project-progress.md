@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.33  
-**최근작성일:** 2026.12.07 03:36:16  
+**버전:** Draft 0.34  
+**최근작성일:** 2026.12.07 06:49:22  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -58,6 +58,8 @@
 - ✅ booking UI 피드백 (`feat/kst-wording`, booking #35, `dev` 배포): 모든 화면 상단 "한국 표준시(서울) 기준 · 현재 HH:mm" 안내 + 시각 뒤 `KST` 제거, 단체 D-2 날짜 변경 불가 안내 간결화, 지점 변경(취소 후 재예약) 안내 일반·단체 공통 강조
 - ✅ 중복 의심 그룹 보기 (api #73 · console #46, `dev` 머지·배포): api `GET /admin/reservations/duplicate-groups`(이메일·전화번호로 이어지는 예약 묶음, 겹치는 값 표시) — console `중복 의심` 칩 기본 `그룹 보기`(그룹 카드·겹치는 값 강조, 클릭 시 상세) / `목록 보기` 전환
 - ✅ 메일 템플릿 설정 화면 개선 (api #72 · console #45, `dev` 머지): api 초안 미리보기 `POST /admin/mail-templates/preview`(샘플 고객·실제 지점, 발송·저장 없음) — console 템플릿 목록·편집기(수정·활성 토글·삭제 확인), 변수 그룹 삽입 버튼, 실시간 미리보기(빈 `sandbox` iframe), 대체 지점 변수 사용 시 `requiresAltBranch` 자동 체크
+- 🔄 자동 메일 편집·전날 리마인더 로컬 작업 중 (api `feat/system-mail-templates`, 미배포): 자동 메일 10종 콘솔 편집(`ADMIN`, DB 단일 소스 `mail_templates.system_code` — 초기 문구는 시드 JSON, 배포 시 자동 삽입), 방문 전날 10:00 KST 리마인더 `VISIT_REMINDER` (매시 잡 `send-visit-reminders`), 블록 변수 4종, 레거시 `지점 변경 문의` 템플릿만 시드 스크립트로 추가(dev·prod 1회 `seed.js`) — console 편집 화면(Jodit, 프리셋 블록·표 행/열·제목 배지)은 로컬 검토 대기
+- 🔄 고객당 방문 예정 예약 1건 제한을 관리자 생성·수정·취소 복구·이메일 교정, 고객 이메일 변경, 레거시 CSV 이관까지 적용(`409 ACTIVE_RESERVATION_EXISTS` / 행 거부), 링크 재발송 메일은 예약 1건 기준(상세 표 + 관리 버튼)으로 단순화 — 로컬 미커밋
 - 🔄 로컬 미커밋, 사용자 검토 대기 — api 콘솔 레거시 예약 CSV 업로드 `POST /admin/migration/reservations`(`preview`/`apply`, 슈퍼 관리자 전용, `me.isSuperAdmin`, CSV 메모리 전용·로그 미기록) + 10분 단위가 아닌 시각 정시 보정(`corrected`, CLI 공통) + 원화 보증금 실행일 기준 환율 USD 환산(`krwPerUsd`, 메모 기록, 환율 없는 적용 `400 LEGACY_KRW_RATE_REQUIRED`) + `pax` 전화번호 형식 행 인원 입력(`paxNeedsInput`/`paxOverrides`, `400 LEGACY_PAX_INPUT_REQUIRED`) — console 마이그레이션 메뉴(환율·인원 입력 포함) 로컬 미커밋
 - 🔄 booking UI 언어 추가 ja·zh-Hans·zh-Hant (로컬 미커밋, 검토 대기)
 - 🔄 통계·이슈 알림 정리 (로컬 미커밋): 예약율 제거, 국가별 상위 5개국 색상 통일·표 더보기, 천 단위 쉼표, 이슈 알림 `방문 임박` 제거

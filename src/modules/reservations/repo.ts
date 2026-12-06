@@ -8,6 +8,8 @@ import {
   slotDefaults,
   slotOverrides,
 } from '../../infra/db/schema/index.js';
+import { ConflictError } from '../../infra/http/errors.js';
+import { customerEmailLockKey, customerPhoneLockKey } from '../../infra/lock/advisory-lock.js';
 
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -20,30 +22,58 @@ export async function findVisibleBranchInTx(tx: Tx, slug: string) {
   return branch ?? null;
 }
 
+// Upcoming active = CONFIRMED with a future visit, or a PENDING_PAYMENT hold not yet expired.
+export const upcomingActive = (now: Date) =>
+  or(
+    and(eq(reservations.status, 'CONFIRMED'), gt(reservations.reservedAt, now)),
+    and(eq(reservations.status, 'PENDING_PAYMENT'), gt(reservations.pendingExpiresAt, now)),
+  );
+
 export async function findCustomerActiveReservations(
   tx: Tx,
   normalizedEmail: string,
   e164Phone: string,
   now: Date,
 ) {
+  // Blank contacts (legacy rows) never identify a guest.
+  const sameGuest = [
+    normalizedEmail ? sql`LOWER(${reservations.guestEmail}) = ${normalizedEmail}` : undefined,
+    e164Phone ? eq(reservations.guestPhone, e164Phone) : undefined,
+  ].filter((c) => c !== undefined);
+  if (!sameGuest.length) return [];
   return tx
     .select({
       id: reservations.id,
       status: reservations.status,
     })
     .from(reservations)
-    .where(
-      and(
-        or(
-          sql`LOWER(${reservations.guestEmail}) = ${normalizedEmail}`,
-          eq(reservations.guestPhone, e164Phone),
-        ),
-        or(
-          and(eq(reservations.status, 'CONFIRMED'), gt(reservations.reservedAt, now)),
-          and(eq(reservations.status, 'PENDING_PAYMENT'), gt(reservations.pendingExpiresAt, now)),
-        ),
-      ),
+    .where(and(or(...sameGuest), upcomingActive(now)));
+}
+
+export const customerLockKeys = (normalizedEmail: string, e164Phone: string) => [
+  ...(normalizedEmail ? [customerEmailLockKey(normalizedEmail)] : []),
+  ...(e164Phone ? [customerPhoneLockKey(e164Phone)] : []),
+];
+
+/**
+ * One upcoming active reservation per guest (same email or phone) — staff create/edit/restore/email fix and
+ * customer email change. Caller must already hold customerLockKeys (sorted together with any slot keys).
+ */
+export async function assertNoOtherActiveReservation(
+  tx: Tx,
+  guest: { email: string; phone: string },
+  now: Date,
+  excludeReservationId?: string,
+): Promise<void> {
+  const others = (await findCustomerActiveReservations(tx, guest.email, guest.phone, now)).filter(
+    (r) => r.id !== excludeReservationId,
+  );
+  if (others.length) {
+    throw new ConflictError(
+      'ACTIVE_RESERVATION_EXISTS',
+      'An upcoming active reservation already exists for this email or phone number.',
     );
+  }
 }
 
 export async function expirePendingReservations(tx: Tx, ids: string[], now: Date) {
