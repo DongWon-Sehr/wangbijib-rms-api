@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { renderSeeded as renderSystemEmail } from '../../test-support/seeded-templates.js';
 import {
   brandLogoUrl,
   consoleLinkLine,
@@ -7,7 +8,8 @@ import {
   formatDateEn,
   formatReservationTelegramText,
   formatTime12,
-  renderSystemEmail,
+  MAIL_TEMPLATE_PRESETS,
+  renderSystemEmail as renderWith,
   renderVariables,
   sanitizeHttpsUrl,
   type SystemEmailTemplateCode,
@@ -20,6 +22,7 @@ const ALL_CODES: SystemEmailTemplateCode[] = [
   'BOOKING_MODIFIED',
   'BOOKING_CANCELLED',
   'BOOKING_TRANSFERRED',
+  'VISIT_REMINDER',
   'MANAGE_LINK_RESEND',
   'DEPOSIT_VOIDED',
   'DEPOSIT_CAPTURED',
@@ -57,9 +60,6 @@ const hostile: TemplateContext = {
   customNote: XSS,
   manageUrl: 'javascript:alert(1)',
   branchGoogleLink: 'javascript:alert(2)',
-  extraReservations: [
-    { reservationCode: XSS, branchNameEn: XSS, reservationDate: XSS, reservationTime: XSS, pax: 2, manageUrl: 'javascript:alert(3)' },
-  ],
 };
 
 describe('system email templates (notification-and-template-policy.md 4.1)', () => {
@@ -69,10 +69,9 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<html>'); // policy 4.1: no language concept, single English copy
     expect(html).toContain('KST');
-    if (code !== 'MANAGE_LINK_RESEND') {
-      expect(subject).toContain(base.reservationCode);
-      expect(html).toContain('Dear Alice Kim');
-    }
+    // No reservation code where no reservation exists (expired checkout).
+    if (code !== 'PAYMENT_EXPIRED_VOIDED') expect(subject).toContain(base.reservationCode);
+    expect(html).toContain('Dear Alice Kim');
     expect(html).not.toMatch(/\[\[[a-z_]+\]\]/); // no unreplaced variables
     expect(html).not.toContain('undefined');
     expect(html).not.toContain('NaN');
@@ -83,7 +82,7 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(html).not.toContain('<script>');
     expect(html).not.toContain("<a href='https://phish'>");
     expect(html).not.toContain('javascript:');
-    if (code !== 'MANAGE_LINK_RESEND') expect(html).toContain('Dear &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+    expect(html).toContain('Dear &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
   });
 
   it('header shows the booking-hosted logo when logoUrl is set, text-only otherwise', () => {
@@ -101,7 +100,7 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(renderSystemEmail('DEPOSIT_CAPTURED', base).html).toContain('The remaining $75 USD hold has been released and will not be charged.');
     expect(renderSystemEmail('DEPOSIT_CAPTURED', { ...base, penaltyRate: 100, penaltyAmountUsd: 150 }).html).not.toContain('remaining');
     expect(renderSystemEmail('DEPOSIT_REFUNDED', base).html).toContain('a refund of $75 USD');
-    expect(renderSystemEmail('PAYMENT_EXPIRED_VOIDED', base).html).toContain('($150 USD) was automatically released. You have not been charged.');
+    expect(renderSystemEmail('PAYMENT_EXPIRED_VOIDED', base).html).toContain('the temporary hold of $150 USD has been released');
     const cancelled = renderSystemEmail('BOOKING_CANCELLED', base).html;
     expect(cancelled).toContain('Cancellation fee 50% ($75 USD) charged to your card. The remaining $75 USD hold has been released');
     expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, penaltyRate: 0, penaltyAmountUsd: 0, releaseAmountUsd: 150 }).html).toContain('($150 USD) has been released. You have not been charged.');
@@ -117,16 +116,11 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, manageUrl: 'http://evil.example.com' }).html).not.toContain('Manage / Modify');
   });
 
-  it('MANAGE_LINK_RESEND lists every upcoming reservation with its own manage link', () => {
-    const html = renderSystemEmail('MANAGE_LINK_RESEND', {
-      ...base,
-      extraReservations: [
-        { reservationCode: 'WBJ-AAAAAA', branchNameEn: 'Jongno', reservationDate: '2026-12-26', reservationTime: '6:00 PM', pax: 2, manageUrl: 'https://b/r/1' },
-        { reservationCode: 'WBJ-BBBBBB', branchNameEn: 'Hongdae', reservationDate: '2026-12-27', reservationTime: '7:00 PM', pax: 3, manageUrl: 'https://b/r/2' },
-      ],
-    }).html;
-    expect(html).toContain('WBJ-AAAAAA');
-    expect(html).toContain('href="https://b/r/2"');
+  it('MANAGE_LINK_RESEND shows the one reservation with its manage button', () => {
+    const html = renderSystemEmail('MANAGE_LINK_RESEND', base).html;
+    expect(html).toContain(base.reservationCode);
+    expect(html).toContain(`href="${base.manageUrl}"`);
+    expect(html).toContain('Manage / Modify Reservation');
   });
 
 });
@@ -215,5 +209,64 @@ describe('formatDateEn (mail [[reservation_date]], legacy "Dec 3")', () => {
 describe('formatTime12 (mail [[reservation_time]]; storage stays 24-hour)', () => {
   it('maps midnight, noon and evening slots', () => {
     expect(['00:30', '11:50', '12:00', '18:30'].map(formatTime12)).toEqual(['12:30 AM', '11:50 AM', '12:00 PM', '6:30 PM']);
+  });
+});
+
+describe('editable automatic mails (mail_templates system rows)', () => {
+  it('renders the stored row, still escaping values; block tokens render only in the body', () => {
+    const out = renderWith('VISIT_REMINDER', base, {
+      subject: 'See you [[customer_name]] [[reservation_details]]',
+      bodyHtml: '<p>Hi [[customer_name]]</p>[[reservation_details]][[manage_button]][[deposit_notice]]',
+    });
+    expect(out.subject).toBe(`See you ${base.customerName} `);
+    expect(out.html).toContain('Manage / Modify Reservation');
+    expect(out.html).toContain(escapeHtml(base.reservationCode));
+    expect(out.html).not.toContain('[[');
+  });
+
+  it('VISIT_REMINDER default reads as a day-before reminder with details and manage button', () => {
+    const out = renderSystemEmail('VISIT_REMINDER', base);
+    expect(out.subject).toContain('Reservation Reminder');
+    expect(out.html).toContain('tomorrow');
+    expect(out.html).toContain('Manage / Modify Reservation');
+  });
+});
+
+describe('preset blocks and data-if rows', () => {
+  const details = MAIL_TEMPLATE_PRESETS.reservation_details.html;
+  it('drops data-if rows whose value is empty ($0 deposit, no notes, non-https map link) and keeps filled ones', () => {
+    const empty = renderVariables(details, { ...base, depositAmountUsd: 0, notes: null, branchGoogleLink: 'http://x' }, true);
+    expect(empty).not.toContain('Deposit');
+    expect(empty).not.toContain('Special Request');
+    expect(empty).not.toContain('Google Maps');
+    expect(empty).toContain('Reservation Code');
+    const full = renderVariables(details, { ...base, depositAmountUsd: 100, notes: 'Window', branchGoogleLink: 'https://maps.example' }, true);
+    expect(full).toContain('$100 USD');
+    expect(full).toContain('Window');
+    expect(full).toContain('href="https://maps.example"');
+    expect(full).not.toContain('[[');
+  });
+
+  it('data-if="a,b" drops the row only when every listed value is empty', () => {
+    const row = '<table><tr data-if="notes,custom_note"><td>[[notes]] [[custom_note]]</td></tr></table>';
+    expect(renderVariables(row, { ...base, notes: null, customNote: null }, true)).toBe('<table></table>');
+    expect(renderVariables(row, { ...base, notes: null, customNote: 'Hi' }, true)).toContain('Hi');
+  });
+
+  it('defaults embed the editable presets, so the manage button text is plain HTML', () => {
+    const out = renderSystemEmail('BOOKING_CONFIRMED', base);
+    expect(out.html).toContain('Manage / Modify Reservation');
+    expect(out.html).toContain(escapeHtml(base.reservationCode));
+  });
+});
+
+describe('PAYMENT_EXPIRED_VOIDED must not read like a confirmation', () => {
+  it('leads with the not-made warning, has no details table or manage button, offers Book Again', () => {
+    const { subject, html } = renderSystemEmail('PAYMENT_EXPIRED_VOIDED', { ...base, bookingUrl: 'https://booking.example.com' });
+    expect(subject).toContain('NOT Confirmed');
+    expect(html).toContain('Your reservation was NOT made');
+    expect(html).not.toContain('Reservation Code');
+    expect(html).not.toContain('Manage / Modify Reservation');
+    expect(html).toContain('href="https://booking.example.com"');
   });
 });

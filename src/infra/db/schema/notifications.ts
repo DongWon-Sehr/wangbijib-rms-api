@@ -41,6 +41,8 @@ export type OutboxJobStatus = (typeof OUTBOX_JOB_STATUSES)[number];
 
 export const mailTemplates = pgTable('mail_templates', {
   id: uuid('id').defaultRandom().primaryKey(),
+  // Set for the automatic mails (SystemEmailTemplateCode): edit only, never deleted/deactivated. NULL = staff template.
+  systemCode: text('system_code').unique(),
   name: text('name').notNull(),
   subject: text('subject').notNull(),
   bodyHtml: text('body_html').notNull(),

@@ -1,5 +1,5 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, isNull, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb } from '../infra/db/client.js';
 import { runMigrations } from '../infra/db/migrate.js';
@@ -142,7 +142,8 @@ describe('migrate-legacy (PostgreSQL 16, synthetic CSV)', () => {
       ['viewer@example.com', 'VIEWER', 'DISABLED'],
     ]);
     expect(await database.db.select().from(userBranchPermissions)).toHaveLength(2);
-    const tpls = await database.db.select().from(mailTemplates).orderBy(asc(mailTemplates.name));
+    // Staff templates only: the automatic mail rows (system_code) are seeded by the migrate step.
+    const tpls = await database.db.select().from(mailTemplates).where(isNull(mailTemplates.systemCode)).orderBy(asc(mailTemplates.name));
     expect(tpls.map((t) => [t.name, t.isActive, t.requiresAltBranch])).toEqual([
       ['Deposit Pending', true, false],
       ['Fully Booked - Alternative', false, true],

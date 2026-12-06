@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { renderSeeded as renderSystemEmail } from '../../test-support/seeded-templates.js';
 import { DevGuardEmailAdapter, FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
 import { DevGuardTelegramAdapter, FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { suggestEmailCorrection } from './email-typo.js';
@@ -6,7 +7,6 @@ import { deriveEmailBounceStatus, deriveTelegramStatus } from './status-helper.j
 import {
   formatKoVisitDateTime,
   formatReservationTelegramText,
-  renderSystemEmail,
 } from './templates.js';
 
 describe('Stage 3 notification unit logic', () => {

@@ -13,3 +13,6 @@ export function calcDepositUsd(pax: number): number {
   if (pax <= 19) return 100;
   return 100 + Math.ceil((pax - 19) / 10) * 100;
 }
+
+// Day-before visit reminder (VISIT_REMINDER) goes out from this KST time on the day before the visit.
+export const VISIT_REMINDER_KST_TIME = '10:00';

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -36,7 +36,16 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { generateSlotTimes } from '../branches/policy.js';
 import { suggestEmailCorrection } from '../notifications/email-typo.js';
-import { brandLogoUrl, formatDateEn, renderVariables, wrapBrandEmailHtml, type TemplateContext } from '../notifications/templates.js';
+import {
+  brandLogoUrl,
+  formatDateEn,
+  renderSystemEmail,
+  renderVariables,
+  SYSTEM_MAIL_TEMPLATES,
+  wrapBrandEmailHtml,
+  type SystemEmailTemplateCode,
+  type TemplateContext,
+} from '../notifications/templates.js';
 import { deriveEmailBounceStatus } from '../notifications/status-helper.js';
 import { addDaysYmd, formatKstDate, getKstDayOfWeek, isValidYmd, kstDateTimeToUtc, toHHMM } from '../slots/policy.js';
 import { loadEffectiveSlots } from '../slots/effective.js';
@@ -601,7 +610,7 @@ export async function previewMailTemplate(
   db: Db,
   clock: ClockPort,
   bookingOrigin: string,
-  draft: { subject: string; bodyHtml: string },
+  draft: { subject: string; bodyHtml: string; systemCode?: SystemEmailTemplateCode | undefined },
 ) {
   const [base, alt] = await db
     .select()
@@ -609,6 +618,8 @@ export async function previewMailTemplate(
     .orderBy(asc(branches.displayOrder), asc(branches.slug))
     .limit(2);
   const visit = addDaysYmd(formatKstDate(clock.now()), 7);
+  // Sample links must be https: mail rendering drops non-https URLs, which would hide [[manage_button]] in local previews.
+  const origin = bookingOrigin.startsWith('https://') ? bookingOrigin.replace(/\/$/, '') : 'https://booking.example.com';
   const ctx: TemplateContext = {
     customerName: 'Jane Doe',
     pax: 4,
@@ -621,21 +632,86 @@ export async function previewMailTemplate(
     branchGoogleLink: base?.googleMapLink ?? '',
     depositAmountUsd: 100,
     depositStatus: 'AUTHORIZED',
-    manageUrl: `${bookingOrigin.replace(/\/$/, '')}/manage/sample`,
+    manageUrl: `${origin}/manage/sample`,
     logoUrl: brandLogoUrl(bookingOrigin),
+    bookingUrl: origin,
     notes: 'Window seat, please.',
     altBranchNameEn: alt?.nameI18n.en ?? null,
     altBranchAddress: alt?.address ?? null,
     altBranchGoogleLink: alt?.googleMapLink ?? null,
     customNote: '(직원 추가 메모 예시)',
   };
-  const subject = renderVariables(draft.subject, ctx, false);
-  const body = renderVariables(sanitizeTemplateHtml(draft.bodyHtml), ctx, true); // same strip as save
+  const subjectDraft = draft.subject;
+  const bodyDraft = sanitizeTemplateHtml(draft.bodyHtml); // same strip as save
+  if (draft.systemCode) {
+    // Sample a partial charge so [[deposit_notice]] shows its longest form.
+    return renderSystemEmail(
+      draft.systemCode,
+      {
+        ...ctx,
+        penaltyRate: 50,
+        penaltyAmountUsd: 50,
+        releaseAmountUsd: 50,
+      },
+      { subject: subjectDraft, bodyHtml: bodyDraft },
+    );
+  }
+  const subject = renderVariables(subjectDraft, ctx, false);
+  const body = renderVariables(bodyDraft, ctx, true);
   return { subject, html: wrapBrandEmailHtml(subject, body, ctx.logoUrl) };
 }
 
+// 8.1.1 System (automatic) mail templates: mail_templates rows with system_code; edit only, never deleted.
+export async function listSystemMailTemplates(db: Db) {
+  const rows = await db.select().from(mailTemplates).where(isNotNull(mailTemplates.systemCode));
+  const byCode = new Map(rows.map((r) => [r.systemCode, r]));
+  return (Object.keys(SYSTEM_MAIL_TEMPLATES) as SystemEmailTemplateCode[])
+    .filter((code) => byCode.has(code))
+    .map((code) => systemTemplateView(code, byCode.get(code)!));
+}
+
+function systemTemplateView(code: SystemEmailTemplateCode, row: typeof mailTemplates.$inferSelect) {
+  const def = SYSTEM_MAIL_TEMPLATES[code];
+  return {
+    code,
+    id: row.id,
+    name: def.name,
+    description: def.description,
+    subject: row.subject,
+    bodyHtml: row.bodyHtml,
+    updatedAt: row.updatedAt.toISOString(),
+    variables: def.variables,
+  };
+}
+
+export async function updateSystemMailTemplate(
+  db: Db,
+  principal: AdminPrincipal,
+  code: SystemEmailTemplateCode,
+  input: { subject: string; bodyHtml: string },
+  clock: ClockPort,
+) {
+  const [row] = await db
+    .update(mailTemplates)
+    .set({ subject: input.subject.trim(), bodyHtml: sanitizeTemplateHtml(input.bodyHtml), updatedAt: clock.now() })
+    .where(eq(mailTemplates.systemCode, code))
+    .returning();
+  if (!row) throw new NotFoundError('Mail template not found.');
+  await writeActivityLog(db, {
+    actorType: 'ADMIN',
+    actorId: principal.id,
+    actorEmail: principal.email,
+    actorName: principal.name,
+    action: 'SYSTEM_MAIL_TEMPLATE_UPDATE',
+    targetType: 'MAIL_TEMPLATE',
+    targetId: row.id,
+    targetSummary: `자동 메일 · ${SYSTEM_MAIL_TEMPLATES[code].name}`,
+  });
+  return systemTemplateView(code, row);
+}
+
 export async function listMailTemplates(db: Db) {
-  const rows = await db.select().from(mailTemplates).orderBy(asc(mailTemplates.name));
+  const rows = await db.select().from(mailTemplates).where(isNull(mailTemplates.systemCode)).orderBy(asc(mailTemplates.name));
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -705,7 +781,7 @@ export async function updateMailTemplate(
       ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
       updatedAt: clock.now(),
     })
-    .where(eq(mailTemplates.id, id))
+    .where(and(eq(mailTemplates.id, id), isNull(mailTemplates.systemCode))) // automatic mails: system-mail-templates API
     .returning();
   if (!row) throw new NotFoundError('Mail template not found.');
   await writeActivityLog(db, {
@@ -722,7 +798,10 @@ export async function updateMailTemplate(
 }
 
 export async function deleteMailTemplate(db: Db, principal: AdminPrincipal, id: string) {
-  const [row] = await db.delete(mailTemplates).where(eq(mailTemplates.id, id)).returning();
+  const [row] = await db
+    .delete(mailTemplates)
+    .where(and(eq(mailTemplates.id, id), isNull(mailTemplates.systemCode))) // automatic mails are never deleted
+    .returning();
   if (!row) throw new NotFoundError('Mail template not found.');
   await writeActivityLog(db, {
     actorType: 'ADMIN',

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.07 02:52:10  
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.07 07:11:01  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -11,7 +11,7 @@
 
 ## 1. 목적 및 채널 아키텍처 (Port / Adapter)
 
-본 문서는 고객 이메일(Brevo)과 매장 직원 텔레그램 알림의 발송 기준, 비롤백·재발송 규약, 메일 템플릿(코드 관리 자동 메일 + DB 수동 템플릿, 언어 개념 없음) 및 보안(XSS 방지), 이메일 오타 감지 및 바운스 복구, 비운영(`local`/`dev`) 오발송 차단 가드레일을 정의한다.
+본 문서는 고객 이메일(Brevo)과 매장 직원 텔레그램 알림의 발송 기준, 비롤백·재발송 규약, 메일 템플릿(DB 시드 + 콘솔 수정 자동 메일, DB 수동 템플릿, 언어 개념 없음) 및 보안(XSS 방지), 이메일 오타 감지 및 바운스 복구, 비운영(`local`/`dev`) 오발송 차단 가드레일을 정의한다.
 
 ### 1.1 사용 제공사 및 추상화 경계
 
@@ -80,6 +80,7 @@
 | **관리자 노쇼 처리** (`PATCH .../status` → `NO_SHOW`) | 미발송 *(보증금 승인 시 `DEPOSIT_CAPTURED`만)* | **발송** `[노쇼]` | **발송** `[노쇼]` | 미발송 | 텔레그램 `event_type = BOOKING_NO_SHOW`. `ADMIN`의 노쇼 → `CONFIRMED` 복구는 알림 없음 |
 | **관리자 취소 복구** (`PATCH .../status` `CANCELLED` → `CONFIRMED`, `ADMIN` 전용) | **발송** | **발송** `[취소 복구]` | **발송** `[취소 복구]` | 미발송 | `BOOKING_CONFIRMED`, 텔레그램 `event_type = BOOKING_RESTORED`. 취소 시 정리된 보증금은 재가승인하지 않음 |
 | **예약 취소 (고객 셀프 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (9인+ 보증금 4단계 위약금 결과 포함: **0% 전액 해제(`Void`) / 50% 위약금 승인 + 잔여 50% 홀드 해제(`Partial Capture`) / 100% 위약금 전액 승인(`Full Capture`)** 금액 명시) |
+| **방문 전날 리마인더** (`send-visit-reminders` 매시 잡) | **발송** | 미발송 | 미발송 | 미발송 | `VISIT_REMINDER` — 방문 전날 10:00 KST(`VISIT_REMINDER_KST_TIME`)부터 다음 날(KST) 방문하는 `CONFIRMED`·비익명화·이메일 보유 예약에 1통. `reservations.reminder_sent_date` 를 outbox 적재와 같은 트랜잭션에서 선점해 잡이 겹쳐도 1통만 보내며, 방문일이 바뀌면 새 방문일 전날 다시 발송. 10:00 이후 잡힌 내일 예약은 다음 매시 실행에서 발송 |
 | **비회원 관리 링크 재발송** (`resend-link`, 이메일만 입력) | **발송** | 미발송 | 미발송 | 미발송 | `MANAGE_LINK_RESEND` (요청 이메일의 예정된 활성 예약 **목록** — 각 예약번호와 현재 유효한 관리 링크 — 을 그 주소로만 발송, 기존 링크 무효화 없음) |
 | **이메일 오타 교정 및 재발송** (`correct-and-resend`) | **발송** | 미발송 | **발송** *(교정 이력)* | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화) |
 | **고객 이메일 셀프 교정** (`PATCH /public/manage/:token`의 `guestEmail`) | **발송** *(새 주소)* | 미발송 | 미발송 | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화) |
@@ -138,26 +139,27 @@
 
 ## 4. 메일 템플릿 및 보안 정책
 
-### 4.1 자동 메일(코드 관리)과 수동 템플릿(DB) 분리, 언어 정책 및 `requires_alt_branch`
+### 4.1 자동 메일(DB 시드, 수정만)과 수동 템플릿 분리, 언어 정책 및 `requires_alt_branch`
 
-- **자동 메일 (코드 관리):** 시스템이 자동 발송하는 메일은 API 코드베이스의 버전 관리 영문 템플릿(`src/modules/notifications/templates.ts`, 메일 코드당 1벌)으로 렌더링한다. DB에 저장하지 않으며 콘솔에서 조회·수정할 수 없고, 문구 변경은 코드 수정 후 배포로만 반영한다.
-  - **자동 메일 코드:** `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED` (관리자 지점 이동 안내 — 새 지점·일시·인원, 새 예약번호, 새 관리 링크, 보증금 보유 시 "가승인은 새 예약으로 그대로 이전됨" 안내. 기존 관리 링크는 이동된 원래 예약 안내 화면만 표시)
+- **자동 메일 (DB 단일 소스, 수정만 가능):** 시스템이 자동 발송하는 메일의 제목·본문은 `mail_templates` 의 `system_code` 가 있는 행(메일 코드당 1행)에만 저장한다. 초기 문구는 시드 파일 `src/infra/db/seed-data/mail-templates.json` 에 있고, 배포 때마다 `runMigrations` 가 없는 코드의 행만 넣는다(`ON CONFLICT DO NOTHING`, 수정본은 덮어쓰지 않음). 코드에는 메일별 한글 이름·설명·허용 변수 메타데이터(`SYSTEM_MAIL_TEMPLATES`)만 남는다. `ADMIN` 이 콘솔에서 제목·본문을 수정하며 생성·삭제·비활성화는 없다(직원 템플릿 API는 `system_code` 행을 다루지 않음). 모든 발송 경로(outbox 적재, 이메일 교정 재발송, 직원의 `BOOKING_CONFIRMED` 재발송, 관리 링크 재발송)는 `renderSystemEmail(code, ctx, template)` 로 저장된 행을 렌더링하고, 행이 없으면 outbox 경로는 메일을 건너뛰고 오류 로그를 남긴다(직원 재발송은 `404`). 브랜드 헤더·푸터 외곽은 계속 코드가 붙인다. 저장 HTML은 직원 수동 템플릿과 같은 규칙으로 정화한다(4.4절).
+  - **자동 메일 코드 (10종):** `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `VISIT_REMINDER` (방문 전날 리마인더, 2절), `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED` (관리자 지점 이동 안내 — 새 지점·일시·인원, 새 예약번호, 새 관리 링크, 보증금 보유 시 "가승인은 새 예약으로 그대로 이전됨" 안내. 기존 관리 링크는 이동된 원래 예약 안내 화면만 표시)
+  - **`PAYMENT_EXPIRED_VOIDED` 형식:** 예약이 만들어지지 않았음을 확정 메일과 헷갈리지 않게 보인다 — 제목 `⚠️ NOT Confirmed`, 맨 위 빨간 경고 상자("Your reservation was NOT made" + 카드 미청구·가승인 해제), 예약번호·예약 상세 표·관리 버튼 없음, 시도한 지점·일시는 본문 한 줄, `[[booking_url]]` 다시 예약하기(`Book Again`) 버튼. 결제 승인을 하지 않은 고객(가승인 없음)에게는 발송하지 않는다.
   - **고객 문구 원칙 (영문):** 결제 업계 용어·enum을 쓰지 않는다 — captured → "charged to your card", voided → "released", authorization hold → "temporary hold on your card". 결제되지 않은 가승인 해제에는 "refund"를 쓰지 않고 "You have not been charged."로 안내하며, "refund"는 청구된 금액을 돌려줄 때(`DEPOSIT_REFUNDED`)만 쓴다. `DEPOSIT_CAPTURED`는 "a cancellation fee of $50 USD (50% of your $100 USD deposit) has been charged to your card for reservation {code}. The remaining $50 USD hold has been released and will not be charged."(100%면 둘째 문장 생략; 템플릿 컨텍스트에 취소/노쇼 구분이 없어 노쇼도 "cancellation fee"로 안내). 상세 표의 보증금 라벨은 `Deposit`.
   - **발송 이력:** `email_logs.system_template_code`에 코드를 기록하고 `email_logs.template_id`는 `NULL`로 둔다.
-- **직원 수동 템플릿 (DB):** `mail_templates` 테이블은 지점 운영·고객 응대 목적의 직원 수동 템플릿만 저장한다(구분 컬럼·시스템 코드 없음). 수동 발송 이력은 `email_logs.template_id`로 연결한다.
+- **직원 수동 템플릿 (DB):** `mail_templates` 의 `system_code IS NULL` 행이 지점 운영·고객 응대 목적의 직원 수동 템플릿이다(생성·수정·삭제·수동 발송 모두 이 행만 대상). 수동 발송 이력은 `email_logs.template_id`로 연결한다.
 - **대체 지점 필요 여부 명시 (`requires_alt_branch BOOLEAN`):** 대체 지점 선택 필수 여부는 명시적 DB 컬럼 **`requires_alt_branch BOOLEAN NOT NULL DEFAULT false`** 로 선언한다. `requires_alt_branch = true`인 템플릿 발송 시 `altBranchId`가 누락되면 `400 VALIDATION_ERROR`를 반환한다.
-- **언어 개념 없음:** 메일에는 언어(로케일) 개념이 없다. 모든 메일은 정의·저장된 내용 그대로 발송하며, 번역이나 고객별 언어 선택을 하지 않는다. 운영 언어는 영어다 — 자동 메일은 코드의 영문 문구 1벌, 직원 수동 템플릿은 저장된 제목·본문 그대로(브랜드 외곽·푸터도 영문 고정, `<html>`에 `lang` 속성 없음). `reservations`·`mail_templates`에는 언어 컬럼이 없다(`locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제). 고객 예약 화면의 en/ko UI 번역은 화면 표시용일 뿐 메일과 무관하다.
+- **언어 개념 없음:** 메일에는 언어(로케일) 개념이 없다. 모든 메일은 정의·저장된 내용 그대로 발송하며, 번역이나 고객별 언어 선택을 하지 않는다. 운영 언어는 영어다 — 자동 메일은 저장된 영문 문구 1벌, 직원 수동 템플릿은 저장된 제목·본문 그대로(브랜드 외곽·푸터도 영문 고정, `<html>`에 `lang` 속성 없음). `reservations`·`mail_templates`에는 언어 컬럼이 없다(`locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제). 고객 예약 화면의 en/ko UI 번역은 화면 표시용일 뿐 메일과 무관하다.
 - **지점명은 번역하지 않음:** 자동 메일(상세 표·제목·본문)은 지점 영문명만 쓴다(예: `Myeongdong`, 한글명 괄호 병기 없음). 직원 수동 템플릿은 작성한 그대로 발송하므로 치환 변수는 이름 그대로의 값을 넣는다(`[[branch_name_en]]` 영문명, `[[branch_name_ko]]` 한글명). 직원용 텔레그램 메시지의 한글 지점명은 내부용이라 해당 없다.
-- **레거시 이관:** 레거시 `mail_template` 시트의 모든 행은 직원 수동 템플릿으로 이관한다. 레거시 `DEPOSIT_PENDING` 템플릿도 일반 수동 템플릿이 되며 더 이상 자동 발송에 사용하지 않는다.
+- **레거시 이관:** 레거시 `mail_template` 시트 9개 중 `지점 변경 문의` (id `4e643f4a-fd39-4d02-84a6-c9b5b7f58ab5`, `requires_alt_branch = true`, 제목 `[Wangbijib] Request to change your reservation branch`)만 시드 스크립트(`node dist/scripts/seed.js`, 환경별 1회)가 같은 시드 파일에서 삭제 가능한 직원 수동 템플릿으로 넣는다(`ON CONFLICT DO NOTHING`, 배포 마이그레이션은 넣지 않으므로 삭제 후 되살아나지 않음). 나머지 8개는 이관하지 않는다 — 확정·변경·취소·환불은 자동 메일로 대체, 보증금 요청·확인·미납 리마인더는 예약 시 보증금을 결제하므로 불필요, 레거시 당일 리마인더는 자동 메일 `VISIT_REMINDER` (전날 발송)로 대체. CLI `mail_template` 시트 가져오기는 남아 있으나 롤아웃에서는 쓰지 않는다.
 
 ### 4.2 수동 템플릿 권한 및 수동 발송 정책
 
 | 구분 | 조회 | 생성 | 수정 | 삭제 / 비활성화 | 수동 발송 (`send-template`) |
 |---|:---:|:---:|:---:|:---:|:---:|
-| **직원 수동 템플릿 (`mail_templates`)** | `ADMIN` / `MANAGER` / `VIEWER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` |
-| **자동 메일 (코드)** | 콘솔 미제공 | 배포 전용 | 배포 전용 | 불가 | 확정 메일(`BOOKING_CONFIRMED`) 재발송만 `ADMIN` / `MANAGER` |
+| **직원 수동 템플릿 (`mail_templates`, `system_code IS NULL`)** | `ADMIN` / `MANAGER` / `VIEWER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` |
+| **자동 메일 (`mail_templates.system_code`)** | `ADMIN` / `MANAGER` / `VIEWER` | 불가 (시드 10종 고정) | `ADMIN` | 불가 | 확정 메일(`BOOKING_CONFIRMED`) 재발송만 `ADMIN` / `MANAGER` |
 
-- **편집기 미리보기 (`POST /admin/mail-templates/preview`, `VIEWER` 이상):** 콘솔 편집 화면은 저장 전 초안을 샘플 고객 값과 실제 지점 정보로 서버 렌더링해(수동 발송과 같은 이스케이프·브랜드 외곽) 빈 `sandbox` iframe에 표시한다. 발송·저장하지 않는다.
+- **편집기 미리보기 (`POST /admin/mail-templates/preview`, `VIEWER` 이상):** 콘솔 편집 화면은 저장 전 초안을 샘플 고객 값과 실제 지점 정보로 서버 렌더링해(수동 발송과 같은 이스케이프·브랜드 외곽) 빈 `sandbox` iframe에 표시한다. 발송·저장하지 않는다. 자동 메일 편집 화면은 `systemCode` 를 함께 보내 자동 메일 컨텍스트로 렌더링한다(샘플: 50% 일부 청구라 `[[deposit_notice]]` 가 보임).
 - **`requiresAltBranch` 자동 체크 (콘솔):** 제목·본문에 `[[alt_` 변수가 있으면 콘솔이 `requiresAltBranch`를 켜고 해제를 막는다(대체 지점 값 없이 발송되는 것을 방지). 변수가 없을 때는 직원이 직접 켜고 끌 수 있으며, 서버 판단 기준은 여전히 저장된 플래그다.
 - **수동 발송 요청 (`POST /admin/reservations/:id/email/send-template`):** 본문에 **`templateId`** (DB 수동 템플릿) 또는 **`systemTemplate: "BOOKING_CONFIRMED"`** (확정 메일 재발송) 중 **정확히 1개** 를 지정한다. 둘 다 없거나 둘 다 있으면 `400 VALIDATION_ERROR`를 반환한다.
 
@@ -182,11 +184,19 @@
 | `[[penalty_amount]]` | 취소 위약금 청구(승인) 금액 (예: `$0 USD`, `$50 USD`, `$100 USD`) | `reservation_payments.captured_amount` (미승인 시 `$0 USD`) | 포맷 문자열 (`BOOKING_CANCELLED`) |
 | `[[release_amount]]` | 가승인 해제(반환) 금액 (예: `$100 USD`, `$50 USD`, `$0 USD`) | `authorized_amount - captured_amount` (전액 `Void` 시 `authorized_amount`) | 포맷 문자열 (`BOOKING_CANCELLED`) |
 | `[[manage_url]]` | 비회원 셀프 관리 URL (`/r/:token`) | 서버 생성 보안 URL | **`https://` 화이트리스트 + URL 인코딩 보호** |
+| `[[booking_url]]` | 예약 사이트 첫 화면 URL (다시 예약하기 버튼용) | 서버 설정 `BOOKING_ORIGIN` | `https://` 화이트리스트 + URL 인코딩 보호 |
 | `[[notes]]` | 고객 요청사항 | `reservations.notes` | **HTML 이스케이프 필수** (줄바꿈은 이스케이프 후 `<br>`) |
 | `[[alt_branch_name_en]]` | 대체 안내 지점 영문명 | 선택 `altBranchId` | HTML 이스케이프 (`requires_alt_branch = true`일 때 누락 시 `400 VALIDATION_ERROR`) |
 | `[[alt_branch_address]]` | 대체 안내 지점 주소 | 선택 `altBranchId` | HTML 이스케이프 |
 | `[[alt_branch_google_link]]` | 대체 안내 지점 Google Maps URL | 선택 `altBranchId` | `https://` 검증 + URL 인코딩 |
 | `[[custom_note]]` | 수동 발송 시 관리자 추가 문구 | 요청 `variables.customNote` | **HTML 이스케이프 필수** |
+| `[[reservation_details]]` | 예약 상세 표 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
+| `[[manage_button]]` | 예약 관리 버튼 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML (`manage_url`) | 본문 HTML 전용 (제목에서는 빈 값) |
+| `[[deposit_notice]]` | 보증금 안내 문단 (블록, 자동 메일 전용) — `BOOKING_CANCELLED` 는 보증금 > 0일 때 위약금 청구·가승인 해제 안내, `DEPOSIT_CAPTURED` 는 일부 청구 시 잔여 홀드 해제 문장, 그 외 빈 값 | 코드 계산 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
+
+> **프리셋 블록과 빈 값 숨김 (`data-if`):** 콘솔 편집기의 `블록` 메뉴는 `GET /admin/mail-template-presets` 의 **편집 가능한 HTML** 을 넣는다. 예약 상세 표(항목명은 일반 글자, 값은 `[[reservation_code]]` 등 인라인 변수)와 예약 관리 버튼(`<a href="[[manage_url]]">`, 글자 수정 가능)이며, 자동 메일 기본 본문도 같은 HTML을 쓴다. 요소에 `data-if="<변수>"` 가 있으면(`tr`·`p`·`div`·`span`·`a`) 발송 시 그 변수 값이 비면 요소째 뺀다 — 프리셋의 주소·보증금(`$0` 포함)·고객 요청사항 행, Google Maps 링크(`https` 아님), 관리 버튼(안전한 링크 없음)에 쓴다. 인라인 요소를 먼저 판단한 뒤 행 단위를 판단한다. 변수를 쉼표로 여러 개 적으면(`data-if="reservation_date,reservation_time"`) 모두 비었을 때만 뺀다. 콘솔은 표 셀 메뉴의 `값 없으면 숨김` 토글로 그 행에 든 변수를 자동으로 조건에 넣는다(변수를 고르지 않음, 변수 없는 행은 비활성).
+
+> **자동 메일 기본값:** `DEPOSIT_VOIDED`/`DEPOSIT_REFUNDED` 는 `release_amount` 가 주어지지 않으면 보증금 금액을, `DEPOSIT_CAPTURED` 는 `penalty_rate` 기본값 100%를 쓴다. 자동 메일별 허용 변수는 `GET /admin/system-mail-templates` 의 `variables[]` 로 내려준다.
 
 ### 4.4 XSS / HTML Injection 방지 및 TipTap 이메일 렌더링 규약
 

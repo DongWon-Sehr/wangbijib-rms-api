@@ -4,6 +4,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { branches, type AdminRole } from '../../infra/db/schema/index.js';
 import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness } from '../../test-support/harness.js';
 
+// Each admin create needs its own guest: one upcoming active reservation per email/phone.
+let phoneSeq = 1000;
+const uniquePhone = () => `+1415555${phoneSeq++}`;
+
 // Table-driven / burst tests issue hundreds of requests; the 5s default flakes under full-suite load.
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -44,7 +48,7 @@ const ROUTES: Record<string, RouteSpec> = {
       pax: 2,
       guestName: 'Matrix Guest',
       guestEmail: `m-${randomUUID().slice(0, 8)}@example.com`,
-      guestPhone: '+14155550123',
+      guestPhone: uniquePhone(),
     }),
   },
   'PATCH /api/v1/admin/reservations/{id}': { min: 'MANAGER', doc: '예약 수정 / 상태', params: rid, payload: () => ({ version: 1, pax: 3 }) },
@@ -140,6 +144,14 @@ const ROUTES: Record<string, RouteSpec> = {
   },
   'PATCH /api/v1/admin/mail-templates/{id}': { min: 'MANAGER', doc: '수동 메일 템플릿', params: rid, payload: () => ({ name: 'T2' }) },
   'DELETE /api/v1/admin/mail-templates/{id}': { min: 'MANAGER', doc: '수동 메일 템플릿', params: rid },
+  'GET /api/v1/admin/mail-template-presets': { min: 'VIEWER', doc: '메일 템플릿 프리셋 블록 (조회만)' },
+  'GET /api/v1/admin/system-mail-templates': { min: 'VIEWER', doc: '자동 메일 템플릿 (조회만)' },
+  'PUT /api/v1/admin/system-mail-templates/{code}': {
+    min: 'ADMIN',
+    doc: '자동 메일 템플릿 수정',
+    params: () => ({ code: 'VISIT_REMINDER' }),
+    payload: () => ({ subject: 'S', bodyHtml: '<p>B</p>' }),
+  },
   'GET /api/v1/admin/telegram-channels': { min: 'ADMIN', doc: '본사 텔레그램 채널 ID' },
   'PATCH /api/v1/admin/telegram-channels/{code}': {
     min: 'ADMIN',
@@ -342,7 +354,7 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
             pax: 2,
             guestName: 'Scope Guest',
             guestEmail: email,
-            guestPhone: '+14155550999',
+            guestPhone: uniquePhone(),
           },
         });
         expect(res.statusCode, res.body).toBe(201);

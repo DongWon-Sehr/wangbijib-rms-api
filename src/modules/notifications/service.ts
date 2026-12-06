@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -21,11 +21,13 @@ import {
   ValidationError,
 } from '../../infra/http/errors.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
+import { acquireAdvisoryLocks } from '../../infra/lock/advisory-lock.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { normalizeGuestEmail } from '../reservations/policy.js';
+import { assertNoOtherActiveReservation, customerLockKeys } from '../reservations/repo.js';
 import { toHHMM } from '../slots/policy.js';
 import {
   enqueueOutboxJob,
@@ -52,6 +54,26 @@ export interface NotificationRuntimeConfig {
   bookingOrigin: string;
   consoleOrigin: string;
   outbox: OutboxDeps;
+}
+
+/** The automatic mail's mail_templates row (seeded by the migrate step); null only if the seed is missing. */
+export async function loadSystemTemplate(
+  db: Pick<Db, 'select'>,
+  code: SystemEmailTemplateCode,
+): Promise<{ subject: string; bodyHtml: string } | null> {
+  const [row] = await db
+    .select({ subject: mailTemplates.subject, bodyHtml: mailTemplates.bodyHtml })
+    .from(mailTemplates)
+    .where(eq(mailTemplates.systemCode, code))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Admin-triggered sends fail loudly when the automatic mail row is missing. */
+async function requireSystemTemplate(db: Pick<Db, 'select'>, code: SystemEmailTemplateCode) {
+  const tpl = await loadSystemTemplate(db, code);
+  if (!tpl) throw new NotFoundError(`Mail template ${code} is missing (run the migrate step).`);
+  return tpl;
 }
 
 function buildManageUrl(bookingOrigin: string, secret: string, reservationId: string, version: number): string {
@@ -104,10 +126,14 @@ export async function enqueueReservationEventNotifications(
       ...(input.releaseAmountUsd !== undefined ? { releaseAmountUsd: input.releaseAmountUsd } : {}),
       manageUrl,
       logoUrl: brandLogoUrl(cfg.bookingOrigin),
+      bookingUrl: cfg.bookingOrigin,
       notes: reservation.notes,
     };
-    const rendered = renderSystemEmail(input.emailTemplate, ctx);
-    await enqueueOutboxJob(db, {
+    const template = await loadSystemTemplate(db, input.emailTemplate);
+    // Never fail the domain transaction over a missing template row: skip the mail and log loudly instead.
+    if (!template) cfg.outbox.logger?.error({ code: input.emailTemplate }, 'automatic mail template missing; mail skipped');
+    const rendered = template && renderSystemEmail(input.emailTemplate, ctx, template);
+    if (rendered) await enqueueOutboxJob(db, {
       jobType: 'EMAIL_SEND',
       reservationId: reservation.id,
       payload: {
@@ -677,15 +703,23 @@ export async function correctEmailAndResend(
   const nextTokenVersion = row.reservation.manageTokenVersion + 1;
   const prevEmail = row.reservation.guestEmail;
 
-  await db
-    .update(reservations)
-    .set({
-      guestEmail: newEmail,
-      manageTokenVersion: nextTokenVersion,
-      version: row.reservation.version + 1,
-      updatedAt: now,
-    })
-    .where(eq(reservations.id, reservationId));
+  await db.transaction(async (tx) => {
+    const r = row.reservation;
+    // The corrected address may belong to a guest who already has an upcoming reservation.
+    if (r.status === 'CONFIRMED' && r.reservedAt > now) {
+      await acquireAdvisoryLocks(tx, customerLockKeys(newEmail, r.guestPhone));
+      await assertNoOtherActiveReservation(tx, { email: newEmail, phone: r.guestPhone }, now, r.id);
+    }
+    await tx
+      .update(reservations)
+      .set({
+        guestEmail: newEmail,
+        manageTokenVersion: nextTokenVersion,
+        version: r.version + 1,
+        updatedAt: now,
+      })
+      .where(eq(reservations.id, reservationId));
+  });
 
   const manageUrl = buildManageUrl(
     cfg.bookingOrigin,
@@ -693,6 +727,7 @@ export async function correctEmailAndResend(
     reservationId,
     nextTokenVersion,
   );
+  const template = await requireSystemTemplate(db, 'BOOKING_CONFIRMED');
   const rendered = renderSystemEmail('BOOKING_CONFIRMED', {
     customerName: row.reservation.guestName,
     pax: row.reservation.pax,
@@ -706,8 +741,9 @@ export async function correctEmailAndResend(
     depositStatus: row.reservation.depositStatus,
     manageUrl,
     logoUrl: brandLogoUrl(cfg.bookingOrigin),
+      bookingUrl: cfg.bookingOrigin,
     notes: row.reservation.notes,
-  });
+  }, template);
 
   let emailLogId: string;
   try {
@@ -834,6 +870,7 @@ export async function sendManualTemplateEmail(
     depositStatus: row.reservation.depositStatus,
     manageUrl,
     logoUrl: brandLogoUrl(cfg.bookingOrigin),
+      bookingUrl: cfg.bookingOrigin,
     notes: row.reservation.notes,
     altBranchNameEn: altBranch?.nameI18n.en ?? null,
     altBranchAddress: altBranch?.address ?? null,
@@ -847,7 +884,7 @@ export async function sendManualTemplateEmail(
   let systemTemplateCode: string | null = null;
 
   if (input.systemTemplate === 'BOOKING_CONFIRMED') {
-    const rendered = renderSystemEmail('BOOKING_CONFIRMED', ctx);
+    const rendered = renderSystemEmail('BOOKING_CONFIRMED', ctx, await requireSystemTemplate(db, 'BOOKING_CONFIRMED'));
     subject = rendered.subject;
     html = rendered.html;
     systemTemplateCode = 'BOOKING_CONFIRMED';
@@ -855,7 +892,7 @@ export async function sendManualTemplateEmail(
     const [tpl] = await db
       .select()
       .from(mailTemplates)
-      .where(eq(mailTemplates.id, input.templateId!))
+      .where(and(eq(mailTemplates.id, input.templateId!), isNull(mailTemplates.systemCode)))
       .limit(1);
     if (!tpl || !tpl.isActive) throw new NotFoundError('Mail template not found.');
     if (tpl.requiresAltBranch && !altBranch) {

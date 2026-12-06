@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.34  
-**최근작성일:** 2026.12.07 02:38:08  
+**버전:** Draft 0.35  
+**최근작성일:** 2026.12.07 06:49:22  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -206,6 +206,7 @@ erDiagram
 | `cancelled_at` | `TIMESTAMPTZ` | `NULL` | 예약 취소 처리 시각 |
 | `no_show_at` | `TIMESTAMPTZ` | `NULL` | 관리자 노쇼 수동 마킹 시각 |
 | `anonymized_at` | `TIMESTAMPTZ` | `NULL` | 1년 경과 개인정보 마스킹 완료 시각 |
+| `reminder_sent_date` | `DATE` | `NULL` | 방문 전날 리마인더(`VISIT_REMINDER`)를 보낸 방문 일자. `send-visit-reminders` 잡이 outbox 적재와 같은 트랜잭션에서 선점하며, `reserved_date` 와 다르면(방문일 변경) 다시 발송 대상 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 예약 접수·생성 시각 (이관 과거 데이터의 `booking_request_date`도 `created_at`으로 통합 적재) |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 
@@ -301,7 +302,7 @@ erDiagram
 
 #### `mail_templates` — 직원 수동 메일 템플릿
 
-자동 발송 메일(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED`)은 API 코드베이스의 버전 관리 영문 템플릿(메일 코드당 1벌)으로 렌더링하며 이 테이블에 저장하지 않는다(콘솔 편집 불가, 변경 시 배포 필요). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). 이 테이블은 직원 수동 발송용 템플릿만 보관하며 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
+자동 발송 메일 10종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제·비활성화하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
@@ -310,6 +311,7 @@ erDiagram
 | `subject` | `TEXT` | `NOT NULL DEFAULT ''` | 이메일 제목 (치환 변수 지원) |
 | `body_html` | `TEXT` | `NOT NULL` | 이메일 HTML 본문 |
 | `requires_alt_branch` | `BOOLEAN` | `NOT NULL DEFAULT false` | 대안 지점 선택 입력 필수 여부 (문자열 치환 변수 추론 대신 명시적 플래그로 제어) |
+| `system_code` | `TEXT` | `NULL UNIQUE` | 자동 메일 코드 (`NULL` = 직원 수동 템플릿). 값이 있으면 수정만 가능 |
 | `enabled` | `BOOLEAN` | `NOT NULL DEFAULT true` | 사용 여부 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
@@ -399,7 +401,7 @@ erDiagram
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 발송 로그 ID |
 | `reservation_id` | `UUID` | `NULL FK -> reservations(id) ON DELETE SET NULL` | 연관 예약 ID |
 | `template_id` | `UUID` | `NULL FK -> mail_templates(id) ON DELETE SET NULL` | 직원 수동 발송 시 사용한 `mail_templates` ID (자동 발송 메일은 `NULL`) |
-| `system_template_code` | `TEXT` | `NULL` | 자동 발송 메일의 코드 템플릿 식별자 (`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED`; 수동 템플릿 발송은 `NULL`) |
+| `system_template_code` | `TEXT` | `NULL` | 자동 발송 메일의 코드 템플릿 식별자 (`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`; 수동 템플릿 발송은 `NULL`) |
 | `recipient_email` | `TEXT` | `NOT NULL` | 수신자 이메일 |
 | `subject` | `TEXT` | `NOT NULL` | 발송 제목 |
 | `provider` | `TEXT` | `NOT NULL` | 발송 제공사 (`brevo`; 추상화 확장 시 `ses`, `resend` 등 허용) |
@@ -659,7 +661,7 @@ WHERE branch_id = $1
   3. **TTL 만료 처리 (신규 예약 + 증원 재가승인 주문 통합 배치):** 집계 쿼리 자체가 `pending_expires_at > NOW()`를 조건으로 하므로 10분이 지나면 즉시 슬롯이 풀리며, 별도 주기 배치(매 1분)가 ① 만료된 신규 `PENDING_PAYMENT` 건을 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`로 정리하고, ② 만료된 증원 재가승인(교체) 주문(`reservation_payments`의 `payment_kind = 'INCREMENTAL' AND status = 'CREATED' AND pending_expires_at <= NOW()`)도 `status = 'EXPIRED'`로 전환한다(이때 기존 확정 예약의 원래 인원·원래 가승인은 전혀 훼손되지 않고 그대로 유지).
   4. **TTL 만료 직후 지연 가승인 방어:** 신규 예약 또는 `INCREMENTAL` 재가승인 주문의 10분 만료 이후 `authorize` / `authorize-additional` 요청이 도착하면 PayPal authorize를 호출하지 않고(홀드 미생성) 결제 행을 `EXPIRED`로 정리해 `409 PAYMENT_TTL_EXPIRED`를 반환한다. 안전망으로, 만료 주문의 가승인 성사가 PayPal Webhook(`PAYMENT.AUTHORIZATION.CREATED`)으로 뒤늦게 확인되면 `PAYPAL_VOID` `outbox_jobs` 작업으로 자동 해제하고 `reservation_payments`(`VOIDED`) 및 `activity_logs`에 기록한다.
 - **일시 변경·지점 이동 시 원자적 잠금 (2-락):** 예약의 날짜·시간을 변경(`PATCH`)하거나 지점 이동(`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성)할 때는 단일 트랜잭션 내에서 변경 전/후 슬롯 키를 정렬된 순서로 `pg_advisory_xact_lock(hashtextextended(..., 0))` 획득(데드락 방지)한 뒤 신규 슬롯 정원을 검증하므로, 신규 슬롯 마감 시 롤백되어 기존 슬롯이 유실되지 않는다.
-- **고객당 방문 예정 활성 예약 1건 제한 (고객 식별 잠금):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키와 함께 `hashtextextended('cust-email:' || guest_email, 0)`(정규화 이메일)·`hashtextextended('cust-phone:' || guest_phone, 0)`(E.164) 키를 **슬롯 키와 함께 바이트 순서로 정렬** 해 `pg_advisory_xact_lock`으로 획득한 뒤, 같은 이메일 또는 같은 전화번호의 활성 예약(`status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`, 지점·날짜 무관, 이관 예약 포함)이 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 단, 충돌 예약이 `PENDING_PAYMENT`뿐이면 같은 트랜잭션에서 이를 `EXPIRED`(`status`·`deposit_status`, 슬롯 반환)로 전환하고 진행한다. `resumePendingToken`으로 재사용하는 본인 홀드는 고객 식별 잠금 획득 후 `SELECT ... FOR UPDATE`로 잠그고 이 검사와 정원 집계(`id <> 본인`)에서 제외한 채 제자리 갱신한다. 같은 고객의 동시 제출 2건이 모두 통과할 수 없다. 관리자 수동 생성(`POST /admin/reservations`)·관리자 지점 이동(`POST /admin/reservations/:id/transfer`)과 기존 예약의 일시 변경은 이 검사·잠금 대상이 아니다.
+- **고객당 방문 예정 활성 예약 1건 제한 (고객 식별 잠금):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키와 함께 `hashtextextended('cust-email:' || guest_email, 0)`(정규화 이메일)·`hashtextextended('cust-phone:' || guest_phone, 0)`(E.164) 키를 **슬롯 키와 함께 바이트 순서로 정렬** 해 `pg_advisory_xact_lock`으로 획득한 뒤, 같은 이메일 또는 같은 전화번호의 활성 예약(`status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`, 지점·날짜 무관, 이관 예약 포함)이 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 단, 충돌 예약이 `PENDING_PAYMENT`뿐이면 같은 트랜잭션에서 이를 `EXPIRED`(`status`·`deposit_status`, 슬롯 반환)로 전환하고 진행한다. `resumePendingToken`으로 재사용하는 본인 홀드는 고객 식별 잠금 획득 후 `SELECT ... FOR UPDATE`로 잠그고 이 검사와 정원 집계(`id <> 본인`)에서 제외한 채 제자리 갱신한다. 같은 고객의 동시 제출 2건이 모두 통과할 수 없다. 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정과 고객 셀프 이메일 변경도 같은 잠금·검사를 하며(관리자 경로는 결제 대기 건도 차단, 만료시키지 않음), 레거시 CSV 이관은 해당 행을 거부한다. 빈 이메일·전화번호는 같은 고객으로 보지 않는다. 관리자 지점 이동(`POST /admin/reservations/:id/transfer`)과 기존 예약의 일시 변경은 이 검사·잠금 대상이 아니다.
 
 ---
 
@@ -750,7 +752,7 @@ WHERE branch_id = $1
 | 2~4 | `slot_master`, `slot_default`, `slot_override` | *(이관 제외)* | 레거시 슬롯은 30분 단위·슬롯당 다팀 정원 기준이라 신규 **10분 단위·기본 1팀** 체계와 의미가 다르므로 이관하지 않는다. 지점별 `slot_defaults`는 6장 시드(영업시간 기준 10분 간격, `capacity = 1`)로 생성하고, 컷오버 이후 날짜의 정원 조정·날짜 지정 오버라이드는 오픈 전 콘솔에서 새로 설정한다. (레거시 예약의 `slot_time`은 대부분 `:00`/`:30`이라 10분 단위 CHECK 제약을 충족하며, 예외 시각은 8.4절 보정 규칙으로 정시로 맞춘다) | 전체 |
 | 5 | `user` | `admin_users` | `id`→`id`, `LOWER(user_email)`→`email`, `user_name`→`name`, `UPPER(role)`→`role`, `enabled=true`→`approval_status='APPROVED'` / `enabled=false`→`'DISABLED'` | - |
 | 6 | `user_branch_permission` | `user_branch_permissions` | `enabled=true` 행만 `(user_id, branch_id)`로 이관 (삭제된 `user_id`/`branch_id` 고아 행은 로그 기록 후 스킵) | `id`, `enabled` |
-| 7 | `mail_template` | `mail_templates` | 모든 행을 직원 수동 템플릿으로 이관: `id`→`id`, `template_name`, `body_html`, `enabled`. 기존 `DEPOSIT_PENDING` 템플릿(`3ed5cdb9-...`)도 일반 수동 템플릿으로 이관하며 자동 발송에는 더 이상 사용하지 않는다(자동 발송 메일은 코드 템플릿). 본문에 `[[alt_`가 포함된 템플릿은 `requires_alt_branch = true`로 설정 | - |
+| 7 | `mail_template` | `mail_templates` | 롤아웃에서는 시트를 가져오지 않는다. `지점 변경 문의` (`4e643f4a-fd39-4d02-84a6-c9b5b7f58ab5`, `requires_alt_branch = true`) 1개만 시드 스크립트(`node dist/scripts/seed.js`)가 시드 파일에서 같은 id로 넣고(`ON CONFLICT DO NOTHING`, 삭제 가능, 배포 마이그레이션은 넣지 않음), 나머지 8개는 이관하지 않는다(확정·변경·취소·환불은 자동 메일, 보증금 요청·확인·미납 리마인더는 예약 시 결제로 불필요, 당일 리마인더는 자동 메일 `VISIT_REMINDER` 로 대체). CLI 시트 가져오기(`id`→`id`, `template_name`, `body_html`, `enabled`, `[[alt_` 포함 시 `requires_alt_branch = true`)는 남아 있으나 쓰지 않는다 | - |
 | 8 | `reservation` | `reservations` (+ `reservation_payments`) | `id`→`id`, `booking_request_date`→`created_at`, `reservation_date`→`reserved_date` + `slot_time`(1899 LMT 32분 드리프트 방어, `reserved_at`은 DB 트리거 자동 계산), `customer_name`→`guest_name`, `phone_number`→`guest_phone`(선행 `'` 제거 후 `libphonenumber-js`로 E.164 정규화, 파싱 불가 시 숫자만 남긴 원문 보존 — 1건 제한 전화번호 비교 대상) + `guest_country_code`(`libphonenumber-js` 파생, 식별 불가 시 `'UNKNOWN'`), `email`→`LOWER(guest_email)`, `notes`(선행 `'` 제거), `internal_notes`, `private_notes`, `deposit_amount`(통화 기호/콤마 제거 후 수치 파싱). `reservation_code`는 신규 예약과 동일한 `WBJ-` + 6자 랜덤 형식(3.2절 `reservations.reservation_code`, CSPRNG·`UNIQUE` 충돌 시 재시도)으로 새로 발급하며 `id`에서 파생하지 않는다(재실행 시 기존 행의 코드 유지) | `response_id`, `is_read`, `email_thread_id`, `calendar_id`, `event_id`, `message_sent_at`(카카오톡 공유 시각 — 텔레그램 발송 이력과 무관하므로 미이관) |
 | 9 | `duplicate_group` | *(이관 제외)* | 신규 시스템은 백오피스 중복 관리 기능을 두지 않고 고객당 방문 예정 활성 예약 1건 제한(`409 ACTIVE_RESERVATION_EXISTS`)으로 예약 단계에서만 중복을 막으므로 이관하지 않는다 | 전체 |
 | 10 | `activity_log` | `activity_logs` | `id`→`id`, `timestamp`→`created_at`, `actor_type = 'ADMIN'`(이메일 부재 시 `'SYSTEM'`), `actor_email`, `actor_name`, `ip`, `action`, `target_type`, `target_id`, `target`→`target_summary`, `changes_json = '{}'`, `details`, `status`는 `'완료'`/`'SUCCESS'`→`'SUCCESS'`, `'실패'`/`'FAILURE'`→`'FAILURE'`로 매핑 (텍스트 컬럼 선행 `'` 제거). 이관된 `activity_logs`는 원본 `action`·`target_type` 이름을 변환 없이 그대로 유지하므로, 신규 서비스 오픈일 이전 행은 레거시 기록이며 표준 목록에 없는 이름을 사용할 수 있다 | - |

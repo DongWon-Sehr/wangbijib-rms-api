@@ -8506,7 +8506,7 @@
                   "bodyHtml": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 20000
+                    "maxLength": 100000
                   },
                   "requiresAltBranch": {
                     "default": false,
@@ -8548,7 +8548,22 @@
                   },
                   "bodyHtml": {
                     "type": "string",
-                    "maxLength": 20000
+                    "maxLength": 100000
+                  },
+                  "systemCode": {
+                    "type": "string",
+                    "enum": [
+                      "BOOKING_CONFIRMED",
+                      "BOOKING_MODIFIED",
+                      "BOOKING_CANCELLED",
+                      "BOOKING_TRANSFERRED",
+                      "VISIT_REMINDER",
+                      "MANAGE_LINK_RESEND",
+                      "DEPOSIT_VOIDED",
+                      "DEPOSIT_CAPTURED",
+                      "DEPOSIT_REFUNDED",
+                      "PAYMENT_EXPIRED_VOIDED"
+                    ]
                   }
                 },
                 "required": [
@@ -8592,7 +8607,7 @@
                   "bodyHtml": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 20000
+                    "maxLength": 100000
                   },
                   "requiresAltBranch": {
                     "type": "boolean"
@@ -8637,6 +8652,93 @@
             },
             "in": "path",
             "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/mail-template-presets": {
+      "get": {
+        "summary": "List editor preset blocks (editable HTML with variables)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/system-mail-templates": {
+      "get": {
+        "summary": "List automatic mail templates (code default or admin override)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/system-mail-templates/{code}": {
+      "put": {
+        "summary": "Save the subject/body of an automatic mail template (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "bodyHtml": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100000
+                  }
+                },
+                "required": [
+                  "subject",
+                  "bodyHtml"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "BOOKING_CONFIRMED",
+                "BOOKING_MODIFIED",
+                "BOOKING_CANCELLED",
+                "BOOKING_TRANSFERRED",
+                "VISIT_REMINDER",
+                "MANAGE_LINK_RESEND",
+                "DEPOSIT_VOIDED",
+                "DEPOSIT_CAPTURED",
+                "DEPOSIT_REFUNDED",
+                "PAYMENT_EXPIRED_VOIDED"
+              ]
+            },
+            "in": "path",
+            "name": "code",
             "required": true
           }
         ],

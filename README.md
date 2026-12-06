@@ -3,8 +3,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **프로젝트 유형:** 음식점 예약 및 관리 시스템  
-**버전:** Draft 0.41  
-**최근작성일:** 2026.12.06 09:55:33  
+**버전:** Draft 0.42  
+**최근작성일:** 2026.12.07 06:49:22  
 **상태:** 아키텍처 및 상세설계 완료
 
 ---
@@ -62,7 +62,7 @@ Wangbijib RMS는 왕비집(Wangbijib) 및 한식 왕비집(Hansik Wangbijib)을 
 **대상:** 왕비집 및 한식 왕비집의 해외(외국인) 고객 *(국내 고객은 캐치테이블·네이버예약 별도 운영)*
 
 - **지점·날짜·시간·인원 선택:** 지점별 3단계 노출 모드(`booking_mode`: `ONLINE` / `WALK_IN_ONLY` / `HIDDEN`), 요일별 영업시간·정기 휴무·브레이크타임(`branch_operating_hours`), 일자별 슬롯 오버라이드, 한국 공휴일 표시(날짜 선택기 "Public holiday" 라벨, 플래그 지점은 일요일 영업시간 적용), 최대 인원 및 실시간 잔여 팀 수를 즉시 반영
-- **비회원 셀프 예약 관리:** 회원가입이나 로그인 없이, 예약 확인 이메일에 포함된 **전용 보안 링크** 로 본인의 예약을 조회·변경·취소·이메일 수정 (링크 분실 시 **예약 조회** (예약번호 + 이메일 또는 전화번호)로 즉시 진입하거나, 이메일만 입력해 방문 예정 예약 목록과 관리 링크를 메일로 재수신)
+- **비회원 셀프 예약 관리:** 회원가입이나 로그인 없이, 예약 확인 이메일에 포함된 **전용 보안 링크** 로 본인의 예약을 조회·변경·취소·이메일 수정 (링크 분실 시 **예약 조회** (예약번호 + 이메일 또는 전화번호)로 즉시 진입하거나, 이메일만 입력해 방문 예정 예약과 관리 링크를 메일로 재수신)
 - **고객당 방문 예정 예약 1건 제한:** 같은 이메일 또는 전화번호로 방문 예정 활성 예약이 이미 있으면 신규 예약을 막고 기존 예약 변경(관리 링크·예약 조회)을 안내 (방문 시각 경과·취소·만료·노쇼 후에는 새 예약 가능, 관리자 수동 예약은 예외)
 - **단체 예약 보증금 자동화 (9인 이상):** 인원수별 차등 보증금(USD 기준)을 예약 화면에서 카드로 **임시 가승인(홀드)** 후 즉시 예약 확정 (확정 예약 인원 증가로 보증금 구간 상승 시 관리 링크에서 새 전체 보증금액으로 **증원 재가승인(교체)** 가능 — 성공 시 기존 가승인은 자동 해제되어 예약당 가승인은 항상 1건)
 - **다국어 지원:** 고객 예약 화면 UI는 영어 기본 제공, 한국어 우선 지원 후 일본어·중국어로 단계적 확장. 고객 메일은 언어 개념 없이 정의된 영문 그대로 발송(영문 운영)
@@ -76,7 +76,7 @@ Wangbijib RMS는 왕비집(Wangbijib) 및 한식 왕비집(Hansik Wangbijib)을 
 - **예약 통합 관리 및 실시간 콘솔:** 지점·날짜·상태·보증금·사용자별 개인 미열람(`reservation_reads`) 기준 검색 및 필터, 월간·주간·일간 캘린더, **모바일 반응형 UI**, **Fastify SSE 실시간 푸시(`/api/v1/admin/events`)** 기반 예약·알림·슬롯 즉시 갱신(변경 행 하이라이트, 헤더 "예약 알림" 활동 피드), 예약 상세 확인·수정, **관리자 지점 이동** (원래 예약 취소 + 대상 지점 새 예약 생성, 보증금 가승인은 새 예약으로 이전 — 고객은 취소 후 재예약, 위약금 구간만 이메일 요청 → 직원 이동), 상태 관리(확정·노쇼·취소 — **별도 방문 마킹 없이 방문 시각 10분 후 ~ D+2(KST) 구간에서만 노쇼 수동 마킹** )
 - **단체 보증금 관리:** 가승인 상태 및 만료일(29일) 확인, 정상 방문(D+0 ~ D+2 노쇼 미마킹) 시 방문일 +3일 **자동 `Void` 릴리즈** (현장 요청 시 콘솔 즉시 수동 해제 병행, 수수료 0원, `CONFIRMED` 유지), 위약금 구간 취소(D-2 50% / D-1·당일 100%) 및 노쇼 확정 시 **보증금 전액/부분 청구** (관리자 취소 시 매장 귀책 등 예외 면제 선택 가능, 본사 PayPal 계정 승인 후 **PayPal 수수료 차감 순수령액 기준 지점 정산** ), 승인 건 `MANAGER` 이상(할당 지점) 사후 환불(100%/50%) 지원
 - **지점·슬롯 관리:** 지점별 3단계 노출 모드(`booking_mode`: `ONLINE` / `WALK_IN_ONLY` / `HIDDEN`), 요일별 영업시간·정기 휴무·브레이크타임(`branch_operating_hours`), **10분 단위 슬롯·기본 1팀** 지점별 슬롯 목록·기본 정원(`slot_defaults` — 전역 시간대 마스터 없이 행이 있는 시각만 존재, 영업시간 기준 자동 생성, `0`=마감 / `1`=오픈), **지점별 날짜 지정 슬롯 오버라이드(`slot_overrides`)** 로 임시 휴무·특수일 영업 조정·슬롯 오픈/마감 통합 관리, **한국 공휴일(`public_holidays`)** 공공데이터포털 특일정보 자동 동기화(매년 12월 1일(다음 해 공휴일) + 매월 1일) 및 `ADMIN` 수동 보정, 지점별 "공휴일 일요일 영업시간 적용"(`holiday_uses_sunday_hours`, 종로점 기본 적용)
-- **운영 편의 기능:** 이메일 반송(오타) 확인 및 수정 재발송(관리 토큰 회전), **직원 수동 메일 템플릿 관리** (`MANAGER`+ 생성·수정·삭제; 자동 발송 메일은 API 코드베이스의 버전 관리 템플릿으로 콘솔 편집 없음), **매장·본사 텔레그램 자동 알림 및 발송 이력(`telegram_logs`) 추적·재발송** (지점 채널 + 본사 예약 채널(`HQ`) + 본사 알림 채널(`ALERT`, `[업무]`/`[시스템]` 경보); 모든 Chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`)에 저장하고 초기값은 gitignore 대상 시드 파일 `seed/telegram-channels.local.json`에서 적재, 이후 `ADMIN` 전용 콘솔 설정; 알림·바운스 상태는 로그에서 파생 계산)
+- **운영 편의 기능:** 이메일 반송(오타) 확인 및 수정 재발송(관리 토큰 회전), **직원 수동 메일 템플릿 관리** (`MANAGER`+ 생성·수정·삭제; 자동 발송 메일 10종은 DB 시드(`mail_templates.system_code`) + `ADMIN` 콘솔 수정, 방문 전날 리마인더 포함), **매장·본사 텔레그램 자동 알림 및 발송 이력(`telegram_logs`) 추적·재발송** (지점 채널 + 본사 예약 채널(`HQ`) + 본사 알림 채널(`ALERT`, `[업무]`/`[시스템]` 경보); 모든 Chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`)에 저장하고 초기값은 gitignore 대상 시드 파일 `seed/telegram-channels.local.json`에서 적재, 이후 `ADMIN` 전용 콘솔 설정; 알림·바운스 상태는 로그에서 파생 계산)
 - **예약 통계 대시보드:** 기간·지점·시간대별 유효 예약 수, 노쇼율·취소율, 보증금 승인액 및 PayPal 수수료 차감 순정산액(`depositNetSettlementUsd`), 전화번호 국가코드 기준 국가별 예약 분포 조회
 - **권한 및 이력 관리:** Google·Kakao 간편가입 신청 및 본사 관리자 승인 기반의 역할별(전체 관리자 / 지점 관리자 / 개인 읽음 상태를 제외한 읽기 전용 조회자)·지점별 접근 권한 분리, 모든 주요 변경 이력(`changes_json`) 기록
 
@@ -205,7 +205,7 @@ flowchart LR
 | 백엔드 API | [reservation-api.md](docs/api/reservation-api.md) | 고객·관리자 REST API, Fastify SSE 실시간 이벤트, 월·주·일 캘린더·통계 API, PayPal·Brevo Webhook, `telegram_logs`, 에러 코드 |
 | 예약·슬롯 정책 | [reservation-and-slot-policy.md](docs/policies/reservation-and-slot-policy.md) | 5종 예약 상태, 마감 분리(6h/30m/1m), 21일 사전예약, `branch_operating_hours`·지점별 슬롯 오버라이드·동시성 규칙 |
 | 결제·보증금 정책 | [payment-and-deposit-policy.md](docs/policies/payment-and-deposit-policy.md) | 9인+ 보증금 공식, 인원 증가 증원 재가승인(교체), 인원 축소 시 원보증금 유지, 4단계 취소·노쇼 위약금, 본사→지점 순수령액 정산, 방문일 +3일 자동 `Void`, D-2 날짜 연기 차단, 10분 TTL, 날짜 연기 시 필요 시 재가승인(29일 홀드 보호), 사후 `Refund` 규칙 |
-| 알림·템플릿 정책 | [notification-and-template-policy.md](docs/policies/notification-and-template-policy.md) | Brevo 트랜잭션 메일, 자동 발송 코드 템플릿·직원 수동 템플릿, 바운스 교정·토큰 회전, `telegram_logs` 기반 자동·수동 알림 |
+| 알림·템플릿 정책 | [notification-and-template-policy.md](docs/policies/notification-and-template-policy.md) | Brevo 트랜잭션 메일, 자동 발송 메일(DB 시드 + 콘솔 수정)·직원 수동 템플릿, 바운스 교정·토큰 회전, `telegram_logs` 기반 자동·수동 알림 |
 | 보안·권한·개인정보 | [security-rbac-and-privacy-policy.md](docs/policies/security-rbac-and-privacy-policy.md) | OAuth `state` 검증, 세션 즉시 무효화, RBAC(`VIEWER` 개인 읽음 제외 읽기 전용), 개인정보 마스킹 |
 | 통합 진행 현황 | [project-progress.md](docs/checklists/project-progress.md) | 3개 레포 단계별 진행 · 배포 환경 · 외부 세팅 · 이정표를 한 장으로 요약 |
 | 개발 체크리스트 | [dev-checklist.md](docs/checklists/dev-checklist.md) | 단계별(0 뼈대 ~ 6 전환) 개발 순서와 API 작업 진행 상황, booking·console 체크리스트 링크 |

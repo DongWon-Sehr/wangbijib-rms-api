@@ -9,7 +9,7 @@
   "packageManager": "pnpm@10.7.1",
   "scripts": {
     "dev": "tsx watch --env-file=.env src/server.ts",
-    "build": "tsc -p tsconfig.build.json && cp -R src/infra/db/migrations dist/infra/db/",
+    "build": "tsc -p tsconfig.build.json && cp -R src/infra/db/migrations src/infra/db/seed-data dist/infra/db/",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

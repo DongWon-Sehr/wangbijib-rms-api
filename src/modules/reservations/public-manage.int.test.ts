@@ -318,6 +318,20 @@ describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)',
     });
     const token = lookup.json().data.manageToken as string;
 
+    // Changing to an email that already has an upcoming reservation would give that guest two.
+    await createReservation(
+      { reservedDate: '2026-12-28', slotTime: '18:00', guestEmail: 'taken.guest@example.com', guestPhone: '+14155550903' },
+      '10.1.0.21',
+    );
+    const emailTaken = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/public/manage/${token}`,
+      remoteAddress: '10.2.0.20',
+      payload: { version: 1, guestEmail: 'Taken.Guest@example.com' },
+    });
+    expect(emailTaken.statusCode).toBe(409);
+    expect(emailTaken.json().error.code).toBe('ACTIVE_RESERVATION_EXISTS');
+
     // Advance clock to 2026-12-27 17:40 KST (20 min before 18:00 KST -> past 30m modify cutoff, before visit)
     clock.set('2026-12-27T08:40:00.000Z');
     const paxBlocked = await app.inject({

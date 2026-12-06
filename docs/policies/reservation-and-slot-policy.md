@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.17  
-**최근작성일:** 2026.12.06 10:40:08  
+**버전:** Draft 0.18  
+**최근작성일:** 2026.12.07 06:49:22  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -221,7 +221,7 @@ SELECT pg_advisory_xact_lock(
 - **보증금:** 관리자 생성 예약은 인원과 무관하게 PayPal 보증금을 적용하지 않는다(`deposit_status = 'NA'`). 보증금이 필요하면 고객에게 온라인 예약을 안내한다.
 - **약관 동의:** 고객의 온라인 동의 절차가 없으므로 `policy_version`, `policy_agreed_at`은 `NULL`로 둔다.
 - **알림:** `guestEmail`로 확정 메일(관리 링크 포함)을 발송하고, 지점·본사 예약 채널 텔레그램에 신규 예약 알림을 보낸다.
-- **고객당 활성 예약 1건 제한 미적용:** 5.6절 제한은 고객 예약 생성에만 적용하며, 관리자 생성 예약은 예외다.
+- **고객당 활성 예약 1건 제한 적용:** 5.6절과 같이 동일 고객(정규화 이메일 또는 E.164 전화번호)의 방문 예정 활성 예약이 있으면 `409 ACTIVE_RESERVATION_EXISTS` 로 거부한다. 고객 생성과 달리 결제 대기(`PENDING_PAYMENT`) 건도 차단 대상이며 만료시키지 않는다. 콘솔은 기존 예약을 수정하도록 안내한다.
 
 ### 5.3.2 관리자 지점 이동 (`POST /admin/reservations/:id/transfer`)
 
@@ -258,7 +258,7 @@ SELECT pg_advisory_xact_lock(
 - **재예약 허용:** 기존 예약의 방문 시각이 지났거나(`reserved_at <= NOW()`) `CANCELLED`/`EXPIRED`/`NO_SHOW`가 되면 신규 예약이 가능하다.
 - **기존 예약 변경은 무관:** 관리 링크에서 같은 예약의 날짜·시간을 바꾸는 것은 신규 예약이 아니므로 이 제한을 적용하지 않는다.
 - **동시성:** 5.1절 고객 단위 락(이메일·전화 키)을 슬롯 키와 함께 정렬 획득한 뒤 검사·INSERT한다.
-- **적용 범위:** 관리자 생성 예약(`POST /admin/reservations`)은 예외다. 이관된 레거시 예약도 기존 예약으로 계산한다.
+- **적용 범위:** 방문 예정 예약을 새로 만들거나 고객 식별 정보를 바꾸는 모든 경로에 적용한다 — 고객 생성, 고객 셀프 이메일 변경, 관리자 수동 생성(5.3.1절), 관리자 전화번호 수정·지난 방문을 미래로 옮기는 수정, 관리자 취소 복구(`CANCELLED` → `CONFIRMED`), 관리자 이메일 교정, 레거시 CSV 이관(해당 행 거부). 관리자 경로는 결제 대기 건도 차단하며 만료시키지 않는다. 지점 이동(원래 예약을 `TRANSFERRED` 로 닫고 새 예약 생성)과 `NO_SHOW` 복구(지난 방문)는 검사하지 않는다. 이관된 레거시 예약도 기존 예약으로 계산한다.
 - **이메일 오타 고객:** 이메일을 잘못 입력했지만 전화번호가 같은 고객은 차단되어 예약 조회(예약번호 + 전화번호)로 안내되며, 관리 링크에서 이메일을 직접 교정한다(5.3절). 예약번호도 잃어버렸다면 매장에 문의한다.
 - **중복 예약 처리:** 중복 예약은 본 제한(`409 ACTIVE_RESERVATION_EXISTS`)으로 예약 접수 시점에만 방지한다(6절).
 

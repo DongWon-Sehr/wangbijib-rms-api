@@ -20,6 +20,7 @@ import { defaultDepositAction, enqueueDepositAction } from '../payments/deposit-
 import { enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
+  loadSystemTemplate,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import { brandLogoUrl, formatDateEn, formatTime12, renderSystemEmail } from '../notifications/templates.js';
@@ -51,7 +52,7 @@ import type {
   ReauthorizationReason,
 } from './manage-schemas.js';
 import { assertSlotBookable, normalizeGuestEmail, validateE164Phone } from './policy.js';
-import { loadSingleSlotBookabilityData } from './repo.js';
+import { assertNoOtherActiveReservation, customerLockKeys, loadSingleSlotBookabilityData } from './repo.js';
 
 const CANCEL_IDEMPOTENCY_SCOPE = 'POST:/api/v1/public/manage/:token/cancel';
 const NEUTRAL_RESEND_MESSAGE =
@@ -264,11 +265,16 @@ export async function patchManageReservation(
       });
     }
 
+    // A new email that already has an upcoming reservation would give that guest two (one per guest).
+    await acquireAdvisoryLocks(tx, [
+      ...(slotChanged ? [slotLockKey(b.id, r.reservedDate, r.slotTime), slotLockKey(b.id, nextDate, nextSlotSec)] : []),
+      ...(emailChanged ? customerLockKeys(normalizedNewEmail!, r.guestPhone) : []),
+    ]);
+    if (emailChanged) {
+      await assertNoOtherActiveReservation(tx, { email: normalizedNewEmail!, phone: r.guestPhone }, now, r.id);
+    }
+
     if (slotChanged) {
-      await acquireAdvisoryLocks(tx, [
-        slotLockKey(b.id, r.reservedDate, r.slotTime),
-        slotLockKey(b.id, nextDate, nextSlotSec),
-      ]);
 
       const slotData = await loadSingleSlotBookabilityData(tx, b.id, nextDate, nextSlotSec, now);
       assertSlotBookable({
@@ -676,9 +682,11 @@ export async function resendManageLinks(
   );
 
   if (upcoming.length > 0 && deps.notifications) {
+    // One upcoming reservation per guest (public + admin create rule).
     const first = upcoming[0]!;
     const base = deps.bookingOrigin.replace(/\/$/, '');
-    const rendered = renderSystemEmail('MANAGE_LINK_RESEND', {
+    const template = await loadSystemTemplate(deps.db, 'MANAGE_LINK_RESEND');
+    const rendered = template && renderSystemEmail('MANAGE_LINK_RESEND', {
       customerName: first.guestName,
       pax: first.pax,
       reservationCode: first.reservationCode,
@@ -686,20 +694,15 @@ export async function resendManageLinks(
       reservationTime: formatTime12(toHHMM(first.slotTime)),
       branchNameEn: first.branchNameEn,
       branchAddress: first.branchAddress,
+      branchGoogleLink: first.branchGoogleLink,
+      depositAmountUsd: Number(first.depositAmount),
+      depositStatus: first.depositStatus,
+      notes: first.notes,
+      manageUrl: `${base}/r/${issueManageToken(deps.manageTokenSecret, first.id, first.manageTokenVersion)}`,
       logoUrl: brandLogoUrl(base),
-      extraReservations: upcoming.map((u) => {
-        const tok = issueManageToken(deps.manageTokenSecret, u.id, u.manageTokenVersion);
-        return {
-          reservationCode: u.reservationCode,
-          branchNameEn: u.branchNameEn,
-          reservationDate: formatDateEn(u.reservedDate),
-          reservationTime: formatTime12(toHHMM(u.slotTime)),
-          pax: u.pax,
-          manageUrl: `${base}/r/${tok}`,
-        };
-      }),
-    });
-    await enqueueOutboxJob(deps.db, {
+      bookingUrl: base,
+    }, template);
+    if (rendered) await enqueueOutboxJob(deps.db, {
       jobType: 'EMAIL_SEND',
       reservationId: first.id,
       payload: {

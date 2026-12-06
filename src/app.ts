@@ -34,6 +34,7 @@ import {
 } from './modules/system/jobs.js';
 import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
 import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './modules/payments/jobs.js';
+import { sendVisitRemindersJob } from './modules/notifications/visit-reminder.js';
 import { createPayPalOutboxHandler } from './modules/payments/outbox-handler.js';
 import { paymentRoutes } from './modules/payments/routes.js';
 import { publicManageRoutes } from './modules/reservations/manage-routes.js';
@@ -176,6 +177,7 @@ export async function buildApp(deps: AppDeps) {
     hourly('purge-rejected-users', () => purgeRejectedUsersJob(db, adapters.clock, adapters.telegram, env.CONSOLE_ORIGIN));
     hourly('anonymize-old-pii', () => anonymizeOldPiiJob(db, adapters.clock));
     hourly('purge-abandoned-holds', () => purgeAbandonedHoldsJob(db, adapters.clock, app.log));
+    hourly('send-visit-reminders', () => sendVisitRemindersJob(db, notificationConfig));
     hourly('sync-public-holidays', () =>
       syncPublicHolidaysJob(db, env.DATA_GO_KR_SERVICE_KEY, adapters.clock, eventBus),
     );

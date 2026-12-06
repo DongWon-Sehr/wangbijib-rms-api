@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.43  
-**최근작성일:** 2026.12.06 09:09:09
+**버전:** Draft 0.44  
+**최근작성일:** 2026.12.07 06:49:22  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -251,6 +251,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 | **1년 경과 PII 마스킹** | 매일 `03:30 KST` | `reserved_date < today_kst - 1년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 |
 | **방문일 +3일 보증금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매일 `04:00 KST` | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 3일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYPAL_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
 | **외부 호출 대기열 처리 (`process-outbox`)** | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`의 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송을 실행하고 실패 건은 지수 백오프 재시도(최대 8회), 한도 초과 시 `DEAD` + 알림 채널 `[시스템]` 경보. 재시작으로 중단된 PayPal 작업은 재호출 전 상태 조회로 DB를 수렴 |
+| **방문 전날 리마인더 (`send-visit-reminders`)** | 매 1시간 | 방문 전날 `10:00 KST` 이후 다음 날 방문하는 `CONFIRMED` 예약(비익명화·이메일 보유)에 `VISIT_REMINDER` 메일 1통을 outbox로 적재. `reservations.reminder_sent_date` 선점으로 중복 방지, 방문일 변경 시 재발송 |
 | **공휴일 동기화 (`sync-public-holidays`)** | 매년 12월 1일 `05:00 KST`(다음 해) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)를 `DATA_GO_KR_SERVICE_KEY`로 조회해 `public_holidays`의 `API` 행 UPSERT(`MANUAL` 행 유지), 원본에서 사라진 `API` 행은 `is_active = false`. 실패 시 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도 |
 
 ### 4.6 환경변수 관리 및 `dev` 오발송 차단 가드레일
@@ -286,6 +287,11 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 - **작성 주체:** 서버(`prod`·`dev` OCI VM)에서는 **운영자가 SSH로 접속해 직접 작성** 한다(`chmod 600`, CI·GHCR 이미지·GitHub Secrets에 포함하지 않음). 로컬에서는 개발자가 테스트용 값으로 작성한다(`local`/`dev`는 어차피 `TELEGRAM_CHAT_ID_TEST`로 리다이렉트).
 - **적용:** 파일 작성 후 해당 환경 컨테이너에서 `scripts/seed.ts`를 실행한다(파일은 컨테이너에 읽기 전용 마운트). 시드는 `telegram_channels`(`HQ`·`ALERT`)와 `branches.telegram_chat_id`(slug 기준)를 **DB 값이 `NULL`일 때만** 채우므로 재실행해도 콘솔에서 수정한 값을 덮어쓰지 않는다. 이후 변경은 `ADMIN`이 콘솔 설정 "텔레그램" 탭에서 수행한다.
 - **DR:** 적용 후 값은 DB에 있으므로 일일 DB 백업으로 복구된다. 시드 파일 자체는 DR 백업 대상이 아니다.
+
+#### 메일 템플릿 시드 (`src/infra/db/seed-data/mail-templates.json`)
+
+- **자동 메일 10종:** 시크릿이 없으므로 Git에 커밋하고 빌드 시 `dist/infra/db/seed-data/`로 복사되어 이미지에 포함된다. 배포 시 `runMigrations`가 매번 없는 `system_code` 행만 넣으므로 별도 작업이 없다(콘솔 수정본은 덮어쓰지 않음).
+- **직원 템플릿 `지점 변경 문의`:** 배포로는 넣지 않는다(삭제 후 되살아나지 않게). 환경별로 한 번 `docker compose run --rm --no-deps -T api-<env> node dist/scripts/seed.js`를 실행한다 — 시드 파일이 이미지 안에 있어 서버로 파일을 옮길 필요가 없고, 재실행해도 이미 있는 행은 건너뛴다.
 
 ---
 

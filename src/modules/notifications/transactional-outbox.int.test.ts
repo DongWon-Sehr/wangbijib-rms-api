@@ -13,6 +13,10 @@ import {
 } from '../../test-support/harness.js';
 import { enqueueOutboxJob, processOutboxBatch, type OutboxDeps } from './outbox.js';
 
+// Each admin create needs its own guest: one upcoming active reservation per email/phone.
+let phoneSeq = 1000;
+const uniquePhone = () => `+1415555${phoneSeq++}`;
+
 vi.setConfig({ testTimeout: 60_000 });
 
 // notification-and-template-policy.md 3.1: reservation mail/Telegram outbox rows commit or roll back
@@ -76,7 +80,7 @@ describe('transactional outbox for reservation notifications', () => {
         pax: 2,
         guestName: 'Outbox Guest',
         guestEmail,
-        guestPhone: '+14155550123',
+        guestPhone: uniquePhone(),
         allowOverbooking: true,
         reason: 'test',
         ...extra,
