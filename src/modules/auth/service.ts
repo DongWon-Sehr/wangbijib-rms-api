@@ -79,6 +79,23 @@ export async function completeOAuthLogin(
   // Lookup or auto-create user inside a single transaction (reservation-api.md 5.1).
   let newPendingSignup = false;
   const user = await deps.db.transaction(async (tx) => {
+    // BOOTSTRAP_ADMIN_EMAIL: PENDING → approved ADMIN, and an active account always holds super admin.
+    // REJECTED/DISABLED stay as they are (an operator decision).
+    const grantBootstrap = async (u: typeof adminUsers.$inferSelect) => {
+      if (u.approvalStatus !== 'PENDING' && (u.approvalStatus !== 'APPROVED' || (u.role === 'ADMIN' && u.isSuperAdmin))) return u;
+      const [promoted] = await tx
+        .update(adminUsers)
+        .set({
+          role: 'ADMIN',
+          isSuperAdmin: true,
+          approvalStatus: 'APPROVED',
+          approvedAt: u.approvedAt ?? now,
+          updatedAt: now,
+        })
+        .where(eq(adminUsers.id, u.id))
+        .returning();
+      return promoted!;
+    };
     const [existingLink] = await tx
       .select({ userId: userOauthAccounts.userId })
       .from(userOauthAccounts)
@@ -96,17 +113,7 @@ export async function completeOAuthLogin(
         .from(adminUsers)
         .where(eq(adminUsers.id, existingLink.userId))
         .limit(1);
-      if (found) {
-        if (isBootstrapAdmin && found.approvalStatus === 'PENDING') {
-          const [promoted] = await tx
-            .update(adminUsers)
-            .set({ role: 'ADMIN', approvalStatus: 'APPROVED', approvedAt: now, updatedAt: now })
-            .where(eq(adminUsers.id, found.id))
-            .returning();
-          return promoted!;
-        }
-        return found;
-      }
+      if (found) return isBootstrapAdmin ? grantBootstrap(found) : found;
     }
 
     // Auto-link by email ONLY when provider confirmed email is verified (reservation-api.md 5.1.3).
@@ -127,7 +134,7 @@ export async function completeOAuthLogin(
             providerEmail: profile.email,
           })
           .onConflictDoNothing();
-        return byEmail;
+        return isBootstrapAdmin ? grantBootstrap(byEmail) : byEmail;
       }
     }
 
@@ -137,6 +144,7 @@ export async function completeOAuthLogin(
         email: profile.emailVerified ? profile.email : null,
         name: profile.name,
         role: isBootstrapAdmin ? 'ADMIN' : 'VIEWER',
+        isSuperAdmin: isBootstrapAdmin,
         approvalStatus: isBootstrapAdmin ? 'APPROVED' : 'PENDING',
         approvedAt: isBootstrapAdmin ? now : null,
       })
@@ -236,6 +244,7 @@ export async function completeOAuthLogin(
       email: user.email,
       name: user.name,
       role: user.role,
+      isSuperAdmin: user.isSuperAdmin,
       approvalStatus: user.approvalStatus,
       providers: Array.from(new Set(oauthRows.map((o) => o.provider))),
       branchIds,

@@ -15,6 +15,7 @@ import {
   branches,
   outboxJobs,
   reservations,
+  slotOverrides,
   telegramChannels,
   telegramLogs,
   userBranchPermissions,
@@ -122,7 +123,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       guestName: 'ABC Travel Group',
       guestEmail: 'ops@abctravel.example',
       guestPhone: '+81312345678',
-      locale: 'en',
+      locale: 'en', // legacy field: stripped, not rejected
       internalNotes: 'Phone booking',
       allowOverbooking: true,
       reason: 'Large tour group phone booking',
@@ -368,7 +369,6 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
         guestName: 'Jane Doe',
         guestEmail: 'jane@example.com',
         guestPhone: '+14155550199',
-        locale: 'en',
       },
     });
     expect(createRes.statusCode).toBe(201);
@@ -491,6 +491,59 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       .where(eq(activityLogs.action, 'RESERVATION_TRANSFER'));
     expect(logs.length).toBe(2);
   });
+  it('restores CANCELLED -> CONFIRMED (ADMIN + reason, slot re-check) and notifies customer + staff', async () => {
+    clock.set('2026-12-20T00:00:00.000Z');
+    await db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, jongnoId));
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/reservations',
+      headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
+      payload: {
+        branchId: jongnoId,
+        reservedDate: '2026-12-29',
+        slotTime: '18:00',
+        pax: 2,
+        guestName: 'Restore Guest',
+        guestEmail: 'restore@example.com',
+        guestPhone: '+14155550177',
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().data.id as string;
+    const status = (cookie: string, version: number, st: string, reason?: string) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/reservations/${id}/status`,
+        headers: adminHeaders(cookie),
+        payload: { version, status: st, ...(reason ? { reason } : {}) },
+      });
+
+    expect((await status(managerCookie, 1, 'CANCELLED', 'Guest called')).statusCode).toBe(200);
+    expect((await status(managerCookie, 2, 'CONFIRMED', 'Mistake')).statusCode).toBe(403);
+    expect((await status(adminCookie, 2, 'CONFIRMED')).statusCode).toBe(400);
+
+    // Slot closed meanwhile -> SLOT_FULL, nothing changes
+    await db.insert(slotOverrides).values({ branchId: jongnoId, overrideDate: '2026-12-29', slotTime: '18:00:00', capacity: 0 });
+    const full = await status(adminCookie, 2, 'CONFIRMED', 'Mistake');
+    expect(full.statusCode).toBe(409);
+    expect(full.json().error.code).toBe('SLOT_FULL');
+    await db.delete(slotOverrides).where(eq(slotOverrides.overrideDate, '2026-12-29'));
+
+    const restored = await status(adminCookie, 2, 'CONFIRMED', 'Cancelled by mistake');
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json().data.status).toBe('CONFIRMED');
+    const [row] = await db.select().from(reservations).where(eq(reservations.id, id));
+    expect(row!.cancelledAt).toBeNull();
+    expect(row!.cancelReason).toBeNull();
+
+    const jobs = await db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, id)).orderBy(outboxJobs.createdAt);
+    const mails = jobs.filter((j) => j.jobType === 'EMAIL_SEND').map((j) => (j.payloadJson as { systemTemplateCode: string }).systemTemplateCode);
+    expect(mails).toEqual(['BOOKING_CONFIRMED', 'BOOKING_CANCELLED', 'BOOKING_CONFIRMED']);
+    const restoreTg = jobs.filter((j) => j.jobType === 'TELEGRAM_SEND' && (j.payloadJson as { eventType: string }).eventType === 'BOOKING_RESTORED');
+    expect(restoreTg.length).toBeGreaterThan(0);
+    expect((restoreTg[0]!.payloadJson as { text: string }).text).toContain('[취소 복구]');
+  });
+
   it('enqueues customer mail + branch/HQ telegram for admin create/update/cancel/no-show/transfer', async () => {
     clock.set('2026-12-24T00:00:00.000Z');
     await db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, jongnoId));
@@ -523,7 +576,6 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       guestName: 'Notify Guest',
       guestEmail: 'notify@example.com',
       guestPhone: '+14155550123',
-      locale: 'en',
       allowOverbooking: true,
       reason: 'Phone booking',
     };
@@ -542,7 +594,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(tg.map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
     expect(tg.every((j) => j.p.eventType === 'BOOKING_CONFIRMED')).toBe(true);
     expect(tg[0]!.p.text).toContain('[신규]');
-    expect(tg[0]!.p.text).toContain(`${env.CONSOLE_ORIGIN.replace(/\/$/, '')}/reservations/${id}"`);
+    expect(tg[0]!.p.text).toContain(`${env.CONSOLE_ORIGIN.replace(/\/$/, '')}/reservations/${id}`);
 
     // Idempotent replay does not enqueue again
     await app.inject({
@@ -658,7 +710,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     const hqTg = newTg.find((j) => j.p.targetType === 'HQ')!;
     expect(hqTg.p.text).toContain('[지점 이동]');
     expect(hqTg.p.text).toContain(created.json().data.reservationCode);
-    expect(hqTg.p.text).toContain(`/reservations/${newId}"`);
+    expect(hqTg.p.text).toContain(`/reservations/${newId}`);
 
     // Admin cancel -> BOOKING_CANCELLED + [취소] to BRANCH + HQ
     const cancel = await app.inject({

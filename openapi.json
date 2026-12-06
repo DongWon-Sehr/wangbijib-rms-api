@@ -658,16 +658,6 @@
                       }
                     ]
                   },
-                  "locale": {
-                    "default": "en",
-                    "type": "string",
-                    "enum": [
-                      "en",
-                      "ko",
-                      "ja",
-                      "zh"
-                    ]
-                  },
                   "policyAgreed": {
                     "type": "boolean"
                   },
@@ -1161,9 +1151,6 @@
                             "null"
                           ]
                         },
-                        "locale": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -1383,7 +1370,6 @@
                         "guestEmail",
                         "guestPhone",
                         "notes",
-                        "locale",
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
@@ -1604,9 +1590,6 @@
                                 "string",
                                 "null"
                               ]
-                            },
-                            "locale": {
-                              "type": "string"
                             },
                             "status": {
                               "type": "string",
@@ -1839,7 +1822,6 @@
                             "guestEmail",
                             "guestPhone",
                             "notes",
-                            "locale",
                             "status",
                             "depositStatus",
                             "totalAuthorizedAmountUsd",
@@ -2267,6 +2249,9 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           }
+                        },
+                        "isSuperAdmin": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2276,7 +2261,8 @@
                         "role",
                         "approvalStatus",
                         "providers",
-                        "branchIds"
+                        "branchIds",
+                        "isSuperAdmin"
                       ],
                       "additionalProperties": false
                     }
@@ -2388,6 +2374,9 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           }
+                        },
+                        "isSuperAdmin": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2397,7 +2386,8 @@
                         "role",
                         "approvalStatus",
                         "providers",
-                        "branchIds"
+                        "branchIds",
+                        "isSuperAdmin"
                       ],
                       "additionalProperties": false
                     }
@@ -2478,6 +2468,9 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           }
+                        },
+                        "isSuperAdmin": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2487,7 +2480,120 @@
                         "role",
                         "approvalStatus",
                         "providers",
-                        "branchIds"
+                        "branchIds",
+                        "isSuperAdmin"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update my display name (nickname)",
+        "tags": [
+          "admin-auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "approvalStatus": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "APPROVED",
+                            "REJECTED",
+                            "DISABLED"
+                          ]
+                        },
+                        "providers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "google",
+                              "kakao"
+                            ]
+                          }
+                        },
+                        "branchIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "isSuperAdmin": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "name",
+                        "role",
+                        "approvalStatus",
+                        "providers",
+                        "branchIds",
+                        "isSuperAdmin"
                       ],
                       "additionalProperties": false
                     }
@@ -2898,9 +3004,6 @@
                           "guestCountryCode": {
                             "type": "string"
                           },
-                          "locale": {
-                            "type": "string"
-                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -3014,7 +3117,6 @@
                           "guestEmail",
                           "guestPhone",
                           "guestCountryCode",
-                          "locale",
                           "status",
                           "depositStatus",
                           "totalAuthorizedAmountUsd",
@@ -3138,16 +3240,6 @@
                     "minLength": 7,
                     "maxLength": 20
                   },
-                  "locale": {
-                    "default": "en",
-                    "type": "string",
-                    "enum": [
-                      "en",
-                      "ko",
-                      "ja",
-                      "zh"
-                    ]
-                  },
                   "internalNotes": {
                     "anyOf": [
                       {
@@ -3251,9 +3343,6 @@
                         "guestCountryCode": {
                           "type": "string"
                         },
-                        "locale": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -3506,6 +3595,21 @@
                             "additionalProperties": false
                           }
                         },
+                        "lastEmailSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastTelegramSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "branchTelegramChannelUnset": {
+                          "type": "boolean"
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -3658,7 +3762,6 @@
                         "guestEmail",
                         "guestPhone",
                         "guestCountryCode",
-                        "locale",
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
@@ -3681,6 +3784,9 @@
                         "transferredTo",
                         "payments",
                         "depositJobs",
+                        "lastEmailSentAt",
+                        "lastTelegramSentAt",
+                        "branchTelegramChannelUnset",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -3768,9 +3874,6 @@
                         "guestCountryCode": {
                           "type": "string"
                         },
-                        "locale": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -4023,6 +4126,21 @@
                             "additionalProperties": false
                           }
                         },
+                        "lastEmailSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastTelegramSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "branchTelegramChannelUnset": {
+                          "type": "boolean"
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -4175,7 +4293,6 @@
                         "guestEmail",
                         "guestPhone",
                         "guestCountryCode",
-                        "locale",
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
@@ -4198,6 +4315,9 @@
                         "transferredTo",
                         "payments",
                         "depositJobs",
+                        "lastEmailSentAt",
+                        "lastTelegramSentAt",
+                        "branchTelegramChannelUnset",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -4366,9 +4486,6 @@
                         "guestCountryCode": {
                           "type": "string"
                         },
-                        "locale": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -4621,6 +4738,21 @@
                             "additionalProperties": false
                           }
                         },
+                        "lastEmailSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastTelegramSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "branchTelegramChannelUnset": {
+                          "type": "boolean"
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -4773,7 +4905,6 @@
                         "guestEmail",
                         "guestPhone",
                         "guestCountryCode",
-                        "locale",
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
@@ -4796,6 +4927,9 @@
                         "transferredTo",
                         "payments",
                         "depositJobs",
+                        "lastEmailSentAt",
+                        "lastTelegramSentAt",
+                        "branchTelegramChannelUnset",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -4994,9 +5128,6 @@
                         "guestCountryCode": {
                           "type": "string"
                         },
-                        "locale": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -5248,6 +5379,21 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "lastEmailSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastTelegramSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "branchTelegramChannelUnset": {
+                          "type": "boolean"
                         },
                         "emailLogs": {
                           "type": "array",
@@ -5408,7 +5554,6 @@
                         "guestEmail",
                         "guestPhone",
                         "guestCountryCode",
-                        "locale",
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
@@ -5431,6 +5576,9 @@
                         "transferredTo",
                         "payments",
                         "depositJobs",
+                        "lastEmailSentAt",
+                        "lastTelegramSentAt",
+                        "branchTelegramChannelUnset",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -5565,9 +5713,6 @@
                           "type": "string"
                         },
                         "guestCountryCode": {
-                          "type": "string"
-                        },
-                        "locale": {
                           "type": "string"
                         },
                         "status": {
@@ -5822,6 +5967,21 @@
                             "additionalProperties": false
                           }
                         },
+                        "lastEmailSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastTelegramSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "branchTelegramChannelUnset": {
+                          "type": "boolean"
+                        },
                         "emailLogs": {
                           "type": "array",
                           "items": {
@@ -5974,7 +6134,6 @@
                         "guestEmail",
                         "guestPhone",
                         "guestCountryCode",
-                        "locale",
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
@@ -5997,6 +6156,9 @@
                         "transferredTo",
                         "payments",
                         "depositJobs",
+                        "lastEmailSentAt",
+                        "lastTelegramSentAt",
+                        "branchTelegramChannelUnset",
                         "emailLogs",
                         "telegramLogs"
                       ],
@@ -6062,11 +6224,6 @@
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
                             },
-                            "upcomingVisits": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
                             "pendingApprovalUsers": {
                               "type": "integer",
                               "minimum": -9007199254740991,
@@ -6076,7 +6233,6 @@
                           "required": [
                             "bouncedEmails",
                             "failedTelegram",
-                            "upcomingVisits",
                             "pendingApprovalUsers"
                           ],
                           "additionalProperties": false
@@ -6113,7 +6269,6 @@
               "enum": [
                 "bouncedEmails",
                 "failedTelegram",
-                "upcomingVisits",
                 "pendingApprovalUsers"
               ]
             },
@@ -6157,7 +6312,6 @@
                                 "enum": [
                                   "bouncedEmails",
                                   "failedTelegram",
-                                  "upcomingVisits",
                                   "pendingApprovalUsers"
                                 ]
                               },
@@ -8088,16 +8242,6 @@
                     "minLength": 1,
                     "maxLength": 120
                   },
-                  "locale": {
-                    "default": "en",
-                    "type": "string",
-                    "enum": [
-                      "en",
-                      "ko",
-                      "ja",
-                      "zh"
-                    ]
-                  },
                   "subject": {
                     "type": "string",
                     "minLength": 1,
@@ -8146,15 +8290,6 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120
-                  },
-                  "locale": {
-                    "type": "string",
-                    "enum": [
-                      "en",
-                      "ko",
-                      "ja",
-                      "zh"
-                    ]
                   },
                   "subject": {
                     "type": "string",
@@ -8592,6 +8727,9 @@
                       "VIEWER"
                     ]
                   },
+                  "isSuperAdmin": {
+                    "type": "boolean"
+                  },
                   "approvalStatus": {
                     "type": "string",
                     "enum": [
@@ -8766,6 +8904,60 @@
             "required": false
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/migration/reservations": {
+      "post": {
+        "summary": "Import the legacy GAS reservation sheet CSV: preview (rolled back) or apply (super admin)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "apply"
+                    ]
+                  },
+                  "csv": {
+                    "type": "string"
+                  },
+                  "krwPerUsd": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "paxOverrides": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100
+                    }
+                  }
+                },
+                "required": [
+                  "mode",
+                  "csv"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Default Response"

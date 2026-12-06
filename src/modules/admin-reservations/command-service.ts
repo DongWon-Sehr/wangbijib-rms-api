@@ -196,7 +196,6 @@ export async function createAdminReservation(
     guestName: string;
     guestEmail: string;
     guestPhone: string;
-    locale: 'en' | 'ko' | 'ja' | 'zh';
     internalNotes?: string | null | undefined;
     privateNotes?: string | null | undefined;
     allowOverbooking: boolean;
@@ -250,7 +249,6 @@ export async function createAdminReservation(
           guestEmail,
           guestPhone,
           guestCountryCode,
-          locale: body.locale,
           internalNotes: body.internalNotes ?? null,
           privateNotes: body.privateNotes ?? null,
           status: 'CONFIRMED',
@@ -531,15 +529,34 @@ export async function changeAdminReservationStatus(
         );
       }
     } else if (body.status === 'CONFIRMED') {
-      if (existing.status !== 'NO_SHOW') {
-        throw new ConflictError('CONFLICT', 'Only NO_SHOW reservations can be restored to CONFIRMED.');
+      if (existing.status !== 'NO_SHOW' && existing.status !== 'CANCELLED') {
+        throw new ConflictError('CONFLICT', 'Only NO_SHOW or CANCELLED reservations can be restored to CONFIRMED.');
       }
       if (principal.role !== 'ADMIN') {
-        throw new ForbiddenError('Only ADMIN can restore a NO_SHOW reservation.', 'FORBIDDEN');
+        throw new ForbiddenError('Only ADMIN can restore a reservation.', 'FORBIDDEN');
       }
       if (!body.reason || body.reason.trim().length === 0) {
-        throw new ValidationError('reason is required when restoring a NO_SHOW reservation.', {
+        throw new ValidationError('reason is required when restoring a reservation.', {
           field: 'reason',
+        });
+      }
+      if (existing.status === 'CANCELLED' && existing.transferredToReservationId) {
+        throw new ConflictError('CONFLICT', 'A reservation cancelled by branch transfer cannot be restored.', {
+          reason: 'TRANSFERRED',
+        });
+      }
+      if (existing.status === 'CANCELLED') {
+        // The cancel freed the seat: re-check past slot, hours and capacity like a new booking.
+        const [branch] = await tx.select().from(branches).where(eq(branches.id, existing.branchId)).limit(1);
+        if (!branch) throw new NotFoundError('Branch not found.');
+        await assertAdminSlotAllowed(tx, {
+          branch,
+          reservedDate: existing.reservedDate,
+          slotTimeSql: existing.slotTime,
+          pax: existing.pax,
+          allowOverbooking: false,
+          now,
+          excludeReservationId: existing.id,
         });
       }
     } else if (body.status === 'CANCELLED') {
@@ -615,9 +632,13 @@ export async function changeAdminReservationStatus(
       .update(reservations)
       .set({
         status: body.status,
-        cancelledAt: body.status === 'CANCELLED' ? now : existing.cancelledAt,
+        cancelledAt: body.status === 'CANCELLED' ? now : body.status === 'CONFIRMED' ? null : existing.cancelledAt,
         cancelReason:
-          body.status === 'CANCELLED' ? (body.reason?.trim() || 'ADMIN_CANCELLED') : existing.cancelReason,
+          body.status === 'CANCELLED'
+            ? (body.reason?.trim() || 'ADMIN_CANCELLED')
+            : body.status === 'CONFIRMED'
+              ? null
+              : existing.cancelReason,
         noShowAt:
           body.status === 'NO_SHOW' ? now : body.status === 'CONFIRMED' ? null : existing.noShowAt,
         version: existing.version + 1,
@@ -652,6 +673,13 @@ export async function changeAdminReservationStatus(
         emailTemplate: 'BOOKING_CANCELLED',
         telegramTag: '[취소]',
         ...(depositResult ? depositResult.amounts : {}),
+      });
+    } else if (existing.status === 'CANCELLED') {
+      // Customer already got a cancellation mail: tell them the booking is back.
+      await notifyReservation(tx, notifications, existing.id, {
+        emailTemplate: 'BOOKING_CONFIRMED',
+        telegramTag: '[취소 복구]',
+        telegramEventType: 'BOOKING_RESTORED',
       });
     } else if (body.status === 'NO_SHOW') {
       // No customer mail for no-show itself (deposit capture mail is separate); staff channels only.
@@ -768,7 +796,6 @@ export async function transferAdminReservation(
           guestEmail: existing.guestEmail,
           guestPhone: existing.guestPhone,
           guestCountryCode: existing.guestCountryCode,
-          locale: existing.locale,
           notes: existing.notes,
           internalNotes: existing.internalNotes,
           privateNotes: existing.privateNotes,

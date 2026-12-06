@@ -123,6 +123,7 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
     expect(body.role).toBe('ADMIN');
     expect(body.approvalStatus).toBe('APPROVED');
     expect(body.branchIds.length).toBeGreaterThanOrEqual(9);
+    expect(body.isSuperAdmin).toBe(true); // bootstrap account is stored as super admin
 
     const sidCookie = extractCookiePair(loginRes.headers['set-cookie'], env.SESSION_COOKIE_NAME);
     const rawSid = ([] as string[])
@@ -140,6 +141,23 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
     });
     expect(meRes.statusCode).toBe(200);
     expect(meRes.json().data.email).toBe('owner@wangbijib.com');
+
+    // Name (nickname) change: trimmed, empty rejected, CSRF-guarded
+    const rename = (name: string, origin = true) =>
+      app.inject({
+        method: 'PATCH',
+        url: '/api/v1/admin/auth/me',
+        headers: { cookie: sidCookie, ...(origin ? { origin: env.CONSOLE_ORIGIN } : {}) },
+        payload: { name },
+      });
+    expect((await rename('Owner Nick', false)).statusCode).toBe(403);
+    expect((await rename('   ')).statusCode).toBe(400);
+    const renamed = await rename('  Owner Nick  ');
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().data.name).toBe('Owner Nick');
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/v1/admin/auth/me', headers: { cookie: sidCookie } })).json().data.name,
+    ).toBe('Owner Nick');
 
     // Logout without Origin is blocked by CSRF guard
     const badLogout = await app.inject({

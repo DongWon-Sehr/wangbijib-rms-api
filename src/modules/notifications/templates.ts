@@ -14,15 +14,14 @@ export type SystemEmailTemplateCode =
   | 'PAYMENT_EXPIRED_VOIDED';
 
 export interface TemplateContext {
-  /** reservations.locale; automatic mail renders `ko`, everything else falls back to `en`. */
-  locale?: string | null;
   customerName: string;
   pax: number;
   reservationCode: string;
   reservationDate: string;
   reservationTime: string;
   branchNameEn: string;
-  branchNameKo: string;
+  /** Only for the staff-template variable [[branch_name_ko]]; system mails never show it. */
+  branchNameKo?: string;
   branchAddress: string;
   branchGoogleLink?: string | null;
   depositAmountUsd?: number;
@@ -66,6 +65,16 @@ export function sanitizeHttpsUrl(url: string | null | undefined): string {
   return escapeHtml(encodeURI(trimmed));
 }
 
+/**
+ * Telegram HTML console link. Telegram only links public https URLs (a localhost href renders as plain,
+ * unclickable text), so non-https origins (local dev) get the raw URL to copy instead.
+ */
+export function consoleLinkLine(url: string, label = '예약 상세보기'): string {
+  const href = url.startsWith('https://') ? sanitizeHttpsUrl(url) : '';
+  if (href) return `<a href="${href}">${escapeHtml(label)}</a>`;
+  return url.startsWith('http://') ? `${escapeHtml(label)}: ${escapeHtml(url)}` : '';
+}
+
 /** Telegram HTML line linking the console users tab (approve/reject). https only: local/http origins get plain text (">" pre-escaped). */
 export function consoleUserApprovalLine(consoleOrigin: string | undefined): string {
   const href = consoleOrigin?.startsWith('https://')
@@ -92,7 +101,8 @@ export function renderVariables(template: string, ctx: TemplateContext, isHtml: 
     reservation_date: esc(ctx.reservationDate),
     reservation_time: esc(ctx.reservationTime),
     branch_name_en: esc(ctx.branchNameEn),
-    branch_name_ko: esc(ctx.branchNameKo),
+    // Staff templates render exactly as written: [[branch_name_ko]] stays the Korean name.
+    branch_name_ko: esc(ctx.branchNameKo ?? ''),
     branch_address: esc(ctx.branchAddress),
     branch_google_link: isHtml
       ? sanitizeHttpsUrl(ctx.branchGoogleLink)
@@ -119,37 +129,19 @@ export function renderVariables(template: string, ctx: TemplateContext, isHtml: 
   return template.replace(/\[\[([a-z0-9_]+)\]\]/gi, (_, key: string) => map[key.toLowerCase()] ?? '');
 }
 
-// notification-and-template-policy.md 4.1: automatic mail locales en (default) + ko; anything else falls back to en.
-type MailLocale = 'en' | 'ko';
-const mailLocale = (locale?: string | null): MailLocale => (locale === 'ko' ? 'ko' : 'en');
-
+// notification-and-template-policy.md 4.1: mail has no language concept; one English copy is sent as defined.
 const LABELS = {
-  en: {
-    code: 'Reservation Code',
-    branch: 'Branch',
-    when: 'Date & Time (KST)',
-    guests: 'Guests',
-    address: 'Address',
-    deposit: 'Deposit',
-    notes: 'Special Request',
-    manage: 'Manage / Modify Reservation',
-    openManage: 'Open Manage Page',
-    tagline: 'Premium Korean BBQ Reservation',
-    footer: 'All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.',
-  },
-  ko: {
-    code: '예약번호',
-    branch: '지점',
-    when: '방문 일시 (KST)',
-    guests: '인원',
-    address: '주소',
-    deposit: '보증금 가승인',
-    notes: '요청사항',
-    manage: '예약 확인 / 변경하기',
-    openManage: '예약 관리 페이지 열기',
-    tagline: '프리미엄 한식 BBQ 예약',
-    footer: '모든 예약 시간은 한국 표준시(KST, UTC+9) 기준입니다. 문의는 wangbijib@gmail.com 으로 회신해 주세요.',
-  },
+  code: 'Reservation Code',
+  branch: 'Branch',
+  when: 'Date & Time (KST)',
+  guests: 'Guests',
+  address: 'Address',
+  deposit: 'Deposit',
+  notes: 'Special Request',
+  manage: 'Manage / Modify Reservation',
+  openManage: 'Open Manage Page',
+  tagline: 'Premium Korean BBQ Reservation',
+  footer: 'All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.',
 } as const;
 
 // Logo is hosted by the booking app (public/brand); email clients fetch it remotely, alt text covers blocked images.
@@ -157,14 +149,13 @@ export function brandLogoUrl(bookingOrigin: string): string {
   return `${bookingOrigin.replace(/\/$/, '')}/brand/wangbijib-logo.png`;
 }
 
-export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, locale?: string | null, logoUrl?: string): string {
-  const lang = mailLocale(locale);
-  const L = LABELS[lang];
+export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, logoUrl?: string): string {
+  const L = LABELS;
   const logo = logoUrl
     ? `<img src="${escapeHtml(logoUrl)}" width="126" height="48" alt="WANGBIJIB · 왕비집" style="display:block;margin:0 auto 8px;border:0;outline:none;text-decoration:none;height:48px;width:126px;" />`
     : '';
   return `<!DOCTYPE html>
-<html lang="${lang}">
+<html>
 <head><meta charset="utf-8" /><title>${escapeHtml(title)}</title></head>
 <body style="margin:0;padding:0;background:#f8f7f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1c1917;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
@@ -195,16 +186,12 @@ export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, locale?
 </html>`;
 }
 
-function reservationDetailsTable(ctx: TemplateContext, lang: MailLocale): string {
-  const L = LABELS[lang];
+function reservationDetailsTable(ctx: TemplateContext): string {
+  const L = LABELS;
   const mapLink = sanitizeHttpsUrl(ctx.branchGoogleLink);
-  const branch =
-    lang === 'ko' && ctx.branchNameKo
-      ? escapeHtml(ctx.branchNameKo)
-      : `${escapeHtml(ctx.branchNameEn)} (${escapeHtml(ctx.branchNameKo)})`;
   const rows: Array<[string, string]> = [
     [L.code, `<strong>${escapeHtml(ctx.reservationCode)}</strong>`],
-    [L.branch, branch],
+    [L.branch, escapeHtml(ctx.branchNameEn)],
     [L.when, `${escapeHtml(ctx.reservationDate)} · ${escapeHtml(ctx.reservationTime)}`],
     [L.guests, `${ctx.pax}`],
   ];
@@ -232,10 +219,10 @@ function reservationDetailsTable(ctx: TemplateContext, lang: MailLocale): string
   </table>`;
 }
 
-function manageButton(url: string | undefined, lang: MailLocale): string {
+function manageButton(url: string | undefined): string {
   const safe = sanitizeHttpsUrl(url);
   if (!safe) return '';
-  return `<p style="margin:20px 0;"><a href="${safe}" style="display:inline-block;background:#8b2635;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px;font-size:13px;">${LABELS[lang].manage}</a></p>`;
+  return `<p style="margin:20px 0;"><a href="${safe}" style="display:inline-block;background:#8b2635;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px;font-size:13px;">${LABELS.manage}</a></p>`;
 }
 
 interface MailCopy {
@@ -247,9 +234,9 @@ interface MailCopy {
   manage?: boolean; // default false
 }
 
-function resendList(ctx: TemplateContext, lang: MailLocale): string {
-  const open = LABELS[lang].openManage;
-  const guests = (n: number) => (lang === 'ko' ? `${n}명` : `${n} guests`);
+function resendList(ctx: TemplateContext): string {
+  const open = LABELS.openManage;
+  const guests = (n: number) => `${n} guests`;
   return ctx.extraReservations?.length
     ? ctx.extraReservations
         .map(
@@ -302,47 +289,12 @@ function copyEn(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
   }
 }
 
-function copyKo(code: SystemEmailTemplateCode, ctx: TemplateContext): MailCopy {
-  const name = escapeHtml(ctx.customerName);
-  const rc = escapeHtml(ctx.reservationCode);
-  const branchKo = escapeHtml(ctx.branchNameKo || ctx.branchNameEn);
-  switch (code) {
-    case 'BOOKING_CONFIRMED':
-      return { subject: `[왕비집] 예약이 확정되었습니다 (${ctx.reservationCode})`, heading: '예약 확정', intro: `${name}님, 왕비집 예약이 확정되었습니다.`, manage: true };
-    case 'BOOKING_MODIFIED':
-      return { subject: `[왕비집] 예약이 변경되었습니다 (${ctx.reservationCode})`, heading: '예약 변경', intro: `${name}님, 예약 내용이 변경되었습니다.`, manage: true };
-    case 'BOOKING_TRANSFERRED':
-      return { subject: `[왕비집] 예약 지점이 ${ctx.branchNameKo || ctx.branchNameEn}(으)로 변경되었습니다 (${ctx.reservationCode})`, heading: '예약 지점 변경', intro: `${name}님, 예약이 <strong>${branchKo}</strong>(으)로 이동되었습니다. 아래 새 예약번호와 관리 링크를 확인해 주세요.`, manage: true };
-    case 'BOOKING_CANCELLED':
-      return {
-        subject: `[왕비집] 예약이 취소되었습니다 (${ctx.reservationCode})`,
-        heading: '예약 취소',
-        intro: `${name}님, 예약(${rc})이 취소되었습니다.`,
-        extra:
-          (ctx.depositAmountUsd ?? 0) > 0
-            ? `<strong>보증금 처리:</strong> 위약금 ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}), 해제 ${formatUsd(ctx.releaseAmountUsd)}. 카드사 반영까지 영업일 기준 3–7일이 걸릴 수 있습니다.`
-            : '',
-      };
-    case 'MANAGE_LINK_RESEND':
-      return { subject: `[왕비집] 예정된 예약 관리 링크`, heading: '예약 관리', intro: '왕비집에 예정된 예약 목록입니다:', details: false };
-    case 'DEPOSIT_VOIDED':
-      return { subject: `[왕비집] 보증금 가승인이 해제되었습니다 (${ctx.reservationCode})`, heading: '보증금 가승인 해제', intro: `${name}님, 보증금 가승인(${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)})이 전액 해제되었습니다(청구 $0). 카드 명세서 반영까지 영업일 기준 3–7일이 걸릴 수 있습니다.` };
-    case 'DEPOSIT_CAPTURED':
-      return { subject: `[왕비집] 보증금 위약금이 청구되었습니다 (${ctx.reservationCode})`, heading: '보증금 위약금 청구', intro: `${name}님, 예약 ${rc}에 대해 보증금 위약금 ${formatUsd(ctx.penaltyAmountUsd)} (${ctx.penaltyRate ?? 100}%)이 청구되었습니다.` };
-    case 'DEPOSIT_REFUNDED':
-      return { subject: `[왕비집] 보증금이 환불되었습니다 (${ctx.reservationCode})`, heading: '보증금 환불', intro: `${name}님, 예약 ${rc}에 대해 ${formatUsd(ctx.releaseAmountUsd ?? ctx.depositAmountUsd)}이 환불 처리되었습니다.` };
-    case 'PAYMENT_EXPIRED_VOIDED':
-      return { subject: `[왕비집] 만료된 가승인이 자동 해제되었습니다 (${ctx.reservationCode})`, heading: '만료된 결제 가승인 해제', intro: `${name}님, ${PAYMENT_TTL_MINUTES}분 결제 시간이 확정 전에 만료되어 가승인(${formatUsd(ctx.depositAmountUsd)})이 자동 해제되었습니다(청구 $0).` };
-  }
-}
-
 export function renderSystemEmail(
   code: SystemEmailTemplateCode,
   ctx: TemplateContext,
 ): { subject: string; html: string } {
-  const lang = mailLocale(ctx.locale);
-  const c = (lang === 'ko' ? copyKo : copyEn)(code, ctx);
-  const list = code === 'MANAGE_LINK_RESEND' ? `<ul style="padding-left:18px;">${resendList(ctx, lang)}</ul>` : '';
+  const c = copyEn(code, ctx);
+  const list = code === 'MANAGE_LINK_RESEND' ? `<ul style="padding-left:18px;">${resendList(ctx)}</ul>` : '';
   const extra = c.extra
     ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${c.extra}</p>`
     : '';
@@ -350,16 +302,15 @@ export function renderSystemEmail(
     c.subject,
     `<h2 style="margin:0 0 8px;font-size:18px;color:#1c1917;">${c.heading}</h2>
          <p style="margin:0 0 12px;">${c.intro}</p>
-         ${list}${c.details === false ? '' : reservationDetailsTable(ctx, lang)}
-         ${extra}${c.manage ? manageButton(ctx.manageUrl, lang) : ''}`,
-    lang,
+         ${list}${c.details === false ? '' : reservationDetailsTable(ctx)}
+         ${extra}${c.manage ? manageButton(ctx.manageUrl) : ''}`,
     ctx.logoUrl,
   );
   return { subject: c.subject, html };
 }
 
 export interface TelegramReservationMessageInput {
-  tag: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[재발송]';
+  tag: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[재발송]' | '[취소 복구]';
   branchNameKo: string;
   reservationCode: string;
   reservedDate: string;
@@ -384,6 +335,7 @@ const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
   '[지점 이동]': '🔵',
   '[보증금]': '💳',
   '[재발송]': '🔁',
+  '[취소 복구]': '🟢',
 };
 
 // Staff-facing Korean deposit labels: no DB enums; every no-charge ending is just '가승인 취소'.
@@ -438,7 +390,7 @@ export function formatReservationTelegramText(input: TelegramReservationMessageI
   if (input.extraLine) lines.push(`- ${escapeHtml(input.extraLine)}`);
   if (input.notes) lines.push(`- 고객메모:\n${escapeHtml(input.notes)}`);
   if (input.internalNotes) lines.push(`- 관리자메모:\n${escapeHtml(input.internalNotes)}`);
-  const href = sanitizeHttpsUrl(input.consoleUrl);
-  if (href) lines.push(`\n<a href="${href}">예약 상세보기</a>`);
+  const link = consoleLinkLine(input.consoleUrl ?? '');
+  if (link) lines.push(`\n${link}`);
   return lines.join('\n');
 }

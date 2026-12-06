@@ -13,6 +13,7 @@ import {
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ExternalProviderError, type EmailProviderPort } from '../../ports/email.port.js';
+import { consoleLinkLine, escapeHtml } from './templates.js';
 import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 
 export interface EmailOutboxPayload {
@@ -42,6 +43,8 @@ export interface OutboxDeps {
   eventBus: AppEventBus;
   clock: ClockPort;
   logger?: FastifyBaseLogger;
+  /** Appends a console reservation link to alerts that pass a reservationId. */
+  consoleOrigin?: string;
   paypalJobHandler?: (job: typeof outboxJobs.$inferSelect) => Promise<void>;
 }
 
@@ -91,11 +94,18 @@ export async function enqueueOutboxJob(
 }
 
 export async function sendSystemAlertTelegram(
-  deps: Pick<OutboxDeps, 'db' | 'telegram' | 'clock'>,
+  deps: Pick<OutboxDeps, 'db' | 'telegram' | 'clock' | 'consoleOrigin'>,
   eventType: string,
   text: string,
   parseMode?: 'HTML',
+  reservationId?: string | null,
 ): Promise<void> {
+  if (reservationId && deps.consoleOrigin) {
+    // Plain-text callers get escaped so the link can be sent as Telegram HTML.
+    if (parseMode !== 'HTML') text = escapeHtml(text);
+    parseMode = 'HTML';
+    text += `\n\n${consoleLinkLine(`${deps.consoleOrigin.replace(/\/$/, '')}/reservations/${reservationId}`)}`;
+  }
   try {
     const channels = await deps.db.select().from(telegramChannels);
     const alertChat = channels.find((c) => c.code === 'ALERT')?.chatId ?? null;

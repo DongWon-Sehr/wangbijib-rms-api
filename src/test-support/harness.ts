@@ -6,7 +6,7 @@ import { FixedClockAdapter } from '../adapters/fakes/clock.fake.js';
 import { FakeOAuthAdapter } from '../adapters/oauth/oauth.adapter.js';
 import { FakePaymentAdapter } from '../adapters/paypal/paypal.adapter.js';
 import { FakeTelegramAdapter } from '../adapters/telegram/telegram.adapter.js';
-import { buildApp, type App } from '../app.js';
+import { buildApp, type App, type AppDeps } from '../app.js';
 import { loadEnv } from '../config/env.js';
 import { fixtureEnvSource } from '../config/fixture-env.js';
 import { createDb, type Db } from '../infra/db/client.js';
@@ -33,7 +33,9 @@ export interface Harness {
 }
 
 // 2026-12-24 09:00 KST by default; seeds the 9 canonical branches.
-export async function startHarness(opts: { now?: string; seed?: boolean } = {}): Promise<Harness> {
+export async function startHarness(
+  opts: { now?: string; seed?: boolean; env?: NodeJS.ProcessEnv; logger?: AppDeps['logger'] } = {},
+): Promise<Harness> {
   const container = await new PostgreSqlContainer('postgres:16-alpine').start();
   const database = createDb(container.getConnectionUri());
   const db = database.db;
@@ -47,13 +49,13 @@ export async function startHarness(opts: { now?: string; seed?: boolean } = {}):
   const botProtection = new FakeBotProtectionAdapter({ ok: true });
   const eventBus = new AppEventBus();
   const app = await buildApp({
-    env: loadEnv({ ...fixtureEnvSource, NODE_ENV: 'test', DATABASE_URL: container.getConnectionUri() }),
+    env: loadEnv({ ...fixtureEnvSource, ...opts.env, NODE_ENV: 'test', DATABASE_URL: container.getConnectionUri() }),
     db,
     checkDb: database.ping,
     eventBus,
     enableScheduler: false,
     adapters: { clock, botProtection, oauth: new FakeOAuthAdapter(), email, telegram, payment },
-    logger: false,
+    logger: opts.logger ?? false,
   });
 
   return {
@@ -79,10 +81,11 @@ export async function createAdmin(
   role: AdminRole,
   branchIds: string[] = [],
   email = `${role.toLowerCase()}-${Math.random().toString(36).slice(2, 8)}@wangbijib.test`,
+  isSuperAdmin = false,
 ): Promise<string> {
   const [u] = await h.db
     .insert(adminUsers)
-    .values({ email, name: role, role, approvalStatus: 'APPROVED' })
+    .values({ email, name: role, role, approvalStatus: 'APPROVED', isSuperAdmin })
     .returning({ id: adminUsers.id });
   if (branchIds.length) {
     await h.db.insert(userBranchPermissions).values(branchIds.map((branchId) => ({ userId: u!.id, branchId })));

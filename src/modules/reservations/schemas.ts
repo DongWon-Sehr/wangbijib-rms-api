@@ -14,7 +14,6 @@ export const createPublicReservationBodySchema = z.object({
   guestEmail: z.email(),
   guestPhone: z.string().min(1),
   notes: z.string().max(1000).nullable().optional(),
-  locale: z.enum(['en', 'ko', 'ja', 'zh']).default('en'),
   policyAgreed: z.boolean(),
   policyVersion: z.string().trim().min(1).max(32),
   turnstileToken: z.string().trim().min(1),

@@ -16,6 +16,7 @@ import {
 } from '../infra/db/schema/index.js';
 import { seedDatabase } from '../modules/branches/seed.js';
 import { generateReservationCode } from '../modules/reservations/policy.js';
+import { formatKstDate } from '../modules/slots/policy.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Row = { row: number; v: Record<string, string>; cells: string[] };
@@ -32,6 +33,7 @@ export interface SheetReport {
   existing: number;
   rejected: Rejected[];
 }
+export type ReservationStats = MigrationReport['reservations'];
 export interface MigrationReport {
   mode: 'dry-run' | 'apply';
   sheets: Record<string, SheetReport>;
@@ -40,8 +42,14 @@ export interface MigrationReport {
     byLegacyStatus: Record<string, number>;
     byLegacyDepositStatus: Record<string, number>;
     depositAmounts: { count: number; min: number | null; max: number | null; sum: number; values: Record<string, number> };
-    krwSuspects: { row: number; id: string; amount: number }[];
+    krwSuspects: { row: number; id: string; amount: number; usd?: number }[];
+    /** Suspects exist but no krwPerUsd was given: amounts are left unconverted and apply is refused. */
+    krwRateRequired: boolean;
+    krwConverted: number;
+    /** pax holds a phone-like value: not imported until paxOverrides gives the party size (console only). */
+    paxNeedsInput: { row: number; id: string; value: string }[];
     phoneUnparsed: number;
+    corrected: { row: number; id: string; from: string; to: string }[];
     paymentsInserted: number;
   };
   unprocessedResponses: { row: number; reason: string; branchName: string; start: string; responseId: string }[] | 'missing';
@@ -51,6 +59,23 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const STATUS: Record<string, 'CONFIRMED' | 'CANCELLED'> = { confirm: 'CONFIRMED', pending: 'CONFIRMED', cancel: 'CANCELLED' };
 const DEPOSIT: Record<string, 'NA' | 'VOIDED'> = { '': 'NA', 'n/a': 'NA', pending: 'NA', confirm: 'VOIDED', refund: 'VOIDED' };
 const ROLES = new Set(['ADMIN', 'MANAGER', 'VIEWER']);
+// Legacy deposits were sometimes taken in KRW: any deposit_amount >= this is treated as KRW (data-model.md 8.3).
+const KRW_SUSPECT_MIN = 1000;
+
+export class PaxInputRequiredError extends Error {
+  constructor(readonly ids: string[]) {
+    super(`${ids.length} rows have a phone number in pax: give their party size in paxOverrides`);
+  }
+}
+
+// A pax cell holding a phone number (a column mix-up in the legacy sheet): phone characters only, >= 7 digits.
+const isPhoneLike = (s: string) => /^\+?[\d\s().-]+$/.test(s) && s.replace(/\D/g, '').length >= 7;
+
+export class KrwRateRequiredError extends Error {
+  constructor(readonly count: number) {
+    super(`${count} deposit_amount values >= ${KRW_SUSPECT_MIN} look like KRW: pass krwPerUsd (--krw-per-usd) to convert them`);
+  }
+}
 
 // RFC 4180: quoted fields, "" escapes, CR/LF line breaks inside quotes, optional BOM.
 export function parseCsv(text: string): string[][] {
@@ -76,18 +101,27 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-async function readSheet(dir: string, name: string): Promise<{ header: string[]; rows: Row[] } | null> {
+export interface CsvSheet {
+  header: string[];
+  rows: Row[];
+}
+
+// Header names are trimmed; blank lines are dropped; `row` is the sheet row number (header is row 1).
+export function sheetFromCsv(text: string): CsvSheet {
+  const [header = [], ...body] = parseCsv(text);
+  const rows = body
+    .map((cells, i) => ({ row: i + 2, cells }))
+    .filter(({ cells }) => cells.some((c) => c.trim() !== ''))
+    .map(({ row, cells }) => ({ row, cells, v: Object.fromEntries(header.map((h, j) => [h.trim(), cells[j] ?? ''])) }));
+  return { header: header.map((h) => h.trim()), rows };
+}
+
+async function readSheet(dir: string, name: string): Promise<CsvSheet | null> {
   const text = await readFile(join(dir, `${name}.csv`), 'utf8').catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'ENOENT') return null;
     throw e;
   });
-  if (text === null) return null;
-  const [header = [], ...body] = parseCsv(text);
-  const rows = body
-    .map((cells, i) => ({ row: i + 2, cells })) // sheet row number (header is row 1)
-    .filter(({ cells }) => cells.some((c) => c.trim() !== ''))
-    .map(({ row, cells }) => ({ row, cells, v: Object.fromEntries(header.map((h, j) => [h.trim(), cells[j] ?? ''])) }));
-  return { header, rows };
+  return text === null ? null : sheetFromCsv(text);
 }
 
 // GAS safeCell prefixed text with ' to stop formula parsing (data-model.md 8.3).
@@ -142,6 +176,12 @@ export function normalizePhone(raw: string): { phone: string; country: string; p
   return { phone: digits, country: 'UNKNOWN', parsed: false };
 }
 
+// Slots are 10-minute: an off-boundary legacy time goes to the top of its hour (18:08/18:15 -> 18:00) and seconds
+// are dropped; on-boundary times keep their minutes (data-model.md 8.4). Input/output `HH:mm:ss`.
+export function toSlotTime(t: string): string {
+  return +t.slice(3, 5) % 10 === 0 ? `${t.slice(0, 5)}:00` : `${t.slice(0, 2)}:00:00`;
+}
+
 export function parseAmount(raw: string): number | null {
   const s = clean(raw).replace(/[$₩,\s]|USD|KRW/gi, '');
   if (s === '') return 0;
@@ -162,20 +202,25 @@ async function insertNew<T extends { id: string }>(
 
 class DryRunRollback extends Error {}
 
-export async function runLegacyMigration(db: Db, opts: { dir: string; apply: boolean }): Promise<MigrationReport> {
-  let report: MigrationReport | undefined;
+// Runs fn in one transaction; commit=false rolls it back after fn finishes (dry-run/preview: same inserts, nothing kept).
+export async function inTransaction<T>(db: Db, commit: boolean, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  let result: T | undefined;
   try {
     await db.transaction(async (tx) => {
-      report = await importAll(tx, opts.dir, opts.apply ? 'apply' : 'dry-run');
-      if (!opts.apply) throw new DryRunRollback(); // dry-run: same inserts, then roll back
+      result = await fn(tx);
+      if (!commit) throw new DryRunRollback();
     });
   } catch (e) {
     if (!(e instanceof DryRunRollback)) throw e;
   }
-  return report!;
+  return result!;
 }
 
-async function importAll(tx: Tx, dir: string, mode: MigrationReport['mode']): Promise<MigrationReport> {
+export function runLegacyMigration(db: Db, opts: { dir: string; apply: boolean; krwPerUsd?: number | undefined }): Promise<MigrationReport> {
+  return inTransaction(db, opts.apply, (tx) => importAll(tx, opts.dir, opts.apply ? 'apply' : 'dry-run', opts.krwPerUsd));
+}
+
+async function importAll(tx: Tx, dir: string, mode: MigrationReport['mode'], krwPerUsd?: number): Promise<MigrationReport> {
   // Seed keeps the legacy branch ids, so branch_id maps 1:1 (data-model.md 6). Inserts missing rows only.
   await seedDatabase(tx as unknown as Db, null);
   const branchRows = await tx.select({ id: branches.id, slug: branches.slug, nameEn: branches.nameI18n }).from(branches);
@@ -270,7 +315,6 @@ async function importAll(tx: Tx, dir: string, mode: MigrationReport['mode']): Pr
     tpls.push({
       id,
       name: clean(v.template_name),
-      locale: 'en',
       subject: '',
       bodyHtml,
       requiresAltBranch: bodyHtml.includes('[[alt_'),
@@ -284,126 +328,13 @@ async function importAll(tx: Tx, dir: string, mode: MigrationReport['mode']): Pr
   sheets.mail_template.existing = tpls.length - newTpls.size;
 
   // 8. reservation -> reservations (+ reservation_payments)
-  const resCsv = await readSheet(dir, 'reservation');
-  sheets.reservation = emptySheet(resCsv ? 'ok' : 'missing', resCsv?.rows.length);
-  const stats: MigrationReport['reservations'] = {
-    byBranch: {},
-    byLegacyStatus: {},
-    byLegacyDepositStatus: {},
-    depositAmounts: { count: 0, min: null, max: null, sum: 0, values: {} },
-    krwSuspects: [],
-    phoneUnparsed: 0,
-    paymentsInserted: 0,
-  };
-  const inc = (o: Record<string, number>, k: string) => (o[k] = (o[k] ?? 0) + 1);
-  const resRows: (typeof reservations.$inferInsert & { id: string })[] = [];
-  const paidAmount = new Map<string, number>();
-  const seen = new Set<string>();
-  const responseIds = new Set<string>();
-  for (const { row, v } of resCsv?.rows ?? []) {
-    const id = clean(v.id).toLowerCase();
-    const branchId = clean(v.branch_id).toLowerCase();
-    const when = parseLegacyDateTime(v.reservation_date ?? '');
-    const pax = Number(clean(v.pax));
-    const legacyStatus = clean(v.status).toLowerCase();
-    const legacyDeposit = clean(v.deposit_status).toLowerCase();
-    const amount = parseAmount(v.deposit_amount ?? '');
-    const createdAt = kstTimestamp(v.booking_request_date ?? '') ?? kstTimestamp(v.created_at ?? '');
-    if (clean(v.response_id)) responseIds.add(clean(v.response_id));
-    const reasons = [
-      !UUID_RE.test(id) && 'invalid id',
-      seen.has(id) && 'duplicate id',
-      !slugById.has(branchId) && `unknown branch_id "${branchId}"`,
-      !when && `unparseable reservation_date "${clean(v.reservation_date)}"`,
-      when && !when.time && 'reservation_date has no time',
-      when?.time && (+when.time.slice(3, 5) % 10 !== 0 || when.time.slice(6) !== '00') && `slot time ${when.time} not on a 10-minute boundary`,
-      !(Number.isInteger(pax) && pax >= 1 && pax <= 100) && `pax out of range "${clean(v.pax)}"`,
-      !(legacyStatus in STATUS) && `unknown status "${legacyStatus}"`,
-      !(legacyDeposit in DEPOSIT) && `unknown deposit_status "${legacyDeposit}"`,
-      amount === null && `invalid deposit_amount "${clean(v.deposit_amount)}"`,
-      !createdAt && 'unparseable booking_request_date and created_at',
-      !clean(v.customer_name) && 'missing customer_name',
-    ].filter((r): r is string => !!r);
-    seen.add(id);
-    if (reasons.length) {
-      sheets.reservation.rejected.push({ row, id, reasons });
-      continue;
-    }
-    const status = STATUS[legacyStatus]!;
-    const depositStatus = DEPOSIT[legacyDeposit]!;
-    const phone = normalizePhone(v.phone_number ?? '');
-    if (!phone.parsed) stats.phoneUnparsed++;
-    inc((stats.byBranch[slugById.get(branchId)!] ??= {}), status);
-    inc(stats.byLegacyStatus, legacyStatus);
-    inc(stats.byLegacyDepositStatus, legacyDeposit || '(blank)');
-    if (amount! > 0) {
-      const d = stats.depositAmounts;
-      d.count++;
-      d.sum = Math.round((d.sum + amount!) * 100) / 100;
-      d.min = d.min === null ? amount! : Math.min(d.min, amount!);
-      d.max = d.max === null ? amount! : Math.max(d.max, amount!);
-      inc(d.values, String(amount));
-      if (amount! >= 1000) stats.krwSuspects.push({ row, id, amount: amount! }); // KRW typed into a USD field? (8.3)
-    }
-    if (depositStatus === 'VOIDED') paidAmount.set(id, amount!);
-    resRows.push({
-      id,
-      reservationCode: generateReservationCode(),
-      branchId,
-      reservedDate: when!.date,
-      slotTime: when!.time!,
-      reservedAt: new Date(`${when!.date}T${when!.time}+09:00`), // the DB trigger recomputes it anyway
-      pax,
-      guestName: clean(v.customer_name),
-      guestEmail: clean(v.email).toLowerCase(),
-      guestPhone: phone.phone,
-      guestCountryCode: phone.country,
-      notes: orNull(clean(v.notes)),
-      internalNotes: orNull(clean(v.internal_notes)),
-      privateNotes: orNull(clean(v.private_notes)),
-      status,
-      depositStatus,
-      depositAmount: String(amount),
-      createdAt: createdAt!,
-      updatedAt: kstTimestamp(v.updated_at ?? '') ?? createdAt!,
-    });
-  }
-  // ON CONFLICT DO NOTHING also swallows a reservation_code collision: retry those rows with fresh codes.
-  const newRes = new Set<string>();
-  let pending = resRows;
-  for (let attempt = 0; pending.length && attempt < 5; attempt++) {
-    for (const id of await insertNew(pending, (c) =>
-      tx.insert(reservations).values(c).onConflictDoNothing().returning({ id: reservations.id }),
-    ))
-      newRes.add(id);
-    const notInserted = pending.filter((r) => !newRes.has(r.id)).map((r) => r.id);
-    const existing = new Set<string>();
-    for (let i = 0; i < notInserted.length; i += 500) {
-      const chunk = notInserted.slice(i, i + 500);
-      for (const r of await tx.select({ id: reservations.id }).from(reservations).where(inArray(reservations.id, chunk))) existing.add(r.id);
-    }
-    pending = pending
-      .filter((r) => !newRes.has(r.id) && !existing.has(r.id))
-      .map((r) => ({ ...r, reservationCode: generateReservationCode() }));
-  }
-  if (pending.length) throw new Error(`reservation_code collisions persisted for ${pending.length} rows`);
-  sheets.reservation.inserted = newRes.size;
-  sheets.reservation.existing = resRows.length - newRes.size;
-  // Payments only for reservations inserted now, so a re-run never duplicates them (8.2: legacy deposits were all released).
-  const payments = [...paidAmount].filter(([id]) => newRes.has(id));
-  for (let i = 0; i < payments.length; i += 500) {
-    await tx.insert(reservationPayments).values(
-      payments.slice(i, i + 500).map(([reservationId, amount]) => ({
-        reservationId,
-        provider: 'legacy_squarespace' as const,
-        paymentKind: 'INITIAL' as const,
-        status: 'VOIDED' as const,
-        authorizedAmount: String(amount),
-        penaltyRate: 0,
-      })),
-    );
-  }
-  stats.paymentsInserted = payments.length;
+  const res = await importReservations(tx, await readSheet(dir, 'reservation'), slugById, {
+    krwPerUsd,
+    apply: mode === 'apply',
+    rejectPhonePax: true,
+  });
+  sheets.reservation = res.sheet;
+  const { stats, responseIds } = res;
 
   // 10. activity_log -> activity_logs (original action/target_type names kept)
   const logCsv = await readSheet(dir, 'activity_log');
@@ -468,4 +399,178 @@ async function importAll(tx: Tx, dir: string, mode: MigrationReport['mode']): Pr
   }
 
   return { mode, sheets, reservations: stats, unprocessedResponses: responses ? unprocessed : 'missing' };
+}
+
+// 8. reservation sheet -> reservations (+ legacy VOIDED reservation_payments). Shared by the CLI and the
+// admin console upload (POST /api/v1/admin/migration/reservations). Never emits events: no guest email/telegram.
+// KRW suspects are converted with krwPerUsd (memo appended); without it, apply throws KrwRateRequiredError.
+// A phone number in pax waits for paxOverrides[id] (console); without it the row is listed in paxNeedsInput and apply throws.
+export async function importReservations(
+  tx: Tx,
+  resCsv: CsvSheet | null,
+  slugById: Map<string, string>,
+  opts: { krwPerUsd?: number | undefined; apply: boolean; paxOverrides?: Record<string, number> | undefined; rejectPhonePax?: boolean },
+): Promise<{ sheet: SheetReport; stats: ReservationStats; responseIds: Set<string> }> {
+  const sheet = emptySheet(resCsv ? 'ok' : 'missing', resCsv?.rows.length);
+  const stats: ReservationStats = {
+    byBranch: {},
+    byLegacyStatus: {},
+    byLegacyDepositStatus: {},
+    depositAmounts: { count: 0, min: null, max: null, sum: 0, values: {} },
+    krwSuspects: [],
+    krwRateRequired: false,
+    paxNeedsInput: [],
+    krwConverted: 0,
+    phoneUnparsed: 0,
+    corrected: [],
+    paymentsInserted: 0,
+  };
+  const inc = (o: Record<string, number>, k: string) => (o[k] = (o[k] ?? 0) + 1);
+  const resRows: (typeof reservations.$inferInsert & { id: string })[] = [];
+  const paidAmount = new Map<string, number>();
+  const seen = new Set<string>();
+  const responseIds = new Set<string>();
+  const runDate = formatKstDate(new Date()); // the rate is the one on the execution date (KST)
+  for (const { row, v } of resCsv?.rows ?? []) {
+    const id = clean(v.id).toLowerCase();
+    const branchId = clean(v.branch_id).toLowerCase();
+    const when = parseLegacyDateTime(v.reservation_date ?? '');
+    const paxRaw = clean(v.pax);
+    let pax = Number(paxRaw);
+    const paxOk = Number.isInteger(pax) && pax >= 1 && pax <= 100;
+    const paxPhone = !paxOk && !opts.rejectPhonePax && isPhoneLike(paxRaw); // CLI: no overrides, stays rejected
+    const legacyStatus = clean(v.status).toLowerCase();
+    const legacyDeposit = clean(v.deposit_status).toLowerCase();
+    let amount = parseAmount(v.deposit_amount ?? '');
+    const createdAt = kstTimestamp(v.booking_request_date ?? '') ?? kstTimestamp(v.created_at ?? '');
+    if (clean(v.response_id)) responseIds.add(clean(v.response_id));
+    const reasons = [
+      !UUID_RE.test(id) && 'invalid id',
+      seen.has(id) && 'duplicate id',
+      !slugById.has(branchId) && `unknown branch_id "${branchId}"`,
+      !when && `unparseable reservation_date "${clean(v.reservation_date)}"`,
+      when && !when.time && 'reservation_date has no time',
+      !paxOk && !paxPhone && `pax out of range "${paxRaw}"`,
+      !(legacyStatus in STATUS) && `unknown status "${legacyStatus}"`,
+      !(legacyDeposit in DEPOSIT) && `unknown deposit_status "${legacyDeposit}"`,
+      amount === null && `invalid deposit_amount "${clean(v.deposit_amount)}"`,
+      !createdAt && 'unparseable booking_request_date and created_at',
+      !clean(v.customer_name) && 'missing customer_name',
+    ].filter((r): r is string => !!r);
+    seen.add(id);
+    if (reasons.length) {
+      sheet.rejected.push({ row, id, reasons });
+      continue;
+    }
+    const paxOverride = paxPhone ? opts.paxOverrides?.[id] : undefined;
+    if (paxPhone && paxOverride === undefined) {
+      stats.paxNeedsInput.push({ row, id, value: paxRaw });
+      continue;
+    }
+    const status = STATUS[legacyStatus]!;
+    const depositStatus = DEPOSIT[legacyDeposit]!;
+    const slotTime = toSlotTime(when!.time!);
+    if (slotTime !== when!.time) stats.corrected.push({ row, id, from: when!.time!.slice(0, 5), to: slotTime.slice(0, 5) });
+    const hasPhone = clean(v.phone_number) !== '';
+    const phone = normalizePhone(paxPhone && !hasPhone ? paxRaw : (v.phone_number ?? ''));
+    if (!phone.parsed) stats.phoneUnparsed++;
+    inc((stats.byBranch[slugById.get(branchId)!] ??= {}), status);
+    inc(stats.byLegacyStatus, legacyStatus);
+    inc(stats.byLegacyDepositStatus, legacyDeposit || '(blank)');
+    let internalNotes = clean(v.internal_notes);
+    const addNote = (line: string) => (internalNotes = internalNotes ? `${internalNotes}\n${line}` : line);
+    if (paxPhone) {
+      pax = paxOverride!;
+      addNote(
+        hasPhone
+          ? `[이관] 원본 인원 칸에 전화번호 형식 값(${paxRaw})이 있어 메모로 보존(기존 전화번호 유지), 인원 ${pax}명은 이관 시 입력`
+          : `[이관] 원본 인원 칸의 전화번호 형식 값(${paxRaw})을 전화번호로 옮김, 인원 ${pax}명은 이관 시 입력`,
+      );
+    }
+    if (amount! >= KRW_SUSPECT_MIN) {
+      const { krwPerUsd } = opts;
+      if (krwPerUsd) {
+        const krw = amount!;
+        amount = Math.round((krw / krwPerUsd) * 100) / 100;
+        stats.krwSuspects.push({ row, id, amount: krw, usd: amount });
+        stats.krwConverted++;
+        const won = (n: number) => `₩${n.toLocaleString('en-US')}`;
+        const memo = `[이관] 예약금 원화 ${won(krw)} 수령 (${runDate} 기준 환율 ${won(krwPerUsd)}/USD → $${amount.toFixed(2)})`;
+        addNote(memo);
+      } else {
+        stats.krwSuspects.push({ row, id, amount: amount! });
+        stats.krwRateRequired = true;
+      }
+    }
+    if (amount! > 0) {
+      const d = stats.depositAmounts;
+      d.count++;
+      d.sum = Math.round((d.sum + amount!) * 100) / 100;
+      d.min = d.min === null ? amount! : Math.min(d.min, amount!);
+      d.max = d.max === null ? amount! : Math.max(d.max, amount!);
+      inc(d.values, String(amount));
+    }
+    if (depositStatus === 'VOIDED') paidAmount.set(id, amount!);
+    resRows.push({
+      id,
+      reservationCode: generateReservationCode(),
+      branchId,
+      reservedDate: when!.date,
+      slotTime,
+      reservedAt: new Date(`${when!.date}T${slotTime}+09:00`), // the DB trigger recomputes it anyway
+      pax,
+      guestName: clean(v.customer_name),
+      guestEmail: clean(v.email).toLowerCase(),
+      guestPhone: phone.phone,
+      guestCountryCode: phone.country,
+      notes: orNull(clean(v.notes)),
+      internalNotes: orNull(internalNotes),
+      privateNotes: orNull(clean(v.private_notes)),
+      status,
+      depositStatus,
+      depositAmount: String(amount),
+      createdAt: createdAt!,
+      updatedAt: kstTimestamp(v.updated_at ?? '') ?? createdAt!,
+    });
+  }
+  if (opts.apply && stats.krwRateRequired) throw new KrwRateRequiredError(stats.krwSuspects.length);
+  if (opts.apply && stats.paxNeedsInput.length) throw new PaxInputRequiredError(stats.paxNeedsInput.map((x) => x.id));
+  // ON CONFLICT DO NOTHING also swallows a reservation_code collision: retry those rows with fresh codes.
+  const newRes = new Set<string>();
+  let pending = resRows;
+  for (let attempt = 0; pending.length && attempt < 5; attempt++) {
+    for (const id of await insertNew(pending, (c) =>
+      tx.insert(reservations).values(c).onConflictDoNothing().returning({ id: reservations.id }),
+    ))
+      newRes.add(id);
+    const notInserted = pending.filter((r) => !newRes.has(r.id)).map((r) => r.id);
+    const existing = new Set<string>();
+    for (let i = 0; i < notInserted.length; i += 500) {
+      const chunk = notInserted.slice(i, i + 500);
+      for (const r of await tx.select({ id: reservations.id }).from(reservations).where(inArray(reservations.id, chunk))) existing.add(r.id);
+    }
+    pending = pending
+      .filter((r) => !newRes.has(r.id) && !existing.has(r.id))
+      .map((r) => ({ ...r, reservationCode: generateReservationCode() }));
+  }
+  if (pending.length) throw new Error(`reservation_code collisions persisted for ${pending.length} rows`);
+  sheet.inserted = newRes.size;
+  sheet.existing = resRows.length - newRes.size;
+  // Payments only for reservations inserted now, so a re-run never duplicates them (8.2: legacy deposits were all released).
+  const payments = [...paidAmount].filter(([id]) => newRes.has(id));
+  for (let i = 0; i < payments.length; i += 500) {
+    await tx.insert(reservationPayments).values(
+      payments.slice(i, i + 500).map(([reservationId, amount]) => ({
+        reservationId,
+        provider: 'legacy_squarespace' as const,
+        paymentKind: 'INITIAL' as const,
+        status: 'VOIDED' as const,
+        authorizedAmount: String(amount),
+        penaltyRate: 0,
+      })),
+    );
+  }
+  stats.paymentsInserted = payments.length;
+
+  return { sheet, stats, responseIds };
 }

@@ -64,7 +64,6 @@ export const reservations = pgTable(
     guestEmail: text().notNull(),
     guestPhone: text().notNull(),
     guestCountryCode: varchar({ length: 7 }).notNull().default('UNKNOWN'),
-    locale: varchar({ length: 5 }).notNull().default('en'),
     notes: text(),
     internalNotes: text(),
     privateNotes: text(),

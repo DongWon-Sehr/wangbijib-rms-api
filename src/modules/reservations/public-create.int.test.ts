@@ -63,7 +63,6 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
       guestEmail: 'Jane.Doe@Example.COM',
       guestPhone: '+14155550199',
       notes: 'Window seat',
-      locale: 'en',
       policyAgreed: true,
       policyVersion: '2026-12-v1',
       turnstileToken: 'submit-ok',

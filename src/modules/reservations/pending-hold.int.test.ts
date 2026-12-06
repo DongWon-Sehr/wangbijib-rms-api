@@ -12,6 +12,7 @@ import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
 import {
+  activityLogs,
   branchOperatingHours,
   branches,
   emailLogs,
@@ -100,7 +101,6 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
         guestName: 'Group Leader',
         guestEmail: 'leader@example.com',
         guestPhone: '+14155550111',
-        locale: 'en',
         policyAgreed: true,
         policyVersion: '2026-12-v1',
         turnstileToken: 'ok',
@@ -439,6 +439,9 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     const res = await purgeAbandonedHoldsJob(db, clock, { info: (o: unknown) => void lines.push(o) } as never);
     expect(res.purged).toBe(1);
     expect(lines).toEqual([expect.objectContaining({ job: 'purge-abandoned-holds', purged: 1 })]);
+    expect(await db.select().from(activityLogs).where(eq(activityLogs.action, 'RESERVATION_PURGE'))).toMatchObject([
+      { actorType: 'SYSTEM', targetType: 'RESERVATION', changesJson: { purged: 1 } },
+    ]);
 
     const left = (await db.select({ code: reservations.reservationCode }).from(reservations)).map((r) => r.code);
     expect(left).not.toContain('PRG-OLD');

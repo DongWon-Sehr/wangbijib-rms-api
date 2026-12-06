@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.28  
-**최근작성일:** 2026.12.06 08:32:50
+**버전:** Draft 0.29  
+**최근작성일:** 2026.12.06 10:40:08
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,6 +52,12 @@
 
 **최근 작업 (2026.12.06)**
 
+- 🔄 로컬 미커밋, 사용자 검토 대기 — api 콘솔 레거시 예약 CSV 업로드 `POST /admin/migration/reservations`(`preview`/`apply`, 슈퍼 관리자 전용, `me.isSuperAdmin`, CSV 메모리 전용·로그 미기록) + 10분 단위가 아닌 시각 정시 보정(`corrected`, CLI 공통) + 원화 보증금 실행일 기준 환율 USD 환산(`krwPerUsd`, 메모 기록, 환율 없는 적용 `400 LEGACY_KRW_RATE_REQUIRED`) + `pax` 전화번호 형식 행 인원 입력(`paxNeedsInput`/`paxOverrides`, `400 LEGACY_PAX_INPUT_REQUIRED`) — console 마이그레이션 메뉴(환율·인원 입력 포함) 로컬 미커밋
+- 🔄 booking UI 언어 추가 ja·zh-Hans·zh-Hant (로컬 미커밋, 검토 대기)
+- 🔄 통계·이슈 알림 정리 (로컬 미커밋): 예약율 제거, 국가별 상위 5개국 색상 통일·표 더보기, 천 단위 쉼표, 이슈 알림 `방문 임박` 제거
+- 🔄 감사 로그 범위 보강 (로컬 미커밋): 추가·수정·삭제 전부 기록 원칙, 레거시 이관 `apply` 실패 `FAILURE` 기록·성공 요약(`target_summary`), `RESERVATION_PURGE`(미결제 홀드 삭제 배치), `EMAIL_BOUNCE`(Brevo 반송 Webhook)
+- 🔄 슈퍼 관리자·상태 변경 정리 (로컬 미커밋, 검토 대기): api `admin_users.is_super_admin` 저장 플래그(마이그레이션 `0009`, 부트스트랩 자동 부여·콘솔 부여/회수·마지막 슈퍼 관리자 보호), 예약 상세 원본 알림 로그 슈퍼 관리자 전용(그 외 최근 메일·텔레그램 발송 시각만), 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN`, 슬롯 재검증, `[취소 복구]`), 본인 이름 변경 `PATCH /admin/auth/me`, 텔레그램 콘솔 링크 규칙(`consoleLinkLine`)·예약 연결 경보 링크 — console Danger Zone 상태 변경 확인 대화상자, 사용자 탭 `SUPER ADMIN` 부여, 계정 설정 `/account`, 좌측 사이드바 GNB
+- 🔄 console UI 피드백 (로컬 미커밋, 검토 대기): 공통 `Select`·상태 배지·다중 선택 필터(`전체 해제`·0개 선택 시 결과 없음), 목록 기본 필터, 새로고침·텔레그램 컬럼 제거, 캘린더 조회 전용(일간 오버라이드 수정·월간 `점유` 배지 제거)
 - ✅ api `feat/payment-test-deposit`: 운영 실카드 소액 검증용 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(목록 이메일 9인+ 보증금 `$2`, 노쇼 `$2`·D-2 50% `$1` 승인) — booking·console은 서버 금액을 그대로 표시해 변경 없음
 - ✅ booking #29 (Step 2~4 공용 하단 선택 바 `SelectionBar`, 입력칸 검증 스타일, 고객 문구 `Charged`·`Released (not charged)`, Step 4 제목에서 PayPal 제거) · #30 (결제 시간 만료 → Step 2 슬롯 재확인·입력 정보 유지, 단계 이동 시 맨 위로 스크롤) — `dev` 머지·배포 완료
 - ✅ booking #31 (Step 4 위약금 동의 전 PayPal 버튼 비활성·클릭 시 안내, PayPal 카드 폼 z-index, 결제 완료 직후 깜빡임 수정, 공용 `CopyButton`·복사 토스트, Step 4·재가승인 화면 간소화, Step 1~3 가독성, 탭 잔여 수 제거, 홀드 재사용·이탈 해제 연동) — `dev` 머지·배포 완료
@@ -110,12 +116,13 @@
 - [ ] dev 실브라우저 확인: booking 탭 잔여 수 미표시, Step 4 → 뒤로 → 재제출 시 홀드 재사용(타이머 이어짐), Sandbox 실결제, 콘솔 iOS Safari 모바일 팝업
 - [ ] (선택) 메일 발신자 프로필 사진: BIMI — 벡터(SVG Tiny PS) 로고, DMARC `p=quarantine` 강화, `default._bimi` 레코드, Gmail·Apple Mail은 VMC/CMC 인증서 (setup-checklist)
 - [ ] Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (운영 오픈 전; 로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용)
-- [ ] 레거시 스프레드시트 CSV 전달 → 드라이런 → 이관
-- [ ] 한국어 고객 메일 문구 검토
+- [ ] 레거시 `reservation` 시트 CSV를 콘솔 **마이그레이션** 메뉴(슈퍼 관리자)에서 업로드 → 미리보기 확인 → 적재 (그 외 시트는 CSV 전달 → CLI 드라이런 → 이관)
+- [x] ~~한국어 고객 메일 문구 검토~~ — 종료: 메일 언어 개념 제거 결정(2026.12.06), 모든 메일은 영문 1벌·정의된 내용 그대로 발송
 - [x] Dependabot 보안 알림·보안 수정 PR 활성화(S-18, 2026.12.05, 3개 레포 — 버전 업데이트 PR은 끔). 보안 수정 PR은 기본 브랜치 `main` 대상으로 올라오므로 `dev` 경유로 옮겨 처리
 - [ ] **Squarespace 운영 헤더 버튼 `Reservations`가 `dev-booking.`을 가리킴** — 운영 전환 전까지 숨기거나 기존 예약 페이지로 되돌리기, 전환 시 `booking.`·같은 탭으로 변경
 - [ ] 방문 분석: 공식 사이트 빌더(Squarespace) 쪽 분석 도구로 처리(예약 사이트 교차 도메인 분석은 보류)
 - [ ] 운영 실결제 검증(`$2`): prod 배포 후 `PAYMENT_TEST_EMAILS=<본인 이메일>` → 노쇼 `$2` 승인·D-2 취소 `$1` 부분 승인·환불 → **고객 오픈 전 변수 비우고 재시작 후 `$100` 표시 확인(필수)** ([setup-checklist.md](setup-checklist.md))
+- [ ] 신규 언어(ja·zh-Hans·zh-Hant) 원어민 검수
 - [ ] `main`(운영) 배포 — 아직 안 함(위 항목 정리 후 `dev` → `main` 릴리스 PR)
 
 ## 6. 갱신 규칙

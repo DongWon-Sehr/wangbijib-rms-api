@@ -26,7 +26,6 @@ describe('Stage 3 notification unit logic', () => {
       reservationDate: '2026-12-25',
       reservationTime: '18:00',
       branchNameEn: 'Myeongdong Central',
-      branchNameKo: '왕비집 명동 중앙점',
       branchAddress: 'Seoul',
       branchGoogleLink: 'javascript:alert(1)',
       manageUrl: 'https://booking.wangbijib-restaurant.com/r/tok123',

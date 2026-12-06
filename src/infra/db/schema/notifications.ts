@@ -42,7 +42,6 @@ export type OutboxJobStatus = (typeof OUTBOX_JOB_STATUSES)[number];
 export const mailTemplates = pgTable('mail_templates', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: text('name').notNull(),
-  locale: varchar('locale', { length: 5 }).notNull().default('en'),
   subject: text('subject').notNull(),
   bodyHtml: text('body_html').notNull(),
   requiresAltBranch: boolean('requires_alt_branch').notNull().default(false),

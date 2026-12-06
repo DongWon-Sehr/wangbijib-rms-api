@@ -29,6 +29,7 @@ const hours = Array.from({ length: 7 }, (_, d) => ({ dayOfWeek: d, isClosed: fal
 const ROUTES: Record<string, RouteSpec> = {
   'GET /api/v1/admin/auth/me': { min: 'VIEWER', doc: '1.3 session' },
   'POST /api/v1/admin/auth/logout': { min: 'VIEWER', doc: '1.3 session' },
+  'PATCH /api/v1/admin/auth/me': { min: 'VIEWER', doc: '1.3 session (내 이름 변경)', payload: () => ({ name: 'Matrix Name' }) },
   'GET /api/v1/admin/calendar': { min: 'VIEWER', doc: '예약 조회', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
   'GET /api/v1/admin/reservations': { min: 'VIEWER', doc: '예약 조회' },
   'GET /api/v1/admin/reservations/{id}': { min: 'VIEWER', doc: '예약 조회', params: rid },
@@ -168,7 +169,10 @@ const ROUTES: Record<string, RouteSpec> = {
   },
   'POST /api/v1/admin/users/{id}/reject': { min: 'ADMIN', doc: '사용자·권한·승인', params: rid, payload: () => ({ reason: 'matrix test' }) },
   'POST /api/v1/admin/users/{id}/reopen': { min: 'ADMIN', doc: '사용자·권한·승인', params: rid, payload: () => ({ reason: 'matrix test' }) },
+  // Super admin only (ADMIN + BOOTSTRAP_ADMIN_EMAIL): the matrix ADMIN is the bootstrap account; other ADMINs → legacy-import.int.test.ts.
+  'POST /api/v1/admin/migration/reservations': { min: 'ADMIN', doc: '레거시 마이그레이션', payload: () => ({ mode: 'preview', csv: 'id\n' }) },
 };
+const SUPER_ADMIN_EMAIL = 'matrix-super@wangbijib.test';
 
 // Public OAuth login callbacks/start: no session, not cookie-authenticated.
 const NON_SESSION_ADMIN_ROUTES = new Set([
@@ -187,11 +191,11 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
   let liveRoutes: string[];
 
   beforeAll(async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { BOOTSTRAP_ADMIN_EMAIL: SUPER_ADMIN_EMAIL } });
     const [a] = await h.db.select().from(branches).where(eq(branches.slug, 'myeongdong-central'));
     const [b] = await h.db.select().from(branches).where(eq(branches.slug, 'jongno'));
     ctx = { branchA: a!.id, branchB: b!.id };
-    users.ADMIN = await createAdmin(h, 'ADMIN');
+    users.ADMIN = await createAdmin(h, 'ADMIN', [], SUPER_ADMIN_EMAIL, true);
     users.MANAGER = await createAdmin(h, 'MANAGER', [ctx.branchA]);
     users.VIEWER = await createAdmin(h, 'VIEWER', [ctx.branchA]);
     await h.app.ready();

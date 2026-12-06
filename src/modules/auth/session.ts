@@ -22,6 +22,8 @@ export interface AdminPrincipal {
   email: string | null;
   name: string;
   role: AdminRole;
+  /** admin_users.is_super_admin (always ADMIN). Optional so hand-built principals default to false. */
+  isSuperAdmin?: boolean;
   approvalStatus: ApprovalStatus;
   providers: OAuthProvider[];
   branchIds: string[];
@@ -76,6 +78,7 @@ export async function loadAdminPrincipalBySessionToken(
       email: adminUsers.email,
       name: adminUsers.name,
       role: adminUsers.role,
+      isSuperAdmin: adminUsers.isSuperAdmin,
       approvalStatus: adminUsers.approvalStatus,
     })
     .from(adminSessions)
@@ -131,6 +134,7 @@ export async function loadAdminPrincipalBySessionToken(
     email: row.email,
     name: row.name,
     role: row.role,
+    isSuperAdmin: row.isSuperAdmin,
     approvalStatus: row.approvalStatus,
     providers,
     branchIds,

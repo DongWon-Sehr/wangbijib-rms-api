@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { clean, normalizePhone, parseAmount, parseCsv, parseLegacyDateTime } from './migrate-legacy-lib.js';
+import { clean, normalizePhone, parseAmount, parseCsv, parseLegacyDateTime, toSlotTime } from './migrate-legacy-lib.js';
+
+describe('toSlotTime', () => {
+  it.each([
+    ['18:08:00', '18:00:00'],
+    ['18:15:00', '18:00:00'],
+    ['19:58:59', '19:00:00'],
+    ['18:10:00', '18:10:00'],
+    ['18:30:15', '18:30:00'],
+  ])('%s -> %s', (t, slot) => expect(toSlotTime(t)).toBe(slot));
+});
 
 describe('parseCsv', () => {
   it('handles quotes, escaped quotes, embedded newlines, CRLF and BOM', () => {

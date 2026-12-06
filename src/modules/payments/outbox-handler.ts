@@ -24,7 +24,7 @@ export function createPayPalOutboxHandler(
   paymentPort: PaymentProviderPort,
   eventBus: AppEventBus,
   clock: ClockPort,
-  alertDeps?: Pick<OutboxDeps, 'db' | 'telegram' | 'clock'>,
+  alertDeps?: Pick<OutboxDeps, 'db' | 'telegram' | 'clock' | 'consoleOrigin'>,
   // Lazy: the notification config embeds this handler, so it is resolved at call time.
   getNotifications?: () => NotificationRuntimeConfig | undefined,
 ) {
@@ -63,6 +63,8 @@ export function createPayPalOutboxHandler(
           alertDeps,
           'PAYMENT_EXPIRED_VOIDED',
           `[업무] 지연 승인 가승인 자동 해제\n예약: ${row.reservation.reservationCode} (${row.branch.nameI18n.ko})\n금액: $${Number(row.reservation.depositAmount).toFixed(2)} USD`,
+          undefined,
+          row.reservation.id,
         );
       }
     } catch {
@@ -89,6 +91,8 @@ export function createPayPalOutboxHandler(
         alertDeps,
         'PG_DB_MISMATCH',
         `[시스템] PG-DB 불일치 (${job.jobType})\n예약 ID: ${job.reservationId ?? '-'}\n${detail}`,
+        undefined,
+        job.reservationId,
       );
     }
   }
@@ -222,6 +226,8 @@ export function createPayPalOutboxHandler(
             alertDeps,
             'CAPTURE_DECLINED',
             `[업무] 보증금 승인 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(db, job.reservationId)}\n금액: $${amountUsd.toFixed(2)} USD`,
+            undefined,
+            job.reservationId,
           );
         }
       } else {
@@ -317,6 +323,8 @@ export function createPayPalOutboxHandler(
           alertDeps,
           'DEPOSIT_REFUNDED',
           `[업무] 보증금 환불 완료\n예약: ${await reservationLabel(db, job.reservationId)}\n환불액: $${res.refundedAmountUsd.toFixed(2)} USD (${DEPOSIT_STATUS_KO[nextStatus] ?? nextStatus})`,
+          undefined,
+          job.reservationId,
         );
       }
 

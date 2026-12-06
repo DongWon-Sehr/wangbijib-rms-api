@@ -133,7 +133,7 @@ describe('Public API contract (PostgreSQL integration)', () => {
         guestEmail: 'contract@example.com',
         guestPhone: '+14155550555',
         notes: 'contract',
-        locale: 'en',
+        locale: 'en', // deployed booking still sends it; must be ignored, not 400
         policyAgreed: true,
         policyVersion: '2026-12-v1',
         turnstileToken: 'ok',

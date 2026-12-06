@@ -42,6 +42,8 @@ export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = 
       opts.rateLimiter.enforce(RATE_LIMITS.bookingSessionIp, req.ip, reply);
       const verified = await opts.botProtection.verify(req.body.turnstileToken, req.ip);
       if (!verified.ok) {
+        // Cloudflare error codes only (e.g. invalid-input-secret, timeout-or-duplicate): no token or secret.
+        req.log.warn({ errorCodes: verified.errorCodes }, 'turnstile verification failed');
         throw new ValidationError(
           'Bot verification failed.',
           verified.errorCodes ? { errorCodes: verified.errorCodes } : undefined,

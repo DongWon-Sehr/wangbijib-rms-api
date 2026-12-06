@@ -50,7 +50,6 @@ export const manageReservationDetailSchema = z.object({
   guestEmail: z.string(),
   guestPhone: z.string(),
   notes: z.string().nullable(),
-  locale: z.string(),
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'NO_SHOW', 'CANCELLED', 'EXPIRED']),
   depositStatus: z.enum([
     'NA',

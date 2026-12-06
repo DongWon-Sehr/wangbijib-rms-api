@@ -164,7 +164,6 @@ export function formatAdminSummary(
     guestEmail: row.guestEmail,
     guestPhone: row.guestPhone,
     guestCountryCode: row.guestCountryCode,
-    locale: row.locale,
     status: row.status,
     depositStatus: row.depositStatus,
     totalAuthorizedAmountUsd: row.depositStatus === 'AUTHORIZED' ? Number(row.depositAmount) : 0,
@@ -419,6 +418,11 @@ export async function listAdminReservations(
   };
 }
 
+const maxIso = (ds: Array<Date | null>): string | null => {
+  const ms = ds.filter((d): d is Date => d !== null).map((d) => d.getTime());
+  return ms.length ? new Date(Math.max(...ms)).toISOString() : null;
+};
+
 export async function getAdminReservationDetail(
   db: Db,
   principal: AdminPrincipal,
@@ -571,6 +575,10 @@ export async function getAdminReservationDetail(
       createdAt: j.createdAt.toISOString(),
       updatedAt: j.updatedAt.toISOString(),
     })),
+    // Everyone sees when we last sent; the raw logs are trimmed for non-super admins at the route (see routes.ts).
+    lastEmailSentAt: maxIso(eLogs.map((l) => l.sentAt)),
+    lastTelegramSentAt: maxIso(tLogs.map((l) => l.sentAt)),
+    branchTelegramChannelUnset: tLogs.find((l) => l.targetType === 'BRANCH')?.status === 'SKIPPED',
     emailLogs: eLogs.map((l) => ({
       id: l.id,
       templateId: l.templateId,
