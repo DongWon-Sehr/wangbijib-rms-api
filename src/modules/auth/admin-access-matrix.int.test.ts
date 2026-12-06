@@ -32,6 +32,7 @@ const ROUTES: Record<string, RouteSpec> = {
   'PATCH /api/v1/admin/auth/me': { min: 'VIEWER', doc: '1.3 session (내 이름 변경)', payload: () => ({ name: 'Matrix Name' }) },
   'GET /api/v1/admin/calendar': { min: 'VIEWER', doc: '예약 조회', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
   'GET /api/v1/admin/reservations': { min: 'VIEWER', doc: '예약 조회' },
+  'GET /api/v1/admin/reservations/duplicate-groups': { min: 'VIEWER', doc: '예약 조회' },
   'GET /api/v1/admin/reservations/{id}': { min: 'VIEWER', doc: '예약 조회', params: rid },
   'POST /api/v1/admin/reservations': {
     min: 'MANAGER',

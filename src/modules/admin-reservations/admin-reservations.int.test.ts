@@ -544,6 +544,20 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect((await list('&dateType=created&dateFrom=2020-01-01&dateTo=2020-01-02&duplicatesOnly=true')).data.map((r) => r.id).sort()).toEqual(
       [a, b].sort(),
     );
+
+    // Groups join transitively: a~b by email, b~i by phone → one card; masked/empty/past never join.
+    const i = await mk('WBJ-DUPIII', future, 'i@example.com', '+14155550302');
+    const j = await mk('WBJ-DUPJJJ', future, 'j@example.com', '+14155550309');
+    const k = await mk('WBJ-DUPKKK', future, 'k@example.com', '+14155550309');
+    const res = await app.inject({ method: 'GET', url: '/api/v1/admin/reservations/duplicate-groups', headers: { cookie: adminCookie } });
+    expect(res.statusCode).toBe(200);
+    const groups = (res.json() as { data: Array<{ matchedEmails: string[]; matchedPhones: string[]; reservations: Array<{ id: string }> }> }).data.filter((gr) =>
+      gr.reservations.some((r) => [a, j].includes(r.id)),
+    );
+    const byIds = groups.map((gr) => ({ ids: gr.reservations.map((r) => r.id).sort(), emails: gr.matchedEmails, phones: gr.matchedPhones }));
+    expect(byIds).toContainEqual({ ids: [a, b, i].sort(), emails: ['same@example.com', 'SAME@example.com'], phones: ['+14155550302'] });
+    expect(byIds).toContainEqual({ ids: [j, k].sort(), emails: [], phones: ['+14155550309'] });
+    expect(groups.flatMap((gr) => gr.reservations.map((r) => r.id))).not.toEqual(expect.arrayContaining([c]));
   });
 
   it('restores CANCELLED -> CONFIRMED (ADMIN + reason, slot re-check) and notifies customer + staff', async () => {

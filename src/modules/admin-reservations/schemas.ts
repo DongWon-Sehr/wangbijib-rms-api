@@ -156,6 +156,22 @@ export const adminListReservationsResponseSchema = z.object({
   }),
 });
 
+export const adminDuplicateGroupsQuerySchema = z.object({
+  branchIds: z.string().optional(),
+  branchId: uuidSchema.optional(),
+});
+
+export const adminDuplicateGroupsResponseSchema = z.object({
+  data: z.array(
+    z.object({
+      key: z.string(),
+      matchedEmails: z.array(z.string()),
+      matchedPhones: z.array(z.string()),
+      reservations: z.array(adminReservationSummarySchema),
+    }),
+  ),
+});
+
 export const adminReservationDetailResponseSchema = z.object({
   data: adminReservationDetailSchema,
 });
