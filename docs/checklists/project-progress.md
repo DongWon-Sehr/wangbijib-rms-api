@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.34  
-**최근작성일:** 2026.12.07 06:49:22  
+**버전:** Draft 0.35  
+**최근작성일:** 2026.12.07 07:54:09  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -20,7 +20,7 @@
 | **booking** (`wangbijib-rms-booking`) | 고객이 지점·날짜·인원을 골라 **예약하고, 예약을 조회·변경·취소하는 화면** (현재 Elfsight 예약 폼을 대체) | 고객 | `booking.<도메인>` |
 | **console** (`wangbijib-rms-console`) | 직원이 **예약을 확인·관리하고 지점·슬롯·알림 등을 설정하는 관리자 화면** (현재 구글 시트 기반 어드민을 대체) | 매장·본사 직원 | `admin.<도메인>` |
 
-**진행률 (2026.12.05 코드 점검 기준)**
+**진행률 (2026.12.07 기준)**
 
 | 구분 | 진행률 | 완료 / 전체 |
 |---|---|:---:|
@@ -47,8 +47,14 @@
 | 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | ✅ | 메일·텔레그램·SSE·딥링크 `/reservations/:id` 실스택 QA 통과(2026.12.05). 텔레그램은 쉬운 한국어 문장(보증금 `가승인 $100.00` · `부분 승인 ($200.00 중 $100.00)` 등, 연락처 마스킹, `예약 상세보기` 링크) |
 | 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | 코드 완료. Fake 실스택 QA 통과, dev Sandbox 실카드 가승인·콘솔 50% 부분 승인(`WBJ-ETNSQ4`)·Webhook 수신 확인(2026.12.05). 직원용 보증금 표기: 가승인 / 부분 승인 / 승인 / 가승인 취소 / 승인 거절, 수동 환불 후 부분 환불 / 전액 환불. 남음: Sandbox [해제] Void·수동 환불 확인(5절) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
-| 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | ⬜ | ⬜ | api 호스트 스크립트(백업·복구 검증·호스트 점검·systemd)·레거시 이관 스크립트(합성 CSV 검증) 작성 완료 — 서버 타이머 설치·R2 실업로드·실제 CSV 이관은 prod 배포 시 |
+| 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | 🔄 | 🔄 | 3개 레포 첫 운영 배포 완료(2026.12.07, api #76 · booking #37 · console #48), 두 번째 릴리스 api #78 · console #50. api 호스트 스크립트·레거시 이관(CLI·콘솔 업로드) 작성 완료 — 남음: prod 서버 타이머 설치·R2 실업로드, 실제 CSV 이관, 운영 도메인 전환(Elfsight 교체) |
 | 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-22, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
+
+**최근 작업 (2026.12.07)**
+
+- ✅ 첫 운영 배포: 3개 레포 `dev` → `main` 릴리스(api #76 · booking #37 · console #48) — prod `/health` 정상
+- ✅ 자동 메일 편집·전날 리마인더 (api #77 · console #49 → `dev`, api #78 · console #50 → prod): 자동 메일 10종 콘솔 편집(`ADMIN`, DB 단일 소스 `mail_templates.system_code` — 초기 문구는 시드 JSON, 배포 시 없는 행만 자동 삽입), 방문 전날 10:00 KST 리마인더 `VISIT_REMINDER`(매시 잡 `send-visit-reminders`), 직원 템플릿 `지점 변경 문의`는 `seed.js` 로 dev·prod 각 1회 추가 완료(환경별 메일 템플릿 11개) — console 편집기(Jodit, 프리셋 블록·표 행/열·제목 배지, 표 행 `값 없으면 숨김` 토글 + `숨김` 표시, placeholder 겹침 수정)
+- ✅ 고객당 방문 예정 예약 1건 제한 확대 (api #77 · console #49, dev·prod 배포): 관리자 생성·전화번호 수정·취소 복구·이메일 교정, 고객 이메일 변경 `409 ACTIVE_RESERVATION_EXISTS`, 레거시 CSV 이관 행 거부. 링크 재발송 메일은 예약 1건 기준(상세 표 + 관리 버튼), `[[reservation_list]]` 삭제, `data-if` 다중 변수(`a,b`)
 
 **최근 작업 (2026.12.06)**
 
@@ -58,14 +64,12 @@
 - ✅ booking UI 피드백 (`feat/kst-wording`, booking #35, `dev` 배포): 모든 화면 상단 "한국 표준시(서울) 기준 · 현재 HH:mm" 안내 + 시각 뒤 `KST` 제거, 단체 D-2 날짜 변경 불가 안내 간결화, 지점 변경(취소 후 재예약) 안내 일반·단체 공통 강조
 - ✅ 중복 의심 그룹 보기 (api #73 · console #46, `dev` 머지·배포): api `GET /admin/reservations/duplicate-groups`(이메일·전화번호로 이어지는 예약 묶음, 겹치는 값 표시) — console `중복 의심` 칩 기본 `그룹 보기`(그룹 카드·겹치는 값 강조, 클릭 시 상세) / `목록 보기` 전환
 - ✅ 메일 템플릿 설정 화면 개선 (api #72 · console #45, `dev` 머지): api 초안 미리보기 `POST /admin/mail-templates/preview`(샘플 고객·실제 지점, 발송·저장 없음) — console 템플릿 목록·편집기(수정·활성 토글·삭제 확인), 변수 그룹 삽입 버튼, 실시간 미리보기(빈 `sandbox` iframe), 대체 지점 변수 사용 시 `requiresAltBranch` 자동 체크
-- 🔄 자동 메일 편집·전날 리마인더 로컬 작업 중 (api `feat/system-mail-templates`, 미배포): 자동 메일 10종 콘솔 편집(`ADMIN`, DB 단일 소스 `mail_templates.system_code` — 초기 문구는 시드 JSON, 배포 시 자동 삽입), 방문 전날 10:00 KST 리마인더 `VISIT_REMINDER` (매시 잡 `send-visit-reminders`), 블록 변수 4종, 레거시 `지점 변경 문의` 템플릿만 시드 스크립트로 추가(dev·prod 1회 `seed.js`) — console 편집 화면(Jodit, 프리셋 블록·표 행/열·제목 배지)은 로컬 검토 대기
-- 🔄 고객당 방문 예정 예약 1건 제한을 관리자 생성·수정·취소 복구·이메일 교정, 고객 이메일 변경, 레거시 CSV 이관까지 적용(`409 ACTIVE_RESERVATION_EXISTS` / 행 거부), 링크 재발송 메일은 예약 1건 기준(상세 표 + 관리 버튼)으로 단순화 — 로컬 미커밋
-- 🔄 로컬 미커밋, 사용자 검토 대기 — api 콘솔 레거시 예약 CSV 업로드 `POST /admin/migration/reservations`(`preview`/`apply`, 슈퍼 관리자 전용, `me.isSuperAdmin`, CSV 메모리 전용·로그 미기록) + 10분 단위가 아닌 시각 정시 보정(`corrected`, CLI 공통) + 원화 보증금 실행일 기준 환율 USD 환산(`krwPerUsd`, 메모 기록, 환율 없는 적용 `400 LEGACY_KRW_RATE_REQUIRED`) + `pax` 전화번호 형식 행 인원 입력(`paxNeedsInput`/`paxOverrides`, `400 LEGACY_PAX_INPUT_REQUIRED`) — console 마이그레이션 메뉴(환율·인원 입력 포함) 로컬 미커밋
-- 🔄 booking UI 언어 추가 ja·zh-Hans·zh-Hant (로컬 미커밋, 검토 대기)
-- 🔄 통계·이슈 알림 정리 (로컬 미커밋): 예약율 제거, 국가별 상위 5개국 색상 통일·표 더보기, 천 단위 쉼표, 이슈 알림 `방문 임박` 제거
-- 🔄 감사 로그 범위 보강 (로컬 미커밋): 추가·수정·삭제 전부 기록 원칙, 레거시 이관 `apply` 실패 `FAILURE` 기록·성공 요약(`target_summary`), `RESERVATION_PURGE`(미결제 홀드 삭제 배치), `EMAIL_BOUNCE`(Brevo 반송 Webhook)
-- 🔄 슈퍼 관리자·상태 변경 정리 (로컬 미커밋, 검토 대기): api `admin_users.is_super_admin` 저장 플래그(마이그레이션 `0009`, 부트스트랩 자동 부여·콘솔 부여/회수·마지막 슈퍼 관리자 보호), 예약 상세 원본 알림 로그 슈퍼 관리자 전용(그 외 최근 메일·텔레그램 발송 시각만), 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN`, 슬롯 재검증, `[취소 복구]`), 본인 이름 변경 `PATCH /admin/auth/me`, 텔레그램 콘솔 링크 규칙(`consoleLinkLine`)·예약 연결 경보 링크 — console Danger Zone 상태 변경 확인 대화상자, 사용자 탭 `SUPER ADMIN` 부여, 계정 설정 `/account`, 좌측 사이드바 GNB
-- 🔄 console UI 피드백 (로컬 미커밋, 검토 대기): 공통 `Select`·상태 배지·다중 선택 필터(`전체 해제`·0개 선택 시 결과 없음), 목록 기본 필터, 새로고침·텔레그램 컬럼 제거, 캘린더 조회 전용(일간 오버라이드 수정·월간 `점유` 배지 제거)
+- ✅ (api #70 · console #43, dev·prod 배포) api 콘솔 레거시 예약 CSV 업로드 `POST /admin/migration/reservations`(`preview`/`apply`, 슈퍼 관리자 전용, `me.isSuperAdmin`, CSV 메모리 전용·로그 미기록) + 10분 단위가 아닌 시각 정시 보정(`corrected`, CLI 공통) + 원화 보증금 실행일 기준 환율 USD 환산(`krwPerUsd`, 메모 기록, 환율 없는 적용 `400 LEGACY_KRW_RATE_REQUIRED`) + `pax` 전화번호 형식 행 인원 입력(`paxNeedsInput`/`paxOverrides`, `400 LEGACY_PAX_INPUT_REQUIRED`) — console 마이그레이션 메뉴(환율·인원 입력 포함)
+- ✅ booking UI 언어 추가 ja·zh-Hans·zh-Hant (booking #34, dev·prod 배포)
+- ✅ 통계·이슈 알림 정리 (api #70 · console #43, dev·prod 배포): 예약율 제거, 국가별 상위 5개국 색상 통일·표 더보기, 천 단위 쉼표, 이슈 알림 `방문 임박` 제거
+- ✅ 감사 로그 범위 보강 (api #70, dev·prod 배포): 추가·수정·삭제 전부 기록 원칙, 레거시 이관 `apply` 실패 `FAILURE` 기록·성공 요약(`target_summary`), `RESERVATION_PURGE`(미결제 홀드 삭제 배치), `EMAIL_BOUNCE`(Brevo 반송 Webhook)
+- ✅ 슈퍼 관리자·상태 변경 정리 (api #70 · console #43, dev·prod 배포): api `admin_users.is_super_admin` 저장 플래그(마이그레이션 `0009`, 부트스트랩 자동 부여·콘솔 부여/회수·마지막 슈퍼 관리자 보호), 예약 상세 원본 알림 로그 슈퍼 관리자 전용(그 외 최근 메일·텔레그램 발송 시각만), 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN`, 슬롯 재검증, `[취소 복구]`), 본인 이름 변경 `PATCH /admin/auth/me`, 텔레그램 콘솔 링크 규칙(`consoleLinkLine`)·예약 연결 경보 링크 — console Danger Zone 상태 변경 확인 대화상자, 사용자 탭 `SUPER ADMIN` 부여, 계정 설정 `/account`, 좌측 사이드바 GNB
+- ✅ console UI 피드백 (console #43, dev·prod 배포): 공통 `Select`·상태 배지·다중 선택 필터(`전체 해제`·0개 선택 시 결과 없음), 목록 기본 필터, 새로고침·텔레그램 컬럼 제거, 캘린더 조회 전용(일간 오버라이드 수정·월간 `점유` 배지 제거)
 - ✅ api `feat/payment-test-deposit`: 운영 실카드 소액 검증용 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(목록 이메일 9인+ 보증금 `$2`, 노쇼 `$2`·D-2 50% `$1` 승인) — booking·console은 서버 금액을 그대로 표시해 변경 없음
 - ✅ booking #29 (Step 2~4 공용 하단 선택 바 `SelectionBar`, 입력칸 검증 스타일, 고객 문구 `Charged`·`Released (not charged)`, Step 4 제목에서 PayPal 제거) · #30 (결제 시간 만료 → Step 2 슬롯 재확인·입력 정보 유지, 단계 이동 시 맨 위로 스크롤) — `dev` 머지·배포 완료
 - ✅ booking #31 (Step 4 위약금 동의 전 PayPal 버튼 비활성·클릭 시 안내, PayPal 카드 폼 z-index, 결제 완료 직후 깜빡임 수정, 공용 `CopyButton`·복사 토스트, Step 4·재가승인 화면 간소화, Step 1~3 가독성, 탭 잔여 수 제거, 홀드 재사용·이탈 해제 연동) — `dev` 머지·배포 완료
@@ -79,10 +83,10 @@
 | 환경 | 대상 | 상태 | 배포 방식 |
 |---|---|:---:|---|
 | api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 테스트 채널 알림(`[Github]`) |
-| api prod 서버 | `https://api.<도메인>` | ⬜ 배포 전 | `main` 머지(릴리스 PR) 시 자동 배포 — 서버 `.env`·시드 준비 필요 |
-| booking dev / prod | `dev-booking.` / `booking.` | 🔄 dev 운영 중 | GitHub Actions → Cloudflare Pages (`dev` 자동 배포 완료, `main`은 6단계) |
-| console dev / prod | `dev-admin.` / `admin.` | 🔄 dev 운영 중 | GitHub Actions → Cloudflare Pages (`dev-admin.` 응답 확인 2026.12.05, `main`은 6단계) |
-| 외부 감시 | UptimeRobot `/health` | 🔄 dev만 | prod는 첫 운영 배포 후 등록 |
+| api prod 서버 | `https://api.<도메인>` | ✅ 운영 중 | `main` 머지(릴리스 PR) 시 자동 배포 — 첫 배포 2026.12.07 (#76), 이후 #78 |
+| booking dev / prod | `dev-booking.` / `booking.` | ✅ dev·prod 배포 | GitHub Actions → Cloudflare Pages (`main` 첫 배포 2026.12.07, #37) — 고객 전환은 6단계 |
+| console dev / prod | `dev-admin.` / `admin.` | ✅ dev·prod 배포 | GitHub Actions → Cloudflare Pages (`main` 첫 배포 2026.12.07 #48, 이후 #50) |
+| 외부 감시 | UptimeRobot `/health` | 🔄 dev만 | prod 등록 필요(첫 운영 배포 완료) |
 
 ## 3. 외부 세팅 요약
 
@@ -90,7 +94,7 @@
 
 | 영역 | 상태 | 남은 일 |
 |---|:---:|---|
-| OCI 서버 2대 · Tailscale · 방화벽 · DNS(`api.`·`dev-api.`) | ✅ | prod 서버 `.env`·시드 파일 |
+| OCI 서버 2대 · Tailscale · 방화벽 · DNS(`api.`·`dev-api.`) | ✅ | — (prod `.env`·시드 준비 후 첫 배포 2026.12.07) |
 | GitHub (브랜치 규칙 · Environments · 배포 시크릿) | ✅ | — |
 | Brevo · Google · Kakao · Turnstile · 텔레그램 · 공휴일 API 키 | ✅ | dev 바운스 Webhook 완료, prod Webhook 대기 |
 | PayPal | 🔄 | Sandbox Webhook 구독·수신·`VITE_PAYPAL_CLIENT_ID`·실카드 가승인/승인 완료, Sandbox Void·환불 확인과 Live Webhook(6단계) 대기 |
@@ -111,10 +115,10 @@
 | API 2단계 (관리자 로그인 · 예약 관리 API) | ✅ | 2026.12.05 |
 | console dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |
 | console 3·5단계 · API 3·5단계 완료 (`dev`), 4단계 코드 완료(Sandbox Void·환불 확인 잔여) | ✅ | 2026.12.05 |
-| prod 첫 릴리스 (`dev` → `main`) | ⬜ | |
+| prod 첫 릴리스 (`dev` → `main`) | ✅ | 2026.12.07 |
 | 레거시 데이터 이관 · 오픈(Elfsight 교체) | ⬜ | |
 
-## 5. 사용자 남은 작업 (2026.12.06)
+## 5. 사용자 남은 작업 (2026.12.07)
 
 코드로 할 일은 없고 계정·서버·결정이 필요한 항목이다. 세부 절차는 [setup-checklist.md](setup-checklist.md)와 [dev-checklist.md](dev-checklist.md) "사용자 수동 확인 체크리스트"에 있다.
 

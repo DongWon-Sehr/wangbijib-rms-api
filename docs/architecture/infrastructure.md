@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.44  
-**최근작성일:** 2026.12.07 06:49:22  
+**버전:** Draft 0.45  
+**최근작성일:** 2026.12.07 07:54:37  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -292,6 +292,16 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 
 - **자동 메일 10종:** 시크릿이 없으므로 Git에 커밋하고 빌드 시 `dist/infra/db/seed-data/`로 복사되어 이미지에 포함된다. 배포 시 `runMigrations`가 매번 없는 `system_code` 행만 넣으므로 별도 작업이 없다(콘솔 수정본은 덮어쓰지 않음).
 - **직원 템플릿 `지점 변경 문의`:** 배포로는 넣지 않는다(삭제 후 되살아나지 않게). 환경별로 한 번 `docker compose run --rm --no-deps -T api-<env> node dist/scripts/seed.js`를 실행한다 — 시드 파일이 이미지 안에 있어 서버로 파일을 옮길 필요가 없고, 재실행해도 이미 있는 행은 건너뛴다.
+  - **실행 시 주의:** ① 서버 `.env`의 이미지 태그(`API_<ENV>_TAG`)가 배포된 태그보다 오래됐을 수 있으므로 실행 중인 컨테이너의 태그를 넘긴다. ② `seed.js` 는 텔레그램 시드 파일도 읽는데 `/opt/wangbijib/seed/` 파일은 `ubuntu` 소유 `600`이라 컨테이너 사용자(uid 1000)가 읽지 못해 `EACCES` 로 멈춘다 — 메일 템플릿만 넣을 때는 `TELEGRAM_SEED_FILE=/nonexistent` 로 텔레그램 시드를 건너뛴다(`--user root` 불필요).
+
+    ```bash
+    cd /opt/wangbijib
+    tag=$(docker inspect --format "{{.Config.Image}}" "$(docker compose -f compose.<env>.yml ps -q api-<env>)" | sed "s/.*://")
+    API_<ENV>_TAG=$tag docker compose -f compose.<env>.yml run --rm --no-deps -T \
+      -e TELEGRAM_SEED_FILE=/nonexistent api-<env> node dist/scripts/seed.js
+    ```
+
+  - **실행 이력:** dev·prod 모두 2026.12.07 실행 완료(환경별 메일 템플릿 11개 = 자동 10 + 직원 1).
 
 ---
 
