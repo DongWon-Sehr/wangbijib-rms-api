@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.33  
-**최근작성일:** 2026.12.06 10:40:08  
+**버전:** Draft 0.34  
+**최근작성일:** 2026.12.07 02:38:08  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -269,6 +269,7 @@ erDiagram
 | `captured_amount` | `NUMERIC(10,2)` | `NULL CHECK (captured_amount >= 0)` | 실제 승인 완료 금액 ( **D-2 취소 시 활성 건 50% 부분 승인** 지원; D-1·당일·노쇼 전액 승인 시 `authorized_amount`와 동일) |
 | `refunded_amount` | `NUMERIC(10,2)` | `NULL CHECK (refunded_amount >= 0)` | 사후 수동 환불 완료 금액 (USD 기준; 100% 전액 환불 시 `captured_amount`와 동일, 50% 부분 환불 시 `captured_amount × 50%`; `/analytics` 순승인액 계산 시 차감 기준) |
 | `paypal_fee` | `NUMERIC(10,2)` | `NULL CHECK (paypal_fee >= 0)` | PayPal `Capture` 응답(`seller_receivable_breakdown`)에서 추출한 결제 수수료 (USD 기준, 본사→지점 정산 시 지점 부담; `Void` 시 `NULL`) |
+| `refunded_fee` | `NUMERIC(10,2)` | `NULL` | 환불 시 PayPal이 돌려준 결제 수수료 누적액 (`seller_payable_breakdown.paypal_fee`, USD; 최종 부담 수수료 = `paypal_fee - refunded_fee`, 마이그레이션 `0010`) |
 | `net_amount` | `NUMERIC(10,2)` | `NULL CHECK (net_amount >= 0)` | 본사 PayPal 계정 순수령액이자 지점 정산 기준액 (`captured_amount - paypal_fee`, `seller_receivable_breakdown` 추출, USD 기준; `Void` 시 `NULL`) |
 | `penalty_rate` | `SMALLINT` | `NULL CHECK (penalty_rate IN (0, 50, 100))` | 적용된 취소·노쇼 위약금 비율 (`0`: 정상 방문·D-3 이전 취소·관리자 면제 `Void`, `50`: D-2 취소 50% `Partial Capture`, `100`: D-1·당일 취소 또는 노쇼 100% `Full Capture`) |
 | `capture_reason` | `TEXT` | `NULL CHECK (capture_reason IN ('NO_SHOW', 'LATE_CANCEL_50', 'LATE_CANCEL_100', 'ADMIN_MANUAL'))` | 보증금 승인 사유 (`NO_SHOW`: 노쇼 확정, `LATE_CANCEL_50`: D-2 취소 50% 위약금, `LATE_CANCEL_100`: D-1·당일 취소 100% 위약금, `ADMIN_MANUAL`: 관리자 취소 예외로 `CAPTURE_50`/`CAPTURE_100`을 직접 선택한 승인 — 임의 금액 승인 없음) |

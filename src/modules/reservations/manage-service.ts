@@ -22,7 +22,7 @@ import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
-import { brandLogoUrl, renderSystemEmail } from '../notifications/templates.js';
+import { brandLogoUrl, formatDateEn, formatTime12, renderSystemEmail } from '../notifications/templates.js';
 import {
   calcCancelPenaltyRate,
   calcDepositUsd,
@@ -682,8 +682,8 @@ export async function resendManageLinks(
       customerName: first.guestName,
       pax: first.pax,
       reservationCode: first.reservationCode,
-      reservationDate: first.reservedDate,
-      reservationTime: toHHMM(first.slotTime),
+      reservationDate: formatDateEn(first.reservedDate),
+      reservationTime: formatTime12(toHHMM(first.slotTime)),
       branchNameEn: first.branchNameEn,
       branchAddress: first.branchAddress,
       logoUrl: brandLogoUrl(base),
@@ -692,8 +692,8 @@ export async function resendManageLinks(
         return {
           reservationCode: u.reservationCode,
           branchNameEn: u.branchNameEn,
-          reservationDate: u.reservedDate,
-          reservationTime: toHHMM(u.slotTime),
+          reservationDate: formatDateEn(u.reservedDate),
+          reservationTime: formatTime12(toHHMM(u.slotTime)),
           pax: u.pax,
           manageUrl: `${base}/r/${tok}`,
         };

@@ -36,7 +36,7 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { generateSlotTimes } from '../branches/policy.js';
 import { suggestEmailCorrection } from '../notifications/email-typo.js';
-import { brandLogoUrl, renderVariables, wrapBrandEmailHtml, type TemplateContext } from '../notifications/templates.js';
+import { brandLogoUrl, formatDateEn, renderVariables, wrapBrandEmailHtml, type TemplateContext } from '../notifications/templates.js';
 import { deriveEmailBounceStatus } from '../notifications/status-helper.js';
 import { addDaysYmd, formatKstDate, getKstDayOfWeek, isValidYmd, kstDateTimeToUtc, toHHMM } from '../slots/policy.js';
 import { loadEffectiveSlots } from '../slots/effective.js';
@@ -613,8 +613,8 @@ export async function previewMailTemplate(
     customerName: 'Jane Doe',
     pax: 4,
     reservationCode: 'WBJ-SAMPLE',
-    reservationDate: visit,
-    reservationTime: '18:30',
+    reservationDate: formatDateEn(visit),
+    reservationTime: '6:30 PM',
     branchNameEn: base?.nameI18n.en ?? 'Wangbijib',
     branchNameKo: base?.nameI18n.ko ?? '왕비집',
     branchAddress: base?.address ?? '',
@@ -1353,7 +1353,7 @@ export async function getAdminAnalytics(
       ])
     : [[], []];
 
-  // Net captured = captured - refunded; net settlement = net_amount - refunded (negative on full refund).
+  // Net captured = captured - refunded; net settlement = net_amount - (refunded - fee PayPal returned).
   const paymentsByRes = new Map<string, { captured: number; net: number }>();
   if (resRows.length) {
     const payRows = await db
@@ -1370,7 +1370,7 @@ export async function getAdminAnalytics(
       if (p.capturedAmount != null && p.status !== 'CAPTURE_DECLINED') {
         const refunded = Number(p.refundedAmount ?? 0);
         agg.captured += Number(p.capturedAmount) - refunded;
-        agg.net += Number(p.netAmount ?? p.capturedAmount) - refunded;
+        agg.net += Number(p.netAmount ?? p.capturedAmount) - (refunded - Number(p.refundedFee ?? 0));
       }
       paymentsByRes.set(p.reservationId, agg);
     }

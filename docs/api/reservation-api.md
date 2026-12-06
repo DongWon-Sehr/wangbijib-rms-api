@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.48  
-**최근작성일:** 2026.12.06 13:16:11  
+**버전:** Draft 0.49  
+**최근작성일:** 2026.12.07 02:38:08  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1158,6 +1158,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - `depositJobs[]`: 이 예약의 보증금 결제 작업(`outbox_jobs` 중 `PAYPAL_VOID` / `PAYPAL_CAPTURE` / `PAYPAL_REFUND`, 최신순). `status`는 `PENDING`(대기·재시도 대기, `nextAttemptAt`에 다음 시도) / `RUNNING` / `DONE` / `DEAD`(재시도 한도 초과·영구 오류), `attempts`는 시도 횟수, `lastError`는 마지막 오류(8KB 상한, 성공 시 `null`). 콘솔은 `status = "DEAD"`인 작업이 있을 때만 `[재시도]`(`POST .../deposit/retry`)를 노출하고, `PENDING`이면서 `attempts > 0`이면 `재시도 중`(다음 시도 시각·오류)을 표시한다. 메일·텔레그램 작업은 포함하지 않는다.
 - `payments[].refundId`: PayPal 환불 ID(`reservation_payments.refund_id`, 미환불 시 `null`).
 - `payments[].paypalFeeUsd` / `payments[].netAmountUsd`: PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 결제 수수료(지점 부담) 및 본사 계정 순수령액(`capturedAmountUsd - paypalFeeUsd`, 본사→지점 정산 기준액). `Capture` 이전(`AUTHORIZED`·`VOIDED` 등)에는 `null`을 반환한다.
+- `payments[].refundedFeeUsd`: 환불 시 PayPal이 돌려준 결제 수수료 누적액(환불 응답·`PAYMENT.CAPTURE.REFUNDED`의 `seller_payable_breakdown.paypal_fee`). 최종 부담 수수료 = `paypalFeeUsd - refundedFeeUsd`, 환불 후 정산액 = `netAmountUsd - refundedAmountUsd + refundedFeeUsd`. 미환불 또는 PayPal 미보고 시 `null`.
 - `telegramStatus` / `telegramLastSentAt` / `emailBounceStatus`: 6.4절과 동일하게 로그에서 계산한 파생 값. `telegramLogs[]`는 `telegram_logs` 테이블의 타깃별(`BRANCH` / `HQ` / `ALERT`) 발송 이력(`ALERT` 로그는 `telegramStatus` 산출·수동 재발송 대상에서 제외).
 
 ### 6.5.1 `POST /admin/reservations` (관리자 수동 예약 생성)
@@ -1313,6 +1314,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     - `reason` (필수): 환불 사유 (최소 5자 이상, 감사 로그 기록).
   - **PayPal 호출 및 상태 갱신:**
     - `refundRate === 100`: `capturedAmountUsd` 전액을 환불하고 `payment.refunded_amount = captured_amount`, `payment.status = "REFUNDED"`, `payment.refunded_at = NOW()`를 기록한 뒤 `reservation.depositStatus = "REFUNDED"`로 확정한다.
+    - PayPal 승인·환불 호출은 `Prefer: return=representation`으로 보내 응답에 수수료 내역(`seller_receivable_breakdown`·`seller_payable_breakdown`)을 받고, 환불 시 돌려받은 수수료를 `payment.refunded_fee`에 기록한다.
     - `refundRate === 50`: 호출 시 PayPal 요청 본문에 `amount: { value: (captured_amount * 0.50).toFixed(2), currency_code: "USD" }`를 지정해 50% 부분 환불하고, `payment.refunded_amount = captured_amount * 0.50`, `payment.status = "PARTIALLY_REFUNDED"`, `payment.refunded_at = NOW()`를 기록한 뒤 `reservation.depositStatus = "PARTIALLY_REFUNDED"`로 확정한다.
   - **Response `200 OK` (예: `$200` 승인 건 50% 사후 부분 환불 시):**
     ```json
@@ -1763,7 +1765,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `noShowRate` (노쇼율): `NO_SHOW ÷ (과거 도래한 CONFIRMED + NO_SHOW)` (방문 시각 `reserved_at <= NOW()`가 경과한 예약 기준)
   - `cancelRate` (취소율): `CANCELLED ÷ (CONFIRMED + NO_SHOW + CANCELLED)` (`EXPIRED` 제외, 지점 이동 원래 예약 `cancel_reason = 'BRANCH_TRANSFER'`는 분자·분모 모두 제외 — 이동된 새 예약은 정상 집계)
   - `depositCapturedUsd` (순 보증금 승인액, Net Captured USD): 기간 내 `NO_SHOW` 및 위약금 구간 취소(D-2 50% / D-1·당일 100%)로 승인된 보증금(`captured_amount`) 합계에서 사후 환불 완료 금액(`COALESCE(refunded_amount, 0)`)을 차감한 순 승인액 (`SUM(captured_amount - COALESCE(refunded_amount, 0))` — 100% 전액 환불 `REFUNDED` 및 50% 부분 환불 `PARTIALLY_REFUNDED` 모두 정확 반영, `CAPTURE_DECLINED` 건 제외)
-  - `depositNetSettlementUsd` (수수료 차감 기준 지점 순정산액, Net Settlement USD): 기간 내 승인 건별 순정산액(`net_amount - COALESCE(refunded_amount, 0)`, `net_amount = captured_amount - paypal_fee`)의 합계 (`SUM(net_amount - COALESCE(refunded_amount, 0))`). 100% 전액 환불 `REFUNDED` 건도 **포함** 하며 `-paypal_fee`(지점 부담 수수료 손실)로 반영된다 — PayPal 결제 수수료는 환불 시 미반환. `CAPTURE_DECLINED` 건 제외
+  - `depositNetSettlementUsd` (수수료 차감 기준 지점 순정산액, Net Settlement USD): 기간 내 승인 건별 순정산액(`net_amount - (COALESCE(refunded_amount, 0) - COALESCE(refunded_fee, 0))`, `net_amount = captured_amount - paypal_fee`)의 합계. 100% 전액 환불 `REFUNDED` 건도 **포함** 하며 `-(paypal_fee - refunded_fee)`(PayPal이 돌려주지 않은 지점 부담 수수료)로 반영된다. `CAPTURE_DECLINED` 건 제외
   - **레거시 이관 결제 제외:** 보증금 금액 지표(`depositCapturedUsd`·`depositNetSettlementUsd`)는 `provider = 'legacy_squarespace'` 결제 건을 집계에서 제외한다. 이관 결제 건은 모두 `VOIDED`(승인액·수수료 `NULL`)로 적재되므로 `CAPTURED` 기준 집계에도 자연히 포함되지 않는다(`data-model.md` 8.2절). 이관 예약 자체는 예약 건수·노쇼율·취소율·국가별 집계에 포함된다.
   - `byCountry`: 예약 생성·수정·마이그레이션 시 `guest_phone`을 `libphonenumber-js`로 파싱(`+1` 등 공통 국가번호는 지역번호 기준 구분)해 저장한 `guest_country_code`(ISO 3166-1 alpha-2) 기준 집계. 국가 식별 불가·비정상 번호는 기본 국가 추정 없이 `UNKNOWN`(이상 데이터)으로 분류
 
@@ -1897,7 +1899,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 **결제 행 매칭 및 처리 세부 (구현 확정):**
 - `AUTHORIZATION.CREATED`: `resource.supplementary_data.related_ids.order_id`로 결제 행을 찾는다. 이미 `authorization_id`가 기록된 행(정상 `authorize` 완료)과 TTL 이내 `CREATED` 행은 처리하지 않는다(`processed: false`, `authorize` 호출이 처리). 결제 행이 `EXPIRED`이거나, `CREATED`인데 `pending_expires_at` 경과 또는 예약이 `EXPIRED`/`CANCELLED`면 `VOID_PENDING` + `PAYPAL_VOID`(예약 `deposit_status` 유지) + `PAYMENT_LATE_AUTH_VOIDED` 감사 로그. `INITIAL` 주문이면 Void 성공 후 `PAYMENT_EXPIRED_VOIDED` 메일 + 알림 채널 `[업무]`.
 - `CAPTURE.COMPLETED` / `CAPTURE.DENIED`: `capture_id`(= `resource.id`) 또는 `related_ids.authorization_id`로 결제 행을 찾는다. `COMPLETED`는 결제 행이 아직 `AUTHORIZED`/`CAPTURE_DECLINED`일 때만 `CAPTURED`·금액·`paypal_fee`·`net_amount`를 기록하고(`PAYMENT_RECONCILE`), 이미 `CAPTURED`면 비어 있는 수수료만 보충한다. `DENIED`는 `CAPTURE_DECLINED` + `PAYMENT_CAPTURE_DECLINED` + `[업무]` 경보.
-- `CAPTURE.REFUNDED`: `resource`는 환불 객체이며 `links[rel="up"]`의 마지막 경로가 `capture_id`다. 누적 환불액은 `seller_payable_breakdown.total_refunded_amount`(없으면 기존 `refunded_amount` + 이번 금액, 같은 `refund_id`는 중복 가산하지 않음).
+- `CAPTURE.REFUNDED`: `resource`는 환불 객체이며 `links[rel="up"]`의 마지막 경로가 `capture_id`다. 누적 환불액은 `seller_payable_breakdown.total_refunded_amount`(없으면 기존 `refunded_amount` + 이번 금액, 같은 `refund_id`는 중복 가산하지 않음). 돌려받은 수수료 `seller_payable_breakdown.paypal_fee`는 `refunded_fee`에 누적한다(우리 환불과 같은 `refund_id`면 Outbox 기록 유지).
 - `AUTHORIZATION.EXPIRED`: 결제 행이 직전까지 `AUTHORIZED`(활성 가승인)였을 때만 예약 `deposit_status = "EXPIRED"`, `PAYMENT_EXPIRE` 감사 로그.
 
 ### 9.2 `POST /api/v1/webhooks/brevo`

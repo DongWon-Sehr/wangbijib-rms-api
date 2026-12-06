@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.20  
-**최근작성일:** 2026.12.06 08:32:00  
+**버전:** Draft 0.21  
+**최근작성일:** 2026.12.07 02:38:08  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -123,6 +123,7 @@ sequenceDiagram
 | `reservation_payments.captured_amount` | 위약금 구간 취소(D-2 50% / D-1·당일 100%) 또는 노쇼 확정 시 해당 건에서 실제 승인 완료된 금액 (`NULL` 또는 `> 0`) | `capture` 확정 시 기록 (`0 < captured_amount <= authorized_amount`) |
 | `reservation_payments.refunded_amount` | 승인 완료 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액 (`NUMERIC(10,2) NULL`, USD 기준) | `refund` 확정 시 기록 (`0 < refunded_amount <= captured_amount`; 전액 환불 시 `REFUNDED`, 50% 부분 환불 시 `PARTIALLY_REFUNDED`) |
 | `reservation_payments.paypal_fee` | PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 결제 수수료 (`NUMERIC(10,2) NULL`, USD 기준, 지점 부담) | `Capture` 확정 시 기록 (`Void` 시 `NULL`) |
+| `reservation_payments.refunded_fee` | 환불 시 PayPal이 돌려준 결제 수수료 누적액 (`seller_payable_breakdown.paypal_fee`, `NUMERIC(10,2) NULL`). 최종 부담 수수료 = `paypal_fee - refunded_fee` | 환불 완료·`PAYMENT.CAPTURE.REFUNDED` 시 기록 |
 | `reservation_payments.net_amount` | 본사 PayPal 계정 순수령액이자 지점 정산 기준액 (`net_amount = captured_amount - paypal_fee`, `NUMERIC(10,2) NULL`, USD 기준) | `Capture` 확정 시 `seller_receivable_breakdown`에서 추출·기록 (`Void` 시 `NULL`) |
 | `reservation_payments.penalty_rate` | 적용된 위약금 비율 (`0` / `50` / `100`, `%`) | `Void`(`0`) 또는 `Capture`(`50` / `100`) 확정 시 기록 |
 | `reservation_payments.capture_reason` | 보증금 승인 사유 (`NO_SHOW`, `LATE_CANCEL_50`, `LATE_CANCEL_100`, `ADMIN_MANUAL`) | `Capture` 확정 시 기록 |
@@ -241,8 +242,8 @@ D-2 취소 50% 자동 부분 승인, 노쇼 100% 승인 및 관리자 상태 변
 #### 자금 및 본사→지점 정산 흐름 (수수료 지점 부담)
 - **본사 계정 통합 승인:** 위 3개 경로로 발생하는 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인(입금)** 된다.
 - **지점 순수령액 정산:** 본사는 각 지점에 **PayPal 결제 수수료를 제외한 순수령액(`net_amount = captured_amount - paypal_fee`) 기준으로 지점 정산** 을 수행한다(PayPal 결제 수수료는 지점 부담).
-- **환불 반영 정산식:** 승인 건별 지점 순정산액은 `net_amount - COALESCE(refunded_amount, 0)` (`net_amount = captured_amount - paypal_fee`)이다. 전액 환불(`REFUNDED`) 건도 정산에 **포함** 되어 `-paypal_fee`(지점 부담 수수료 손실)로 반영되며, 승인 거절(`CAPTURE_DECLINED`) 건은 제외한다.
-- **API 및 통계 지원:** 관리자 API의 `payments[]`에 `paypalFeeUsd`, `netAmountUsd`, `refundedAmountUsd`를 노출하고, 통계 API(`GET /admin/analytics/overview`)는 순승인액 `depositCapturedUsd = SUM(captured_amount - COALESCE(refunded_amount, 0))`, 수수료 차감 순정산액 `depositNetSettlementUsd = SUM(net_amount - COALESCE(refunded_amount, 0))`로 산출해 전액 환불(`REFUNDED`)과 50% 부분 환불(`PARTIALLY_REFUNDED`)을 모두 정확히 반영한다.
+- **환불 반영 정산식:** 승인 건별 지점 순정산액은 `net_amount - (COALESCE(refunded_amount, 0) - COALESCE(refunded_fee, 0))` (`net_amount = captured_amount - paypal_fee`)이다. PayPal은 환불 시 결제 수수료의 일부(예: 고정 수수료 제외 요율분)만 돌려줄 수 있으며, 돌려받은 금액은 환불 응답의 `seller_payable_breakdown.paypal_fee`로 `refunded_fee`에 기록한다. 전액 환불(`REFUNDED`) 건도 정산에 **포함** 되어 `-(paypal_fee - refunded_fee)`(지점 부담 수수료 손실)로 반영되며, 승인 거절(`CAPTURE_DECLINED`) 건은 제외한다.
+- **API 및 통계 지원:** 관리자 API의 `payments[]`에 `paypalFeeUsd`, `netAmountUsd`, `refundedAmountUsd`를 노출하고, 통계 API(`GET /admin/analytics/overview`)는 순승인액 `depositCapturedUsd = SUM(captured_amount - COALESCE(refunded_amount, 0))`, 수수료 차감 순정산액 `depositNetSettlementUsd = SUM(net_amount - (COALESCE(refunded_amount, 0) - COALESCE(refunded_fee, 0)))`로 산출해 전액 환불(`REFUNDED`)과 50% 부분 환불(`PARTIALLY_REFUNDED`)을 모두 정확히 반영한다.
 
 ### 4.5 방문예정일 +3일 노쇼 미처리 시 자동 릴리즈 (`Auto-Void`, 정상 방문 판단)
 
@@ -349,7 +350,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
   - `PAYMENT.AUTHORIZATION.VOIDED` (`VOIDED` 동기화)
   - `PAYMENT.CAPTURE.DENIED` (`CAPTURE_DECLINED` 반영 — 4.6.0절, 매장 감수)
   - `PAYMENT.CAPTURE.COMPLETED` (`CAPTURED` 및 `seller_receivable_breakdown` 기반 `paypal_fee`·`net_amount` 동기화)
-  - `PAYMENT.CAPTURE.REFUNDED` (`refunded_amount` 누적 반영 및 전액 `REFUNDED` / 부분 `PARTIALLY_REFUNDED` 상태 동기화)
+  - `PAYMENT.CAPTURE.REFUNDED` (`refunded_amount`·`refunded_fee` 누적 반영 및 전액 `REFUNDED` / 부분 `PARTIALLY_REFUNDED` 상태 동기화)
   - `PAYMENT.AUTHORIZATION.EXPIRED` (`EXPIRED` 동기화 및 이상 상황으로 알림 채널 `[시스템]` 경보)
 
 ### 6.4 외부 PG 장애 및 부분 실패 복구 (Reconciliation)

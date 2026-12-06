@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.32  
-**최근작성일:** 2026.12.06 15:59:01
+**버전:** Draft 0.33  
+**최근작성일:** 2026.12.07 03:36:16  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,7 +52,10 @@
 
 **최근 작업 (2026.12.06)**
 
-- 🔄 booking UI 피드백 (`feat/kst-wording`, booking #35): 모든 화면 상단 "한국 표준시(서울) 기준 · 현재 HH:mm" 안내 + 시각 뒤 `KST` 제거, 단체 D-2 날짜 변경 불가 안내 간결화, 지점 변경(취소 후 재예약) 안내 일반·단체 공통 강조
+- ✅ 환불 수수료 표시·보증금 버튼 정리 (api `feat/refund-fee` · console `feat/deposit-actions-danger-zone`, `dev` 배포): api 환불 시 PayPal이 돌려준 수수료 저장(`refunded_fee`, 마이그레이션 `0010`)·통계 순정산액 반영, PayPal 승인·환불 `Prefer: return=representation` — console 보증금 해제·환불 버튼을 Danger Zone으로 이동(보증금 패널은 보기 전용), 환불 건에 반환 수수료·최종 부담 수수료·환불 후 정산액 표시
+- ✅ 날짜·시각 표기 통일 (`dev` 배포): booking 모든 시각 12시간제 `6:30 PM`(언어 무관)·날짜 월 이름 `Wed, Dec 9`, 상단 시계 칩 "Current time Mon, Dec 7, 3:30 AM"(분 바뀌면 즉시 갱신), 지점 변경 안내 "예약 지점은 변경할 수 없습니다. 취소 후 새로 예약" — api 메일 `[[reservation_date]]` `Dec 3`(레거시 형식)·`[[reservation_time]]` `6:30 PM` — console 메일 템플릿 변수 버튼 영문 변수 이름 표시. 저장·API는 `YYYY-MM-DD`·`HH:mm` 그대로
+
+- ✅ booking UI 피드백 (`feat/kst-wording`, booking #35, `dev` 배포): 모든 화면 상단 "한국 표준시(서울) 기준 · 현재 HH:mm" 안내 + 시각 뒤 `KST` 제거, 단체 D-2 날짜 변경 불가 안내 간결화, 지점 변경(취소 후 재예약) 안내 일반·단체 공통 강조
 - ✅ 중복 의심 그룹 보기 (api #73 · console #46, `dev` 머지·배포): api `GET /admin/reservations/duplicate-groups`(이메일·전화번호로 이어지는 예약 묶음, 겹치는 값 표시) — console `중복 의심` 칩 기본 `그룹 보기`(그룹 카드·겹치는 값 강조, 클릭 시 상세) / `목록 보기` 전환
 - ✅ 메일 템플릿 설정 화면 개선 (api #72 · console #45, `dev` 머지): api 초안 미리보기 `POST /admin/mail-templates/preview`(샘플 고객·실제 지점, 발송·저장 없음) — console 템플릿 목록·편집기(수정·활성 토글·삭제 확인), 변수 그룹 삽입 버튼, 실시간 미리보기(빈 `sandbox` iframe), 대체 지점 변수 사용 시 `requiresAltBranch` 자동 체크
 - 🔄 로컬 미커밋, 사용자 검토 대기 — api 콘솔 레거시 예약 CSV 업로드 `POST /admin/migration/reservations`(`preview`/`apply`, 슈퍼 관리자 전용, `me.isSuperAdmin`, CSV 메모리 전용·로그 미기록) + 10분 단위가 아닌 시각 정시 보정(`corrected`, CLI 공통) + 원화 보증금 실행일 기준 환율 USD 환산(`krwPerUsd`, 메모 기록, 환율 없는 적용 `400 LEGACY_KRW_RATE_REQUIRED`) + `pax` 전화번호 형식 행 인원 입력(`paxNeedsInput`/`paxOverrides`, `400 LEGACY_PAX_INPUT_REQUIRED`) — console 마이그레이션 메뉴(환율·인원 입력 포함) 로컬 미커밋
@@ -114,6 +117,7 @@
 코드로 할 일은 없고 계정·서버·결정이 필요한 항목이다. 세부 절차는 [setup-checklist.md](setup-checklist.md)와 [dev-checklist.md](dev-checklist.md) "사용자 수동 확인 체크리스트"에 있다.
 
 - [ ] PayPal Sandbox: 콘솔 [해제]로 dev `WBJ-KPWHWS` 가승인 Void 확인, 승인 건 수동 환불(부분·전액) 확인 — 카드 가승인·50% 승인·Webhook 구독/수신은 완료
+- [ ] 운영 실카드 소액 결제 테스트(`PAYMENT_TEST_EMAILS`, $2): 가승인 → 늦은 취소/노쇼 승인 → 콘솔 [환불] 순서로 실제 승인 수수료·환불 시 반환 수수료 확인, 끝나면 `PAYMENT_TEST_EMAILS` 비움
 - [ ] DNS `dev-admin.` CNAME 정리 및 Google·Kakao OAuth 실제 로그인 확인
 - [ ] prod 서버 `/opt/wangbijib/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`)
 - [ ] dev 실브라우저 확인: booking 탭 잔여 수 미표시, Step 4 → 뒤로 → 재제출 시 홀드 재사용(타이머 이어짐), Sandbox 실결제, 콘솔 iOS Safari 모바일 팝업

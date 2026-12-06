@@ -4,7 +4,9 @@ import {
   consoleLinkLine,
   consoleUserApprovalLine,
   escapeHtml,
+  formatDateEn,
   formatReservationTelegramText,
+  formatTime12,
   renderSystemEmail,
   renderVariables,
   sanitizeHttpsUrl,
@@ -201,5 +203,17 @@ describe('consoleUserApprovalLine (admin signup pending alerts)', () => {
 
   it('escapes quotes in the origin so the href attribute cannot break out', () => {
     expect(consoleUserApprovalLine('https://c.example.com/"><b>x')).not.toContain('"><b>');
+  });
+});
+
+describe('formatDateEn (mail [[reservation_date]], legacy "Dec 3")', () => {
+  it('drops the year and leading zero', () => {
+    expect(['2026-12-03', '2027-01-15'].map(formatDateEn)).toEqual(['Dec 3', 'Jan 15']);
+  });
+});
+
+describe('formatTime12 (mail [[reservation_time]]; storage stays 24-hour)', () => {
+  it('maps midnight, noon and evening slots', () => {
+    expect(['00:30', '11:50', '12:00', '18:30'].map(formatTime12)).toEqual(['12:30 AM', '11:50 AM', '12:00 PM', '6:30 PM']);
   });
 });

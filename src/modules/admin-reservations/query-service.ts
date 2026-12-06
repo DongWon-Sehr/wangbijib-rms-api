@@ -625,6 +625,7 @@ export async function getAdminReservationDetail(
       refundedAmountUsd: p.refundedAmount != null ? Number(p.refundedAmount) : null,
       paypalFeeUsd: p.paypalFee != null ? Number(p.paypalFee) : null,
       netAmountUsd: p.netAmount != null ? Number(p.netAmount) : null,
+      refundedFeeUsd: p.refundedFee != null ? Number(p.refundedFee) : null,
       penaltyRate: p.penaltyRate,
       captureReason: p.captureReason,
       currency: p.currency,

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.06 13:07:09  
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.07 02:52:10  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -170,8 +170,8 @@
 | `[[customer_name]]` | 예약자 성명 | `reservations.guest_name` | **HTML 이스케이프 필수** |
 | `[[pax]]` | 예약 인원 | `reservations.pax` | 정수 문자열 |
 | `[[reservation_code]]` | 예약번호 (`WBJ-` + 6자리, 예: `WBJ-8K3P2M`) | `reservations.reservation_code` | 영숫자·하이픈 |
-| `[[reservation_date]]` | 방문 일자 (`YYYY-MM-DD`, KST) | `reservations.reserved_date` | 날짜 포맷 |
-| `[[reservation_time]]` | 방문 시각 (`HH:mm`, KST) | `reservations.slot_time` | 시각 포맷 |
+| `[[reservation_date]]` | 방문 일자 (영문 `Mon D`, 예: `Dec 3` — 레거시 GmailService와 같은 형식, KST. 저장·API는 `YYYY-MM-DD` 유지) | `reservations.reserved_date` | 날짜 포맷 |
+| `[[reservation_time]]` | 방문 시각 (12시간제 `h:mm AM/PM`, 예: `6:30 PM`, KST — 저장·API는 24시간 `HH:mm` 유지) | `reservations.slot_time` | 시각 포맷 |
 | `[[branch_name_en]]` | 지점 영문명 | `branches.name_en` | HTML 이스케이프 |
 | `[[branch_name_ko]]` | 지점 한글명 (템플릿 작성자가 쓴 그대로 치환) | `branches.name_i18n.ko` | HTML 이스케이프 |
 | `[[branch_address]]` | 지점 주소 | `branches.address` | HTML 이스케이프 |

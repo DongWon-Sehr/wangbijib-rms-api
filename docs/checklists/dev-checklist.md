@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.54  
-**최근작성일:** 2026.12.06 13:07:09  
+**버전:** Draft 0.55  
+**최근작성일:** 2026.12.07 02:52:10  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -156,6 +156,8 @@
 - [x] 관리자 보증금 Void(`/deposit/void`), `details.reason` (6.7·6.9절)
 - [x] 관리자 보증금 승인: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 50% 부분 승인 확인(`WBJ-ETNSQ4`)
 - [x] 관리자 보증금 환불 (Fake 어댑터로 승인 → 환불 검증) — Sandbox 수동 환불 확인은 사용자 작업
+- [x] 환불 수수료 기록 (`feat/refund-fee`, `dev` 배포): PayPal 승인·환불 호출 `Prefer: return=representation`, 환불 응답·`PAYMENT.CAPTURE.REFUNDED`의 돌려받은 수수료 → `reservation_payments.refunded_fee`(마이그레이션 `0010`), 관리자 상세 `payments[].refundedFeeUsd`, 통계 순정산액 `net - (refunded - refunded_fee)` — 운영 실카드 소액 테스트로 실제 반환 수수료 확인 필요
+- [x] 메일 날짜·시각 변수 영문 표기 (`feat/refund-fee`, `dev` 배포): `[[reservation_date]]` `Dec 3`(레거시 형식), `[[reservation_time]]` `6:30 PM` — 시스템 메일 `When` 줄·추가 예약 목록·템플릿 미리보기 공통, 저장·API는 `YYYY-MM-DD`·`HH:mm` 유지
 - [x] 실카드 소액 테스트 오버라이드 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`, 9인+ 생성·홀드 재사용·증원 재가승인에 적용, 부팅 `WARN`) — `test-deposit.int.test.ts`(노쇼 `$2`·D-2 50% `$1`·증원 시 유지). 운영 검증 후 반드시 비움 ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절)
 - [x] 보증금 결과 알림 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`DEPOSIT_REFUNDED` 메일 + 텔레그램 `[보증금]`, 지연 승인 `PAYMENT_EXPIRED_VOIDED` + `[업무]`
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`

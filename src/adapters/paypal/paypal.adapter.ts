@@ -50,6 +50,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     path: string,
     body?: Record<string, unknown>,
     requestId?: string,
+    prefer?: 'return=representation',
   ): Promise<T> {
     const token = await this.getAccessToken();
     const res = await fetch(`${this.baseUrl}${path}`, {
@@ -58,6 +59,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
         authorization: `Bearer ${token}`,
         'content-type': 'application/json',
         ...(requestId ? { 'PayPal-Request-Id': requestId } : {}),
+        ...(prefer ? { prefer } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -170,6 +172,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
         final_capture: input.finalCapture,
       },
       input.requestId,
+      'return=representation', // default return=minimal omits seller_receivable_breakdown
     );
     return {
       captureId: data.id,
@@ -191,7 +194,11 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     note?: string;
     requestId: string;
   }): Promise<RefundCaptureResult> {
-    const data = await this.call<{ id: string; amount?: { value: string } }>(
+    const data = await this.call<{
+      id: string;
+      amount?: { value: string };
+      seller_payable_breakdown?: { paypal_fee?: { value: string } };
+    }>(
       'POST',
       `/v2/payments/captures/${encodeURIComponent(input.captureId)}/refund`,
       {
@@ -199,10 +206,13 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
         ...(input.note ? { note_to_payer: input.note.slice(0, 255) } : {}),
       },
       input.requestId,
+      'return=representation', // default return=minimal omits seller_payable_breakdown
     );
+    const fee = data.seller_payable_breakdown?.paypal_fee;
     return {
       refundId: data.id,
       refundedAmountUsd: Number(data.amount?.value ?? input.amountUsd),
+      refundedFeeUsd: fee ? Number(fee.value) : null,
       raw: data as unknown as Record<string, unknown>,
     };
   }
@@ -351,6 +361,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     return {
       refundId: `FAKE-REF-${this.run}-${this.seq}`,
       refundedAmountUsd: input.amountUsd,
+      refundedFeeUsd: Number((input.amountUsd * 0.044).toFixed(2)), // percentage part back, fixed $0.30 kept
     };
   }
 
