@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.45  
-**최근작성일:** 2026.12.06 10:40:08  
+**버전:** Draft 0.46  
+**최근작성일:** 2026.12.06 11:52:21  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -957,6 +957,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `telegramStatus`: 콤마 구분 다중 필터 `PENDING` | `SENT` | `PARTIAL_FAILED` | `FAILED` | `SKIPPED` (예: `FAILED,PARTIAL_FAILED` — 콘솔 `텔레그램 실패` 칩). 응답 행의 `telegramStatus`와 같은 규칙으로 판정하며, 허용 외 값은 `400 VALIDATION_ERROR`
   - `search`: 예약번호, 고객명, 이메일, 전화번호, 메모 부분 일치 검색
   - `unreadOnly`: `true` | `false` (로그인 사용자 개인 `reservation_reads` 기준 미열람 예약만 필터)
+  - `duplicatesOnly`: `true`이면 중복 의심(`isDuplicateSuspect`) 행만. 이때와 `meta.duplicateCount`는 `dateFrom`/`dateTo`를 **무시** 한다(중복 의심 자체가 방문 예정 기준이라 날짜 범위와 무관 — 콘솔 `중복 의심` 칩)
   - `sortBy`: `reservedAt` (기본) | `createdAt` | `pax`
   - `sortOrder`: `asc` | `desc` (기본 `desc`)
   - `page` (기본 `1`), `pageSize` (기본 `50`, 최대 `200`)
@@ -1006,6 +1007,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **파생 상태 (DB 요약 컬럼 없음):** `telegramStatus`·`telegramLastSentAt`·`emailBounceStatus`는 `reservations`에 저장하지 않고 조회 시점에 로그에서 계산한다([data-model.md](../architecture/data-model.md) 4장 파생 상태 계산 규칙).
   - `telegramStatus`: 해당 예약의 최신 이벤트 발송 묶음(`telegram_logs`) 기준 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정, 수동 재발송 시 지점 채널 미설정) `SKIPPED`이며 실패로 세지 않는다.
   - `emailBounceStatus`: 현재 `guestEmail`로 보낸 최신 `email_logs` 행이 `BOUNCED`이면 `BOUNCED`, 이전(다른) 주소에만 바운스가 있고 현재 주소에는 없으면 `CORRECTED`, 그 외 `NONE`.
+  - `isDuplicateSuspect`: 이 행과 다른 행이 모두 `CONFIRMED`이고 방문일이 오늘(KST) 이후이며 개인정보 마스킹 전(`anonymized_at IS NULL`)일 때, 이메일(대소문자 무시) 또는 전화번호가 같으면 `true`. 빈 이메일·빈 전화번호는 일치로 보지 않는다(레거시 이관의 빈 전화번호, 마스킹 값 `masked@deleted.local`끼리 묶이는 것 방지). 비교 대상은 호출자 권한 지점. 지난 방문은 재방문 고객이므로 중복이 아니다(레거시 어드민과 같은 기준).
   - `telegramStatus`·`emailBounceStatus` 필터는 상관 서브쿼리로 구현한다 — `telegramStatus`는 `BRANCH`·`HQ` 타깃별 최신 `telegram_logs` 행(`DISTINCT ON (target_type)`, `idx_telegram_logs_res_created`)과 로그가 없을 때의 `TELEGRAM_SEND` outbox 작업(`idx_outbox_jobs_reservation`)으로 위 파생 규칙을 SQL에서 그대로 계산하고, `emailBounceStatus`는 `email_logs (reservation_id, recipient_email, created_at DESC)` 인덱스를 사용한다.
 
 ### 6.5 `GET /admin/reservations/:id`
