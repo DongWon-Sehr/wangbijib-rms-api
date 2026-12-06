@@ -316,6 +316,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     const p = await payment(r.paymentId);
     expect(p.status).toBe('PARTIALLY_REFUNDED');
     expect(Number(p.refundedAmount)).toBe(100);
+    expect(p.refundedFee).toBe('4.40'); // fake: 4.4% of $100 back, fixed fee kept
     expect((await reservation(r.id)).depositStatus).toBe('PARTIALLY_REFUNDED');
 
     // New key on an already refunded deposit -> 409 ALREADY_PROCESSED

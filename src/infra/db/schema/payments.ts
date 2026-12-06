@@ -60,6 +60,8 @@ export const reservationPayments = pgTable(
     refundedAmount: numeric('refunded_amount', { precision: 10, scale: 2 }),
     paypalFee: numeric('paypal_fee', { precision: 10, scale: 2 }),
     netAmount: numeric('net_amount', { precision: 10, scale: 2 }),
+    // Cumulative PayPal fee returned on refunds (refund seller_payable_breakdown.paypal_fee); fee borne = paypalFee - refundedFee.
+    refundedFee: numeric('refunded_fee', { precision: 10, scale: 2 }),
     penaltyRate: smallint('penalty_rate'),
     captureReason: text('capture_reason').$type<CaptureReason>(),
     currency: char('currency', { length: 3 }).notNull().default('USD'),

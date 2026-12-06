@@ -24,6 +24,8 @@ export interface CaptureAuthorizationResult {
 export interface RefundCaptureResult {
   refundId: string;
   refundedAmountUsd: number;
+  // PayPal fee returned to the merchant by this refund; null when PayPal did not report it.
+  refundedFeeUsd: number | null;
   raw?: Record<string, unknown>;
 }
 

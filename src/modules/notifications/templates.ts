@@ -365,11 +365,23 @@ export function depositStatusKo(status: string, depositUsd?: number, capturedUsd
 
 const KO_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
+const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// "2026-12-03" -> "Dec 3" (legacy GmailService [[reservation_date]] format): display only, storage stays YYYY-MM-DD.
+export function formatDateEn(ymd: string): string {
+  const [, m = 1, d = 1] = ymd.split('-').map(Number);
+  return `${EN_MONTHS[m - 1]} ${d}`;
+}
+
+// "18:30" -> "6:30 PM": display only (mail {{reservation_time}}, Telegram); storage and API stay 24-hour "HH:mm".
+export function formatTime12(hhmm: string): string {
+  const [h = 0, m = 0] = hhmm.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
 // "2026-12-07", "18:30" -> "2026-12-07 (월) 6:30 PM" (reservedDate is already a KST calendar date).
 export function formatKoVisitDateTime(reservedDate: string, slotTime: string): string {
-  const [h = 0, m = 0] = slotTime.split(':').map(Number);
-  const hour12 = h % 12 === 0 ? 12 : h % 12;
-  return `${reservedDate} (${KO_WEEKDAYS[getKstDayOfWeek(reservedDate)]}) ${hour12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  return `${reservedDate} (${KO_WEEKDAYS[getKstDayOfWeek(reservedDate)]}) ${formatTime12(slotTime)}`;
 }
 
 // Output is Telegram HTML (send with parseMode 'HTML'): every interpolated value is escaped.

@@ -133,6 +133,7 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
     );
     const res = await pp.captureAuthorization({ authorizationId: 'AUTH-1', amountUsd: 75, finalCapture: true, requestId: 'cap:1' });
     expect(body(1)).toEqual({ amount: { currency_code: 'USD', value: '75.00' }, final_capture: true });
+    expect(calls[1]!.init.headers.prefer).toBe('return=representation');
     expect(res).toMatchObject({ captureId: 'CAP-1', capturedAmountUsd: 75, paypalFeeUsd: 3.6, netAmountUsd: 71.4, declined: false });
 
     responses.push(json(201, { id: 'CAP-2', status: 'DECLINED' }));
@@ -142,13 +143,20 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
 
   it('refundCapture sends amount and truncates note_to_payer to 255 chars', async () => {
     const pp = new PayPalPaymentAdapter('sandbox', 'cid', 'secret');
-    responses.push(token, json(201, { id: 'REF-1', amount: { value: '37.50' } }));
+    responses.push(
+      token,
+      json(201, { id: 'REF-1', amount: { value: '37.50' }, seller_payable_breakdown: { paypal_fee: { value: '1.65' } } }),
+    );
     const res = await pp.refundCapture({ captureId: 'CAP-1', amountUsd: 37.5, note: 'x'.repeat(300), requestId: 'refund:1' });
     expect(calls[1]!.url).toBe('https://api-m.sandbox.paypal.com/v2/payments/captures/CAP-1/refund');
     const sent = body(1);
     expect(sent.amount).toEqual({ currency_code: 'USD', value: '37.50' });
     expect((sent.note_to_payer as string).length).toBe(255);
-    expect(res).toMatchObject({ refundId: 'REF-1', refundedAmountUsd: 37.5 });
+    expect(calls[1]!.init.headers.prefer).toBe('return=representation');
+    expect(res).toMatchObject({ refundId: 'REF-1', refundedAmountUsd: 37.5, refundedFeeUsd: 1.65 });
+
+    responses.push(json(201, { id: 'REF-2', amount: { value: '10.00' } }));
+    expect((await pp.refundCapture({ captureId: 'C', amountUsd: 10, requestId: 'r2' })).refundedFeeUsd).toBeNull();
   });
 
   it('error mapping: 4xx permanent (except 429), 5xx/429 transient, OAuth failure transient', async () => {

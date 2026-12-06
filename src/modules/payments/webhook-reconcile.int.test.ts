@@ -218,14 +218,14 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
       webhook('PAYMENT.CAPTURE.REFUNDED', {
         id,
         amount: { value: amount },
-        seller_payable_breakdown: { total_refunded_amount: { value: total } },
+        seller_payable_breakdown: { total_refunded_amount: { value: total }, paypal_fee: { value: '2.20' } },
         links: [{ rel: 'up', href: 'https://api.paypal.com/v2/payments/captures/CAP-WH-R' }],
       });
     await refund('REF-1', '50.00', '50.00');
-    expect(await pay(payment.id)).toMatchObject({ status: 'PARTIALLY_REFUNDED', refundedAmount: '50.00' });
+    expect(await pay(payment.id)).toMatchObject({ status: 'PARTIALLY_REFUNDED', refundedAmount: '50.00', refundedFee: '2.20' });
     expect((await res(reservation.id)).depositStatus).toBe('PARTIALLY_REFUNDED');
     await refund('REF-2', '50.00', '100.00');
-    expect(await pay(payment.id)).toMatchObject({ status: 'REFUNDED', refundedAmount: '100.00' });
+    expect(await pay(payment.id)).toMatchObject({ status: 'REFUNDED', refundedAmount: '100.00', refundedFee: '4.40' });
     expect((await res(reservation.id)).depositStatus).toBe('REFUNDED');
   });
 

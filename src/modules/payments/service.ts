@@ -940,10 +940,15 @@ async function handleCaptureRefundedWebhook(
   if (!payment || !payment.capturedAmount) return false;
 
   const refundId = String(resource.id);
-  const total = moneyValue(
-    (resource.seller_payable_breakdown as { total_refunded_amount?: unknown } | undefined)
-      ?.total_refunded_amount,
-  );
+  const payable = resource.seller_payable_breakdown as
+    | { total_refunded_amount?: unknown; paypal_fee?: unknown }
+    | undefined;
+  const total = moneyValue(payable?.total_refunded_amount);
+  const thisFee = moneyValue(payable?.paypal_fee);
+  const prevFee = payment.refundedFee != null ? Number(payment.refundedFee) : null;
+  // Our own refund keeps the fee the outbox recorded; a PayPal-side refund adds its returned fee.
+  const refundedFee =
+    payment.refundId === refundId ? (prevFee ?? thisFee) : thisFee != null ? (prevFee ?? 0) + thisFee : prevFee;
   const thisRefund = moneyValue(resource.amount) ?? 0;
   const previous = Number(payment.refundedAmount ?? 0);
   // Our own refund (same refund id) is already counted; a PayPal-side refund adds on top.
@@ -955,6 +960,7 @@ async function handleCaptureRefundedWebhook(
       .set({
         status,
         refundedAmount: refunded.toFixed(2),
+        refundedFee: refundedFee != null ? refundedFee.toFixed(2) : null,
         ...(payment.refundId ? {} : { refundId }),
         refundedAt: payment.refundedAt ?? now,
         updatedAt: now,

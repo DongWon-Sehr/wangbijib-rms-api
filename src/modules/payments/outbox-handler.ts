@@ -283,9 +283,9 @@ export function createPayPalOutboxHandler(
       const remote = job.attempts > 1 ? (await paymentPort.getCapture({ captureId })).status : null;
       const alreadyRefunded = remote === 'REFUNDED' || (remote === 'PARTIALLY_REFUNDED' && !isFull);
       if (alreadyRefunded) await reconcileAudit(job, paymentId, `capture ${captureId} already ${remote}`);
-      const res: { refundId: string | null; refundedAmountUsd: number; raw?: Record<string, unknown> } =
+      const res: { refundId: string | null; refundedAmountUsd: number; refundedFeeUsd: number | null; raw?: Record<string, unknown> } =
         alreadyRefunded
-          ? { refundId: null, refundedAmountUsd: amountUsd }
+          ? { refundId: null, refundedAmountUsd: amountUsd, refundedFeeUsd: null }
           : await paymentPort.refundCapture({
               captureId,
               amountUsd,
@@ -302,6 +302,7 @@ export function createPayPalOutboxHandler(
               status: nextStatus,
               refundId: res.refundId,
               refundedAmount: res.refundedAmountUsd.toFixed(2),
+              ...(res.refundedFeeUsd != null ? { refundedFee: res.refundedFeeUsd.toFixed(2) } : {}),
               refundedAt: now,
               rawPayload: res.raw ?? null,
               updatedAt: now,
