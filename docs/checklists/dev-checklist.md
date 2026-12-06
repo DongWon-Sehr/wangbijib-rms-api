@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.52  
-**최근작성일:** 2026.12.06 10:40:08  
+**버전:** Draft 0.53  
+**최근작성일:** 2026.12.06 11:52:21  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -130,6 +130,7 @@
 - [x] 지점 이동(`POST /admin/reservations/:id/transfer`)
 - [x] 개인정보 마스킹
 - [ ] 직원 화면 노출 범위: 한 번이라도 `CONFIRMED` 가 된 예약(`STAFF_VISIBLE_STATUSES` = `CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 목록·검색·캘린더·중복 의심·Bell·반송 목록·통계에 노출, `PENDING_PAYMENT`·`EXPIRED`는 `status` 필터에서 무시하고 상세·수정·상태 변경·이동·읽음은 `404`, 관리자 취소는 `CONFIRMED`만. 캘린더 `bookedTeams`는 확정만, `GET /admin/slots/effective`는 임시 점유 계속 차감(reservation-api.md 6장) — 구현·테스트(`payments.int.test.ts`) 완료, 커밋 전(UI 검토 대기)
+- [x] 중복 의심 판정 수정: 방문 예정(오늘 KST 이후) `CONFIRMED` 끼리만, 마스킹 행·빈 이메일/전화 제외, `duplicatesOnly`·`duplicateCount`는 날짜 범위 무시 (레거시 이관 후 과거 재방문·빈 전화번호로 491건이 잡히던 문제, 로컬 기준 6건) — `admin-reservations.int.test.ts` ([reservation-api.md](../api/reservation-api.md) 6.4절)
 - [x] `openapi.json` 갱신 → console 2단계 착수
 
 ## 3. 알림 (Brevo 메일 · 텔레그램 · SSE)

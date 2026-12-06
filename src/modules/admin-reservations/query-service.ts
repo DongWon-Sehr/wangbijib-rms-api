@@ -28,7 +28,7 @@ import {
   type DerivedTelegramStatus,
 } from '../notifications/status-helper.js';
 import { loadEffectiveSlots } from '../slots/effective.js';
-import { toHHMM } from '../slots/policy.js';
+import { formatKstDate, toHHMM } from '../slots/policy.js';
 
 const TELEGRAM_FILTER_STATUSES = ['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED'] as const;
 const DEPOSIT_JOB_TYPES = ['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND'] as const;
@@ -83,19 +83,24 @@ function parseStaffStatusFilter(raw: string | undefined, fallback: readonly Rese
   return requested.length ? requested.filter(isStaffVisibleStatus) : [...fallback];
 }
 
-function buildDuplicateSuspectExpr(branchIds: string[]): SQL {
+// Upcoming CONFIRMED visits (KST today+) sharing an email or phone, as in the legacy admin: past visits of repeat
+// guests are not duplicates, and masked (anonymized) rows / empty legacy phones must never match each other.
+function buildDuplicateSuspectExpr(branchIds: string[], todayKst: string): SQL {
   const branchList = sql.join(
     branchIds.map((id) => sql`${id}::uuid`),
     sql`, `,
   );
-  return sql`(${reservations.status} = 'CONFIRMED' AND EXISTS (
+  return sql`(${reservations.status} = 'CONFIRMED' AND ${reservations.reservedDate} >= ${todayKst}
+    AND ${reservations.anonymizedAt} IS NULL AND EXISTS (
     SELECT 1 FROM reservations r2
     WHERE r2.id <> ${reservations.id}
       AND r2.branch_id IN (${branchList})
       AND r2.status = 'CONFIRMED'
+      AND r2.reserved_date >= ${todayKst}
+      AND r2.anonymized_at IS NULL
       AND (
-        lower(r2.guest_email) = lower(${reservations.guestEmail})
-        OR r2.guest_phone = ${reservations.guestPhone}
+        (${reservations.guestEmail} <> '' AND lower(r2.guest_email) = lower(${reservations.guestEmail}))
+        OR (${reservations.guestPhone} <> '' AND r2.guest_phone = ${reservations.guestPhone})
       )
   ))`;
 }
@@ -222,16 +227,18 @@ export async function listAdminReservations(
   }
 
   const conditions: SQL[] = [inArray(reservations.branchId, allowedBranches)];
+  // The duplicate chip/filter ignores the date range (it is already "upcoming visits"), like the legacy admin.
+  const dateConds: SQL[] = [];
 
   if (query.dateType === 'reserved') {
-    if (query.dateFrom) conditions.push(gte(reservations.reservedDate, query.dateFrom));
-    if (query.dateTo) conditions.push(lte(reservations.reservedDate, query.dateTo));
+    if (query.dateFrom) dateConds.push(gte(reservations.reservedDate, query.dateFrom));
+    if (query.dateTo) dateConds.push(lte(reservations.reservedDate, query.dateTo));
   } else {
     if (query.dateFrom) {
-      conditions.push(gte(reservations.createdAt, new Date(`${query.dateFrom}T00:00:00+09:00`)));
+      dateConds.push(gte(reservations.createdAt, new Date(`${query.dateFrom}T00:00:00+09:00`)));
     }
     if (query.dateTo) {
-      conditions.push(lte(reservations.createdAt, new Date(`${query.dateTo}T23:59:59.999+09:00`)));
+      dateConds.push(lte(reservations.createdAt, new Date(`${query.dateTo}T23:59:59.999+09:00`)));
     }
   }
 
@@ -283,11 +290,12 @@ export async function listAdminReservations(
     }
   }
 
-  const baseWhereClause = and(...conditions);
-  const dupExpr = buildDuplicateSuspectExpr(principal.branchIds);
+  const baseWhereClause = and(...conditions, ...dateConds);
+  const undatedWhereClause = and(...conditions);
+  const dupExpr = buildDuplicateSuspectExpr(principal.branchIds, formatKstDate(now));
   const bouncedExpr = buildBouncedExpr();
 
-  const rowConds: SQL[] = [baseWhereClause!];
+  const rowConds: SQL[] = [(query.duplicatesOnly ? undatedWhereClause : baseWhereClause)!];
   if (query.duplicatesOnly) rowConds.push(dupExpr);
   if (query.emailBounceStatus === 'BOUNCED') rowConds.push(bouncedExpr);
   const rowsWhereClause = and(...rowConds);
@@ -300,14 +308,19 @@ export async function listAdminReservations(
         : reservations.reservedAt;
   const orderExpr = query.sortOrder === 'asc' ? asc(sortCol) : desc(sortCol);
 
-  const [{ baseTotal, duplicateCount, bouncedCount }] = (await db
-    .select({
-      baseTotal: sql<number>`count(*)::int`,
-      duplicateCount: sql<number>`count(*) FILTER (WHERE ${dupExpr})::int`,
-      bouncedCount: sql<number>`count(*) FILTER (WHERE ${bouncedExpr})::int`,
-    })
-    .from(reservations)
-    .where(baseWhereClause)) as [{ baseTotal: number; duplicateCount: number; bouncedCount: number }];
+  const [[{ baseTotal, bouncedCount }], [{ duplicateCount }]] = (await Promise.all([
+    db
+      .select({
+        baseTotal: sql<number>`count(*)::int`,
+        bouncedCount: sql<number>`count(*) FILTER (WHERE ${bouncedExpr})::int`,
+      })
+      .from(reservations)
+      .where(baseWhereClause),
+    db
+      .select({ duplicateCount: sql<number>`count(*)::int` })
+      .from(reservations)
+      .where(and(undatedWhereClause, dupExpr)),
+  ])) as [[{ baseTotal: number; bouncedCount: number }], [{ duplicateCount: number }]];
 
   const total =
     query.duplicatesOnly && query.emailBounceStatus === 'BOUNCED'

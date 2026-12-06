@@ -22,6 +22,7 @@ import {
 } from '../../infra/db/schema/index.js';
 import { createAdminSession } from '../auth/session.js';
 import { seedDatabase } from '../branches/seed.js';
+import { addDaysYmd, formatKstDate } from '../slots/policy.js';
 
 describe('Admin reservation management APIs (PostgreSQL integration)', () => {
   let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
@@ -491,6 +492,60 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       .where(eq(activityLogs.action, 'RESERVATION_TRANSFER'));
     expect(logs.length).toBe(2);
   });
+  it('duplicate suspects: upcoming CONFIRMED only, ignores masked rows and empty phones; chip ignores the date range', async () => {
+    // The list query uses wall-clock "today" (KST), so dates are relative to it.
+    const today = formatKstDate(new Date());
+    const future = addDaysYmd(today, 20);
+    const past = addDaysYmd(today, -20);
+    const mk = async (code: string, date: string, email: string, phone: string, anonymized = false) => {
+      const [r] = await db
+        .insert(reservations)
+        .values({
+          reservationCode: code,
+          branchId: jongnoId,
+          reservedDate: date,
+          slotTime: '12:00:00',
+          reservedAt: new Date(`${date}T12:00:00+09:00`),
+          pax: 2,
+          guestName: `DupProbe ${code}`,
+          guestEmail: email,
+          guestPhone: phone,
+          status: 'CONFIRMED',
+          ...(anonymized ? { anonymizedAt: new Date() } : {}),
+        })
+        .returning();
+      return r!.id;
+    };
+    const a = await mk('WBJ-DUPAAA', future, 'same@example.com', '+14155550301');
+    const b = await mk('WBJ-DUPBBB', future, 'SAME@example.com', '+14155550302');
+    const c = await mk('WBJ-DUPCCC', future, 'c@example.com', '+14155550303');
+    const d = await mk('WBJ-DUPDDD', past, 'd@example.com', '+14155550303'); // same phone, past visit
+    const e = await mk('WBJ-DUPEEE', future, 'e@example.com', ''); // empty legacy phones
+    const f = await mk('WBJ-DUPFFF', future, 'f@example.com', '');
+    const g = await mk('WBJ-DUPGGG', future, 'masked@deleted.local', '', true);
+    const h = await mk('WBJ-DUPHHH', future, 'masked@deleted.local', '', true);
+
+    const list = async (extra = '') => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/reservations?search=DupProbe&pageSize=50${extra}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { data: Array<{ id: string; isDuplicateSuspect: boolean }>; meta: { duplicateCount: number } };
+    };
+    const all = await list('&dateType=reserved');
+    const flagged = new Set(all.data.filter((r) => r.isDuplicateSuspect).map((r) => r.id));
+    expect([a, b, c, d, e, f, g, h].map((id) => flagged.has(id))).toEqual([true, true, false, false, false, false, false, false]);
+
+    // A date range that excludes them all still counts and lists the upcoming duplicates.
+    const outside = await list('&dateType=created&dateFrom=2020-01-01&dateTo=2020-01-02');
+    expect(outside.meta.duplicateCount).toBe(2);
+    expect((await list('&dateType=created&dateFrom=2020-01-01&dateTo=2020-01-02&duplicatesOnly=true')).data.map((r) => r.id).sort()).toEqual(
+      [a, b].sort(),
+    );
+  });
+
   it('restores CANCELLED -> CONFIRMED (ADMIN + reason, slot re-check) and notifies customer + staff', async () => {
     clock.set('2026-12-20T00:00:00.000Z');
     await db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, jongnoId));
