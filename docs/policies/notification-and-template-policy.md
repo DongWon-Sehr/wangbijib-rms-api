@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.06 10:40:08  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.06 10:44:47  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -52,7 +52,7 @@
 
 | 출처 태그 | 보내는 곳 | 대상·요약 예시 |
 |---|---|---|
-| `[Github]` | GitHub Actions `deploy.yml`의 `notify` 작업 (dev·prod 배포 결과) | `[Github] ✅ API dev 배포 성공` / `[Github] ❌ API prod 배포 실패 (롤백 확인 필요)` + PR 제목 `(#번호)`(PR 링크) · `실행자: <계정> · <SHA>` · `실행 로그 보기` 링크 ([infrastructure.md](../architecture/infrastructure.md) 7.1절) |
+| `[Github]` | GitHub Actions `deploy.yml`의 `notify` 작업 (dev·prod 배포 결과) | `[Github] ✅ API dev 배포 성공` / `[Github] ❌ API prod 배포 실패 (롤백 확인 필요)` + PR 제목 `(#번호)`(`#번호`에만 PR 링크, 괄호 제외) · `실행자: <계정> · <SHA>` · `실행 로그 보기` 링크 ([infrastructure.md](../architecture/infrastructure.md) 7.1절) |
 | `[UptimeRobot]` | UptimeRobot 텔레그램 연동 (`/health` 다운·복구) | 메시지 본문은 UptimeRobot이 정한 형식이라 바꿀 수 없다. 대신 UptimeRobot 봇 이름으로 구분한다(선택 연동, 세팅 체크리스트) |
 | `[DEV]` | API 앱의 `DevGuardTelegramAdapter`가 `local`·`dev`에서 가로챈 앱 알림 (예약·보증금·`[업무]`·`[시스템]` 경보) | 운영과 같은 원본 메시지 앞에 `[DEV] ` 접두어만 붙인다(이미 `[DEV]`로 시작하면 그대로). 원래 대상 채널(`BRANCH`/`HQ`/`ALERT`)·환경 줄은 붙이지 않으므로 원래 대상은 `telegram_logs.target_type`으로 확인한다. 위 공통 형식(상태 이모지 줄)으로 감싸지 않는다 |
 
