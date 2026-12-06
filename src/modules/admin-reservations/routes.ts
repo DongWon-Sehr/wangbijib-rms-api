@@ -16,6 +16,7 @@ import {
   getAdminCalendar,
   getAdminReservationDetail,
   listAdminReservations,
+  listDuplicateGroups,
   markReservationRead,
 } from './query-service.js';
 import {
@@ -24,6 +25,8 @@ import {
   adminChangeStatusBodySchema,
   adminChangeStatusResponseSchema,
   adminCreateReservationBodySchema,
+  adminDuplicateGroupsQuerySchema,
+  adminDuplicateGroupsResponseSchema,
   adminListReservationsQuerySchema,
   adminListReservationsResponseSchema,
   adminReservationDetailResponseSchema,
@@ -134,6 +137,24 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
           : {}),
         ...(req.query.telegramStatus ? { telegramStatus: req.query.telegramStatus } : {}),
       });
+    },
+  );
+
+  app.get(
+    '/api/v1/admin/reservations/duplicate-groups',
+    {
+      schema: {
+        tags: ['admin-reservations'],
+        summary: 'Upcoming duplicate suspects grouped by shared email or phone (transitive)',
+        querystring: adminDuplicateGroupsQuerySchema,
+        response: { 200: adminDuplicateGroupsResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      const cfg = authCfg();
+      const principal = await authenticateAdminRequest(req, cfg, 'VIEWER');
+      reply.header('Cache-Control', 'no-store');
+      return listDuplicateGroups(cfg.db, principal, req.query);
     },
   );
 

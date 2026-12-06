@@ -431,6 +431,65 @@ export async function listAdminReservations(
   };
 }
 
+/** Legacy-style duplicate groups: upcoming duplicate suspects joined transitively by shared email or phone. */
+export async function listDuplicateGroups(
+  db: Db,
+  principal: AdminPrincipal,
+  query: { branchIds?: string | undefined; branchId?: string | undefined },
+) {
+  const allowed = new Set(resolveAllowedBranchFilter(principal, query.branchIds, query.branchId));
+  if (!allowed.size) return { data: [] };
+  // Group over every accessible branch so a pair split by the branch filter stays together.
+  const rows = await db
+    .select({ reservation: reservations, branchNameI18n: branches.nameI18n })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(
+      and(
+        inArray(reservations.branchId, principal.branchIds),
+        buildDuplicateSuspectExpr(principal.branchIds, formatKstDate(new Date())),
+      ),
+    )
+    .orderBy(asc(reservations.reservedAt), asc(reservations.createdAt))
+    .limit(2000); // shortcut: caps an abnormal flood of suspects; real counts are a handful
+
+  // Union-find over contact keys (same normalisation as buildDuplicateSuspectExpr).
+  const parent = rows.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+  const keyOwner = new Map<string, number>();
+  const keyCount = new Map<string, number>();
+  const keysOf = (r: typeof reservations.$inferSelect) => [
+    ...(r.guestEmail ? [`e:${r.guestEmail.toLowerCase()}`] : []),
+    ...(r.guestPhone ? [`p:${r.guestPhone}`] : []),
+  ];
+  rows.forEach(({ reservation }, i) => {
+    for (const k of keysOf(reservation)) {
+      keyCount.set(k, (keyCount.get(k) ?? 0) + 1);
+      const owner = keyOwner.get(k);
+      if (owner === undefined) keyOwner.set(k, i);
+      else parent[find(i)] = find(owner);
+    }
+  });
+  const groups = new Map<number, number[]>();
+  rows.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
+
+  const data = [];
+  for (const members of groups.values()) {
+    const rs = members.map((i) => rows[i]!);
+    if (rs.length < 2 || !rs.some((r) => allowed.has(r.reservation.branchId))) continue;
+    const shared = [...new Set(rs.flatMap((r) => keysOf(r.reservation)))].filter((k) => (keyCount.get(k) ?? 0) > 1);
+    data.push({
+      key: rs[0]!.reservation.id,
+      matchedEmails: [...new Set(rs.map((r) => r.reservation.guestEmail).filter((e) => shared.includes(`e:${e.toLowerCase()}`)))],
+      matchedPhones: shared.filter((k) => k.startsWith('p:')).map((k) => k.slice(2)),
+      reservations: rs.map((r) =>
+        formatAdminSummary(r.reservation, r.branchNameI18n.ko ?? r.branchNameI18n.en, false, true),
+      ),
+    });
+  }
+  return { data };
+}
+
 const maxIso = (ds: Array<Date | null>): string | null => {
   const ms = ds.filter((d): d is Date => d !== null).map((d) => d.getTime());
   return ms.length ? new Date(Math.max(...ms)).toISOString() : null;

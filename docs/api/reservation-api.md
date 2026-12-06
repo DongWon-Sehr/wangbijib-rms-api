@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.47  
-**최근작성일:** 2026.12.06 13:07:09  
+**버전:** Draft 0.48  
+**최근작성일:** 2026.12.06 13:16:11  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1009,6 +1009,15 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `emailBounceStatus`: 현재 `guestEmail`로 보낸 최신 `email_logs` 행이 `BOUNCED`이면 `BOUNCED`, 이전(다른) 주소에만 바운스가 있고 현재 주소에는 없으면 `CORRECTED`, 그 외 `NONE`.
   - `isDuplicateSuspect`: 이 행과 다른 행이 모두 `CONFIRMED`이고 방문일이 오늘(KST) 이후이며 개인정보 마스킹 전(`anonymized_at IS NULL`)일 때, 이메일(대소문자 무시) 또는 전화번호가 같으면 `true`. 빈 이메일·빈 전화번호는 일치로 보지 않는다(레거시 이관의 빈 전화번호, 마스킹 값 `masked@deleted.local`끼리 묶이는 것 방지). 비교 대상은 호출자 권한 지점. 지난 방문은 재방문 고객이므로 중복이 아니다(레거시 어드민과 같은 기준).
   - `telegramStatus`·`emailBounceStatus` 필터는 상관 서브쿼리로 구현한다 — `telegramStatus`는 `BRANCH`·`HQ` 타깃별 최신 `telegram_logs` 행(`DISTINCT ON (target_type)`, `idx_telegram_logs_res_created`)과 로그가 없을 때의 `TELEGRAM_SEND` outbox 작업(`idx_outbox_jobs_reservation`)으로 위 파생 규칙을 SQL에서 그대로 계산하고, `emailBounceStatus`는 `email_logs (reservation_id, recipient_email, created_at DESC)` 인덱스를 사용한다.
+
+### 6.4.1 `GET /admin/reservations/duplicate-groups`
+
+중복 의심 예약을 레거시 관리자 화면처럼 **그룹** 으로 묶어 반환한다(`VIEWER` 이상, 콘솔 `중복 의심` 칩의 기본 `그룹 보기`).
+
+- **대상:** `duplicatesOnly`와 같은 기준 — 권한 내 전 지점의 방문 예정(KST 오늘 이후) `CONFIRMED`, 익명화(`anonymized_at`)되지 않은 예약 중 다른 예약과 이메일(대소문자 무시, 빈 값 제외) 또는 전화번호(빈 값 제외)가 같은 건. 날짜·상태·검색 필터는 받지 않는다.
+- **그룹:** 이메일·전화번호 공유로 **이어지는** 예약을 한 그룹으로 묶는다(A와 B가 이메일, B와 C가 전화번호를 공유하면 A·B·C 한 그룹). 그룹 계산은 권한 내 전 지점 기준이며, `branchIds`(또는 `branchId`)는 선택 지점 예약이 하나라도 있는 그룹만 남기는 데 쓴다(다른 지점의 짝도 함께 표시).
+- **Query:** `branchIds`(콤마 구분, 선택), `branchId`(단일 별칭)
+- **Response `200 OK`:** `data[]` — `key`(그룹 첫 예약 ID), `matchedEmails[]`(그룹 안에서 2건 이상이 공유하는 이메일, 원문 표기), `matchedPhones[]`(공유 전화번호), `reservations[]`(6.4 목록 항목과 같은 형태, 방문 일시 오름차순; `isRead`는 `false` 고정, 이메일 반송·텔레그램 상태는 기본값). 그룹은 첫 방문 일시 순. 최대 2,000건까지 묶는다.
 
 ### 6.5 `GET /admin/reservations/:id`
 예약 본체와 함께 결제 이력(`payments[]`) 및 단일 활성 가승인 필드(`totalAuthorizedAmountUsd`, `depositExpiresAt`), 보증금 결제 작업 상태(`depositJobs[]`), 발송/바운스 이력(`emailLogs[]`), 텔레그램 발송 이력(`telegramLogs[]`)을 한 번에 반환한다. `isRead`는 로그인 사용자의 `reservation_reads` 기준으로 산출되며, `privateNotes`는 권한 등급 구분 없이 `ADMIN`·`MANAGER`·`VIEWER` 모두 열람 가능하다.
