@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.36  
-**최근작성일:** 2026.12.07 18:05:14  
+**버전:** Draft 0.37  
+**최근작성일:** 2026.12.07 18:23:16  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,7 +52,7 @@
 
 **최근 작업 (2026.12.07)**
 
-- 🔄 Step 4 카드 버튼만 표시 + 카드 발급 국가 플로팅 안내 (booking #42, `dev` 배포 · prod 대기): PayPal 로그인 버튼 제거(`fundingSource: 'card'`), 카드 폼이 펼쳐지면 국기 옆 `카드 발급 국가` 안내 표시(국가 기본값이 접속 IP로 잡히는 혼동 방지). PayPal 한국 판매자 계정은 한국 내 구매자(카드·계정) 결제가 정책상 막혀 있어 운영 `$2` 검증은 해외 카드로 해야 한다
+- 🔄 booking Step 3·4 화면 개선 (booking #42 · #43 · #44, `dev` 배포 · prod 대기 — 사용자 화면 확인 후 릴리스): Step 4 PayPal 로그인 버튼 제거(`fundingSource: 'card'`), 카드 폼이 펼쳐지면 국기 옆 `카드 발급 국가` 안내 표시(국가 기본값이 접속 IP로 잡히는 혼동 방지), 안내 뱃지·`남은 시간` 칸을 연한 호박색으로 변경, Step 3 제출 버튼은 Turnstile 토큰을 받은 뒤 활성화(대기 중 `보안 확인 중...`)·제출 중 전체 화면 로딩 안내. PayPal 한국 판매자 계정은 한국 내 구매자(카드·계정) 결제가 정책상 막혀 있어 운영 `$2` 검증은 해외 카드로 해야 한다
 - ✅ 첫 운영 배포: 3개 레포 `dev` → `main` 릴리스(api #76 · booking #37 · console #48) — prod `/health` 정상
 - ✅ 자동 메일 편집·전날 리마인더 (api #77 · console #49 → `dev`, api #78 · console #50 → prod): 자동 메일 10종 콘솔 편집(`ADMIN`, DB 단일 소스 `mail_templates.system_code` — 초기 문구는 시드 JSON, 배포 시 없는 행만 자동 삽입), 방문 전날 10:00 KST 리마인더 `VISIT_REMINDER`(매시 잡 `send-visit-reminders`), 직원 템플릿 `지점 변경 문의`는 `seed.js` 로 dev·prod 각 1회 추가 완료(환경별 메일 템플릿 11개) — console 편집기(Jodit, 프리셋 블록·표 행/열·제목 배지, 표 행 `값 없으면 숨김` 토글 + `숨김` 표시, placeholder 겹침 수정)
 - ✅ 고객당 방문 예정 예약 1건 제한 확대 (api #77 · console #49, dev·prod 배포): 관리자 생성·전화번호 수정·취소 복구·이메일 교정, 고객 이메일 변경 `409 ACTIVE_RESERVATION_EXISTS`, 레거시 CSV 이관 행 거부. 링크 재발송 메일은 예약 1건 기준(상세 표 + 관리 버튼), `[[reservation_list]]` 삭제, `data-if` 다중 변수(`a,b`)
