@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.58  
-**최근작성일:** 2026.12.07 09:13:52  
+**버전:** Draft 0.61  
+**최근작성일:** 2026.12.07 18:48:24  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,7 +20,7 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이어서 api #78 · console #50(자동 메일 편집·전날 리마인더·고객당 방문 예정 1건 제한). 현재 `dev`와 `main` 내용이 같다. 1~5단계 코드는 완료, 남은 일은 사용자 작업(PayPal Sandbox Void·수동 환불 확인, 운영 실결제 `$2` 검증, prod 백업 타이머·R2, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(운영 도메인·Elfsight 교체)이다.
+- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이어서 api #78 · console #50(자동 메일 편집·전날 리마인더·고객당 방문 예정 1건 제한). 이어서 booking #49(운영 릴리스, #42~#47: Step 4 카드 버튼만 표시·카드 발급 국가 안내·뱃지 색·자체 결제 버튼, Step 3 Turnstile 대기·제출 로딩·결제 버튼 문구). 현재 `dev`와 `main` 내용이 같다. 1~5단계 코드는 완료, 남은 일은 사용자 작업(PayPal Sandbox Void·수동 환불 확인, 운영 실결제 `$2` 검증, prod 백업 타이머·R2, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(운영 도메인·Elfsight 교체)이다.
 - **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션 `0001`~`0005` 적용). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
