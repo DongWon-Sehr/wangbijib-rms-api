@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.45  
-**최근작성일:** 2026.12.07 07:54:37  
+**버전:** Draft 0.46  
+**최근작성일:** 2026.12.07 09:13:52  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -279,7 +279,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `prod` 서버 `.env` | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명. 호스트 스크립트(`ops/backup-db.sh`)만 읽고 앱 코드는 읽지 않는다. `dev` VM은 백업하지 않으므로 비운다 (5.3절) |
 | `TELEGRAM_CHAT_ID_ALERT` | 서버 `.env` | 백업 실패·디스크·컨테이너 재시작 경보를 보낼 본사 알림 채널 Chat ID의 **호스트 스크립트용 사본** (앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
 | `BACKUP_AGE_PUBLIC_KEY` | `prod` 서버 `.env` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
-| `LEGACY_CSV_DIR` | 1회성 이관 컨테이너 (선택) | 레거시 시트별 CSV 디렉터리. 기본 `seed/legacy`, `prod` `migration` 서비스는 compose에서 `/app/seed/legacy`로 고정하므로 서버 `.env`에는 넣지 않아도 된다 (Google Sheets API 직접 연동 대신 CSV 내보내기 방식 — 서비스 계정 키 불필요) |
+| `LEGACY_CSV_DIR` | 1회성 이관 CLI (`.env` 항목 아님) | 레거시 시트별 CSV 디렉터리. CLI 기본값 `seed/legacy`, `prod` `migration` 서비스는 compose `environment`에서 `/app/seed/legacy`로 고정하므로 `.env`·`.env.example`에 두지 않는다 (Google Sheets API 직접 연동 대신 CSV 내보내기 방식 — 서비스 계정 키 불필요) |
 
 #### 텔레그램 채널 시드 파일 (`seed/telegram-channels.local.json`)
 
@@ -337,6 +337,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 | `ops/backup-db.sh` | `pg_dump`(`postgres-prod`, `--format=custom`) → `age` 공개키 암호화 → R2 `db/` 업로드, `.env`·`Caddyfile`·compose 파일 → `age` → R2 `dr-config/` 업로드 → 임시 디렉터리 삭제 (5.2절). 어느 단계든 실패하면 알림 채널에 `[시스템] 일일 백업 실패 (단계: config\|pg_dump\|dr-config\|upload, 종료 코드 N)` 경보. 환경변수 `BACKUP_LOCAL_DIR`를 주면 R2 대신 해당 디렉터리로 복사(테스트·수동 점검), `PG_SERVICE`로 대상 서비스 변경 가능 |
 | `ops/restore-db.sh` | 복구 검증 전용(운영자 맥, age 비밀키 필요): `--identity <비밀키> [--keep] <*.dump.age>` → 임시 `postgres:16-alpine` 컨테이너에 복호화·`pg_restore` → 테이블별 정확한 행 수·소요 시간 출력 → 컨테이너 삭제(`--keep`이면 유지). macOS 기본 bash 3.2 호환 |
 | `ops/check-host.sh` | 루트(`/`) 디스크 사용률 **80% 이상**, 메모리 사용률 **90% 이상** (`MemAvailable` 기준), compose 컨테이너 비정상 재시작(`RestartCount` 증가), `unhealthy` 컨테이너 감지 시 알림 채널에 `[시스템] 호스트 경고` 텔레그램 경보. 디스크·메모리·unhealthy는 상태에 **진입할 때 1회만** 보내고(해소 후 재진입 시 다시 발송) 재시작은 횟수가 늘 때마다 보낸다. 상태 파일은 `/opt/wangbijib/.state/check-host.state`, 기준값은 환경변수 `DISK_ALERT_PERCENT`·`MEM_ALERT_PERCENT`로 변경 가능 |
+| `ops/restart-api.sh` | `.env` 수정 반영용 API 재시작: `/opt/wangbijib/ops/restart-api.sh [--edit]` — `--edit`이면 `$EDITOR`(기본 `vi`)로 `.env`를 연 뒤, 실행 중인 이미지 태그 그대로 `api-<env>` 컨테이너를 `up -d --no-deps --force-recreate --wait`로 다시 만든다(`docker compose restart`는 `env_file`을 다시 읽지 않고, 서버 `.env`의 `API_<ENV>_TAG`는 배포된 태그보다 오래될 수 있음). Postgres·Caddy는 건드리지 않는다 |
 | `ops/lib.sh` | 공통 함수: `.env`에서 필요한 키만 읽기(파일을 `source`하지 않음), 텔레그램 `[시스템]` 경보 발송(`TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID_ALERT` 미설정 시 표준 오류에만 기록) |
 | `ops/install-systemd.sh` | `sudo /opt/wangbijib/ops/install-systemd.sh --env prod\|dev`: 유닛을 `/etc/systemd/system/`에 복사(`User=`는 sudo 사용자로 치환) → `daemon-reload` → 타이머 `enable --now`. `prod`는 백업 + 호스트 점검(없으면 `age` 설치), `dev`는 호스트 점검만. 재실행 안전 |
 | `ops/systemd/wangbijib-backup.{service,timer}`, `ops/systemd/wangbijib-check-host.{service,timer}` | 백업 매일 `04:00 Asia/Seoul`(`Persistent=true`, `prod` VM만 활성화), 호스트 점검 부팅 2분 후부터 **5분** 간격(`prod`·`dev` VM 모두). `Type=oneshot`, `User=ubuntu`(앱 사용자, docker 그룹) |

@@ -16,7 +16,6 @@ const envSchema = z.object({
   APP_SECRET: z.string().min(32),
   MANAGE_TOKEN_SECRET: z.string().min(32),
 
-  API_BASE_URL: z.url(),
   BOOKING_ORIGIN: z.url(),
   CONSOLE_ORIGIN: z.url(),
   COOKIE_DOMAIN: z.string().min(1),
@@ -43,7 +42,6 @@ const envSchema = z.object({
     .transform((v) => (v ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)),
   PAYMENT_TEST_DEPOSIT_USD: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().positive().default(2)),
 
-  EMAIL_PROVIDER: z.enum(['brevo']).default('brevo'),
   EMAIL_API_KEY: optional,
   EMAIL_FROM: z.string().min(1),
   EMAIL_REPLY_TO: z.email(),
