@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.57  
-**최근작성일:** 2026.12.07 07:54:27  
+**버전:** Draft 0.58  
+**최근작성일:** 2026.12.07 09:13:52  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -26,7 +26,7 @@
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
   - `console`: `https://dev-admin.wangbijib-restaurant.com` 배포(응답 확인 2026.12.05). DNS `dev-admin.` CNAME·Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
 - **prod 서버:** 아직 배포 안 함. 첫 `main` 릴리스 전에 prod `/opt/wangbijib/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록 필요([setup-checklist.md](setup-checklist.md)).
-- **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DB_HOST=localhost`, `DATABASE_URL=postgresql://…@localhost:5432/…`.
+- **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DATABASE_URL=postgresql://…@localhost:5432/…`.
 - **검증 명령:** `pnpm typecheck`, `pnpm test`(Testcontainers라 Docker 필요), `pnpm openapi:check`(API 스키마 변경 시 `pnpm openapi:export` 후 `openapi.json` 커밋), 스키마 변경 시 `pnpm db:generate --name <이름>`.
 - **배포:** `dev` 머지 시 `.github/workflows/deploy.yml`이 자동 배포, 결과는 텔레그램 테스트 채널로 알림. 서버 수동 작업은 Tailscale SSH(`ssh wangbijib-rms-dev-api`)로 `/opt/wangbijib`에서 `docker compose …`(`COMPOSE_FILE` 지정됨).
 - **열린 결정·후속 메모:**
