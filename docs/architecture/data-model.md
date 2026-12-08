@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.35  
-**최근작성일:** 2026.12.07 06:49:22  
+**버전:** Draft 0.36  
+**최근작성일:** 2026.12.08 17:34:03  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -302,7 +302,7 @@ erDiagram
 
 #### `mail_templates` — 직원 수동 메일 템플릿
 
-자동 발송 메일 10종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제·비활성화하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
+자동 발송 메일 10종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제하지 않는다. `is_active = false` 면 그 자동 메일을 발송하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|

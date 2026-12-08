@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.07 02:38:08  
+**버전:** Draft 0.22  
+**최근작성일:** 2026.12.08 11:46:23  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -91,7 +91,7 @@ sequenceDiagram
 ```
 
 1. **Step 3 (짧은 DB TX — 슬롯 선점):** 64-bit Advisory Lock 내에서 잔여 정원을 확인하고 `reservations`에 `status = 'PENDING_PAYMENT'`, `deposit_status = 'PENDING'`, `pending_expires_at = NOW() + INTERVAL '10 minutes'`를 INSERT 후 즉시 커밋한다.
-2. **Step 3.5 (TX 외부 — PayPal Order 생성 및 보상 만료 처리):** 커밋 직후 PayPal `Create Order` (`intent: "AUTHORIZE"`)를 호출한다. 성공 시 `reservation_payments`에 `payment_kind = 'INITIAL'`, `status = 'CREATED'`, `order_id`, `authorized_amount = deposit_amount`를 저장한다. **PayPal 호출이 실패하면 즉시 보상 트랜잭션으로 선점한 `reservations` 레코드를 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`로 전환** 하고 감사 로그(`RESERVATION_EXPIRE`)를 남겨 유령 슬롯 점유를 막은 뒤 `502 PAYMENT_PROVIDER_ERROR`를 반환한다. 예약 행은 삭제하지 않는다.
+2. **Step 3.5 (TX 외부 — PayPal Order 생성 및 보상 만료 처리):** 커밋 직후 PayPal `Create Order` (`intent: "AUTHORIZE"`)를 호출한다. 주문에는 고객 전화번호에서 뽑은 국가(`guest_country_code`, 2자리 ISO 코드일 때만)를 결제자 국가(`payer.address.country_code`)로 넣어 booking 카드 폼의 국가 선택이 그 국가로 열리게 한다(없으면 PayPal이 접속 IP 국가로 정함, 인원 증가 재승인 주문도 동일). 성공 시 `reservation_payments`에 `payment_kind = 'INITIAL'`, `status = 'CREATED'`, `order_id`, `authorized_amount = deposit_amount`를 저장한다. **PayPal 호출이 실패하면 즉시 보상 트랜잭션으로 선점한 `reservations` 레코드를 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`로 전환** 하고 감사 로그(`RESERVATION_EXPIRE`)를 남겨 유령 슬롯 점유를 막은 뒤 `502 PAYMENT_PROVIDER_ERROR`를 반환한다. 예약 행은 삭제하지 않는다.
 3. **Step 4 (고객 승인 완료 — `authorize`):** 고객이 10분 내에 PayPal JS SDK 승인을 마치면 `POST /public/reservations/:code/paypal/authorize`를 호출한다. 백엔드는 PayPal `Authorize Order`를 실행해 반환된 `authorizationId`, 승인 금액(`authorized_amount`), 통화(`USD`), 만료 시각(`expires_at = authorized_at + 29 days`)을 서버 측 산정 금액과 대조 검증한 뒤 `status = 'CONFIRMED'`, `deposit_status = 'AUTHORIZED'`, `pending_expires_at = NULL`로 확정한다.
 4. **Step 4' (서버 측 완결 — `CHECKOUT.ORDER.APPROVED` Webhook):** 고객이 PayPal 승인 직후 탭을 닫거나 네트워크가 끊겨 Step 4 호출이 도착하지 않으면, 고객은 결제를 마쳤다고 인식하는데 예약은 10분 뒤 `EXPIRED`가 되는 사고가 생긴다. 이를 막기 위해 백엔드는 `CHECKOUT.ORDER.APPROVED` Webhook 수신 시 해당 주문이 아직 확정 전(`PENDING_PAYMENT` 예약 또는 `CREATED` 상태 `INCREMENTAL` 주문)이고 TTL 이내이면 **Step 4와 동일한 authorize·검증·확정을 서버가 직접 수행** 하고 확정 메일을 발송한다. 클라이언트 경로와 Webhook 경로는 같은 `PayPal-Request-Id`(`auth:{paymentId}`)와 결제 행 상태 검사로 멱등하게 수렴하며, 늦게 도착한 쪽은 이미 확정된 결과(`200 OK`)를 그대로 반환한다.
 

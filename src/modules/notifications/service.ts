@@ -57,21 +57,26 @@ export interface NotificationRuntimeConfig {
 }
 
 /** The automatic mail's mail_templates row (seeded by the migrate step); null only if the seed is missing. */
+/**
+ * The automatic mail's template, or null when the row is missing or the mail is turned off in the console
+ * (mail_templates.is_active): callers skip the mail on null. `includeInactive` is for sends an admin asks for.
+ */
 export async function loadSystemTemplate(
   db: Pick<Db, 'select'>,
   code: SystemEmailTemplateCode,
+  opts: { includeInactive?: boolean } = {},
 ): Promise<{ subject: string; bodyHtml: string } | null> {
   const [row] = await db
-    .select({ subject: mailTemplates.subject, bodyHtml: mailTemplates.bodyHtml })
+    .select({ subject: mailTemplates.subject, bodyHtml: mailTemplates.bodyHtml, isActive: mailTemplates.isActive })
     .from(mailTemplates)
     .where(eq(mailTemplates.systemCode, code))
     .limit(1);
-  return row ?? null;
+  return row && (row.isActive || opts.includeInactive) ? { subject: row.subject, bodyHtml: row.bodyHtml } : null;
 }
 
 /** Admin-triggered sends fail loudly when the automatic mail row is missing. */
 async function requireSystemTemplate(db: Pick<Db, 'select'>, code: SystemEmailTemplateCode) {
-  const tpl = await loadSystemTemplate(db, code);
+  const tpl = await loadSystemTemplate(db, code, { includeInactive: true });
   if (!tpl) throw new NotFoundError(`Mail template ${code} is missing (run the migrate step).`);
   return tpl;
 }
@@ -130,8 +135,8 @@ export async function enqueueReservationEventNotifications(
       notes: reservation.notes,
     };
     const template = await loadSystemTemplate(db, input.emailTemplate);
-    // Never fail the domain transaction over a missing template row: skip the mail and log loudly instead.
-    if (!template) cfg.outbox.logger?.error({ code: input.emailTemplate }, 'automatic mail template missing; mail skipped');
+    // Never fail the domain transaction over a missing or turned-off template: skip the mail and log it instead.
+    if (!template) cfg.outbox.logger?.warn({ code: input.emailTemplate }, 'automatic mail template missing or turned off; mail skipped');
     const rendered = template && renderSystemEmail(input.emailTemplate, ctx, template);
     if (rendered) await enqueueOutboxJob(db, {
       jobType: 'EMAIL_SEND',

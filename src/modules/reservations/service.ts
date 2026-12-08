@@ -308,6 +308,7 @@ export async function createPublicReservation(
               requestId: created.reused
                 ? `order:${reservationId}:v${created.reservation.version}`
                 : `order:${reservationId}`,
+              payerCountryCode: guestCountryCode,
             });
             await db.transaction(async (tx) => {
               // Replaced order is abandoned: an unauthorized AUTHORIZE order holds no money, and a late

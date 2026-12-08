@@ -183,6 +183,18 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
     expect(await sendVisitRemindersJob(db, cfg)).toEqual({ sent: 0 });
 
     clock.set('2026-12-05T01:00:00Z');
+    // Turned off in the console: nothing is sent or claimed; switched back on, the same guest is still reminded.
+    const toggle = (isActive: boolean) =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/system-mail-templates/VISIT_REMINDER',
+        headers: { cookie: cookies.ADMIN, origin: CONSOLE_ORIGIN },
+        payload: { subject: 'Tomorrow: [[reservation_code]]', bodyHtml: '<p>Hi [[customer_name]]</p>', isActive },
+      });
+    expect((await toggle(false)).json().data.isActive).toBe(false);
+    expect(await sendVisitRemindersJob(db, cfg)).toEqual({ sent: 0 });
+    expect(await reminderJobs()).toHaveLength(0);
+    expect((await toggle(true)).json().data.isActive).toBe(true);
     expect(await sendVisitRemindersJob(db, cfg)).toEqual({ sent: 1 });
     expect(await sendVisitRemindersJob(db, cfg)).toEqual({ sent: 0 });
     const jobs = await reminderJobs();
