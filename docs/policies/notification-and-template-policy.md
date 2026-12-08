@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.28  
-**최근작성일:** 2026.12.07 07:11:01  
+**버전:** Draft 0.29  
+**최근작성일:** 2026.12.08 17:34:03  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -145,6 +145,7 @@
   - **자동 메일 코드 (10종):** `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `VISIT_REMINDER` (방문 전날 리마인더, 2절), `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED` (관리자 지점 이동 안내 — 새 지점·일시·인원, 새 예약번호, 새 관리 링크, 보증금 보유 시 "가승인은 새 예약으로 그대로 이전됨" 안내. 기존 관리 링크는 이동된 원래 예약 안내 화면만 표시)
   - **`PAYMENT_EXPIRED_VOIDED` 형식:** 예약이 만들어지지 않았음을 확정 메일과 헷갈리지 않게 보인다 — 제목 `⚠️ NOT Confirmed`, 맨 위 빨간 경고 상자("Your reservation was NOT made" + 카드 미청구·가승인 해제), 예약번호·예약 상세 표·관리 버튼 없음, 시도한 지점·일시는 본문 한 줄, `[[booking_url]]` 다시 예약하기(`Book Again`) 버튼. 결제 승인을 하지 않은 고객(가승인 없음)에게는 발송하지 않는다.
   - **고객 문구 원칙 (영문):** 결제 업계 용어·enum을 쓰지 않는다 — captured → "charged to your card", voided → "released", authorization hold → "temporary hold on your card". 결제되지 않은 가승인 해제에는 "refund"를 쓰지 않고 "You have not been charged."로 안내하며, "refund"는 청구된 금액을 돌려줄 때(`DEPOSIT_REFUNDED`)만 쓴다. `DEPOSIT_CAPTURED`는 "a cancellation fee of $50 USD (50% of your $100 USD deposit) has been charged to your card for reservation {code}. The remaining $50 USD hold has been released and will not be charged."(100%면 둘째 문장 생략; 템플릿 컨텍스트에 취소/노쇼 구분이 없어 노쇼도 "cancellation fee"로 안내). 상세 표의 보증금 라벨은 `Deposit`.
+  - **자동 발송 켜기·끄기:** 자동 메일 행도 `is_active` 를 쓴다(`ADMIN`, 콘솔 메일 템플릿 탭 `활성`). 꺼진 코드는 자동 발송을 오류 없이 건너뛰고, `VISIT_REMINDER` 잡은 예약을 선점하지 않고 끝낸다. 직원이 콘솔에서 직접 보내는 메일은 꺼져 있어도 발송한다.
   - **발송 이력:** `email_logs.system_template_code`에 코드를 기록하고 `email_logs.template_id`는 `NULL`로 둔다.
 - **직원 수동 템플릿 (DB):** `mail_templates` 의 `system_code IS NULL` 행이 지점 운영·고객 응대 목적의 직원 수동 템플릿이다(생성·수정·삭제·수동 발송 모두 이 행만 대상). 수동 발송 이력은 `email_logs.template_id`로 연결한다.
 - **대체 지점 필요 여부 명시 (`requires_alt_branch BOOLEAN`):** 대체 지점 선택 필수 여부는 명시적 DB 컬럼 **`requires_alt_branch BOOLEAN NOT NULL DEFAULT false`** 로 선언한다. `requires_alt_branch = true`인 템플릿 발송 시 `altBranchId`가 누락되면 `400 VALIDATION_ERROR`를 반환한다.
