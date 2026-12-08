@@ -79,7 +79,13 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
         ],
       }),
     );
-    const res = await pp.createOrder({ amountUsd: 150, referenceId: 'WBJ-ABC123', description: 'Deposit', requestId: 'req-1' });
+    const res = await pp.createOrder({
+      amountUsd: 150,
+      referenceId: 'WBJ-ABC123',
+      description: 'Deposit',
+      requestId: 'req-1',
+      payerCountryCode: 'US',
+    });
     expect(res.orderId).toBe('ORDER-1');
     expect(res.approvalUrl).toBe('https://www.sandbox.paypal.com/checkoutnow?token=ORDER-1');
     const sent = body(1);
@@ -90,6 +96,11 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
     ]);
     expect(calls[1]!.init.headers['PayPal-Request-Id']).toBe('req-1');
     expect(calls[1]!.init.headers.authorization).toBe('Bearer AT');
+    // The guest's phone country preselects the card form's billing country; 'UNKNOWN' is left to PayPal.
+    expect(sent.payer).toEqual({ address: { country_code: 'US' } });
+    responses.push(json(201, { id: 'ORDER-2' }));
+    await pp.createOrder({ amountUsd: 150, referenceId: 'r', description: 'd', requestId: 'req-2', payerCountryCode: 'UNKNOWN' });
+    expect(body(2).payer).toBeUndefined();
   });
 
   it('authorizeOrder maps the first authorization and rejects a response without one', async () => {
