@@ -4,7 +4,7 @@ import type { Db } from '../../infra/db/client.js';
 import { branches, reservations } from '../../infra/db/schema/index.js';
 import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
 import { triggerOutboxImmediate } from './outbox.js';
-import { enqueueReservationEventNotifications, type NotificationRuntimeConfig } from './service.js';
+import { enqueueReservationEventNotifications, loadSystemTemplate, type NotificationRuntimeConfig } from './service.js';
 
 // Not yet reminded for the current visit date (a changed date is eligible again).
 const notRemindedForVisit = or(
@@ -21,6 +21,8 @@ export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConf
   const now = cfg.outbox.clock.now();
   const today = formatKstDate(now);
   if (now < kstDateTimeToUtc(today, VISIT_REMINDER_KST_TIME)) return { sent: 0 };
+  // Turned off in the console: claim nothing, so switching it back on the same day still reminds tomorrow's guests.
+  if (!(await loadSystemTemplate(db, 'VISIT_REMINDER'))) return { sent: 0 };
 
   const due = await db
     .select({ reservation: reservations, branch: branches })

@@ -457,6 +457,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
           subject: z.string().min(1).max(200),
           bodyHtml: z.string().min(1).max(TEMPLATE_BODY_MAX),
           requiresAltBranch: z.boolean().default(false),
+          isActive: z.boolean().default(true),
         }),
       },
     },
@@ -567,11 +568,13 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     {
       schema: {
         tags: ['Admin Operations'],
-        summary: 'Save the subject/body of an automatic mail template (ADMIN)',
+        summary: 'Save the subject/body and on/off switch of an automatic mail template (ADMIN)',
         params: z.object({ code: z.enum(SYSTEM_EMAIL_TEMPLATE_CODES) }),
         body: z.object({
           subject: z.string().min(1).max(200),
           bodyHtml: z.string().min(1).max(TEMPLATE_BODY_MAX),
+          // false = this automatic mail is not sent (console switch); omitted = unchanged.
+          isActive: z.boolean().optional(),
         }),
       },
     },

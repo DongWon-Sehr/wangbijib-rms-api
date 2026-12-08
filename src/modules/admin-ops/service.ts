@@ -679,6 +679,7 @@ function systemTemplateView(code: SystemEmailTemplateCode, row: typeof mailTempl
     description: def.description,
     subject: row.subject,
     bodyHtml: row.bodyHtml,
+    isActive: row.isActive,
     updatedAt: row.updatedAt.toISOString(),
     variables: def.variables,
   };
@@ -688,12 +689,17 @@ export async function updateSystemMailTemplate(
   db: Db,
   principal: AdminPrincipal,
   code: SystemEmailTemplateCode,
-  input: { subject: string; bodyHtml: string },
+  input: { subject: string; bodyHtml: string; isActive?: boolean | undefined },
   clock: ClockPort,
 ) {
   const [row] = await db
     .update(mailTemplates)
-    .set({ subject: input.subject.trim(), bodyHtml: sanitizeTemplateHtml(input.bodyHtml), updatedAt: clock.now() })
+    .set({
+      subject: input.subject.trim(),
+      bodyHtml: sanitizeTemplateHtml(input.bodyHtml),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      updatedAt: clock.now(),
+    })
     .where(eq(mailTemplates.systemCode, code))
     .returning();
   if (!row) throw new NotFoundError('Mail template not found.');
@@ -706,6 +712,7 @@ export async function updateSystemMailTemplate(
     targetType: 'MAIL_TEMPLATE',
     targetId: row.id,
     targetSummary: `자동 메일 · ${SYSTEM_MAIL_TEMPLATES[code].name}`,
+    ...(input.isActive !== undefined ? { details: input.isActive ? 'Automatic sending: on' : 'Automatic sending: off' } : {}),
   });
   return systemTemplateView(code, row);
 }
@@ -731,6 +738,7 @@ export async function createMailTemplate(
     subject: string;
     bodyHtml: string;
     requiresAltBranch: boolean;
+    isActive?: boolean | undefined;
   },
 ) {
   const [row] = await db
@@ -740,7 +748,7 @@ export async function createMailTemplate(
       subject: input.subject.trim(),
       bodyHtml: sanitizeTemplateHtml(input.bodyHtml),
       requiresAltBranch: input.requiresAltBranch,
-      isActive: true,
+      isActive: input.isActive ?? true,
     })
     .returning();
   await writeActivityLog(db, {

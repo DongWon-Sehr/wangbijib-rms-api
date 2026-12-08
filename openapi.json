@@ -8511,6 +8511,10 @@
                   "requiresAltBranch": {
                     "default": false,
                     "type": "boolean"
+                  },
+                  "isActive": {
+                    "default": true,
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -8690,7 +8694,7 @@
     },
     "/api/v1/admin/system-mail-templates/{code}": {
       "put": {
-        "summary": "Save the subject/body of an automatic mail template (ADMIN)",
+        "summary": "Save the subject/body and on/off switch of an automatic mail template (ADMIN)",
         "tags": [
           "Admin Operations"
         ],
@@ -8710,6 +8714,9 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 100000
+                  },
+                  "isActive": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

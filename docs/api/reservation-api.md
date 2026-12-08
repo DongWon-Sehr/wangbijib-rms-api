@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.51  
-**최근작성일:** 2026.12.08 12:30:39  
+**버전:** Draft 0.52  
+**최근작성일:** 2026.12.08 17:34:03  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1624,7 +1624,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
 | `GET` | `/admin/mail-templates` | `VIEWER` | 수동 메일 템플릿 전체 조회 (`requiresAltBranch` 포함) |
-| `POST` | `/admin/mail-templates` | `MANAGER` | 수동 템플릿 생성 |
+| `POST` | `/admin/mail-templates` | `MANAGER` | 수동 템플릿 생성 (`isActive` 선택, 기본 `true`) |
 | `PATCH` | `/admin/mail-templates/:id` | `MANAGER` | 템플릿 이름(`templateName`)·제목·본문·`requiresAltBranch`·`enabled` 수정 |
 | `DELETE` | `/admin/mail-templates/:id` | `MANAGER` | 수동 템플릿 삭제 |
 | `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤100,000자, 선택 `systemCode`)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
@@ -1651,16 +1651,17 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 8.1.1 자동 메일 템플릿 (`/api/v1/admin/system-mail-templates/...`)
 
-자동 발송 메일 10종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고, 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
+자동 발송 메일 10종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고 `isActive` 로 켜고 끌 수 있으며(꺼진 자동 메일은 발송하지 않음), 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
 | `GET` | `/admin/system-mail-templates` | `VIEWER` | 자동 메일 10종 조회 (저장된 발송 값) |
-| `PUT` | `/admin/system-mail-templates/:code` | `ADMIN` | 제목(`subject` 1~200자)·본문(`bodyHtml` 1~100,000자) 저장. HTML은 수동 템플릿과 같이 정화. 알 수 없는 `code` 는 `400` |
+| `PUT` | `/admin/system-mail-templates/:code` | `ADMIN` | 제목(`subject` 1~200자)·본문(`bodyHtml` 1~100,000자) 저장. 선택 `isActive` (생략 시 유지)로 자동 발송을 켜고 끈다. HTML은 수동 템플릿과 같이 정화. 알 수 없는 `code` 는 `400` |
 | `GET` | `/admin/mail-template-presets` | `VIEWER` | 편집기 프리셋 블록 조회 `{ data: [{ key, name, html }] }` — `reservation_details`(예약 상세 표), `manage_button`(예약 관리 버튼). 인라인 변수가 든 **편집 가능한 HTML** 로, 자동 메일 시드 본문도 같은 HTML을 쓴다 |
 
-- **응답 항목:** `code`, `id` (`mail_templates` 행 id), `name`·`description` (한글 이름·발송 시점 설명), `subject`·`bodyHtml`, `updatedAt`, `variables[]` (허용 치환 변수). `PUT` 은 저장 후 같은 형태의 항목 1개를 `{ "data": {...} }` 로 반환한다.
-- **감사 로그:** `SYSTEM_MAIL_TEMPLATE_UPDATE` (`target_type = 'MAIL_TEMPLATE'`, `target_id` = 행 id, `target_summary` = `자동 메일 · <이름>`).
+- **응답 항목:** `code`, `id` (`mail_templates` 행 id), `name`·`description` (한글 이름·발송 시점 설명), `subject`·`bodyHtml`, `isActive`, `updatedAt`, `variables[]` (허용 치환 변수). `PUT` 은 저장 후 같은 형태의 항목 1개를 `{ "data": {...} }` 로 반환한다.
+- **`isActive = false`:** 그 코드의 자동 발송을 오류 없이 건너뛴다(경고 로그만 남김). `VISIT_REMINDER` 는 예약을 선점하지 않고 끝내므로 다시 켜면 그 뒤 실행에서 발송한다. 직원이 콘솔에서 직접 보내는 메일(확정 메일 재발송 등)은 꺼져 있어도 발송한다.
+- **감사 로그:** `SYSTEM_MAIL_TEMPLATE_UPDATE` (`isActive` 를 보내면 `details` 에 `Automatic sending: on|off`, `target_type = 'MAIL_TEMPLATE'`, `target_id` = 행 id, `target_summary` = `자동 메일 · <이름>`).
 
 **`GET /admin/system-mail-templates` Response `200 OK`**
 ```json
@@ -1673,6 +1674,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
       "description": "방문 전날 10:00 KST부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. ...",
       "subject": "[Wangbijib] See You Tomorrow! Reservation Reminder ([[reservation_code]])",
       "bodyHtml": "<h2 ...>See You Tomorrow</h2>\n<p ...>Dear [[customer_name]], ...</p>\n<table ...>...<tr data-if=\"notes\">...</tr></tbody></table>\n<p data-if=\"manage_url\" ...><a href=\"[[manage_url]]\" ...>Manage / Modify Reservation</a></p>",
+      "isActive": true,
       "updatedAt": "2026-12-07T01:00:00.000Z",
       "variables": ["customer_name", "pax", "reservation_code", "...", "release_amount"]
     }
