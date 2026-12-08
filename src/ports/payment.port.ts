@@ -35,6 +35,8 @@ export interface PaymentProviderPort {
     referenceId: string;
     description: string;
     requestId: string;
+    /** ISO 3166-1 alpha-2 from the guest's phone; preselects the card form's billing country (default: buyer IP). */
+    payerCountryCode?: string;
   }): Promise<CreateOrderResult>;
 
   authorizeOrder(input: { orderId: string; requestId: string }): Promise<AuthorizeOrderResult>;

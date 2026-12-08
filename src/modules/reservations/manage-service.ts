@@ -436,6 +436,7 @@ async function createReauthorizationOrder(
       referenceId: r.reservationCode,
       description: `Wangbijib ${b.nameI18n.en} Deposit (${plan.pendingChanges.pax} guests)`,
       requestId: `order-inc:${r.id}:${randomUUID()}`,
+      payerCountryCode: r.guestCountryCode,
     });
   } catch {
     throw new DomainError(

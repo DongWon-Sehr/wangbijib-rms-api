@@ -83,6 +83,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     referenceId: string;
     description: string;
     requestId: string;
+    payerCountryCode?: string;
   }): Promise<CreateOrderResult> {
     const data = await this.call<{
       id: string;
@@ -95,6 +96,10 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
         application_context: {
           shipping_preference: 'NO_SHIPPING',
         },
+        // Skipped for 'UNKNOWN' (unparseable phone): PayPal then falls back to the buyer's IP country.
+        ...(/^[A-Z]{2}$/.test(input.payerCountryCode ?? '')
+          ? { payer: { address: { country_code: input.payerCountryCode } } }
+          : {}),
         purchase_units: [
           {
             reference_id: input.referenceId,
@@ -287,6 +292,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     referenceId: string;
     description: string;
     requestId: string;
+    payerCountryCode?: string;
   }): Promise<CreateOrderResult> {
     if (this.failNext) {
       const err = this.failNext;
