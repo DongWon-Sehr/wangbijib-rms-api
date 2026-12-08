@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { InjectOptions, LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
-import { outboxJobs } from '../db/schema/index.js';
+import { activityLogs, outboxJobs } from '../db/schema/index.js';
 import {
   bookingSession,
   CONSOLE_ORIGIN,
@@ -249,6 +249,10 @@ describe('Route rate limits (reservation-api.md 11.2, PostgreSQL integration)', 
     h.clock.set(new Date(saved.getTime() + 3 * MIN));
     expect((await resend(freshIp())).statusCode).toBe(200);
     expect(await countResends()).toBe(2);
+    // One audit entry per mail actually queued (cooldown repeats leave none).
+    const audits = (await h.db.select().from(activityLogs)).filter((a) => a.action === 'MANAGE_LINK_RESEND');
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({ actorType: 'GUEST', actorEmail: email, targetType: 'RESERVATION' });
 
     expect((await resend(freshIp())).statusCode).toBe(200);
     expect((await resend(freshIp())).statusCode).toBe(200);

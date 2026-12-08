@@ -2,7 +2,7 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.51  
+**버전:** Draft 0.52  
 **최근작성일:** 2026.12.08 17:34:03  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
@@ -601,7 +601,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
 ### 4.9 `POST /public/manage/resend-link`
-예약번호 없이 **이메일만으로 관리 링크를 복구** 한다. 해당 이메일(정규화: 소문자·trim)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 `PENDING_PAYMENT` + `pending_expires_at > NOW()` — 4.3절 1건 제한과 동일 정의) 을 예약 상세와 **현재 유효한 관리 링크(관리 버튼)** 로 **그 이메일 주소로만** 발송한다(자동 메일 `MANAGE_LINK_RESEND`). 결과가 항상 같은 중립 응답이고 3분 쿨다운·Rate Limit으로 중복 발송을 막으므로 `Idempotency-Key`는 사용하지 않는다.
+예약번호 없이 **이메일만으로 관리 링크를 복구** 한다. 해당 이메일(정규화: 소문자·trim)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 `PENDING_PAYMENT` + `pending_expires_at > NOW()` — 4.3절 1건 제한과 동일 정의) 을 예약 상세와 **현재 유효한 관리 링크(관리 버튼)** 로 **그 이메일 주소로만** 발송한다(자동 메일 `MANAGE_LINK_RESEND`). 결과가 항상 같은 중립 응답이고 3분 쿨다운·Rate Limit으로 중복 발송을 막으므로 `Idempotency-Key`는 사용하지 않는다. 메일을 실제로 발송 대기열에 넣은 경우에만 감사 로그(`activity_logs`)에 `MANAGE_LINK_RESEND`(`actor_type = GUEST`, 대상 예약, 요청 IP)를 남긴다. 일치하는 예약이 없거나 쿨다운으로 발송하지 않은 요청은 남기지 않는다.
 - **무효화 없음 (DoS 방지):** 관리 토큰은 `HMAC(MANAGE_TOKEN_SECRET, id:manage_token_version)`으로 재계산되므로 재발송이 기존 링크를 무효화하지 않는다(버전 변경 없음). 제3자가 반복 요청해도 정상 사용자의 링크는 유지되며, 메일은 요청한 이메일 주소로만 발송된다. 동일 이메일 재발송은 3분 쿨다운을 적용한다.
 - **계정 열거(Enumeration) 방지:** 일치 예약 유무와 무관하게 항상 동일한 `200 OK` 중립 메시지를 반환한다.
 
