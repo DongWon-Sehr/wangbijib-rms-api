@@ -703,17 +703,30 @@ export async function resendManageLinks(
       logoUrl: brandLogoUrl(base),
       bookingUrl: base,
     }, template);
-    if (rendered) await enqueueOutboxJob(deps.db, {
-      jobType: 'EMAIL_SEND',
-      reservationId: first.id,
-      payload: {
-        to: normalizedEmail,
-        subject: rendered.subject,
-        html: rendered.html,
-        systemTemplateCode: 'MANAGE_LINK_RESEND',
-        tags: ['MANAGE_LINK_RESEND'],
-      },
-    });
+    if (rendered) {
+      await enqueueOutboxJob(deps.db, {
+        jobType: 'EMAIL_SEND',
+        reservationId: first.id,
+        payload: {
+          to: normalizedEmail,
+          subject: rendered.subject,
+          html: rendered.html,
+          systemTemplateCode: 'MANAGE_LINK_RESEND',
+          tags: ['MANAGE_LINK_RESEND'],
+        },
+      });
+      // Logged only when a mail is actually queued: no entry for unknown emails or cooldown repeats.
+      await writeActivityLog(deps.db, {
+        actorType: 'GUEST',
+        actorEmail: normalizedEmail,
+        actorName: first.guestName,
+        action: 'MANAGE_LINK_RESEND',
+        targetType: 'RESERVATION',
+        targetId: first.id,
+        targetSummary: reservationSummary(first),
+        details: 'Guest requested the manage link email again',
+      });
+    }
     triggerOutboxImmediate(deps.notifications.outbox);
   }
 
