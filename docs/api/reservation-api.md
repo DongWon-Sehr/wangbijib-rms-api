@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.53  
-**최근작성일:** 2026.12.13 22:56:41  
+**버전:** Draft 0.54  
+**최근작성일:** 2026.12.13 23:38:44  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -142,12 +142,13 @@
 
 ### `GET /health`
 - **인증:** 없음 (Public)
-- **용도:** API 프로세스 및 PostgreSQL 연결 상태 점검 (배포 후 검증 및 UptimeRobot 모니터링)
+- **용도:** API 프로세스 및 PostgreSQL 연결 상태 점검 (배포 후 검증 및 UptimeRobot 모니터링), 배포된 API 앱 버전 확인(`version` — `package.json` 의 `version`, 콘솔 로고 옆 버전 표기의 툴팁에 사용)
 
 **Response `200 OK`**
 ```json
 {
   "data": {
+    "version": "0.2.0",
     "status": "ok",
     "db": "connected",
     "timestamp": "2026-11-30T06:04:15.000Z"

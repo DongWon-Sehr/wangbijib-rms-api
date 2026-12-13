@@ -21,7 +21,7 @@ describe('GET /health', () => {
   it('returns 200 when the DB is reachable', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
-    expect(res.json().data).toMatchObject({ status: 'ok', db: 'connected' });
+    expect(res.json().data).toMatchObject({ status: 'ok', db: 'connected', version: expect.stringMatching(/^\d+\.\d+\.\d+$/) });
   });
 
   it('returns 503 when the DB check fails or throws', async () => {
