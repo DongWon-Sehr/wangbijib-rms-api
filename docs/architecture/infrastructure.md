@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.49  
-**최근작성일:** 2026.12.14 01:27:10  
+**버전:** Draft 0.50  
+**최근작성일:** 2026.12.14 08:34:28  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -115,7 +115,7 @@ flowchart LR
 | Root Directory | `/` (레포 루트) | `/` (레포 루트) |
 | Build Command | `pnpm build` (또는 `npm run build`) | `pnpm build` (또는 `npm run build`) |
 | Build Output Directory | `dist` | `dist` |
-| 주요 환경변수 (Prod / Dev 분리) | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_PAYPAL_CLIENT_ID` (Live / Sandbox), `VITE_TURNSTILE_SITE_KEY`, `VITE_OFFICIAL_SITE_URL` | `VITE_APP_ENV` (`prod` / `dev`), `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_BOOKING_URL` (`booking.` / `dev-booking.`) |
+| 주요 환경변수 (Prod / Dev 분리) | `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_PAYPAL_CLIENT_ID` (Live / Sandbox), `VITE_STRIPE_PUBLISHABLE_KEY` (Stripe 사용 시), `VITE_TURNSTILE_SITE_KEY`, `VITE_OFFICIAL_SITE_URL` | `VITE_APP_ENV` (`prod` / `dev`), `VITE_API_BASE_URL` (`api.` / `dev-api.`), `VITE_BOOKING_URL` (`booking.` / `dev-booking.`) |
 | 배포 트리거 | `main` → Prod 자동 배포, `dev` → Dev 자동 배포 (PR Preview 활성화) | `main` → Prod 자동 배포, `dev` → Dev 자동 배포 (PR Preview 활성화) |
 
 - 관리자 콘솔의 Google·Kakao OAuth 로그인은 백엔드 시작 엔드포인트(`GET /api/v1/admin/auth/oauth/:provider/start`, `provider`: `google`·`kakao`)로 위임하므로 프론트엔드에 OAuth Client ID 환경변수를 두지 않는다.

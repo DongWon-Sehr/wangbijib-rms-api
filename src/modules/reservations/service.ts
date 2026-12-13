@@ -26,6 +26,7 @@ import {
 } from '../notifications/service.js';
 import { triggerOutboxImmediate } from '../notifications/outbox.js';
 import { calcDepositUsd, type PaymentTestDeposit } from '../payments/policy.js';
+import { checkout, pickCheckoutProvider } from '../payments/providers.js';
 import { assertAvailabilityPreconditions } from '../slots/policy.js';
 import {
   assertSlotBookable,
@@ -79,6 +80,8 @@ export async function createPublicReservation(
   const slotTimeSec = `${body.slotTime}:00`;
   const now = clock.now();
   const resumeId = verifyPendingToken(deps.appSecret, body.resumePendingToken);
+  // A provider that is switched off is refused before anything is held.
+  if (body.paymentProvider) await pickCheckoutProvider(db, body.paymentProvider);
 
   // Run idempotency BEFORE Turnstile verification so network retries return the cached 201 without re-verifying single-use tokens.
   const result = await runIdempotent<CreatePublicReservationResponse>({
@@ -281,7 +284,9 @@ export async function createPublicReservation(
         }
         try {
           const reservationId = created.reservation.id;
-          let orderId: string | null = null;
+          const provider = await pickCheckoutProvider(db, body.paymentProvider);
+          if (!provider) throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'No payment provider is enabled.');
+          let order: { orderId: string; clientSecret?: string } | null = null;
           if (created.reused) {
             const [current] = await db
               .select()
@@ -295,12 +300,14 @@ export async function createPublicReservation(
               )
               .orderBy(desc(reservationPayments.createdAt))
               .limit(1);
-            if (current?.orderId && Number(current.authorizedAmount) === created.depositUsd) {
-              orderId = current.orderId;
+            // A Stripe hold is not reused: its client secret is never stored, so a resume opens a new one.
+            if (current?.orderId && current.provider === 'paypal' && provider === 'paypal' && Number(current.authorizedAmount) === created.depositUsd) {
+              order = { orderId: current.orderId };
             }
           }
-          if (!orderId) {
-            const order = await deps.payment.createOrder({
+          if (!order) {
+            const opened = await deps.payment.createOrder({
+              provider,
               amountUsd: created.depositUsd,
               referenceId: created.reservation.reservationCode,
               description: `Wangbijib ${created.branch.nameI18n.en} Deposit (${body.pax} guests)`,
@@ -325,17 +332,17 @@ export async function createPublicReservation(
                 );
               await tx.insert(reservationPayments).values({
                 reservationId,
-                provider: 'paypal',
+                provider,
                 paymentKind: 'INITIAL',
-                orderId: order.orderId,
+                orderId: opened.orderId,
                 authorizedAmount: created.depositUsd.toFixed(2),
                 currency: 'USD',
                 status: 'CREATED',
                 pendingExpiresAt: created.pendingExpiresAt,
-                rawPayload: order.raw ?? null,
+                rawPayload: opened.raw ?? null,
               });
             });
-            orderId = order.orderId;
+            order = opened;
           }
           return {
             status: 201,
@@ -346,11 +353,7 @@ export async function createPublicReservation(
                 depositStatus: 'PENDING',
                 depositAmountUsd: created.depositUsd,
                 paymentExpiresAt: created.pendingExpiresAt!.toISOString(),
-                paypal: {
-                  orderId,
-                  currency: 'USD',
-                  amount: created.depositUsd.toFixed(2),
-                },
+                ...checkout(provider, order, created.depositUsd.toFixed(2)),
                 pendingToken: issuePendingToken(deps.appSecret, reservationId),
               },
             },
@@ -372,13 +375,13 @@ export async function createPublicReservation(
             targetType: 'RESERVATION',
             targetId: created.reservation.id,
             targetSummary: created.reservation.reservationCode,
-            details: `PayPal Create Order failed: ${err instanceof Error ? err.message : String(err)}`,
+            details: `Create order failed: ${err instanceof Error ? err.message : String(err)}`,
             status: 'FAILURE',
           });
           throw new DomainError(
             502,
             'PAYMENT_PROVIDER_ERROR',
-            'Failed to initialize PayPal deposit checkout. Please try again.',
+            'Failed to initialize deposit checkout. Please try again.',
           );
         }
       }
@@ -404,6 +407,7 @@ export async function createPublicReservation(
             depositAmountUsd: 0,
             paymentExpiresAt: null,
             paypal: null,
+            stripe: null,
             pendingToken: null,
           },
         },

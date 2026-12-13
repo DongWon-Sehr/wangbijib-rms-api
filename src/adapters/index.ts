@@ -9,6 +9,8 @@ import { SystemClockAdapter } from './clock/system-clock.adapter.js';
 import { BrevoEmailAdapter, DevGuardEmailAdapter } from './email/brevo.adapter.js';
 import { HttpOAuthAdapter } from './oauth/oauth.adapter.js';
 import { FakePaymentAdapter, PayPalPaymentAdapter } from './paypal/paypal.adapter.js';
+import { RoutingPaymentAdapter } from './payment-router.js';
+import { StripePaymentAdapter } from './stripe/stripe.adapter.js';
 import { DevGuardTelegramAdapter, TelegramBotAdapter } from './telegram/telegram.adapter.js';
 import { BypassBotProtectionAdapter, TurnstileAdapter } from './turnstile/turnstile.adapter.js';
 
@@ -19,6 +21,8 @@ export interface AppAdapters {
   email: EmailProviderPort;
   telegram: TelegramNotifierPort;
   payment: PaymentProviderPort;
+  /** Connection check per provider whose keys are set; absent = not configured. Default: PayPal only, no check. */
+  paymentChecks?: Partial<Record<'paypal' | 'stripe', () => Promise<void>>>;
 }
 
 // Fail-closed adapter for dev/prod if TURNSTILE_SECRET_KEY is unset.
@@ -54,10 +58,25 @@ export function createAdapters(env: Env): AppAdapters {
       ? rawTelegram
       : new DevGuardTelegramAdapter(rawTelegram, env.TELEGRAM_CHAT_ID_TEST);
 
-  const payment: PaymentProviderPort =
+  const paypal =
     env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET
       ? new PayPalPaymentAdapter(env.PAYPAL_ENV, env.PAYPAL_CLIENT_ID, env.PAYPAL_CLIENT_SECRET)
-      : new FakePaymentAdapter();
+      : null;
+  const stripe = env.STRIPE_SECRET_KEY ? new StripePaymentAdapter(env.STRIPE_SECRET_KEY) : null;
+  const primary: PaymentProviderPort = paypal ?? new FakePaymentAdapter();
+  const payment: PaymentProviderPort = new RoutingPaymentAdapter(primary, stripe);
 
-  return { clock, botProtection, oauth, email, telegram, payment };
+  return {
+    clock,
+    botProtection,
+    oauth,
+    email,
+    telegram,
+    payment,
+    paymentChecks: {
+      // Without PayPal keys (local) the fake adapter stands in and always passes.
+      paypal: paypal ? () => paypal.checkConnection() : async () => {},
+      ...(stripe ? { stripe: () => stripe.checkConnection() } : {}),
+    },
+  };
 }

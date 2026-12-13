@@ -337,9 +337,20 @@ describe('DevGuard adapters and createAdapters wiring', () => {
     expect(dev.telegram).toBeInstanceOf(DevGuardTelegramAdapter);
   });
 
-  it('createAdapters: PayPal adapter only with both client id and secret, otherwise the fake', () => {
-    expect(createAdapters(env({})).payment).toBeInstanceOf(FakePaymentAdapter);
-    expect(createAdapters(env({ PAYPAL_CLIENT_ID: 'id' })).payment).toBeInstanceOf(FakePaymentAdapter);
-    expect(createAdapters(env({ PAYPAL_CLIENT_ID: 'id', PAYPAL_CLIENT_SECRET: 's' })).payment).toBeInstanceOf(PayPalPaymentAdapter);
+  it('createAdapters: PayPal needs both client id and secret (else the fake); Stripe is configured only with its secret key', async () => {
+    const order = { amountUsd: 1, referenceId: 'r', description: 'd', requestId: 'q' };
+    // No PayPal keys: the fake answers without any network call (fetch is stubbed to throw).
+    expect((await createAdapters(env({})).payment.createOrder(order)).orderId).toContain('FAKE-ORDER');
+    expect((await createAdapters(env({ PAYPAL_CLIENT_ID: 'id' })).payment.createOrder(order)).orderId).toContain('FAKE-ORDER');
+    responses.push(json(200, { access_token: 'AT', expires_in: 3600 }), json(201, { id: 'O1' }));
+    await createAdapters(env({ PAYPAL_CLIENT_ID: 'id', PAYPAL_CLIENT_SECRET: 's' })).payment.createOrder(order);
+    expect(calls[0]!.url).toContain('paypal.com/v1/oauth2/token');
+
+    expect(Object.keys(createAdapters(env({})).paymentChecks!)).toEqual(['paypal']);
+    await expect(createAdapters(env({})).payment.createOrder({ ...order, provider: 'stripe' })).rejects.toThrow('Stripe is not configured');
+    const withStripe = createAdapters(env({ STRIPE_SECRET_KEY: 'sk_test_x' }));
+    responses.push(json(200, { object: 'balance' }));
+    await withStripe.paymentChecks!.stripe!();
+    expect(calls.at(-1)!.url).toBe('https://api.stripe.com/v1/balance');
   });
 });
