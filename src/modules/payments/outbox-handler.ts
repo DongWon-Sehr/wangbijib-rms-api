@@ -10,6 +10,7 @@ import {
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { ExternalProviderError } from '../../ports/email.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { sendSystemAlertTelegram, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
 import { DEPOSIT_STATUS_KO } from '../notifications/templates.js';
@@ -191,12 +192,27 @@ export function createPayPalOutboxHandler(
         return;
       }
 
-      const res = await paymentPort.captureAuthorization({
-        authorizationId,
-        amountUsd,
-        finalCapture: true,
-        requestId: job.requestKey,
-      });
+      let res: Awaited<ReturnType<PaymentProviderPort['captureAuthorization']>>;
+      try {
+        res = await paymentPort.captureAuthorization({
+          authorizationId,
+          amountUsd,
+          finalCapture: true,
+          requestId: job.requestKey,
+        });
+      } catch (err) {
+        // 422 = PayPal refused the capture itself. A hold that is gone is reconciled; a card/payer refusal is a
+        // final decline (payment policy 4.6.0). Any other 4xx is our request or credentials: stays DEAD + alert.
+        if (!(err instanceof ExternalProviderError) || err.httpStatus !== 422) throw err;
+        const status = (await paymentPort.getAuthorization({ authorizationId })).status;
+        if (status === 'VOIDED' || status === 'EXPIRED') {
+          await markPayment(job, paymentId, status, false);
+          await alertMismatch(job, paymentId, `capture requested but authorization ${authorizationId} is ${status}`);
+          return;
+        }
+        if (!/INSTRUMENT_DECLINED|PAYER_CANNOT_PAY|TRANSACTION_REFUSED|PAYMENT_DENIED/.test(err.message)) throw err;
+        res = { captureId: '', capturedAmountUsd: 0, paypalFeeUsd: null, netAmountUsd: null, declined: true, raw: { error: err.message } };
+      }
 
       if (res.declined) {
         await db.transaction(async (tx) => {

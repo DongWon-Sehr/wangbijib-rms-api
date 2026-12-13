@@ -96,7 +96,7 @@ describe('BypassBotProtectionAdapter and createAdapters env policy', () => {
       loadEnv({
         ...fixtureEnvSource,
         APP_ENV: 'prod',
-        PAYPAL_WEBHOOK_ID: 'wh',
+        PAYPAL_CLIENT_ID: 'c', PAYPAL_CLIENT_SECRET: 'cs', PAYPAL_WEBHOOK_ID: 'wh',
         EMAIL_API_KEY: 'ek',
         EMAIL_WEBHOOK_SECRET: 'whs',
         TELEGRAM_BOT_TOKEN: 'tg',
