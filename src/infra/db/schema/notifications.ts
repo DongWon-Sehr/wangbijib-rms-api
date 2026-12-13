@@ -21,7 +21,7 @@ export type TelegramTargetType = (typeof TELEGRAM_TARGET_TYPES)[number];
 export const TELEGRAM_LOG_STATUSES = ['SENT', 'FAILED', 'SKIPPED'] as const;
 export type TelegramLogStatus = (typeof TELEGRAM_LOG_STATUSES)[number];
 
-export const WEBHOOK_PROVIDERS = ['paypal', 'brevo'] as const;
+export const WEBHOOK_PROVIDERS = ['paypal', 'stripe', 'brevo'] as const;
 export type WebhookProvider = (typeof WEBHOOK_PROVIDERS)[number];
 
 export const WEBHOOK_STATUSES = ['RECEIVED', 'PROCESSED', 'IGNORED', 'FAILED'] as const;

@@ -87,6 +87,8 @@ export const patchManageBodySchema = z.object({
   pax: z.number().int().min(1).optional(),
   notes: z.string().max(1000).nullable().optional(),
   guestEmail: z.email().optional(),
+  // Used only when the change needs a new deposit hold. Default: the first enabled provider.
+  paymentProvider: z.enum(['paypal', 'stripe']).optional(),
 });
 
 export type PatchManageBody = z.infer<typeof patchManageBodySchema>;
@@ -114,11 +116,22 @@ export const patchManageResponseSchema = z.object({
         pax: z.number().int(),
         notes: z.string().nullable(),
       }),
-      paypal: z.object({
-        orderId: z.string(),
-        currency: z.literal('USD'),
-        amount: z.string(),
-      }),
+      paypal: z
+        .object({
+          orderId: z.string(),
+          currency: z.literal('USD'),
+          amount: z.string(),
+        })
+        .nullable(),
+      stripe: z
+        .object({
+          paymentIntentId: z.string(),
+          // Lets the browser confirm the card with Stripe.js; useless without the publishable key and the card.
+          clientSecret: z.string(),
+          currency: z.literal('USD'),
+          amount: z.string(),
+        })
+        .nullable(),
     }),
   ]),
 });

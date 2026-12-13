@@ -17,6 +17,7 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { defaultDepositAction, enqueueDepositAction } from '../payments/deposit-actions.js';
+import { checkout, pickCheckoutProvider } from '../payments/providers.js';
 import { enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
@@ -383,7 +384,7 @@ export async function patchManageReservation(
     };
   });
 
-  if (outcome.kind === 'REAUTH') return createReauthorizationOrder(deps, outcome, now);
+  if (outcome.kind === 'REAUTH') return createReauthorizationOrder(deps, outcome, now, body.paymentProvider);
 
   if (deps.notifications && (outcome.emailChanged || outcome.nonEmailChanged)) {
     triggerOutboxImmediate(deps.notifications.outbox);
@@ -424,14 +425,28 @@ async function createReauthorizationOrder(
     pendingChanges: { reservedDate: string; slotTime: string; pax: number; notes: string | null };
   },
   now: Date,
+  requested?: 'paypal' | 'stripe',
 ): Promise<PatchManageResponse['data']> {
   const { reservation: r, branch: b, newDepositAmountUsd } = plan;
+  // No choice sent: stay with the provider that holds the current deposit, if it is still switched on.
+  const [held] = await deps.db
+    .select({ provider: reservationPayments.provider })
+    .from(reservationPayments)
+    .where(and(eq(reservationPayments.reservationId, r.id), eq(reservationPayments.status, 'AUTHORIZED')))
+    .limit(1);
+  const same = held?.provider === 'paypal' || held?.provider === 'stripe' ? held.provider : undefined;
+  const provider = await pickCheckoutProvider(deps.db, requested ?? same).catch((err) => {
+    if (requested) throw err;
+    return pickCheckoutProvider(deps.db);
+  });
+  if (!provider) throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'No payment provider is enabled.');
   if (!deps.payment) {
     throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'Payment provider is not configured.');
   }
   let order: Awaited<ReturnType<PaymentProviderPort['createOrder']>>;
   try {
     order = await deps.payment.createOrder({
+      provider,
       amountUsd: newDepositAmountUsd,
       referenceId: r.reservationCode,
       description: `Wangbijib ${b.nameI18n.en} Deposit (${plan.pendingChanges.pax} guests)`,
@@ -442,7 +457,7 @@ async function createReauthorizationOrder(
     throw new DomainError(
       502,
       'PAYMENT_PROVIDER_ERROR',
-      'Failed to initialize PayPal deposit checkout. Please try again.',
+      'Failed to initialize deposit checkout. Please try again.',
     );
   }
 
@@ -454,7 +469,7 @@ async function createReauthorizationOrder(
     await expirePendingReplacementOrders(tx, r.id, now);
     await tx.insert(reservationPayments).values({
       reservationId: r.id,
-      provider: 'paypal',
+      provider,
       paymentKind: 'INCREMENTAL',
       orderId: order.orderId,
       authorizedAmount: newDepositAmountUsd.toFixed(2),
@@ -475,11 +490,7 @@ async function createReauthorizationOrder(
     newDepositAmountUsd,
     paymentExpiresAt: paymentExpiresAt.toISOString(),
     pendingChanges: plan.pendingChanges,
-    paypal: {
-      orderId: order.orderId,
-      currency: 'USD' as const,
-      amount: newDepositAmountUsd.toFixed(2),
-    },
+    ...checkout(provider, order, newDepositAmountUsd.toFixed(2)),
   };
 }
 

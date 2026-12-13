@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.39  
-**최근작성일:** 2026.12.14 06:24:51  
+**버전:** Draft 0.40  
+**최근작성일:** 2026.12.14 08:33:50  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -299,6 +299,18 @@ erDiagram
 > - 승인 완료(`CAPTURED`) 건의 사후 수동 환불(`100%` 전액 또는 `50%` 부분 환불) 시 실제 환불액을 `refunded_amount`에 기록하고 상태를 `REFUNDED` 또는 `PARTIALLY_REFUNDED`로 전환하며, `/analytics` 순승인액 집계에서 `COALESCE(refunded_amount, 0)`를 차감해 전액·부분 환불을 모두 정확히 반영한다.
 
 ---
+
+#### `payment_provider_settings` (결제사 사용 설정, 2026.12.14)
+고객이 새 보증금을 낼 수 있는 결제사를 정한다. API 키는 넣지 않는다(서버 환경변수). 마이그레이션 `0012` 가 `paypal` = 켜짐, `stripe` = 꺼짐으로 두 행을 넣는다.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| `code` | `TEXT` | `PRIMARY KEY` | `paypal` \| `stripe` |
+| `enabled` | `BOOLEAN` | `NOT NULL DEFAULT false` | 고객 결제 단계에 열지 여부 |
+| `checked_at` | `TIMESTAMPTZ` | `NULL` | 마지막 연동 확인 통과 시각(켤 때 갱신) |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | 수정 시각 |
+
+`reservation_payments.provider` 는 `paypal` \| `stripe` \| `legacy_squarespace`, `webhook_events.provider` 는 `paypal` \| `stripe` \| `brevo` 값을 가진다(둘 다 DB `CHECK` 없음). Stripe 결제 행은 `order_id` 와 `authorization_id` 에 같은 PaymentIntent ID(`pi_…`), `capture_id` 에 charge ID(`ch_…`), `refund_id` 에 refund ID(`re_…`)를 넣는다.
 
 ### 3.3 메일 템플릿
 

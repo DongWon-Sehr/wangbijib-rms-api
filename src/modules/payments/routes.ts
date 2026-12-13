@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
+import { CHECKOUT_PROVIDERS } from '../../infra/db/schema/index.js';
 import { ValidationError } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
@@ -8,6 +9,7 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { authenticateAdminRequest } from '../auth/guard.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
+import { listEnabledProviders, listProviderSettings, setProviderEnabled, type PaymentChecks } from './providers.js';
 import {
   adminRefundDeposit,
   adminRetryDeposit,
@@ -15,6 +17,7 @@ import {
   authorizeAdditionalPublicReservation,
   authorizePublicReservation,
   handlePayPalWebhook,
+  handleStripeWebhook,
   type PaymentServiceDeps,
 } from './service.js';
 
@@ -27,6 +30,8 @@ export interface PaymentRoutesOptions {
   sessionCookieName: string;
   consoleOrigin: string;
   paypalWebhookId?: string;
+  stripeWebhookSecret?: string;
+  paymentChecks?: PaymentChecks;
   rateLimiter?: RateLimiter;
 }
 
@@ -53,6 +58,7 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
       notifications: opts.notifications,
       manageTokenSecret: opts.manageTokenSecret,
       ...(opts.paypalWebhookId ? { paypalWebhookId: opts.paypalWebhookId } : {}),
+      ...(opts.stripeWebhookSecret ? { stripeWebhookSecret: opts.stripeWebhookSecret } : {}),
     };
   };
 
@@ -283,5 +289,70 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
       const res = await handlePayPalWebhook(deps, req.headers, req.body);
       return { ok: true as const, ...res };
     },
+  );
+
+  // POST /api/v1/webhooks/stripe — own scope: Stripe signs the raw bytes, so JSON is kept as text here only.
+  await app.register(async (scope) => {
+    scope.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
+    scope.post(
+      '/api/v1/webhooks/stripe',
+      { schema: { tags: ['Webhooks'], summary: 'Stripe webhook receiver with signature verification and idempotency' } },
+      async (req) => {
+        const signature = req.headers['stripe-signature'];
+        const res = await handleStripeWebhook(svcDeps(), typeof signature === 'string' ? signature : undefined, String(req.body ?? ''));
+        return { ok: true as const, ...res };
+      },
+    );
+  });
+
+  // Console: which providers are on. Keys stay in the server env; switching one on needs a passing connection check.
+  const providerSchema = z.object({
+    code: z.enum(CHECKOUT_PROVIDERS),
+    configured: z.boolean(),
+    enabled: z.boolean(),
+    checkedAt: z.iso.datetime().nullable(),
+  });
+  app.get(
+    '/api/v1/admin/payment-providers',
+    {
+      schema: {
+        tags: ['Admin Payments'],
+        summary: 'Deposit payment providers: keys configured, enabled, last connection check (ADMIN)',
+        response: { 200: z.object({ data: z.array(providerSchema) }) },
+      },
+    },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await listProviderSettings(svcDeps().db, opts.paymentChecks) };
+    },
+  );
+  app.patch(
+    '/api/v1/admin/payment-providers/:code',
+    {
+      schema: {
+        tags: ['Admin Payments'],
+        summary: 'Switch a payment provider on (after a live connection check) or off (ADMIN)',
+        params: z.object({ code: z.enum(CHECKOUT_PROVIDERS) }),
+        body: z.object({ enabled: z.boolean() }),
+        response: { 200: z.object({ data: providerSchema }) },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await setProviderEnabled(svcDeps().db, principal, req.params.code, req.body.enabled, opts.clock, opts.paymentChecks) };
+    },
+  );
+
+  // Providers a guest can pay a new deposit with (booking Step 3 shows a choice when there are two).
+  app.get(
+    '/api/v1/public/payment-providers',
+    {
+      schema: {
+        tags: ['Public Reservations'],
+        summary: 'Enabled deposit payment providers',
+        response: { 200: z.object({ data: z.object({ providers: z.array(z.enum(CHECKOUT_PROVIDERS)) }) }) },
+      },
+    },
+    async () => ({ data: { providers: await listEnabledProviders(svcDeps().db) } }),
   );
 };

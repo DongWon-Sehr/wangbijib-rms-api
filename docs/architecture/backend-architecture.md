@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.23  
-**최근작성일:** 2026.12.14 06:24:51  
+**버전:** Draft 0.24  
+**최근작성일:** 2026.12.14 08:33:50  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -81,12 +81,14 @@ flowchart LR
 
 | Port 인터페이스 | 책임 | `prod` (Real) | `dev` / `local` (Dev-Guard) | `test` (Fake) |
 |---|---|---|---|---|
-| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast; `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 미설정 시 `FakePaymentAdapter` — `prod`는 두 값이 없으면 부팅하지 않으므로 해당 없음) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
+| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast; `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 미설정 시 `FakePaymentAdapter` — `prod`는 두 값이 없으면 부팅하지 않으므로 해당 없음; `STRIPE_SECRET_KEY` 가 있으면 `StripePaymentAdapter` 도 함께 구성, 선택 사항) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
 | `EmailProviderPort` | 트랜잭션 이메일 발송, 제공사 메시지 ID 반환, 바운스 Webhook 검증 | `BrevoEmailAdapter` | `DevGuardEmailAdapter` (`EMAIL_DRY_RUN=true`면 미발송, `false`면 `[DEV]` 접두사로 실발송) | `FakeEmailAdapter` (메모리 아웃박스 수집) |
 | `TelegramNotifierPort` | 지점·본사 예약·본사 알림 채널 발송 | `TelegramBotAdapter` | `DevGuardTelegramAdapter` (`TELEGRAM_CHAT_ID_TEST` 강제 리다이렉트) | `FakeTelegramAdapter` (발송 내역 기록) |
 | `OAuthPort` | Google / Kakao 인가 코드 교환 및 사용자 프로필 조회 | `HttpOAuthAdapter` | `HttpOAuthAdapter` (개발용 OAuth 앱 자격증명) | `FakeOAuthAdapter` |
 | `BotProtectionPort` | Cloudflare Turnstile 토큰 서버 검증 | `TurnstileAdapter` | `TurnstileAdapter` (테스트 키 또는 `local` 전용 `BypassBotProtectionAdapter`) | `FakeBotProtectionAdapter` |
 | `ClockPort` | 현재 UTC/KST 시각 제공 | `SystemClockAdapter` | `SystemClockAdapter` | `FixedClockAdapter` (마감 6시간/30분/1분, 10분 TTL, 1년 마스킹 결정적 검증) |
+
+> **결제사 2곳 (2026.12.14):** `createAdapters` 는 `RoutingPaymentAdapter`(`src/adapters/payment-router.ts`) 하나를 `PaymentProviderPort` 로 내보낸다. 새 주문은 호출자가 고른 결제사(`createOrder` 의 `provider`, 기본 PayPal)로 보내고, 그 뒤의 모든 호출(가승인 확인·해제·승인·환불·상태 조회)은 ID 모양으로 결제사를 찾는다(Stripe ID 는 `pi_`·`ch_`·`re_` 접두어). 그래서 서비스 코드는 결제사 분기가 없다. `StripePaymentAdapter`(`src/adapters/stripe/`)는 PaymentIntent(`capture_method=manual`)로 같은 포트를 구현한다 — 주문 ID = 가승인 ID = PaymentIntent ID, 승인 ID = charge ID, 상태 조회는 PayPal 용어(`CREATED`/`CAPTURED`/`VOIDED`/`EXPIRED`, `COMPLETED`/`DECLINED`/`PARTIALLY_REFUNDED`/`REFUNDED`)로 바꿔 돌려준다. `STRIPE_SECRET_KEY` 가 없으면 Stripe 호출은 PayPal 로 넘어가지 않고 오류가 된다. 어느 결제사를 고객에게 열지는 환경변수가 아니라 DB(`payment_provider_settings`)로 정하며 콘솔에서 켜고 끈다(켤 때 `paymentChecks` 의 연동 확인 통과 필수: PayPal 은 토큰 발급, Stripe 는 `GET /v1/balance`). 테스트 키 실호출은 아직 검증하지 못했다.
 
 ### 2.3 `local`/`dev` 오발송 원천 차단 DI 전략
 
@@ -150,6 +152,8 @@ src/
 ├── adapters/                    # Port 구현체 — Real / Dev-Guard / Fake 를 같은 파일에 둔다
 │   ├── index.ts                 # createAdapters(env): 환경별 어댑터 선택
 │   ├── paypal/                  # PayPalPaymentAdapter, FakePaymentAdapter
+│   ├── stripe/                  # StripePaymentAdapter, verifyStripeSignature
+│   ├── payment-router.ts        # RoutingPaymentAdapter (PayPal + Stripe 를 한 포트로)
 │   ├── email/                   # BrevoEmailAdapter, DevGuardEmailAdapter, FakeEmailAdapter
 │   ├── telegram/                # TelegramBotAdapter, DevGuardTelegramAdapter, FakeTelegramAdapter
 │   ├── oauth/                   # HttpOAuthAdapter, FakeOAuthAdapter
