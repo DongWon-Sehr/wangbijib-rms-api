@@ -25,13 +25,13 @@ describe('loadEnv', () => {
 
   it('requires prod secrets when APP_ENV=prod', () => {
     expect(() => loadEnv({ ...fixtureEnvSource, APP_ENV: 'prod' })).toThrow(
-      /PAYPAL_WEBHOOK_ID, EMAIL_API_KEY, EMAIL_WEBHOOK_SECRET, TELEGRAM_BOT_TOKEN/,
+      /PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID, EMAIL_API_KEY, EMAIL_WEBHOOK_SECRET, TELEGRAM_BOT_TOKEN/,
     );
     const env = loadEnv({
       ...fixtureEnvSource,
       APP_ENV: 'prod',
       PAYPAL_ENV: 'live',
-      PAYPAL_WEBHOOK_ID: 'w',
+      PAYPAL_CLIENT_ID: 'c', PAYPAL_CLIENT_SECRET: 'cs', PAYPAL_WEBHOOK_ID: 'w',
       EMAIL_API_KEY: 'k',
       EMAIL_WEBHOOK_SECRET: 's',
       TELEGRAM_BOT_TOKEN: 't',
@@ -48,7 +48,7 @@ describe('loadEnv', () => {
         ...fixtureEnvSource,
         APP_ENV: 'prod',
         DEV_LOGIN_ENABLED: 'true',
-        PAYPAL_WEBHOOK_ID: 'w',
+        PAYPAL_CLIENT_ID: 'c', PAYPAL_CLIENT_SECRET: 'cs', PAYPAL_WEBHOOK_ID: 'w',
         EMAIL_API_KEY: 'k',
         EMAIL_WEBHOOK_SECRET: 's',
         TELEGRAM_BOT_TOKEN: 't',

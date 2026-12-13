@@ -210,6 +210,21 @@ export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 5
         .select({ id: reservationPayments.id, rawPayload: reservationPayments.rawPayload })
         .from(reservationPayments)
         .where(inArray(reservationPayments.reservationId, ids));
+      // Guest-acted rows carry the guest's own email, name and IP (reservation and payment targets).
+      await tx
+        .update(activityLogs)
+        .set({ actorEmail: MASKED_EMAIL, actorName: MASKED, ip: null })
+        .where(
+          and(
+            eq(activityLogs.actorType, 'GUEST'),
+            or(
+              and(eq(activityLogs.targetType, 'RESERVATION'), inArray(activityLogs.targetId, ids)),
+              pays.length
+                ? and(eq(activityLogs.targetType, 'PAYMENT'), inArray(activityLogs.targetId, pays.map((p) => p.id)))
+                : undefined,
+            ),
+          ),
+        );
       for (const p of pays) {
         if (!p.rawPayload) continue;
         await tx

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.14 01:29:24  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.14 06:24:51  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -257,7 +257,7 @@ D-2 취소 50% 자동 부분 승인, 노쇼 100% 승인 및 관리자 상태 변
 
 PayPal 가승인의 승인 보장(honor period)은 승인 후 3일뿐이므로, 그 이후 발생하는 늦은 취소(D-2·D-1·당일)·노쇼 승인은 고객 카드 한도·잔액, 카드사 위험 판정, 홀드 만료 등에 따라 **거절될 수 있다.** 본 서비스는 별도 재승인·재청구 없이 **거절 손실을 매장이 감수** 하는 것을 원칙으로 한다.
 
-- **판정:** `PAYPAL_CAPTURE` outbox 작업에서 PayPal 승인 응답이 `status = DECLINED`이거나 `PAYMENT.CAPTURE.DENIED` Webhook을 수신하면, 해당 결제 건을 `reservation_payments.status = 'CAPTURE_DECLINED'`로 기록하고 outbox 작업은 재시도 없이 `DONE`으로 종료한다. PayPal이 승인 요청을 4xx로 거절한 경우(가승인 만료·해제, 결제수단 거절 등)는 `CAPTURE_DECLINED`가 아니라 outbox 작업이 즉시 `DEAD`가 되어 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`)가 나가고 결제 건은 `AUTHORIZED`로 남는다(콘솔 `[재시도]` 대상). 재시도 작업이 PayPal 조회에서 가승인이 이미 `VOIDED`/`EXPIRED`임을 확인하면 6.4절의 불일치 처리(`PG_DB_MISMATCH`)를 따른다. 일시 오류(5xx·`429`·타임아웃)는 기존대로 재시도한다.
+- **판정:** `PAYPAL_CAPTURE` outbox 작업에서 PayPal 승인 응답이 `status = DECLINED`이거나 `PAYMENT.CAPTURE.DENIED` Webhook을 수신하면, 해당 결제 건을 `reservation_payments.status = 'CAPTURE_DECLINED'`로 기록하고 outbox 작업은 재시도 없이 `DONE`으로 종료한다. PayPal이 승인 요청을 `422`로 거절한 경우(2026.12.14): 먼저 가승인 상태를 조회해 이미 `VOIDED`/`EXPIRED`이면 6.4절의 불일치 처리(`PG_DB_MISMATCH`)를 따르고, 오류 코드가 결제수단·결제자 거절(`INSTRUMENT_DECLINED`, `PAYER_CANNOT_PAY`, `TRANSACTION_REFUSED`, `PAYMENT_DENIED`)이면 위와 같이 `CAPTURE_DECLINED`로 기록한다. 그 밖의 4xx(인증·요청 오류 등 우리 쪽 문제)는 outbox 작업이 즉시 `DEAD`가 되어 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`)가 나가고 결제 건은 `AUTHORIZED`로 남는다(콘솔 `[재시도]` 대상). 재시도 작업이 PayPal 조회에서 가승인이 이미 `VOIDED`/`EXPIRED`임을 확인한 경우도 6.4절을 따른다. 일시 오류(5xx·`429`·타임아웃)는 기존대로 재시도한다.
 - **예약 상태:** 이미 확정된 `CANCELLED` / `NO_SHOW`는 그대로 유지한다.
 - **보증금 집계:** 활성 건의 승인이 거절되면 `deposit_status = 'CAPTURE_DECLINED'`로 확정한다. 거절 건의 `captured_amount`·`paypal_fee`·`net_amount`는 `NULL`이며 통계 승인액·정산액에 포함되지 않는다.
 - **알림:** 본사 알림 채널(`[업무]`)에 승인 거절 알림(예약번호·지점·금액)을 1회 발송하고 `activity_logs`(`PAYMENT_CAPTURE_DECLINED`, `actor_type = 'SYSTEM'`)에 기록한다. 고객에게 별도 청구 메일·재결제 요청은 보내지 않는다.

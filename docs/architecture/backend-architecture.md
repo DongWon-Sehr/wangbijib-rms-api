@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.14 01:27:10  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.14 06:24:51  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -81,7 +81,7 @@ flowchart LR
 
 | Port 인터페이스 | 책임 | `prod` (Real) | `dev` / `local` (Dev-Guard) | `test` (Fake) |
 |---|---|---|---|---|
-| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast; `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 미설정 시 환경과 무관하게 `FakePaymentAdapter`) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
+| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast; `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 미설정 시 `FakePaymentAdapter` — `prod`는 두 값이 없으면 부팅하지 않으므로 해당 없음) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
 | `EmailProviderPort` | 트랜잭션 이메일 발송, 제공사 메시지 ID 반환, 바운스 Webhook 검증 | `BrevoEmailAdapter` | `DevGuardEmailAdapter` (`EMAIL_DRY_RUN=true`면 미발송, `false`면 `[DEV]` 접두사로 실발송) | `FakeEmailAdapter` (메모리 아웃박스 수집) |
 | `TelegramNotifierPort` | 지점·본사 예약·본사 알림 채널 발송 | `TelegramBotAdapter` | `DevGuardTelegramAdapter` (`TELEGRAM_CHAT_ID_TEST` 강제 리다이렉트) | `FakeTelegramAdapter` (발송 내역 기록) |
 | `OAuthPort` | Google / Kakao 인가 코드 교환 및 사용자 프로필 조회 | `HttpOAuthAdapter` | `HttpOAuthAdapter` (개발용 OAuth 앱 자격증명) | `FakeOAuthAdapter` |
@@ -95,7 +95,7 @@ flowchart LR
 1. **부팅 시점 Fail-Fast 검증 (`src/config/env.ts`):**
    - `APP_ENV !== 'prod'`인데 `PAYPAL_ENV === 'live'`이면 프로세스 즉시 종료.
    - `DEV_LOGIN_ENABLED=true`인데 `APP_ENV !== 'local'`이면 부팅 실패.
-   - `APP_ENV === 'prod'`인데 필수 시크릿(`PAYPAL_WEBHOOK_ID`, `EMAIL_API_KEY`, `EMAIL_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`)이 누락되면 부팅 실패(`APP_SECRET`·`MANAGE_TOKEN_SECRET`은 모든 환경에서 32자 이상 필수). 텔레그램 채널 chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`) 값이므로 기동 검증 대상이 아니다. 런타임에 `ALERT`가 `NULL`이면 알림 채널 메시지를 태그 유지한 채 `HQ`로 폴백 발송하고, `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
+   - `APP_ENV === 'prod'`인데 필수 시크릿(`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_API_KEY`, `EMAIL_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`)이 누락되면 부팅 실패(`APP_SECRET`·`MANAGE_TOKEN_SECRET`은 모든 환경에서 32자 이상 필수). 텔레그램 채널 chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`) 값이므로 기동 검증 대상이 아니다. 런타임에 `ALERT`가 `NULL`이면 알림 채널 메시지를 태그 유지한 채 `HQ`로 폴백 발송하고, `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
 2. **이메일 가드레일 (`DevGuardEmailAdapter`):**
    - `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 Dry-Run(로그·`email_logs` 기록만), `false`이면 제목에 `[DEV]` 접두사를 붙여 실제 발송한다(수신자 허용 목록은 두지 않음 — PR #24 결정, 실발송 점검 시에만 `false`로 잠시 전환).
 3. **텔레그램 가드레일 (`DevGuardTelegramAdapter`):**

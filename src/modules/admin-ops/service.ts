@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -49,15 +49,7 @@ import {
 import { deriveEmailBounceStatus } from '../notifications/status-helper.js';
 import { addDaysYmd, formatKstDate, getKstDayOfWeek, isValidYmd, kstDateTimeToUtc, toHHMM } from '../slots/policy.js';
 import { loadEffectiveSlots } from '../slots/effective.js';
-
-function sanitizeTemplateHtml(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<form[\s\S]*?>[\s\S]*?<\/form>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/javascript:/gi, '');
-}
+import { sanitizeTemplateHtml } from './sanitize-template-html.js';
 
 // 7.1 Branches & Operating Hours
 export async function listAdminBranches(db: Db, principal: AdminPrincipal) {
@@ -259,18 +251,24 @@ export async function replaceSlotDefaults(
       throw new ValidationError(`Slot time must be in 10-minute increments: ${s.slotTime}`);
     }
   }
+  if (new Set(slots.map((s) => s.slotTime)).size !== slots.length) {
+    throw new ValidationError('Duplicate slot time');
+  }
   const now = clock.now();
+  const times = slots.map((s) => `${s.slotTime}:00`);
   await db.transaction(async (tx) => {
-    await tx.delete(slotDefaults).where(eq(slotDefaults.branchId, branchId));
+    // Upsert kept slots: deleting a default row cascades its date overrides, so only removed slots are deleted.
+    await tx
+      .delete(slotDefaults)
+      .where(and(eq(slotDefaults.branchId, branchId), times.length ? notInArray(slotDefaults.slotTime, times) : undefined));
     if (slots.length) {
-      await tx.insert(slotDefaults).values(
-        slots.map((s) => ({
-          branchId,
-          slotTime: `${s.slotTime}:00`,
-          capacity: s.capacity,
-          updatedAt: now,
-        })),
-      );
+      await tx
+        .insert(slotDefaults)
+        .values(slots.map((s, i) => ({ branchId, slotTime: times[i]!, capacity: s.capacity, updatedAt: now })))
+        .onConflictDoUpdate({
+          target: [slotDefaults.branchId, slotDefaults.slotTime],
+          set: { capacity: sql`excluded.capacity`, updatedAt: now },
+        });
     }
   });
   await writeActivityLog(db, {

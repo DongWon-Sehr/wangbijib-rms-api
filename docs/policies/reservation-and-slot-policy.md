@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.20  
-**최근작성일:** 2026.12.14 01:30:04  
+**버전:** Draft 0.21  
+**최근작성일:** 2026.12.14 06:24:51  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -123,7 +123,7 @@
 ### 4.0 슬롯 단위 및 정원 기준
 
 - **슬롯 단위:** 예약 시작 시각은 **10분 단위** (`11:30`, `11:40`, `11:50`, …)로 운영한다(`slot_defaults.slot_time`·`slot_overrides.slot_time`의 분은 10의 배수만 허용, DB `CHECK`).
-- **지점별 슬롯 목록:** 전역 시간대 마스터 없이 **`slot_defaults(branch_id, slot_time)`가 곧 지점의 슬롯 목록** 이다. 행이 있으면 그 지점에 해당 시각이 존재하고, 행이 없으면 존재하지 않는다(미노출). 시드 및 신규 지점 생성(`POST /admin/branches`) 시 요일별 가장 이른 `open_time`부터 가장 늦은 `close_time`까지 10분 간격으로 `slot_defaults` 행(`capacity = 1`)을 자동 생성하며, `PUT /admin/slots/defaults?branchId=`로 지점의 전체 목록(시각 추가·삭제, 정원)을 교체한다. 교체는 기존 행 전체 삭제 후 재삽입이므로, FK `ON DELETE CASCADE`로 그 지점의 `slot_overrides`(날짜 지정 마감·재오픈)가 유지되는 시각을 포함해 모두 함께 삭제된다. 콘솔은 여러 지점에 같은 목록을 적용하는 "선택 지점에 일괄 적용"(지점별 `PUT` 호출)을 제공한다.
+- **지점별 슬롯 목록:** 전역 시간대 마스터 없이 **`slot_defaults(branch_id, slot_time)`가 곧 지점의 슬롯 목록** 이다. 행이 있으면 그 지점에 해당 시각이 존재하고, 행이 없으면 존재하지 않는다(미노출). 시드 및 신규 지점 생성(`POST /admin/branches`) 시 요일별 가장 이른 `open_time`부터 가장 늦은 `close_time`까지 10분 간격으로 `slot_defaults` 행(`capacity = 1`)을 자동 생성하며, `PUT /admin/slots/defaults?branchId=`로 지점의 전체 목록(시각 추가·삭제, 정원)을 교체한다. 목록에 남는 시각은 행을 지우지 않고 정원만 갱신하므로 그 시각의 `slot_overrides`(날짜 지정 마감·재오픈)는 유지되고, 목록에서 빠진 시각만 행이 삭제되어 FK `ON DELETE CASCADE`로 그 시각의 오버라이드가 함께 삭제된다(2026.12.14 수정). 콘솔은 여러 지점에 같은 목록을 적용하는 "선택 지점에 일괄 적용"(지점별 `PUT` 호출)을 제공한다.
 - **기본 정원:** 현재 운영 기준은 슬롯당 **1팀** 이다(`slot_defaults.capacity` 기본값 `1`). 정원은 정수(`capacity >= 0`)로 저장하므로 향후 특정 지점·시간대의 정원을 늘릴 때 스키마 변경 없이 값만 바꾸면 된다. 현재 운영에서는 `0`(마감)과 `1`(오픈)만 사용하며, 정원을 넘기는 예약은 관리자 `allowOverbooking`(사유·감사 로그 필수)으로만 받는다.
 - **식사 시간 미반영:** 정원은 **해당 시작 시각에 착석하는 팀 수** 만 계산하며, 앞선 슬롯 예약의 식사 시간(테이블 점유)은 정책상 모델링하지 않는다.
 
@@ -157,7 +157,7 @@
 | 구분 | 테이블 | 운영 의미 및 UI 표현 |
 |---|---|---|
 | **요일 영업시간** | `branch_operating_hours` | 지점별 요일(`0=일 ~ 6=토`) 정기 휴무(`is_closed`), 영업시간(`open_time`~`close_time`), 브레이크타임(`break_start_time`~`break_end_time`) 설정 |
-| **기본 슬롯** | `slot_defaults` | 지점의 **슬롯 목록 및 상시(매일 반복) 오픈·마감 여부** (`(branch_id, slot_time)`, 행 존재 = 해당 시각 존재, `capacity >= 0`, 기본 `1`, `0` = 상시 마감). 지점 운영 정책 자체가 바뀔 때만 수정(`PUT /admin/slots/defaults?branchId=`로 전체 교체 — 그 지점의 `slot_overrides`도 `CASCADE`로 함께 삭제됨) |
+| **기본 슬롯** | `slot_defaults` | 지점의 **슬롯 목록 및 상시(매일 반복) 오픈·마감 여부** (`(branch_id, slot_time)`, 행 존재 = 해당 시각 존재, `capacity >= 0`, 기본 `1`, `0` = 상시 마감). 지점 운영 정책 자체가 바뀔 때만 수정(`PUT /admin/slots/defaults?branchId=`로 전체 교체 — 목록에서 빠진 시각의 `slot_overrides`만 `CASCADE`로 함께 삭제됨) |
 | **날짜 지정 오버라이드** | `slot_overrides` | 특정 날짜 또는 복수 날짜(`dates[]`, 명절 휴무·단체 대관 마감·상시 마감 슬롯의 특정일 재오픈 등)에만 적용되는 **일회성 마감·재오픈** (`(branch_id, override_date, slot_time)`, `capacity = 0` = 임시 마감, `capacity >= 1` = 재오픈). `capacity: null`로 행 삭제 시 기본 슬롯 값으로 자동 복귀 |
 
 ### 4.4 기존 확정 예약 존재 시 임시 마감 처리 원칙

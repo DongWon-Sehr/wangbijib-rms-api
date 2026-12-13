@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.30  
-**최근작성일:** 2026.12.14 01:32:34  
+**버전:** Draft 0.31  
+**최근작성일:** 2026.12.14 06:24:51  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -204,8 +204,9 @@
 1. **사용자 입력 HTML 이스케이프:** `[[customer_name]]`, `[[notes]]`, `[[custom_note]]` 등 외부·사용자 입력에서 유래한 모든 변수는 본문 및 제목에 치환하기 전 반드시 HTML 엔티티(`&`, `<`, `>`, `"`, `'`)로 이스케이프한다. (예약자 이름에 `<script>` 또는 `<a href="phishing">`을 삽입해 이메일 수신자나 관리자를 공격하는 HTML Injection 차단)
 2. **URL 속성 보호 (`href="[[manage_url]]"`):** `href` 속성에 주입되는 URL 변수는 `https://` 스킴(로컬 개발용 `http://localhost` 접두 포함)만 허용하고 `encodeURI` / 속성 이스케이프를 적용해 `javascript:` 프로토콜 주입 및 속성 탈출(`" onclick=...`)을 차단한다.
 3. **TipTap 저장 시 서버 측 HTML Sanitization (수동 템플릿):**
-   - 콘솔 TipTap 에디터로 저장되는 `body_html`은 저장·미리보기 시 백엔드 `sanitizeTemplateHtml`(정규식 차단 목록)을 거친다.
-   - **제거 대상:** `<script>`·`<iframe>`·`<form>` 블록, 모든 `on*` 이벤트 핸들러 속성, `javascript:` 문자열.
+   - 콘솔 TipTap 에디터로 저장되는 `body_html`은 저장·미리보기 시 백엔드 `sanitizeTemplateHtml`(허용 목록 방식, `sanitize-html`)을 거친다(2026.12.14 차단 목록 → 허용 목록).
+   - **허용 대상:** 본문·표·목록·링크·이미지 태그(`p`, `br`, `hr`, `div`, `span`, `h1`~`h6`, `blockquote`, `pre`, `strong`, `b`, `em`, `i`, `u`, `s`, `sub`, `sup`, `font`, `ul`, `ol`, `li`, `a`, `img`, `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`)와 속성(`style`, `data-if`, `role`, `title`, 표 배치 속성, `a` 의 `href`·`target`·`rel`, `img` 의 `src`·`alt`, `font` 의 `color`·`size`·`face`), 주소 스킴 `http`·`https`·`mailto`(`[[manage_url]]` 같은 변수는 그대로 통과).
+   - **제거 대상:** 그 밖의 모든 태그(`<script>`·`<style>`·`<iframe>`·`<form>`·`<svg>` 등, `script`·`style` 은 내용까지)와 속성(모든 `on*` 이벤트 핸들러 포함), `javascript:`·`data:` 주소.
    - **미적용:** 태그·속성 화이트리스트, `href`/`src` 스킴 제한, `<style>` 제거는 적용하지 않는다(화이트리스트 기반 Sanitizer는 미구현).
 4. **이메일 인라인 CSS 변환:** Gmail·Apple Mail·Outlook은 외부/head `<style>`을 제거하는 경우가 많으므로, 이메일 발송 직전 표준 브랜드 레이아웃(헤더/푸터/KST 기준 안내)으로 래핑한다. 브랜드 외곽과 프리셋 블록은 처음부터 **인라인 `style="..."` 속성** 으로 작성되어 있으며, 저장된 본문에 대한 별도 CSS 인라인 변환(Inlining) 단계는 없으므로 템플릿 본문도 인라인 스타일로 작성한다.
 5. **브랜드 헤더 로고:** 모든 고객 메일(자동·수동 템플릿) 헤더는 흰 배경 가운데에 왕비집 공식 로고(`{BOOKING_ORIGIN}/brand/wangbijib-logo.png`, booking 저장소 `public/brand/`가 호스팅, 126×48px 표시)와 `WANGBIJIB · 왕비집`·태그라인을 두고 하단에 브랜드색(`#8B2635`) 3px 선을 긋는다. 이미지를 차단하는 메일 앱에서는 `alt` 텍스트로 대체된다. booking의 로고 파일 경로를 바꾸면 메일 로고가 깨지므로 api `brandLogoUrl()`을 함께 수정한다.
@@ -253,4 +254,4 @@
 | **`prod`** | `BrevoEmailAdapter`로 실제 수신자 발송 | `branches.telegram_chat_id` + `telegram_channels`의 `HQ` + `ALERT`(미설정 시 `HQ` 폴백) 실제 발송 |
 | **`local` / `dev`** | **`DevGuardEmailAdapter` 강제 검사:** <br>- `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 **발송 차단(Dry-Run)** 후 로그·`email_logs` 기록만 남김<br>- `EMAIL_DRY_RUN=false`이면 제목에 `[DEV]` 접두어를 붙여 실제 발송(수신자 허용 목록 없음 — PR #24 결정, 실발송 점검 시에만 잠시 `false`) | **`DevGuardTelegramAdapter` 강제 테스트 채널 리다이렉트:** <br>- `branches.telegram_chat_id`, `telegram_channels`(`HQ`·`ALERT`) 값을 **무조건 무시** <br>- 모든 메시지를 **`TELEGRAM_CHAT_ID_TEST`** 로 강제 리다이렉트하고 원본 메시지 앞에 `[DEV]` 접두어만 붙여 발송(1.3절, 원래 대상·환경 줄 없음)<br>- `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵(`telegram_logs.status = 'SKIPPED'`) — 원래 대상 chat으로 폴백하지 않음 |
 
-> **환경 기동 검증:** `APP_ENV === 'prod'`에서 `EMAIL_API_KEY`, `EMAIL_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`, `PAYPAL_WEBHOOK_ID` 중 하나라도 누락되면 서버 부팅 단계에서 fail-fast로 기동을 중단한다. 채널 chat ID는 DB 값이므로 기동 검증 대상이 아니다(`HQ` 미설정 시 로그 없이 발송 생략 + `ADMIN` 콘솔 배너, `ALERT` 미설정 시 `HQ` 폴백). 반대로 `APP_ENV !== 'prod'`에서는 DB(`telegram_channels`·`branches.telegram_chat_id`)에 운영 chat ID가 들어 있더라도 가드레일이 이를 무시하고 `TELEGRAM_CHAT_ID_TEST`로만 보내므로 운영 채널 오발송이 구조적으로 불가능하다.
+> **환경 기동 검증:** `APP_ENV === 'prod'`에서 `EMAIL_API_KEY`, `EMAIL_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID` 중 하나라도 누락되면 서버 부팅 단계에서 fail-fast로 기동을 중단한다. 채널 chat ID는 DB 값이므로 기동 검증 대상이 아니다(`HQ` 미설정 시 로그 없이 발송 생략 + `ADMIN` 콘솔 배너, `ALERT` 미설정 시 `HQ` 폴백). 반대로 `APP_ENV !== 'prod'`에서는 DB(`telegram_channels`·`branches.telegram_chat_id`)에 운영 chat ID가 들어 있더라도 가드레일이 이를 무시하고 `TELEGRAM_CHAT_ID_TEST`로만 보내므로 운영 채널 오발송이 구조적으로 불가능하다.

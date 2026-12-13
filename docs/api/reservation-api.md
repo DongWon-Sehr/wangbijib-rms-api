@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.56  
-**최근작성일:** 2026.12.14 01:37:48  
+**버전:** Draft 0.57  
+**최근작성일:** 2026.12.14 06:24:51  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1500,7 +1500,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 7.1.1 `PUT /admin/slots/defaults?branchId=` (지점 슬롯 목록 교체)
 지점의 슬롯 목록(`slot_defaults`)을 **요청 본문 전체로 원자적 교체** 한다. 전역 시간대 마스터는 없으며, 이 목록에 있는 시각만 해당 지점에 존재한다. `MANAGER` 이상과 해당 지점 스코프가 필요하며 `SLOT_DEFAULT_UPSERT` 감사 로그를 남긴다.
-- **검증:** `slotTime`은 `HH:mm` **10분 단위** (위반 시 `400 VALIDATION_ERROR`), `capacity`는 `0`~`50` 정수다. 중복 `slotTime`은 별도 검증이 없어 현재 `500 INTERNAL_ERROR`가 반환된다. 응답은 `{ "ok": true }`.
+- **검증:** `slotTime`은 `HH:mm` **10분 단위** (위반 시 `400 VALIDATION_ERROR`), `capacity`는 `0`~`50` 정수다. 중복 `slotTime`은 `400 VALIDATION_ERROR`. 응답은 `{ "ok": true }`.
+- **유지되는 시각:** 목록에 남는 시각은 정원만 갱신하며 그 시각의 `slot_overrides`는 그대로 유지된다.
 - **시각 제거:** 목록에서 빠진 시각의 행은 삭제되며, 그 시각의 `slot_overrides`도 FK `ON DELETE CASCADE`로 함께 삭제된다(기존 예약은 유지).
 - **복수 지점 적용:** 콘솔의 "선택 지점에 일괄 적용"은 같은 목록으로 지점마다 이 API를 1회씩 호출한다.
 
@@ -1630,7 +1631,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `DELETE` | `/admin/mail-templates/:id` | `MANAGER` | 수동 템플릿 삭제 |
 | `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤100,000자, 선택 `systemCode`)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
 
-- **`POST /admin/mail-templates/preview`:** 실제 수동 발송과 같은 방식(저장 시와 같은 `<script>`·이벤트 핸들러 제거, 변수 HTML 이스케이프, 브랜드 외곽 `wrapBrandEmailHtml`)으로 렌더링해 `{ "data": { "subject": "...", "html": "<!DOCTYPE html>..." } }`를 반환한다. 샘플 값은 고객 `Jane Doe`·4명·`WBJ-SAMPLE`·오늘(KST)+7일 18:30이고, 지점 변수는 표시 순서 첫 번째 지점, 대체 지점 변수(`[[alt_*]]`)는 두 번째 지점의 실제 정보를 쓴다. 콘솔은 결과를 빈 `sandbox` iframe에 표시한다(스크립트 미실행).
+- **`POST /admin/mail-templates/preview`:** 실제 수동 발송과 같은 방식(저장 시와 같은 허용 목록 HTML 정리, 변수 HTML 이스케이프, 브랜드 외곽 `wrapBrandEmailHtml`)으로 렌더링해 `{ "data": { "subject": "...", "html": "<!DOCTYPE html>..." } }`를 반환한다. 샘플 값은 고객 `Jane Doe`·4명·`WBJ-SAMPLE`·오늘(KST)+7일 18:30이고, 지점 변수는 표시 순서 첫 번째 지점, 대체 지점 변수(`[[alt_*]]`)는 두 번째 지점의 실제 정보를 쓴다. 콘솔은 결과를 빈 `sandbox` iframe에 표시한다(스크립트 미실행).
 - **`systemCode` (선택, 자동 메일 코드):** 지정하면 해당 자동 메일 컨텍스트로 렌더링한다(자동 메일 전용 블록 변수 포함). 샘플은 보증금 50% 일부 청구라 `[[deposit_notice]]` 가 보인다.
 
 **`GET /admin/mail-templates` Response `200 OK`**
