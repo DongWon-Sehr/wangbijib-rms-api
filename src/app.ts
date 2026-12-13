@@ -260,6 +260,8 @@ export async function buildApp(deps: AppDeps) {
     sessionCookieName: env.SESSION_COOKIE_NAME,
     consoleOrigin: env.CONSOLE_ORIGIN,
     ...(env.PAYPAL_WEBHOOK_ID ? { paypalWebhookId: env.PAYPAL_WEBHOOK_ID } : {}),
+    ...(env.STRIPE_WEBHOOK_SECRET ? { stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET } : {}),
+    ...(adapters.paymentChecks ? { paymentChecks: adapters.paymentChecks } : {}),
     ...(notificationConfig ? { notifications: notificationConfig } : {}),
     rateLimiter,
   });

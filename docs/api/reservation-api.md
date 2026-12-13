@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.57  
-**최근작성일:** 2026.12.14 06:24:51  
+**버전:** Draft 0.58  
+**최근작성일:** 2026.12.14 08:33:50  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -311,6 +311,8 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 }
 ```
 - `resumePendingToken` (선택, `string | null`): 직전 `201` 응답의 `pendingToken`. 재사용 규칙은 4.3.1절.
+- `paymentProvider` (선택, `"paypal" | "stripe"`, 2026.12.14): 9인 이상 보증금을 받을 결제사. 켜져 있지 않은 값은 `400 VALIDATION_ERROR`. 생략하면 켜진 결제사 중 첫 번째(PayPal 우선). 켜진 목록은 `GET /public/payment-providers` → `{ "data": { "providers": ["paypal", "stripe"] } }`.
+- **결제사별 응답:** `PENDING_PAYMENT` 응답은 `paypal`(`{ orderId, currency, amount }`) 또는 `stripe`(`{ paymentIntentId, clientSecret, currency, amount }`) 중 하나만 채우고 다른 쪽은 `null` 이다(`CONFIRMED` 는 둘 다 `null`). Stripe 는 브라우저가 `clientSecret` 으로 Stripe.js 카드 확인을 마친 뒤, PayPal 과 같은 `POST /public/reservations/:code/paypal/authorize` 에 `orderId` = `paymentIntentId` 로 호출한다(경로 이름은 호환을 위해 그대로). Stripe 홀드는 `clientSecret` 을 저장하지 않으므로 4.3.1절의 재사용 대상이 아니며 재제출 시 새 PaymentIntent 를 만든다. `PATCH /public/manage/:token` 의 재가승인 응답도 같은 `paypal`/`stripe` 형태이고, 요청 `paymentProvider` 를 생략하면 현재 보증금을 잡고 있는 결제사를 쓴다.
 - **`locale` 없음:** 메일에는 언어 개념이 없어 예약에 언어를 저장하지 않는다(notification 정책 4.1절). 하위 호환을 위해 이전 클라이언트가 보내는 `locale` 등 정의되지 않은 필드는 무시(strip)하며 `400`을 반환하지 않는다. 관리자 수동 생성(`POST /admin/reservations`)도 같다.
 - `policyAgreed` (필수, 반드시 `true`) 및 `policyVersion` (필수, 고객이 동의한 약관·개인정보·보증금 정책 버전)이 누락되거나 `policyAgreed !== true`이면 `400 VALIDATION_ERROR`를 반환한다.
 
@@ -1467,6 +1469,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `PATCH` | `/admin/holidays/:date` | `ADMIN` | 공휴일 수정 (`MANUAL` 행: 이름·활성 여부, `API` 행: `isActive` 비활성화·재활성화만) |
 | `DELETE` | `/admin/holidays/:date` | `ADMIN` | 수동(`MANUAL`) 공휴일 삭제 (`API` 행은 삭제 불가, 비활성화로 대체) |
 | `POST` | `/admin/holidays/sync` | `ADMIN` | 공공데이터포털 특일정보 즉시 동기화 ("지금 동기화", 본문 `{ "year": YYYY }`, 생략 시 올해) |
+| `GET` | `/admin/payment-providers` | `ADMIN` | 결제사(PayPal·Stripe) 설정 조회 (7.6절) |
+| `PATCH` | `/admin/payment-providers/:code` | `ADMIN` | 결제사 켜기(연동 확인 통과 시)·끄기 (`code`: `paypal` \| `stripe`, 7.6절) |
 | `GET` | `/admin/telegram-channels` | `ADMIN` | 본사 텔레그램 채널(`HQ` 예약·`ALERT` 알림) Chat ID 조회 (7.5절) |
 | `PATCH` | `/admin/telegram-channels/:code` | `ADMIN` | 본사 텔레그램 채널 Chat ID 수정 (`code`: `HQ` \| `ALERT`, 7.5절) |
 
@@ -1614,6 +1618,26 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ```
 - `chatId`: `string | null` (`null`이면 미설정으로 되돌림). 응답은 갱신된 채널 1건.
 - **주요 에러:** `400 VALIDATION_ERROR`(`code`가 `HQ`/`ALERT` 외 값, `chatId` 형식 오류), `403 FORBIDDEN`
+
+### 7.6 결제 연동 (`/api/v1/admin/payment-providers`, 2026.12.14)
+고객이 카드 보증금을 낼 수 있는 결제사를 켜고 끈다(`payment_provider_settings`). API 키는 서버 환경변수(`PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET`, `STRIPE_SECRET_KEY`)에만 두며 이 API 로 조회·수정할 수 없다. 조회·수정 모두 `ADMIN` 전용.
+
+**`GET /admin/payment-providers` Response `200 OK`**
+```json
+{
+  "data": [
+    { "code": "paypal", "configured": true, "enabled": true, "checkedAt": "2026-12-14T01:00:00.000Z" },
+    { "code": "stripe", "configured": false, "enabled": false, "checkedAt": null }
+  ]
+}
+```
+- `configured`: 서버에 그 결제사의 키가 있는지. `checkedAt`: 마지막으로 연동 확인을 통과한 시각.
+
+**`PATCH /admin/payment-providers/:code`** Request `{ "enabled": true }` → Response `{ "data": { ...위 항목 1개 } }`
+- **켜기:** 서버가 결제사를 실제로 호출해 확인한다(PayPal 토큰 발급, Stripe `GET /v1/balance`). 키가 없으면 `409 PROVIDER_NOT_CONFIGURED`, 확인에 실패하면 `422 PROVIDER_CHECK_FAILED`(메시지에 결제사가 준 사유 앞 300자) 를 반환하고 켜지 않는다.
+- **끄기:** 켜진 결제사가 그 하나뿐이면 `409 LAST_PROVIDER`.
+- 변경은 감사 로그 `PAYMENT_PROVIDER_UPDATE`(`target_type = 'PAYMENT_PROVIDER'`)로 남는다. 끈 뒤에도 이미 받은 보증금은 결제한 결제사에서 그대로 처리된다.
+- 웹훅 비밀값(`PAYPAL_WEBHOOK_ID`, `STRIPE_WEBHOOK_SECRET`)이 맞는지는 이 확인으로 알 수 없다.
 
 ---
 
@@ -1918,6 +1942,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 
 | Method | Path | 검증 방식 | 처리 내용 |
 |---|---|---|---|
+| `POST` | `/api/v1/webhooks/stripe` | `Stripe-Signature` 원문 서명 검증 (`STRIPE_WEBHOOK_SECRET`) | 결제 상태 비동기 동기화 (Stripe) |
 | `POST` | `/api/v1/webhooks/paypal` | PayPal Webhook 서명 헤더 검증 (`PAYPAL-TRANSMISSION-SIG` 등 + `PAYPAL_WEBHOOK_ID`) | 결제 상태 비동기 동기화 |
 | `POST` | `/api/v1/webhooks/brevo` | Brevo Webhook Secret / IP 화이트리스트 검증 | 이메일 도달/바운스 상태 반영 |
 
@@ -1943,6 +1968,15 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 - `CAPTURE.COMPLETED` / `CAPTURE.DENIED`: `capture_id`(= `resource.id`) 또는 `related_ids.authorization_id`로 결제 행을 찾는다. `COMPLETED`는 결제 행이 아직 `AUTHORIZED`/`CAPTURE_DECLINED`일 때만 `CAPTURED`·금액·`paypal_fee`·`net_amount`를 기록하고(`PAYMENT_RECONCILE`), 이미 `CAPTURED`면 비어 있는 수수료만 보충한다. `DENIED`는 `CAPTURE_DECLINED` + `PAYMENT_CAPTURE_DECLINED` + `[업무]` 경보.
 - `CAPTURE.REFUNDED`: `resource`는 환불 객체이며 `links[rel="up"]`의 마지막 경로가 `capture_id`다. 누적 환불액은 `seller_payable_breakdown.total_refunded_amount`(없으면 기존 `refunded_amount` + 이번 금액, 같은 `refund_id`는 중복 가산하지 않음). 돌려받은 수수료 `seller_payable_breakdown.paypal_fee`는 `refunded_fee`에 누적한다(우리 환불과 같은 `refund_id`면 Outbox 기록 유지).
 - `AUTHORIZATION.EXPIRED`: 결제 행이 직전까지 `AUTHORIZED`(활성 가승인)였을 때만 예약 `deposit_status = "EXPIRED"`, `PAYMENT_EXPIRE` 감사 로그.
+
+### 9.1.1 `POST /api/v1/webhooks/stripe` (2026.12.14)
+`Stripe-Signature` 헤더(`t=<초>,v1=<HMAC-SHA256>`)를 요청 **원문** 과 `STRIPE_WEBHOOK_SECRET` 으로 검증한다(허용 오차 5분). 비밀값이 없거나 서명이 틀리면 환경과 무관하게 `401`. `webhook_events`(`provider = 'stripe'`, 이벤트 ID 유니크)로 중복을 걸러 `{ ok, duplicate, processed }` 를 반환한다. 이벤트는 PayPal 과 같은 처리 단계로 옮겨 실행한다.
+
+| Stripe 이벤트 | 처리 |
+|---|---|
+| `payment_intent.amount_capturable_updated` | 카드 가승인이 잡힘: TTL 이 지났거나 죽은 예약이면 즉시 해제 대기열(PayPal `AUTHORIZATION.CREATED` 지연 승인 처리와 동일), 아니면 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정(PayPal `ORDER.APPROVED` 와 동일) |
+| `payment_intent.canceled` | `cancellation_reason = automatic` 이면 가승인 만료(`AUTHORIZATION.EXPIRED` 와 동일, `[시스템]` 경보), 그 외는 해제(`AUTHORIZATION.VOIDED` 와 동일) |
+| 그 외 | 저장만 하고 `IGNORED` — 승인·환불은 API 호출 결과로 바로 기록하므로 Stripe 대시보드에서 직접 한 승인·환불은 반영되지 않는다(구현 예정) |
 
 ### 9.2 `POST /api/v1/webhooks/brevo`
 **Brevo** 의 `delivered`, `hard_bounce`, `soft_bounce`, `blocked` 이벤트를 수신해 **`email_logs`만 갱신** 한다(`reservations`는 갱신하지 않음). 예약의 `emailBounceStatus`는 `email_logs`에서 조회 시 계산되므로(6.4절) 바운스는 관리자 콘솔 바운스 목록 및 상단 알림(Bell)에 즉시 반영되고, 이벤트 도착 순서가 뒤바뀌어도 수신 주소·시각 기준으로 자연스럽게 정합성이 유지된다.

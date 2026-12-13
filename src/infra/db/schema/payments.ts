@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   char,
   index,
   integer,
@@ -14,8 +15,20 @@ import {
 } from 'drizzle-orm/pg-core';
 import { reservations } from './reservations.js';
 
-export const PAYMENT_PROVIDERS = ['paypal', 'legacy_squarespace'] as const;
+export const PAYMENT_PROVIDERS = ['paypal', 'stripe', 'legacy_squarespace'] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
+
+// Providers guests can pay a new deposit with; keys live in the server env, this only switches them on and off.
+export const CHECKOUT_PROVIDERS = ['paypal', 'stripe'] as const;
+export type CheckoutProvider = (typeof CHECKOUT_PROVIDERS)[number];
+
+export const paymentProviderSettings = pgTable('payment_provider_settings', {
+  code: text('code').$type<CheckoutProvider>().primaryKey(),
+  enabled: boolean('enabled').notNull().default(false),
+  // Last successful connection check (required to switch a provider on).
+  checkedAt: timestamp('checked_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const PAYMENT_KINDS = ['INITIAL', 'INCREMENTAL'] as const;
 export type PaymentKind = (typeof PAYMENT_KINDS)[number];

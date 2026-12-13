@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, sql, TransactionRollbackError } from 'drizzle-orm';
+import { verifyStripeSignature } from '../../adapters/stripe/stripe.adapter.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
@@ -64,6 +65,7 @@ export interface PaymentServiceDeps {
   notifications: NotificationRuntimeConfig;
   manageTokenSecret: string;
   paypalWebhookId?: string;
+  stripeWebhookSecret?: string;
 }
 
 // 4.4 POST /public/reservations/:code/paypal/authorize
@@ -995,13 +997,59 @@ export async function handlePayPalWebhook(
     throw new ValidationError('Missing PayPal webhook id or event_type.');
   }
 
+  return processPaymentWebhook(deps, {
+    provider: 'paypal',
+    id: externalEventId,
+    type: eventType,
+    payload,
+    steps: [[eventType, (payload.resource ?? {}) as WebhookResource]],
+  });
+}
+
+// POST /webhooks/stripe. Stripe events are replayed as the PayPal-shaped steps below, so both providers share one
+// state machine. Captures and refunds are not replayed: ours are recorded when the API call returns.
+export async function handleStripeWebhook(
+  deps: PaymentServiceDeps,
+  signature: string | undefined,
+  rawBody: string,
+) {
+  if (!deps.stripeWebhookSecret || !signature || !verifyStripeSignature(rawBody, signature, deps.stripeWebhookSecret, deps.clock.now().getTime())) {
+    throw new UnauthorizedError('Invalid Stripe webhook signature.');
+  }
+  const payload = JSON.parse(rawBody) as { id?: string; type?: string; data?: { object?: Record<string, unknown> } };
+  const pi = payload.data?.object ?? {};
+  if (!payload.id || !payload.type) throw new ValidationError('Missing Stripe event id or type.');
+  const id = String(pi.id ?? '');
+  const steps: Array<[string, WebhookResource]> =
+    payload.type === 'payment_intent.amount_capturable_updated'
+      ? [
+          // The card hold exists: void it if it came too late, else confirm the reservation the browser left open.
+          ['PAYMENT.AUTHORIZATION.CREATED', { id, supplementary_data: { related_ids: { order_id: id } } }],
+          ['CHECKOUT.ORDER.APPROVED', { id }],
+        ]
+      : payload.type === 'payment_intent.canceled'
+        ? [[pi.cancellation_reason === 'automatic' ? 'PAYMENT.AUTHORIZATION.EXPIRED' : 'PAYMENT.AUTHORIZATION.VOIDED', { id }]]
+        : [];
+  return processPaymentWebhook(deps, { provider: 'stripe', id: payload.id, type: payload.type, payload: payload as Record<string, unknown>, steps });
+}
+
+async function processPaymentWebhook(
+  deps: PaymentServiceDeps,
+  event: {
+    provider: 'paypal' | 'stripe';
+    id: string;
+    type: string;
+    payload: Record<string, unknown>;
+    steps: Array<[string, WebhookResource]>;
+  },
+) {
   const inserted = await deps.db
     .insert(webhookEvents)
     .values({
-      provider: 'paypal',
-      externalEventId,
-      eventType,
-      payloadJson: payload,
+      provider: event.provider,
+      externalEventId: event.id,
+      eventType: event.type,
+      payloadJson: event.payload,
       status: 'RECEIVED',
     })
     .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.externalEventId] })
@@ -1013,92 +1061,95 @@ export async function handlePayPalWebhook(
 
   const webhookId = inserted[0]!.id;
   const now = deps.clock.now();
-  const resource = (payload.resource ?? {}) as Record<string, unknown>;
   let processed = false;
+  // First step that applies wins (a Stripe event can mean one of two PayPal-shaped steps).
+  for (const [eventType, resource] of event.steps) {
+    if (processed) break;
 
-  if (eventType === 'CHECKOUT.ORDER.APPROVED' && resource.id) {
-    const orderId = String(resource.id);
-    const [payRow] = await deps.db
-      .select()
-      .from(reservationPayments)
-      .where(eq(reservationPayments.orderId, orderId))
-      .limit(1);
-    if (payRow && payRow.status === 'CREATED') {
-      const [resRow] = await deps.db
+    if (eventType === 'CHECKOUT.ORDER.APPROVED' && resource.id) {
+      const orderId = String(resource.id);
+      const [payRow] = await deps.db
         .select()
-        .from(reservations)
-        .where(eq(reservations.id, payRow.reservationId))
+        .from(reservationPayments)
+        .where(eq(reservationPayments.orderId, orderId))
         .limit(1);
-      if (resRow && resRow.status === 'PENDING_PAYMENT') {
-        await authorizePublicReservation(deps, {
-          reservationCode: resRow.reservationCode,
-          orderId,
-        }).catch(() => undefined);
+      if (payRow && payRow.status === 'CREATED') {
+        const [resRow] = await deps.db
+          .select()
+          .from(reservations)
+          .where(eq(reservations.id, payRow.reservationId))
+          .limit(1);
+        if (resRow && resRow.status === 'PENDING_PAYMENT') {
+          await authorizePublicReservation(deps, {
+            reservationCode: resRow.reservationCode,
+            orderId,
+          }).catch(() => undefined);
+          processed = true;
+        }
+      }
+    } else if (eventType === 'PAYMENT.AUTHORIZATION.VOIDED' && resource.id) {
+      const authId = String(resource.id);
+      const updated = await deps.db
+        .update(reservationPayments)
+        .set({ status: 'VOIDED', voidedAt: now, updatedAt: now })
+        .where(eq(reservationPayments.authorizationId, authId))
+        .returning({ reservationId: reservationPayments.reservationId });
+      if (updated[0]) {
+        // A replaced hold (re-authorization) must not flip the reservation while a newer hold is active.
+        await deps.db
+          .update(reservations)
+          .set({ depositStatus: 'VOIDED', updatedAt: now })
+          .where(
+            and(
+              eq(reservations.id, updated[0].reservationId),
+              sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.status = 'AUTHORIZED')`,
+            ),
+          );
         processed = true;
       }
-    }
-  } else if (eventType === 'PAYMENT.AUTHORIZATION.VOIDED' && resource.id) {
-    const authId = String(resource.id);
-    const updated = await deps.db
-      .update(reservationPayments)
-      .set({ status: 'VOIDED', voidedAt: now, updatedAt: now })
-      .where(eq(reservationPayments.authorizationId, authId))
-      .returning({ reservationId: reservationPayments.reservationId });
-    if (updated[0]) {
-      // A replaced hold (re-authorization) must not flip the reservation while a newer hold is active.
+    } else if (eventType === 'PAYMENT.AUTHORIZATION.CREATED' && resource.id) {
+      processed = await handleLateAuthorizationWebhook(deps, resource, now);
+    } else if (eventType === 'PAYMENT.CAPTURE.COMPLETED' && resource.id) {
+      processed = await handleCaptureCompletedWebhook(deps, resource, now);
+    } else if (eventType === 'PAYMENT.CAPTURE.DENIED') {
+      processed = await handleCaptureDeniedWebhook(deps, resource, now);
+    } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' && resource.id) {
+      processed = await handleCaptureRefundedWebhook(deps, resource, now);
+    } else if (eventType === 'PAYMENT.AUTHORIZATION.EXPIRED' && resource.id) {
+      const authId = String(resource.id);
+      const [before] = await deps.db
+        .select()
+        .from(reservationPayments)
+        .where(eq(reservationPayments.authorizationId, authId))
+        .limit(1);
       await deps.db
-        .update(reservations)
-        .set({ depositStatus: 'VOIDED', updatedAt: now })
-        .where(
-          and(
-            eq(reservations.id, updated[0].reservationId),
-            sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.status = 'AUTHORIZED')`,
-          ),
-        );
+        .update(reservationPayments)
+        .set({ status: 'EXPIRED', updatedAt: now })
+        .where(eq(reservationPayments.authorizationId, authId));
+      // Only the reservation's active hold drives deposit_status (api 9.1).
+      if (before?.status === 'AUTHORIZED') {
+        await deps.db
+          .update(reservations)
+          .set({ depositStatus: 'EXPIRED', updatedAt: now })
+          .where(eq(reservations.id, before.reservationId));
+      }
+      if (before) {
+        await writeActivityLog(deps.db, {
+          actorType: 'SYSTEM',
+          action: 'PAYMENT_EXPIRE',
+          targetType: 'PAYMENT',
+          targetId: before.id,
+          targetSummary: authId,
+          details: 'PAYMENT.AUTHORIZATION.EXPIRED webhook',
+        });
+      }
+      await sendSystemAlertTelegram(
+        deps.notifications.outbox,
+        'PAYPAL_AUTH_EXPIRED',
+        `[시스템] ${event.provider === 'stripe' ? 'Stripe' : 'PayPal'} 가승인 만료 수신\nAuthorization ID: ${authId}`,
+      );
       processed = true;
     }
-  } else if (eventType === 'PAYMENT.AUTHORIZATION.CREATED' && resource.id) {
-    processed = await handleLateAuthorizationWebhook(deps, resource, now);
-  } else if (eventType === 'PAYMENT.CAPTURE.COMPLETED' && resource.id) {
-    processed = await handleCaptureCompletedWebhook(deps, resource, now);
-  } else if (eventType === 'PAYMENT.CAPTURE.DENIED') {
-    processed = await handleCaptureDeniedWebhook(deps, resource, now);
-  } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' && resource.id) {
-    processed = await handleCaptureRefundedWebhook(deps, resource, now);
-  } else if (eventType === 'PAYMENT.AUTHORIZATION.EXPIRED' && resource.id) {
-    const authId = String(resource.id);
-    const [before] = await deps.db
-      .select()
-      .from(reservationPayments)
-      .where(eq(reservationPayments.authorizationId, authId))
-      .limit(1);
-    await deps.db
-      .update(reservationPayments)
-      .set({ status: 'EXPIRED', updatedAt: now })
-      .where(eq(reservationPayments.authorizationId, authId));
-    // Only the reservation's active hold drives deposit_status (api 9.1).
-    if (before?.status === 'AUTHORIZED') {
-      await deps.db
-        .update(reservations)
-        .set({ depositStatus: 'EXPIRED', updatedAt: now })
-        .where(eq(reservations.id, before.reservationId));
-    }
-    if (before) {
-      await writeActivityLog(deps.db, {
-        actorType: 'SYSTEM',
-        action: 'PAYMENT_EXPIRE',
-        targetType: 'PAYMENT',
-        targetId: before.id,
-        targetSummary: authId,
-        details: 'PAYMENT.AUTHORIZATION.EXPIRED webhook',
-      });
-    }
-    await sendSystemAlertTelegram(
-      deps.notifications.outbox,
-      'PAYPAL_AUTH_EXPIRED',
-      `[시스템] PayPal 가승인 만료 수신\nAuthorization ID: ${authId}`,
-    );
-    processed = true;
   }
 
   await deps.db

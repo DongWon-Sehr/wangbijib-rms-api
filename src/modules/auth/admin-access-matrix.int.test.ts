@@ -152,6 +152,13 @@ const ROUTES: Record<string, RouteSpec> = {
     params: () => ({ code: 'VISIT_REMINDER' }),
     payload: () => ({ subject: 'S', bodyHtml: '<p>B</p>' }),
   },
+  'GET /api/v1/admin/payment-providers': { min: 'ADMIN', doc: '결제 연동(PG) 설정 조회' },
+  'PATCH /api/v1/admin/payment-providers/{code}': {
+    min: 'ADMIN',
+    doc: '결제 연동(PG) 켜기(연동 확인 후)·끄기',
+    params: () => ({ code: 'paypal' }),
+    payload: () => ({ enabled: true }),
+  },
   'GET /api/v1/admin/telegram-channels': { min: 'ADMIN', doc: '본사 텔레그램 채널 ID' },
   'PATCH /api/v1/admin/telegram-channels/{code}': {
     min: 'ADMIN',

@@ -678,6 +678,13 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "paymentProvider": {
+                    "type": "string",
+                    "enum": [
+                      "paypal",
+                      "stripe"
+                    ]
+                  },
                   "resumePendingToken": {
                     "anyOf": [
                       {
@@ -800,6 +807,40 @@
                             }
                           ]
                         },
+                        "stripe": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "paymentIntentId": {
+                                  "type": "string"
+                                },
+                                "clientSecret": {
+                                  "type": "string"
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "enum": [
+                                    "USD"
+                                  ]
+                                },
+                                "amount": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "paymentIntentId",
+                                "clientSecret",
+                                "currency",
+                                "amount"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "pendingToken": {
                           "type": [
                             "string",
@@ -814,6 +855,7 @@
                         "depositAmountUsd",
                         "paymentExpiresAt",
                         "paypal",
+                        "stripe",
                         "pendingToken"
                       ],
                       "additionalProperties": false
@@ -1448,6 +1490,13 @@
                     "type": "string",
                     "format": "email",
                     "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  },
+                  "paymentProvider": {
+                    "type": "string",
+                    "enum": [
+                      "paypal",
+                      "stripe"
+                    ]
                   }
                 },
                 "required": [
@@ -1909,27 +1958,68 @@
                               "additionalProperties": false
                             },
                             "paypal": {
-                              "type": "object",
-                              "properties": {
-                                "orderId": {
-                                  "type": "string"
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "orderId": {
+                                      "type": "string"
+                                    },
+                                    "currency": {
+                                      "type": "string",
+                                      "enum": [
+                                        "USD"
+                                      ]
+                                    },
+                                    "amount": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "orderId",
+                                    "currency",
+                                    "amount"
+                                  ],
+                                  "additionalProperties": false
                                 },
-                                "currency": {
-                                  "type": "string",
-                                  "enum": [
-                                    "USD"
-                                  ]
-                                },
-                                "amount": {
-                                  "type": "string"
+                                {
+                                  "type": "null"
                                 }
-                              },
-                              "required": [
-                                "orderId",
-                                "currency",
-                                "amount"
-                              ],
-                              "additionalProperties": false
+                              ]
+                            },
+                            "stripe": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "paymentIntentId": {
+                                      "type": "string"
+                                    },
+                                    "clientSecret": {
+                                      "type": "string"
+                                    },
+                                    "currency": {
+                                      "type": "string",
+                                      "enum": [
+                                        "USD"
+                                      ]
+                                    },
+                                    "amount": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "paymentIntentId",
+                                    "clientSecret",
+                                    "currency",
+                                    "amount"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -1940,7 +2030,8 @@
                             "newDepositAmountUsd",
                             "paymentExpiresAt",
                             "pendingChanges",
-                            "paypal"
+                            "paypal",
+                            "stripe"
                           ],
                           "additionalProperties": false
                         }
@@ -7663,6 +7754,225 @@
                     "ok",
                     "duplicate",
                     "processed"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/stripe": {
+      "post": {
+        "summary": "Stripe webhook receiver with signature verification and idempotency",
+        "tags": [
+          "Webhooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/payment-providers": {
+      "get": {
+        "summary": "Deposit payment providers: keys configured, enabled, last connection check (ADMIN)",
+        "tags": [
+          "Admin Payments"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "paypal",
+                              "stripe"
+                            ]
+                          },
+                          "configured": {
+                            "type": "boolean"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "checkedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "configured",
+                          "enabled",
+                          "checkedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/payment-providers/{code}": {
+      "patch": {
+        "summary": "Switch a payment provider on (after a live connection check) or off (ADMIN)",
+        "tags": [
+          "Admin Payments"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "paypal",
+                "stripe"
+              ]
+            },
+            "in": "path",
+            "name": "code",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "paypal",
+                            "stripe"
+                          ]
+                        },
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "checkedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "configured",
+                        "enabled",
+                        "checkedAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/payment-providers": {
+      "get": {
+        "summary": "Enabled deposit payment providers",
+        "tags": [
+          "Public Reservations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "providers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "paypal",
+                              "stripe"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "providers"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
                   ],
                   "additionalProperties": false
                 }

@@ -45,6 +45,12 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     return data.access_token;
   }
 
+  /** Console connection check: the credentials must get a fresh token. */
+  async checkConnection(): Promise<void> {
+    this.cachedToken = null;
+    await this.getAccessToken();
+  }
+
   private async call<T>(
     method: string,
     path: string,
@@ -293,6 +299,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     description: string;
     requestId: string;
     payerCountryCode?: string;
+    provider?: 'paypal' | 'stripe';
   }): Promise<CreateOrderResult> {
     if (this.failNext) {
       const err = this.failNext;
@@ -305,6 +312,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     return {
       orderId,
       approvalUrl: `https://www.sandbox.paypal.com/checkoutnow?token=${orderId}`,
+      ...(input.provider === 'stripe' ? { clientSecret: `fake_secret_${orderId}` } : {}),
     };
   }
 

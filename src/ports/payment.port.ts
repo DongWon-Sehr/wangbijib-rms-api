@@ -1,6 +1,8 @@
 export interface CreateOrderResult {
   orderId: string;
   approvalUrl: string | null;
+  /** Stripe only: handed to the browser to confirm the card, never stored. */
+  clientSecret?: string;
   raw?: Record<string, unknown>;
 }
 
@@ -37,6 +39,8 @@ export interface PaymentProviderPort {
     requestId: string;
     /** ISO 3166-1 alpha-2 from the guest's phone; preselects the card form's billing country (default: buyer IP). */
     payerCountryCode?: string;
+    /** Which provider opens the order; later calls find theirs by the id. Default: PayPal. */
+    provider?: 'paypal' | 'stripe';
   }): Promise<CreateOrderResult>;
 
   authorizeOrder(input: { orderId: string; requestId: string }): Promise<AuthorizeOrderResult>;
