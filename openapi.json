@@ -25,6 +25,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "version": {
+                          "type": "string"
+                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -46,6 +49,7 @@
                         }
                       },
                       "required": [
+                        "version",
                         "status",
                         "db",
                         "timestamp"
@@ -71,6 +75,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "version": {
+                          "type": "string"
+                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -92,6 +99,7 @@
                         }
                       },
                       "required": [
+                        "version",
                         "status",
                         "db",
                         "timestamp"
