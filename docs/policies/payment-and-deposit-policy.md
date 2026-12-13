@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.23  
-**최근작성일:** 2026.12.13 22:56:41  
+**버전:** Draft 0.24  
+**최근작성일:** 2026.12.14 01:29:24  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -93,7 +93,7 @@ sequenceDiagram
 1. **Step 3 (짧은 DB TX — 슬롯 선점):** 64-bit Advisory Lock 내에서 잔여 정원을 확인하고 `reservations`에 `status = 'PENDING_PAYMENT'`, `deposit_status = 'PENDING'`, `pending_expires_at = NOW() + INTERVAL '10 minutes'`를 INSERT 후 즉시 커밋한다.
 2. **Step 3.5 (TX 외부 — PayPal Order 생성 및 보상 만료 처리):** 커밋 직후 PayPal `Create Order` (`intent: "AUTHORIZE"`)를 호출한다. 주문에는 고객 전화번호에서 뽑은 국가(`guest_country_code`, 2자리 ISO 코드일 때만)를 결제자 국가(`payer.address.country_code`)로 넣어 booking 카드 폼의 국가 선택이 그 국가로 열리게 한다(없으면 PayPal이 접속 IP 국가로 정함, 인원 증가 재승인 주문도 동일). 성공 시 `reservation_payments`에 `payment_kind = 'INITIAL'`, `status = 'CREATED'`, `order_id`, `authorized_amount = deposit_amount`를 저장한다. **PayPal 호출이 실패하면 즉시 보상 트랜잭션으로 선점한 `reservations` 레코드를 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`로 전환** 하고 감사 로그(`RESERVATION_EXPIRE`)를 남겨 유령 슬롯 점유를 막은 뒤 `502 PAYMENT_PROVIDER_ERROR`를 반환한다. 예약 행은 삭제하지 않는다.
 3. **Step 4 (고객 승인 완료 — `authorize`):** 고객이 10분 내에 PayPal JS SDK 승인을 마치면 `POST /public/reservations/:code/paypal/authorize`를 호출한다. 백엔드는 PayPal `Authorize Order`를 실행해 반환된 `authorizationId`, 승인 금액(`authorized_amount`), 통화(`USD`), 만료 시각(`expires_at = authorized_at + 29 days`)을 서버 측 산정 금액과 대조 검증한 뒤 `status = 'CONFIRMED'`, `deposit_status = 'AUTHORIZED'`, `pending_expires_at = NULL`로 확정한다.
-4. **Step 4' (서버 측 완결 — `CHECKOUT.ORDER.APPROVED` Webhook):** 고객이 PayPal 승인 직후 탭을 닫거나 네트워크가 끊겨 Step 4 호출이 도착하지 않으면, 고객은 결제를 마쳤다고 인식하는데 예약은 10분 뒤 `EXPIRED`가 되는 사고가 생긴다. 이를 막기 위해 백엔드는 `CHECKOUT.ORDER.APPROVED` Webhook 수신 시 해당 주문이 아직 확정 전(`PENDING_PAYMENT` 예약 또는 `CREATED` 상태 `INCREMENTAL` 주문)이고 TTL 이내이면 **Step 4와 동일한 authorize·검증·확정을 서버가 직접 수행** 하고 확정 메일을 발송한다. 클라이언트 경로와 Webhook 경로는 같은 `PayPal-Request-Id`(`auth:{paymentId}`)와 결제 행 상태 검사로 멱등하게 수렴하며, 늦게 도착한 쪽은 이미 확정된 결과(`200 OK`)를 그대로 반환한다.
+4. **Step 4' (서버 측 완결 — `CHECKOUT.ORDER.APPROVED` Webhook):** 고객이 PayPal 승인 직후 탭을 닫거나 네트워크가 끊겨 Step 4 호출이 도착하지 않으면, 고객은 결제를 마쳤다고 인식하는데 예약은 10분 뒤 `EXPIRED`가 되는 사고가 생긴다. 이를 막기 위해 백엔드는 `CHECKOUT.ORDER.APPROVED` Webhook 수신 시 해당 주문 행이 `CREATED`이고 예약이 아직 `PENDING_PAYMENT`(TTL 이내)이면 **Step 4와 동일한 authorize·검증·확정을 서버가 직접 수행** 하고 확정 메일을 발송한다. 증원 재가승인(`INCREMENTAL`) 주문은 Webhook으로 확정하지 않으며 고객의 `authorize-additional` 호출로만 확정된다. 클라이언트 경로와 Webhook 경로는 같은 `PayPal-Request-Id`(`auth:{paymentId}`)와 결제 행 상태 검사로 멱등하게 수렴하며, 늦게 도착한 쪽은 이미 확정된 결과(`200 OK`)를 그대로 반환한다.
 
 ### 3.2 10분 TTL 만료 및 지연 승인(Late Authorization) 방어
 
@@ -105,7 +105,7 @@ sequenceDiagram
 - **TTL 상수:** 결제 대기 시간은 코드 상수 `PAYMENT_TTL_MINUTES = 10`(`src/config/constants.ts`) 하나로 관리하며, 신규 예약(`pending_expires_at`)과 증원 재가승인(교체) 주문(`reservation_payments.pending_expires_at`) 생성에 공통 사용한다(환경변수 아님). Booking Step 4는 생성 응답의 `paymentExpiresAt`으로 남은 시간 카운트다운을 표시한다.
 - **Booking Step 4 위약금 동의 게이팅:** 4단계 위약금 표 아래 필수 동의 체크 전에는 PayPal 버튼을 비활성화(SDK `actions.disable()`)해 결제 창이 열리지 않으며, 체크 전 클릭 시 동의 안내를 표시한다. 서버 측 검증은 바뀌지 않는다([booking-spec.md](https://github.com/DongWon-Sehr/wangbijib-rms-booking/blob/dev/docs/booking-spec.md) Step 4).
 - **지연 승인 방어 (`authorize` / `authorize-additional`):** 만료 이후 고객의 승인 확정 요청이 도착하면(예약이 `EXPIRED`·`CANCELLED`이거나 `pending_expires_at <= NOW()`), 백엔드는 **PayPal `Authorize Order`를 호출하지 않는다.** `AUTHORIZE` intent 주문은 고객이 PayPal에서 승인만 하고 서버가 authorize하지 않으면 카드 홀드가 생기지 않으므로 해제할 가승인도 없다.
-  1. 해당 예약은 만료 배치와 동일하게 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, 결제 행(`CREATED`)은 `EXPIRED`로 즉시 정리하고 감사 로그(`PAYMENT_EXPIRE`)를 남긴다. (증원 재가승인(교체)이면 교체 주문 행만 `EXPIRED`이며 기존 확정 예약·기존 가승인은 그대로다.)
+  1. 해당 예약은 만료 배치와 동일하게 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, 결제 행(`CREATED`)은 `EXPIRED`로 즉시 정리하고 감사 로그(`PAYMENT_EXPIRE`)를 남긴다. (증원 재가승인(교체)이면 교체 주문 행만 `EXPIRED`이며 기존 확정 예약·기존 가승인은 그대로다. 이 요청 경로에서는 감사 로그를 남기지 않고, TTL 배치가 먼저 만료시킨 경우에만 `PAYMENT_EXPIRE`가 기록된다.)
   2. `PAYPAL_VOID` 작업과 고객 안내 메일(`PAYMENT_EXPIRED_VOIDED`)은 만들지 않는다.
   3. 고객에게 **`409 PAYMENT_TTL_EXPIRED`** 를 반환하며, Booking은 *"결제 시간이 지나 예약이 완료되지 않았습니다. 청구된 금액은 없습니다."* 취지로 안내한다(카운트다운 `00:00` 도달 시도 같음). 고객이 **예약 시간 다시 확인하기** 를 누르면 결제 대기 상태를 지우고 새 `Idempotency-Key` 로 **Step 2** 에 돌아가 가용 슬롯을 다시 조회한다 — 이전 시간이 아직 `AVAILABLE` 이면 선택 유지, 마감이면 선택 해제 + `SLOT_FULL` 안내. Step 3 입력 정보(이름·이메일·전화·요청사항)는 유지되고 동의 체크는 다시 받는다(booking #30).
 - **authorize 진행 중 해제·만료 경합 방어:** PayPal `Authorize Order` 호출 도중 고객 이탈 해제·TTL 만료 배치·주문 교체가 먼저 커밋될 수 있으므로, 확정 갱신은 조건부(`reservation_payments.status = 'CREATED'` 그리고 `reservations.status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`)로 실행한다. 0행이면 트랜잭션을 롤백하고 방금 생성된 가승인을 지연 승인과 같은 경로로 해제한다: 결제 행 `authorization_id` 기록 + `VOID_PENDING`(outbox 성공 시 `VOIDED`), `PAYPAL_VOID`(`void:{paymentId}`, `PAYMENT_EXPIRED_VOIDED` 안내 메일), 감사 로그 `PAYMENT_LATE_AUTH_VOIDED`, 응답 `409 PAYMENT_TTL_EXPIRED`. 예약은 **절대 `EXPIRED` → `CONFIRMED`로 바뀌지 않는다**. 증원 재가승인(`authorize-additional`)도 교체 주문 행 갱신을 `status = 'CREATED'` 조건으로 실행해, TTL 배치가 먼저 만료시켰으면 롤백 후 새 가승인을 `Void`하고 `409 PAYMENT_TTL_EXPIRED`를 반환한다(기존 확정 예약·기존 가승인 유지). TTL 만료 배치는 이미 `status = 'PENDING_PAYMENT'` 조건부 갱신이라 반대 방향 경합은 authorize 쪽 가드로 닫힌다.
@@ -143,12 +143,12 @@ sequenceDiagram
    - `reservation_payments`에 `payment_kind = 'INCREMENTAL'`, `status = 'CREATED'`, `authorized_amount = newDepositAmountUsd`, `pending_changes_json`(변경 예정 `pax`/`reservedDate`/`slotTime`/`notes`), `pending_expires_at = NOW() + INTERVAL '10 minutes'`로 새 PayPal Order(전액)를 생성하고 `requiresAdditionalDeposit: true`, `newDepositAmountUsd`, `paypal.orderId`, `paymentExpiresAt`를 반환한다.
    - 고객이 PayPal JS SDK 승인을 완료한 뒤 `POST /public/manage/:token/paypal/authorize-additional`(`Idempotency-Key` 필수)를 호출하면, PayPal `Authorize Order` 검증 후 단일 DB 트랜잭션(일시 변경 포함 시 Advisory Lock으로 새 슬롯 정원 재검증)에서 새 결제 건을 `AUTHORIZED`로 확정하고 `reservations.pax`, `reservations.deposit_amount`(새 결제 건 금액), `reservations.deposit_status = 'AUTHORIZED'` 및 `pending_changes_json`의 변경사항을 원자적으로 반영한다. **같은 트랜잭션에서 기존 활성 가승인 건은 `VOID_PENDING`(해제 대기)으로 전환하고 `PAYPAL_VOID` outbox 작업을 기록** 하며, 해제 완료 시 `VOIDED`로 전환한다(실패 시 `process-outbox` 재시도, `DEAD` 시 알림 채널 `[시스템]` 경보 후 `VOID_PENDING` 유지).
    - **교체된 홀드의 Webhook 동기화:** 기존 건의 `PAYMENT.AUTHORIZATION.VOIDED` Webhook은 해당 결제 행만 `VOIDED`로 동기화하며, 예약에 다른 활성 `AUTHORIZED` 건(새 교체 건)이 있으면 `reservations.deposit_status`(`AUTHORIZED`)를 바꾸지 않는다.
-   - **고객 안내:** 기존 홀드 해제가 카드사에 반영되기까지 3~7영업일이 걸릴 수 있어 고객 카드에 일시적으로 홀드 2건(기존 + 신규)이 보일 수 있다. 관리 화면 결과 안내와 `BOOKING_MODIFIED` 메일에 이를 명시한다.
-   - 고객이 재가승인 결제 중 이탈하거나 10분 TTL이 경과하거나 승인이 실패하면 교체 주문만 `EXPIRED` 처리되며 **기존 확정 예약(원래 인원)과 기존 가승인은 전혀 훼손되지 않고 유지** 된다. (TTL 경과 후 승인 요청이 도착하면 PayPal authorize 없이 `409 PAYMENT_TTL_EXPIRED`를 반환하고, 대기 중 대상 슬롯이 마감된 경우에는 방금 승인된 새 `authorizationId`를 즉시 자동 `Void`한 뒤 `409 SLOT_FULL`을 반환한다. 두 경우 모두 기존 확정 예약·기존 가승인은 유지된다.)
+   - **고객 안내:** 기존 홀드 해제가 카드사에 반영되기까지 3~7영업일이 걸릴 수 있어 고객 카드에 일시적으로 홀드 2건(기존 + 신규)이 보일 수 있다. 관리 화면 결과 안내에 이를 명시한다(`BOOKING_MODIFIED` 메일의 시드 본문에는 이 안내 문구가 없다).
+   - 고객이 재가승인 결제 중 이탈하거나 10분 TTL이 경과하면 교체 주문만 `EXPIRED`, PayPal 승인 호출이 실패하면 교체 주문만 `FAILED`(`422 PAYMENT_AUTHORIZATION_FAILED`) 처리되며 **기존 확정 예약(원래 인원)과 기존 가승인은 전혀 훼손되지 않고 유지** 된다. (TTL 경과 후 승인 요청이 도착하면 PayPal authorize 없이 `409 PAYMENT_TTL_EXPIRED`를 반환하고, 대기 중 대상 슬롯이 마감된 경우에는 방금 승인된 새 `authorizationId`를 즉시 자동 `Void`한 뒤 `409 SLOT_FULL`을 반환한다. 두 경우 모두 기존 확정 예약·기존 가승인은 유지된다.)
    - **대기 주문 1건 원칙 및 버전 고정 (경합 방지):**
      - 예약당 결제 대기(`CREATED`) `INCREMENTAL` 주문은 최대 1건이다(부분 유니크 인덱스 `uq_reservation_payments_one_pending_incremental`). 대기 중 새 `PATCH`가 오면 기존 대기 주문을 `EXPIRED`로 대체한 뒤 처리한다(미승인 주문이므로 카드 홀드 없음). 동시에 도착한 여러 `PATCH`는 대기 주문 기록 트랜잭션에서 예약 행 잠금(`SELECT … FOR UPDATE`)으로 직렬화되어 모두 `200 OK`를 받고, 마지막에 기록된 주문만 `CREATED`로 남는다(유니크 인덱스 충돌로 `500`이 나지 않음).
-     - 교체 주문 생성 시 현재 `reservations.version`을 `base_version`에 저장한다. 대기 중 고객·관리자의 다른 변경으로 `version`이 바뀌면 그 대기 주문은 즉시 `EXPIRED` 처리된다.
-     - `authorize-additional` 처리 시 같은 `orderId`의 결제 행이 `CHECKOUT.ORDER.APPROVED` Webhook(3.1절 Step 4')으로 이미 `AUTHORIZED` 확정·반영되었으면 PayPal을 재호출하지 않고 확정 결과를 `200 OK`로 그대로 반환한다. 요청 주문이 현재 대기 주문과 다르거나(대체되어 `EXPIRED`된 주문 등) `base_version`이 현재 `version`과 다르면 PayPal `Authorize`를 호출하지 않고 `409 VERSION_CONFLICT`를 반환한다. `Authorize` 호출 후 확정 트랜잭션에서 버전 불일치가 발견되면 방금 승인된 새 가승인을 `PAYPAL_VOID` outbox 작업으로 해제하고(기존 가승인은 유지) 동일하게 `409 VERSION_CONFLICT`를 반환한다. 이로써 오래된 `pending_changes_json`이 이후 변경(예: `notes` 수정)을 덮어쓰지 않는다.
+     - 교체 주문 생성 시 현재 `reservations.version`을 `base_version`에 저장한다. 고객 변경·취소(가승인 보유 시)와 관리자 지점 이동은 대기 주문을 즉시 `EXPIRED` 처리한다. 관리자 수정·상태 변경은 대기 주문을 즉시 만료시키지 않지만, `base_version` 불일치(또는 예약이 `CONFIRMED`가 아님)로 승인 요청이 `409 VERSION_CONFLICT`가 되고 주문 행은 10분 TTL 배치가 `EXPIRED`로 바꾼다.
+     - `authorize-additional` 처리 시 같은 `orderId`의 결제 행이 이미 `AUTHORIZED`로 확정·반영되었으면(같은 주문의 재호출) PayPal을 재호출하지 않고 확정 결과를 `200 OK`로 그대로 반환한다. 요청 주문이 현재 대기 주문과 다르거나(대체되어 `EXPIRED`된 주문 등) `base_version`이 현재 `version`과 다르면 PayPal `Authorize`를 호출하지 않고 `409 VERSION_CONFLICT`를 반환한다. `Authorize` 호출 후 확정 트랜잭션에서 버전 불일치가 발견되면 방금 승인된 새 가승인을 `PAYPAL_VOID` outbox 작업으로 해제하고(기존 가승인은 유지) 동일하게 `409 VERSION_CONFLICT`를 반환한다. 이로써 오래된 `pending_changes_json`이 이후 변경(예: `notes` 수정)을 덮어쓰지 않는다.
 3. **단일 활성 가승인 원칙:**
    - 1개 예약은 `reservation_payments`에 **활성 `AUTHORIZED` 건을 최대 1건** 만 가진다(최초 `INITIAL` 또는 마지막으로 확정된 `INCREMENTAL` 교체 건).
    - **총 보증금 (`reservations.deposit_amount` / API `totalAuthorizedAmountUsd`):** 활성 결제 건의 `authorized_amount`.
@@ -249,7 +249,7 @@ D-2 취소 50% 자동 부분 승인, 노쇼 100% 승인 및 관리자 상태 변
 
 방문 여부(`VISITED`)를 별도 마킹하지 않으므로, 매장 직원은 **방문일 기준 2일 이내(방문 당일 D+0 ~ D+1)** 에만 노쇼를 수동 마킹(`NO_SHOW` + `Capture`)하면 된다.
 
-- **자동 릴리즈 배치 (`auto-void-visited-deposits.job.ts`):** **매시간** (방문일 +2일 `00:00 KST` 이후 대상) (PostgreSQL Advisory Leader Lock)에 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - INTERVAL '2 days'` 조건에 해당하는 예약의 활성 `AUTHORIZED` 결제 건을 **정상 방문으로 판단하여 자동 `Void`(수수료 `$0`)** 하도록 `PAYPAL_VOID` outbox 작업을 기록한다. (`today_kst = (NOW() AT TIME ZONE 'Asia/Seoul')::date`)
+- **자동 릴리즈 배치 (`auto-void-visited-deposits`, `src/modules/payments/jobs.ts`):** **매시간** (방문일 +2일 `00:00 KST` 이후 대상) (PostgreSQL Advisory Leader Lock)에 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - INTERVAL '2 days'` 조건에 해당하는 예약의 활성 `AUTHORIZED` 결제 건을 **정상 방문으로 판단하여 자동 `Void`(수수료 `$0`)** 하도록 `PAYPAL_VOID` outbox 작업을 기록한다. (`today_kst = (NOW() AT TIME ZONE 'Asia/Seoul')::date`)
 - **수동 즉시 해제 병행:** 고객이 매장에서 현장 즉시 해제를 요청하는 경우 직원이 콘솔에서 `[보증금 해제(Void)]`를 수동 실행할 수 있다.
 - **감사 로그 및 장애 복구:** 자동 `Void` 결과는 `activity_logs`에 `actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`로 기록한다. PayPal `Void` 호출이 실패한 건은 `AUTHORIZED` 상태를 유지한 채 `process-outbox`가 백오프 재시도하며, 최대 시도 초과(`DEAD`) 시 **알림 채널 `[시스템]` 경보** 를 발송한다.
 
@@ -257,10 +257,10 @@ D-2 취소 50% 자동 부분 승인, 노쇼 100% 승인 및 관리자 상태 변
 
 PayPal 가승인의 승인 보장(honor period)은 승인 후 3일뿐이므로, 그 이후 발생하는 늦은 취소(D-2·D-1·당일)·노쇼 승인은 고객 카드 한도·잔액, 카드사 위험 판정, 홀드 만료 등에 따라 **거절될 수 있다.** 본 서비스는 별도 재승인·재청구 없이 **거절 손실을 매장이 감수** 하는 것을 원칙으로 한다.
 
-- **판정:** `PAYPAL_CAPTURE` outbox 작업에서 PayPal이 승인을 거절한 경우(4xx 영구 오류 — 예: 가승인 만료·해제, 결제수단 거절, 응답 `status = DECLINED`) 또는 `PAYMENT.CAPTURE.DENIED` Webhook 수신 시, 해당 결제 건을 `reservation_payments.status = 'CAPTURE_DECLINED'`로 기록하고 outbox 작업은 재시도 없이 `DONE`으로 종료한다(일시 오류 5xx·타임아웃은 기존대로 재시도).
+- **판정:** `PAYPAL_CAPTURE` outbox 작업에서 PayPal 승인 응답이 `status = DECLINED`이거나 `PAYMENT.CAPTURE.DENIED` Webhook을 수신하면, 해당 결제 건을 `reservation_payments.status = 'CAPTURE_DECLINED'`로 기록하고 outbox 작업은 재시도 없이 `DONE`으로 종료한다. PayPal이 승인 요청을 4xx로 거절한 경우(가승인 만료·해제, 결제수단 거절 등)는 `CAPTURE_DECLINED`가 아니라 outbox 작업이 즉시 `DEAD`가 되어 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`)가 나가고 결제 건은 `AUTHORIZED`로 남는다(콘솔 `[재시도]` 대상). 재시도 작업이 PayPal 조회에서 가승인이 이미 `VOIDED`/`EXPIRED`임을 확인하면 6.4절의 불일치 처리(`PG_DB_MISMATCH`)를 따른다. 일시 오류(5xx·`429`·타임아웃)는 기존대로 재시도한다.
 - **예약 상태:** 이미 확정된 `CANCELLED` / `NO_SHOW`는 그대로 유지한다.
 - **보증금 집계:** 활성 건의 승인이 거절되면 `deposit_status = 'CAPTURE_DECLINED'`로 확정한다. 거절 건의 `captured_amount`·`paypal_fee`·`net_amount`는 `NULL`이며 통계 승인액·정산액에 포함되지 않는다.
-- **알림:** 본사 알림 채널(`[업무]`)에 승인 거절 알림(예약번호·금액·거절 사유)을 1회 발송하고 `activity_logs`(`PAYMENT_CAPTURE_DECLINED`, `FAILURE`)에 기록한다. 고객에게 별도 청구 메일·재결제 요청은 보내지 않는다.
+- **알림:** 본사 알림 채널(`[업무]`)에 승인 거절 알림(예약번호·지점·금액)을 1회 발송하고 `activity_logs`(`PAYMENT_CAPTURE_DECLINED`, `actor_type = 'SYSTEM'`)에 기록한다. 고객에게 별도 청구 메일·재결제 요청은 보내지 않는다.
 - **재시도·재청구 없음:** 콘솔에 `CAPTURE_DECLINED` 건의 재승인·재청구 버튼은 제공하지 않는다(가승인이 이미 소멸했거나 거절된 상태이며, 게스트 카드는 재결제 수단이 없다).
 
 ### 4.6 승인 완료(`CAPTURED`) 건 사후 수동 환불 (`Refund`) 절차
@@ -271,7 +271,7 @@ PayPal 가승인의 승인 보장(honor period)은 승인 후 3일뿐이므로, 
 - **필수 입력 및 안전장치:**
   - 콘솔 이중 확인 절차 필수
   - `refundRate`: **`100` \| `50`** ( **기본값 없음 — 명시 선택 필수** ; `100` = 전체 환불 100%, `50` = 부분 환불 50%)
-  - `reason`: 환불 사유 (최소 5자 이상 필수, 감사 로그 기록)
+  - `reason`: 환불 사유 (3자 이상 500자 이하 필수, 감사 로그 기록)
 - **실행 흐름:**
   1. 대상 예약에 `status = 'CAPTURED'` 및 `capture_id IS NOT NULL`인 결제 건(1건) 존재 검증.
   2. 해당 `CAPTURED` 결제 건에 `PAYPAL_REFUND` outbox 작업을 기록하고 즉시 실행해 PayPal `POST /v2/payments/captures/{capture_id}/refund` 호출 (`PayPal-Request-Id: refund:{paymentId}`).
@@ -307,7 +307,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
 
 ### 6.1 `Idempotency-Key` 규약 (`idempotency_keys` 테이블)
 
-네트워크 타임아웃·더블 클릭·클라이언트 재시도로 인한 중복 예약 및 중복 결제를 방지하기 위해 `Idempotency-Key` 요청 헤더(UUID v4 권장, 최대 128자)를 도입한다.
+네트워크 타임아웃·더블 클릭·클라이언트 재시도로 인한 중복 예약 및 중복 결제를 방지하기 위해 `Idempotency-Key` 요청 헤더(UUID 형식 필수 — 누락·형식 오류 시 `400 VALIDATION_ERROR`)를 도입한다.
 
 - **적용 대상 엔드포인트 (9종):**
   1. `POST /public/reservations`
@@ -319,7 +319,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
   7. `POST /admin/reservations/:id/deposit/retry`
   8. `POST /admin/reservations` (관리자 수동 예약 생성 — 더블클릭 중복 생성 방지)
   9. `POST /admin/reservations/:id/transfer` (관리자 지점 이동 — 중복 이동·중복 예약 생성 방지)
-- **저장 및 TTL:** `idempotency_keys(key, scope, request_hash, status, response_status, response_body, expires_at, created_at)` 테이블(PK `(key, scope)`, `status`: `IN_PROGRESS` \| `COMPLETED` \| `FAILED`)에 저장하며 **24시간 TTL** 후 일일 배치로 정리한다.
+- **저장 및 TTL:** `idempotency_keys(key, scope, request_hash, status, response_status, response_body, expires_at, created_at)` 테이블(PK `(key, scope)`, `status`: `IN_PROGRESS` \| `COMPLETED` \| `FAILED`)에 저장하며 **24시간 TTL** 후 `cleanup-expired-sessions` 배치(매시간)로 정리한다.
 - **동작 규칙:**
 
 | 상황 | HTTP 상태 / 에러 코드 | 동작 |
@@ -342,7 +342,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
 
 ### 6.3 PayPal Webhook 검증 및 멱등성 (`webhook_events`)
 
-- **서명 검증:** `POST /api/v1/webhooks/paypal`은 PayPal 전송 헤더(`PAYPAL-TRANSMISSION-ID`, `PAYPAL-TRANSMISSION-TIME`, `PAYPAL-CERT-URL`, `PAYPAL-AUTH-ALGO`, `PAYPAL-TRANSMISSION-SIG`)와 환경변수 `PAYPAL_WEBHOOK_ID`를 이용해 PayPal Verify Webhook Signature 검증을 필수로 수행한다. 검증 실패 시 **`401 UNAUTHORIZED`** 를 반환한다.
+- **서명 검증:** `POST /api/v1/webhooks/paypal`은 PayPal 전송 헤더(`PAYPAL-TRANSMISSION-ID`, `PAYPAL-TRANSMISSION-TIME`, `PAYPAL-CERT-URL`, `PAYPAL-AUTH-ALGO`, `PAYPAL-TRANSMISSION-SIG`)와 환경변수 `PAYPAL_WEBHOOK_ID`를 이용해 PayPal Verify Webhook Signature 검증을 수행한다(`PAYPAL_WEBHOOK_ID`는 `APP_ENV = prod`에서 부팅 필수값이며, 미설정된 비운영 환경에서는 서명 검증을 건너뛴다). 검증 실패 시 **`401 UNAUTHORIZED`** 를 반환한다.
 - **이벤트 멱등성:** 수신한 `event.id`를 `webhook_events(provider, external_event_id)` (`UNIQUE (provider, external_event_id)`)에 먼저 기록한다. 이미 처리된 `external_event_id`가 재수신되면 비즈니스 로직을 건너뛰고 즉시 **`200 OK`** 를 반환한다.
 - **처리 대상 이벤트:**
   - `CHECKOUT.ORDER.APPROVED` (고객 승인 후 `authorize` 호출이 유실된 주문을 TTL 내에서 서버가 직접 `authorize`·확정 — 3.1절 Step 4'. TTL 경과 시 승인하지 않고 무시)
@@ -359,7 +359,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
 |---|---|
 | **PayPal API 호출 실패 / 타임아웃 / 5xx (동기 호출: Order 생성·`authorize`)** | DB 상태를 임의 변경하지 않고 클라이언트에게 **`502 PAYMENT_PROVIDER_ERROR`** 반환. `Void`/`Capture`/`Refund`는 outbox 경로이므로 `502` 대신 아래 부분 실패 규칙(`200 OK` + `depositProcessing`)을 따른다 (예약 생성 Step 3.5인 경우 선점 레코드를 즉시 `EXPIRED`로 보상 전환 + 감사 로그(행 삭제 금지), 증원 재가승인(교체) 주문 생성 실패 시 기존 확정 예약·기존 가승인 영향 없음) |
 | **`Void` / `Capture` / `Refund` outbox 실행 실패** (증원 교체 후 기존 가승인 해제 포함) | 1. 예약 상태 변경과 결제 `outbox_jobs`가 이미 한 트랜잭션으로 커밋되어 있으므로 예약 상태(`CANCELLED`/`NO_SHOW` 등) 및 증원 변경은 확정 유지된다.<br>2. 실패한 결제 건은 기존 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 보존한 채 `process-outbox`가 백오프 재시도한다.<br>3. API는 `200 OK` + `depositProcessing: "RETRYING"`을 반환하고, `DEAD` 전환 건만 알림 채널 `[시스템]` 경보 후 콘솔 `[재시도]`로 재대기열화한다. |
-| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 0. **조회 시점(구현):** 한 번이라도 점유된 작업(`attempts > 1` — 점유 만료·직전 실패 모두)은 PayPal 호출 전 상태를 조회한다. `Void`: 이미 `VOIDED`면 호출 없이 수렴, `EXPIRED`면 결제 행 `EXPIRED`, 그 외(`CAPTURED` 등)는 불일치. `Capture`: `CAPTURED`면 같은 `PayPal-Request-Id`로 재호출해 원 승인 결과를 재수신, `VOIDED`/`EXPIRED`면 결제 행만 그 상태로 맞추고 불일치. `Refund`: `GET /v2/payments/captures/{id}`가 `REFUNDED`(부분 환불 요청은 `PARTIALLY_REFUNDED` 포함)면 호출 없이 수렴. 수렴은 `PAYMENT_RECONCILE` 감사 로그, 불일치는 알림 채널 `[시스템]` `PG_DB_MISMATCH` 경보 후 작업 종료.<br>1. 해당 outbox 작업은 `RUNNING` 점유가 만료된 채 남는다.<br>2. `process-outbox`가 재시도 전에 PayPal `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다(동일 `PayPal-Request-Id` 재사용으로 중복 실행도 차단).<br>3. 비동기 **PayPal Webhook** 수신 시에도 같은 결과로 수렴한다. |
+| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 0. **조회 시점(구현):** 한 번이라도 점유된 작업(`attempts > 1` — 점유 만료·직전 실패 모두)은 PayPal 호출 전 상태를 조회한다. `Void`: 이미 `VOIDED`면 호출 없이 수렴, `EXPIRED`면 결제 행 `EXPIRED`, 그 외(`CAPTURED` 등)는 불일치. `Capture`: `CAPTURED`면 같은 `PayPal-Request-Id`로 재호출해 원 승인 결과를 재수신, `VOIDED`/`EXPIRED`면 결제 행과 `reservations.deposit_status`를 그 상태로 맞추고 불일치. `Refund`: `GET /v2/payments/captures/{id}`가 `REFUNDED`(부분 환불 요청은 `PARTIALLY_REFUNDED` 포함)면 호출 없이 수렴. 수렴은 `PAYMENT_RECONCILE` 감사 로그, 불일치는 알림 채널 `[시스템]` `PG_DB_MISMATCH` 경보 후 작업 종료.<br>1. 해당 outbox 작업은 `RUNNING` 점유가 만료된 채 남는다.<br>2. `process-outbox`가 재시도 전에 PayPal `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다(동일 `PayPal-Request-Id` 재사용으로 중복 실행도 차단).<br>3. 비동기 **PayPal Webhook** 수신 시에도 같은 결과로 수렴한다. |
 
 ---
 
