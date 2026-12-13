@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.65  
-**최근작성일:** 2026.12.14 01:33:01  
+**버전:** Draft 0.66  
+**최근작성일:** 2026.12.14 01:37:48  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -187,6 +187,7 @@
 - [x] 메일 템플릿·바운스·사용자 관리·감사 로그·통계 API (8절)
 - [x] 사용자 관리 상태 머신: `POST /admin/users`, `/approve`, `/reject`(사유 5자+), `/reopen`, 승인 시 역할·지점 선택(미지정 시 `VIEWER`, `branchIds` 또는 `allBranches`), 미존재 지점 `400`, `409 INVALID_ACCOUNT_STATE`, 역할·지점 변경(`PATCH`) 시 세션 무효화·감사 로그 before→after, 마지막 `ADMIN` 행 잠금 보호, 감사 로그 `USER_CREATE`·`USER_APPROVE`·`USER_REJECT`·`USER_REOPEN`·`USER_DISABLE` (8.3절)
 - [x] 통계 `GET /admin/analytics/overview`(구 `/admin/analytics` 별칭은 2026.12.05 제거): 노쇼율·취소율(예약율은 이후 제거 — 아래 통계 예약율 제거 항목), `groupBy` 추이, 366일 상한, `403 FORBIDDEN_BRANCH`, 레거시 결제 제외·순정산액 (8.5절)
+- [x] 해외 카드 결제 통계 임시 연결 `GET /admin/analytics/card-payments`: 외부(Apps Script) 페이지 주소 + 삽입 가능 여부(`available`) 확인 — 직접 구현 시 삭제 (`external-report.unit.test.ts`)
 - [x] 활동 로그 필터(`actorId`·`targetType`·`targetId`·`status`·`search`·`dateFrom`·`dateTo`) 및 응답 `actorId`·`ip`·`changesJson` (8.4절), 감사 `action` 이름 정본(4.4절) 정렬, 모든 HTTP 요청 감사 로그에 `ip` 자동 기록
 - [x] `POST /admin/branches`, `GET /admin/slots/effective`, `GET /admin/emails/bounced` (7·8.2절)
 - [x] 텔레그램 채널 설정 API(`ADMIN`)
