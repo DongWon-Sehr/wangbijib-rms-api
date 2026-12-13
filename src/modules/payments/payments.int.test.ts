@@ -305,7 +305,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(wh2.json().duplicate).toBe(true);
   });
 
-  it('expires overdue PENDING_PAYMENT reservations and auto-voids visited (+3d) deposits', async () => {
+  it('expires overdue PENDING_PAYMENT reservations and auto-voids visited deposits from D+2 00:00 KST', async () => {
     // Seed an expired PENDING_PAYMENT reservation
     await db.insert(reservations).values({
       reservationCode: 'WBJ-EXP001',
@@ -335,37 +335,42 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
       detailStatus: 404,
     });
 
-    // Seed a CONFIRMED + AUTHORIZED reservation visited 4 days ago (2026-12-01 vs 2026-12-05)
-    const [oldRes] = await db
-      .insert(reservations)
-      .values({
-        reservationCode: 'WBJ-VIS001',
-        branchId,
-        reservedDate: '2026-12-01',
-        slotTime: '18:00:00',
-        reservedAt: new Date('2026-12-01T09:00:00Z'),
-        pax: 10,
-        guestName: 'Visited Guest',
-        guestEmail: 'visited@example.com',
-        guestPhone: '+14155550333',
-        guestCountryCode: 'US',
-        status: 'CONFIRMED',
-        depositStatus: 'AUTHORIZED',
-        depositAmount: '100.00',
-      })
-      .returning();
+    // Clock is 2026-12-05 10:00 KST: 12-03 (D+2) is released, 12-04 (D+1) is still inside the no-show window.
+    for (const [code, reservedDate, authorizationId] of [
+      ['WBJ-VIS001', '2026-12-03', 'AUTH-VIS-1'],
+      ['WBJ-VIS002', '2026-12-04', 'AUTH-VIS-2'],
+    ] as const) {
+      const [oldRes] = await db
+        .insert(reservations)
+        .values({
+          reservationCode: code,
+          branchId,
+          reservedDate,
+          slotTime: '18:00:00',
+          reservedAt: new Date(`${reservedDate}T09:00:00Z`),
+          pax: 10,
+          guestName: 'Visited Guest',
+          guestEmail: 'visited@example.com',
+          guestPhone: '+14155550333',
+          guestCountryCode: 'US',
+          status: 'CONFIRMED',
+          depositStatus: 'AUTHORIZED',
+          depositAmount: '100.00',
+        })
+        .returning();
 
-    await db.insert(reservationPayments).values({
-      reservationId: oldRes!.id,
-      provider: 'paypal',
-      paymentKind: 'INITIAL',
-      orderId: 'ORD-VIS-1',
-      authorizationId: 'AUTH-VIS-1',
-      authorizedAmount: '100.00',
-      currency: 'USD',
-      status: 'AUTHORIZED',
-      authorizedAt: new Date('2026-11-28T00:00:00Z'),
-    });
+      await db.insert(reservationPayments).values({
+        reservationId: oldRes!.id,
+        provider: 'paypal',
+        paymentKind: 'INITIAL',
+        orderId: `ORD-${authorizationId}`,
+        authorizationId,
+        authorizedAmount: '100.00',
+        currency: 'USD',
+        status: 'AUTHORIZED',
+        authorizedAt: new Date('2026-11-28T00:00:00Z'),
+      });
+    }
 
     const outboxDeps = {
       db,
@@ -379,6 +384,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(count).toBe(1);
     await processOutboxBatch(outboxDeps, 10);
     expect(paymentAdapter.voidedIds).toContain('AUTH-VIS-1');
+    expect(paymentAdapter.voidedIds).not.toContain('AUTH-VIS-2');
   });
 
   it(`uses the ${PAYMENT_TTL_MINUTES}-minute TTL; approval after expiry -> 409 without PayPal authorize, void job or mail`, async () => {

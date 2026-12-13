@@ -159,13 +159,13 @@ export async function runDepositOutbox(
 }
 
 // Admin date change / transfer cannot re-authorize the card: the hold must outlive the
-// D+3 04:00 KST auto-void of the new visit date (payment-and-deposit-policy.md 5.2).
+// D+2 auto-void of the new visit date; 04:00 KST leaves margin for the hourly job (payment-and-deposit-policy.md 5.2).
 export function assertWithinAuthorizationValidity(
   payment: Pick<ActivePayment, 'expiresAt'> | null,
   nextReservedDate: string,
 ): void {
   if (!payment?.expiresAt) return;
-  const autoVoidAt = kstDateTimeToUtc(addDaysYmd(nextReservedDate, 3), '04:00:00');
+  const autoVoidAt = kstDateTimeToUtc(addDaysYmd(nextReservedDate, 2), '04:00:00');
   if (autoVoidAt.getTime() > payment.expiresAt.getTime()) {
     throw new ConflictError(
       'REAUTHORIZATION_REQUIRED',

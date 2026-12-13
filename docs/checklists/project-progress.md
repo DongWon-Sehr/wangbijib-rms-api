@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.40  
-**최근작성일:** 2026.12.08 11:46:23  
+**버전:** Draft 0.41  
+**최근작성일:** 2026.12.13 22:56:51  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -76,6 +76,7 @@
 - ✅ 슈퍼 관리자·상태 변경 정리 (api #70 · console #43, dev·prod 배포): api `admin_users.is_super_admin` 저장 플래그(마이그레이션 `0009`, 부트스트랩 자동 부여·콘솔 부여/회수·마지막 슈퍼 관리자 보호), 예약 상세 원본 알림 로그 슈퍼 관리자 전용(그 외 최근 메일·텔레그램 발송 시각만), 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN`, 슬롯 재검증, `[취소 복구]`), 본인 이름 변경 `PATCH /admin/auth/me`, 텔레그램 콘솔 링크 규칙(`consoleLinkLine`)·예약 연결 경보 링크 — console Danger Zone 상태 변경 확인 대화상자, 사용자 탭 `SUPER ADMIN` 부여, 계정 설정 `/account`, 좌측 사이드바 GNB
 - ✅ console UI 피드백 (console #43, dev·prod 배포): 공통 `Select`·상태 배지·다중 선택 필터(`전체 해제`·0개 선택 시 결과 없음), 목록 기본 필터, 새로고침·텔레그램 컬럼 제거, 캘린더 조회 전용(일간 오버라이드 수정·월간 `점유` 배지 제거)
 - ✅ api `feat/payment-test-deposit`: 운영 실카드 소액 검증용 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(목록 이메일 9인+ 보증금 `$2`, 노쇼 `$2`·D-2 50% `$1` 승인) — booking·console은 서버 금액을 그대로 표시해 변경 없음
+- 🔧 api(미커밋): 노쇼 마킹 구간을 방문일 D+1 23:59 KST까지로 단축, 정상 방문 보증금 자동 `Void`를 방문일 +2일 `00:00 KST` 이후 매시간 배치로 변경(날짜 연기 재가승인 판정도 `+2일` 기준) — console·booking의 `D+2`·`3일` 안내 문구 확인 필요
 - ✅ booking #29 (Step 2~4 공용 하단 선택 바 `SelectionBar`, 입력칸 검증 스타일, 고객 문구 `Charged`·`Released (not charged)`, Step 4 제목에서 PayPal 제거) · #30 (결제 시간 만료 → Step 2 슬롯 재확인·입력 정보 유지, 단계 이동 시 맨 위로 스크롤) — `dev` 머지·배포 완료
 - ✅ booking #31 (Step 4 위약금 동의 전 PayPal 버튼 비활성·클릭 시 안내, PayPal 카드 폼 z-index, 결제 완료 직후 깜빡임 수정, 공용 `CopyButton`·복사 토스트, Step 4·재가승인 화면 간소화, Step 1~3 가독성, 탭 잔여 수 제거, 홀드 재사용·이탈 해제 연동) — `dev` 머지·배포 완료
 - ✅ api #65 (결제 단계 재제출 시 같은 홀드 재사용 `resumePendingToken`, 이탈 해제 `POST /public/reservations/:code/release`, 30일 후 미결제 홀드 삭제 `purge-abandoned-holds`, 가승인 경합 가드) — `dev` 머지·배포 완료
