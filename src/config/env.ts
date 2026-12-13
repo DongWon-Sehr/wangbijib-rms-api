@@ -77,7 +77,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     throw new EnvError('DEV_LOGIN_ENABLED=true is only allowed when APP_ENV=local');
   }
   if (env.APP_ENV === 'prod') {
-    const required = ['PAYPAL_WEBHOOK_ID', 'EMAIL_API_KEY', 'EMAIL_WEBHOOK_SECRET', 'TELEGRAM_BOT_TOKEN'] as const;
+    const required = ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET', 'PAYPAL_WEBHOOK_ID', 'EMAIL_API_KEY', 'EMAIL_WEBHOOK_SECRET', 'TELEGRAM_BOT_TOKEN'] as const;
     const missing = required.filter((k) => !env[k]);
     if (missing.length) throw new EnvError(`Missing required prod secrets: ${missing.join(', ')}`);
   }

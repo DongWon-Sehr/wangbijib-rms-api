@@ -11,7 +11,7 @@ import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
-import { adminUsers, branches, reservations } from '../../infra/db/schema/index.js';
+import { adminUsers, branches, reservations, slotOverrides } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { createAdminSession } from '../auth/session.js';
 
@@ -146,6 +146,21 @@ describe('Stage 5 Admin Operations APIs (PostgreSQL integration)', () => {
       payload: { branchId, dates: ['2026-12-25'], slotTimes: ['18:00'], capacity: 0, reason: '대관' },
     });
     expect(patchOv.statusCode).toBe(200);
+
+    // Saving defaults again keeps date overrides of kept slots (only a removed slot loses its overrides).
+    const putAgain = (slots: Array<{ slotTime: string; capacity: number }>) =>
+      app.inject({
+        method: 'PUT',
+        url: `/api/v1/admin/slots/defaults?branchId=${branchId}`,
+        headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
+        payload: { slots },
+      });
+    expect((await putAgain([{ slotTime: '18:00', capacity: 3 }, { slotTime: '19:00', capacity: 2 }])).statusCode).toBe(200);
+    expect(await db.select().from(slotOverrides)).toHaveLength(1);
+    expect((await putAgain([{ slotTime: '18:00', capacity: 3 }, { slotTime: '18:00', capacity: 1 }])).statusCode).toBe(400);
+    expect((await putAgain([{ slotTime: '19:00', capacity: 2 }])).statusCode).toBe(200);
+    expect(await db.select().from(slotOverrides)).toHaveLength(0);
+    expect((await putAgain([{ slotTime: '18:00', capacity: 1 }, { slotTime: '18:30', capacity: 2 }])).statusCode).toBe(200);
 
     // 3. Manual holiday CRUD
     const hCreate = await app.inject({

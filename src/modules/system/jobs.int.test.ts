@@ -153,6 +153,9 @@ describe('system batch jobs (PostgreSQL)', () => {
     await db.insert(emailLogs).values({ reservationId: old.id, recipientEmail: old.guestEmail, subject: `Hi Name WBJ-OLD001`, status: 'SENT' });
     await writeActivityLog(db, {
       actorType: 'GUEST',
+      actorEmail: old.guestEmail,
+      actorName: old.guestName,
+      ip: '203.0.113.9',
       action: 'RESERVATION_UPDATE',
       targetType: 'RESERVATION',
       targetId: old.id,
@@ -177,6 +180,7 @@ describe('system batch jobs (PostgreSQL)', () => {
     expect(el).toMatchObject({ recipientEmail: MASKED_EMAIL, subject: `Hi ${MASKED}` });
     const [al] = await db.select().from(activityLogs).where(eq(activityLogs.targetId, old.id));
     expect(al!.targetSummary).toBe(`WBJ-OLD001 / ${MASKED}`);
+    expect(al).toMatchObject({ actorEmail: MASKED_EMAIL, actorName: MASKED, ip: null });
     expect(al!.changesJson).toEqual({ guestPhone: '[MASKED]', pax: { before: 2, after: 3 } });
     const [pay] = await db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, old.id));
     expect(pay!.rawPayload).toEqual({ id: 'ORDER-1', payer: '[MASKED]', amount: { value: '100' } });

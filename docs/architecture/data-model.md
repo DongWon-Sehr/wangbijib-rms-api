@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.38  
-**최근작성일:** 2026.12.14 01:27:10  
+**버전:** Draft 0.39  
+**최근작성일:** 2026.12.14 06:24:51  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -794,7 +794,7 @@ WHERE branch_id = $1
   - **대상 조건:** `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '1 year'` AND `anonymized_at IS NULL` *(DB 세션 타임존이 UTC이므로 `CURRENT_DATE`를 쓰면 KST 00:00~09:00 사이에 전날 날짜가 된다. KST 오늘 날짜는 항상 `(NOW() AT TIME ZONE 'Asia/Seoul')::date`로 계산한다.)*
   - **적용 범위:** 방문 마킹(`VISITED`)을 사용하지 않으므로 상태(`CONFIRMED`, `NO_SHOW`, `CANCELLED`, `EXPIRED`)와 무관하게 방문일로부터 1년이 지난 **모든 예약(이관 과거 데이터 포함)** 을 대상으로 한다.
   - **예약 테이블 처리:** `guest_name = 'MASKED'`, `guest_email = 'masked@deleted.local'`, `guest_phone = ''`, `notes = NULL`, `manage_token_version = manage_token_version + 1`, `anonymized_at = NOW()`로 일괄 갱신한다(`search_text` 생성 컬럼도 자동 갱신; 통계 유지용 `guest_country_code`, `pax`, `branch_id`, `reserved_date`, `status`는 보존).
-  - **`activity_logs` / `email_logs` 비식별화:** 같은 배치에서 해당 예약의 `email_logs.recipient_email`을 `masked@deleted.local`로 바꾸고 `subject`에 들어 있는 고객 이름을 `MASKED`로 치환한다. `activity_logs`는 대상이 그 예약인 행(`target_type = 'RESERVATION'`)의 `target_summary` 속 고객 이름을 치환하고, **`changes_json` JSONB 내부의 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes` 및 camelCase 표기)** 를 재귀적으로 `[MASKED]` 처리한다(`actor_email`·`actor_name`·`ip`는 이 배치가 바꾸지 않는다).
+  - **`activity_logs` / `email_logs` 비식별화:** 같은 배치에서 해당 예약의 `email_logs.recipient_email`을 `masked@deleted.local`로 바꾸고 `subject`에 들어 있는 고객 이름을 `MASKED`로 치환한다. `activity_logs`는 대상이 그 예약인 행(`target_type = 'RESERVATION'`)의 `target_summary` 속 고객 이름을 치환하고, **`changes_json` JSONB 내부의 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes` 및 camelCase 표기)** 를 재귀적으로 `[MASKED]` 처리한다고객이 직접 한 작업(`actor_type = 'GUEST'`, 대상이 그 예약 또는 그 예약의 결제 건)의 `actor_email`·`actor_name`은 `masked@deleted.local`·`MASKED`로, `ip`는 `NULL`로 바꾼다(직원·시스템 행의 수행자 정보는 유지).
 - **결제 증빙 5년 분리 보관:**
   - `reservation_payments`는 `ON DELETE RESTRICT` 외래키로 물리 삭제를 차단하여 전자상거래·세무 증빙 요건(5년)을 준수한다.
   - 승인(`CAPTURED`)·부분 환불(`PARTIALLY_REFUNDED`)·전액 환불(`REFUNDED`) 이력의 거래 식별자(`order_id`, `authorization_id`, `capture_id`, `refund_id`), 금액 및 정산 필드(`authorized_amount`, `captured_amount`, `refunded_amount`, `paypal_fee`, `net_amount`), 처리 시각은 5년간 보존하되, 1년 경과 시 `raw_payload` JSONB 내부의 불필요한 고객 개인정보(이메일·이름·주소 등)만 마스킹한다.

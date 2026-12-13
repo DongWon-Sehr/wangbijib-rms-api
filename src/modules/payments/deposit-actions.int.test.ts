@@ -6,6 +6,7 @@ import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
 import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
 import { FakePaymentAdapter } from '../../adapters/paypal/paypal.adapter.js';
+import { ExternalProviderError } from '../../ports/email.port.js';
 import { FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { BypassBotProtectionAdapter } from '../../adapters/turnstile/turnstile.adapter.js';
 import { buildApp, type App } from '../../app.js';
@@ -351,6 +352,20 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     const voidJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYPAL_VOID')!;
     expect(voidJob.status).toBe('PENDING');
     expect(voidJob.lastError).toContain('timeout');
+  });
+
+  it('capture refused by PayPal with 422: card refusal -> CAPTURE_DECLINED, other 422 stays for staff', async () => {
+    const r = await seedDeposit('2026-12-04');
+    paypal.failNext = new ExternalProviderError('PayPal 422: {"details":[{"issue":"INSTRUMENT_DECLINED"}]}', 422, true);
+    expect((await changeStatus(r.id, { status: 'NO_SHOW' })).statusCode).toBe(200);
+    expect((await payment(r.paymentId)).status).toBe('CAPTURE_DECLINED');
+    expect((await reservation(r.id)).depositStatus).toBe('CAPTURE_DECLINED');
+
+    const other = await seedDeposit('2026-12-04');
+    paypal.failNext = new ExternalProviderError('PayPal 422: {"details":[{"issue":"SOMETHING_ELSE"}]}', 422, true);
+    await changeStatus(other.id, { status: 'NO_SHOW' });
+    expect((await payment(other.paymentId)).status).toBe('AUTHORIZED');
+    expect((await jobs(other.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!.status).toBe('DEAD');
   });
 
   it('capture declined -> CAPTURE_DECLINED, audit + [업무] alert, no DEPOSIT_CAPTURED mail', async () => {
