@@ -376,17 +376,17 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
   });
 
   it('date postponement beyond hold validity triggers DATE_EXPIRY / BOTH, within validity applies immediately', async () => {
-    // Hold expires 2026-12-14T20:00Z; (D + 3d) 04:00 KST must be <= expiry.
-    const expiresAt = '2026-12-14T20:00:00Z';
+    // Hold expires 2026-12-13T20:00Z; (D + 2d) 04:00 KST must be <= expiry.
+    const expiresAt = '2026-12-13T20:00:00Z';
     const within = await seed({ reservedDate: '2026-12-10', pax: 12, depositUsd: 100, expiresAt });
-    // 2026-12-11 + 3d = 12-14 04:00 KST = 12-13T19:00Z <= expiry
+    // 2026-12-11 + 2d = 12-13 04:00 KST = 12-12T19:00Z <= expiry
     const ok = await patch(within.token, { version: 1, reservedDate: '2026-12-11' });
     expect(ok.json().data).toMatchObject({ requiresAdditionalDeposit: false, reservedDate: '2026-12-11' });
-    // 2026-12-12 + 3d = 12-15 04:00 KST = 12-14T19:00Z <= expiry (boundary still fits)
+    // 2026-12-12 + 2d = 12-14 04:00 KST = 12-13T19:00Z <= expiry (boundary still fits)
     const edge = await patch(within.token, { version: 2, reservedDate: '2026-12-12' });
     expect(edge.json().data.requiresAdditionalDeposit).toBe(false);
 
-    const s = await seed({ reservedDate: '2026-12-10', pax: 12, depositUsd: 100, expiresAt: '2026-12-14T18:59:59Z' });
+    const s = await seed({ reservedDate: '2026-12-10', pax: 12, depositUsd: 100, expiresAt: '2026-12-13T18:59:59Z' });
     const expiry = await patch(s.token, { version: 1, reservedDate: '2026-12-12', pax: 6 });
     expect(expiry.json().data).toMatchObject({
       requiresAdditionalDeposit: true,
@@ -401,7 +401,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const confirmed = await authorizeAdditional(s.token, both.json().data.paypal.orderId);
     expect(confirmed.statusCode).toBe(200);
     expect(confirmed.json().data).toMatchObject({ reservedDate: '2026-12-12', pax: 22, totalAuthorizedAmountUsd: 200 });
-    expect(confirmed.json().data.depositExpiresAt).not.toBe('2026-12-14T18:59:59.000Z');
+    expect(confirmed.json().data.depositExpiresAt).not.toBe('2026-12-13T18:59:59.000Z');
   });
 
   it('blocks date changes inside the D-2 KST penalty window (MODIFY_RESTRICTED_PENALTY_WINDOW) at the day boundary', async () => {

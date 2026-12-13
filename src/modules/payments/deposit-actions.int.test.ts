@@ -441,7 +441,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
   });
 
   it('admin date change / transfer beyond authorization validity -> 409 REAUTHORIZATION_REQUIRED', async () => {
-    // Hold expires 2026-12-12 12:00 KST; 12-09 + 3d 04:00 KST is fine, 12-10 is not.
+    // Hold expires 2026-12-12 12:00 KST; 12-10 + 2d 04:00 KST is fine, 12-11 is not.
     const r = await seedDeposit('2026-12-08', { expiresAt: new Date('2026-12-12T03:00:00Z') });
     const patch = (reservedDate: string, version: number) =>
       app.inject({
@@ -450,10 +450,10 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
         headers: headers(),
         payload: { version, reservedDate },
       });
-    const tooLate = await patch('2026-12-10', 1);
+    const tooLate = await patch('2026-12-11', 1);
     expect(tooLate.statusCode).toBe(409);
     expect(tooLate.json().error.code).toBe('REAUTHORIZATION_REQUIRED');
-    expect((await patch('2026-12-09', 1)).statusCode).toBe(200);
+    expect((await patch('2026-12-10', 1)).statusCode).toBe(200);
 
     const transfer = await app.inject({
       method: 'POST',
