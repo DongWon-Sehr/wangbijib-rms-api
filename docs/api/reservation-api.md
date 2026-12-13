@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.55  
-**최근작성일:** 2026.12.14 01:28:55  
+**버전:** Draft 0.56  
+**최근작성일:** 2026.12.14 01:37:48  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1795,6 +1795,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
 | `GET` | `/admin/analytics/overview` | `VIEWER` | 기간·지점별 유효 예약 수, 노쇼율·취소율, 전화번호 국가코드 기준 국가별 예약 분포, 시계열 추이 조회 (`?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD&branchIds=&groupBy=day\|week\|month`, 단일 `branchId` 별칭 허용) |
+| `GET` | `/admin/analytics/card-payments` | `VIEWER` | 해외 카드 결제 통계(임시 외부 페이지) 주소와 지금 삽입 가능한지 여부. 응답 `{ "data": { "url": "https://script.google.com/…/exec", "available": true } }`. 서버가 그 주소를 직접 호출해(5초 제한) 2xx 응답이고, Google 로그인 화면으로 넘어가지 않았고, `X-Frame-Options` 헤더가 없을 때만 `available: true` — 콘솔은 `true` 면 `iframe` 으로 띄우고 `false` 면 오류 화면을 보여 준다. 주소는 코드 상수(`admin-ops/external-report.ts`)이며, 카드 결제 통계를 직접 구현하면 이 경로는 삭제한다 |
 
 - **조회 기간 상한:** `dateFrom` ~ `dateTo` 기간은 **최대 366일** 까지 허용하며, 초과 시 `400 VALIDATION_ERROR`를 반환한다.
 - **`groupBy`:** 기본 `day`. `week`는 월요일 시작 주의 시작일(`YYYY-MM-DD`), `month`는 `YYYY-MM`을 `trend[].bucket`으로 쓴다. 비율은 소수 셋째 자리 반올림.
