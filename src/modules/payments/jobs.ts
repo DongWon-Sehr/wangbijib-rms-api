@@ -85,14 +85,14 @@ export async function expirePendingPaymentsJob(
   };
 }
 
-// Auto-voids CONFIRMED + AUTHORIZED deposits 3+ days after reserved_date (KST).
+// Auto-voids CONFIRMED + AUTHORIZED deposits from D+2 00:00 KST (no-show window ends D+1 23:59 KST).
 export async function autoVoidVisitedDepositsJob(
   db: Db,
   clock: ClockPort,
   outboxDeps: OutboxDeps,
 ): Promise<number> {
   const now = clock.now();
-  const cutoffDateKst = new Date(now.getTime() + 9 * 3600_000 - 3 * 86_400_000)
+  const cutoffDateKst = new Date(now.getTime() + 9 * 3600_000 - 2 * 86_400_000)
     .toISOString()
     .slice(0, 10);
 
@@ -133,7 +133,7 @@ export async function autoVoidVisitedDepositsJob(
       targetType: 'PAYMENT',
       targetId: row.payment.id,
       targetSummary: `${row.reservation.reservationCode} / $${row.payment.authorizedAmount} USD`,
-      details: 'Visited (+3d) auto-void',
+      details: 'Visited (+2d) auto-void',
     });
     enqueued += 1;
   }

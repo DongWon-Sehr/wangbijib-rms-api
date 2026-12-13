@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.47  
-**최근작성일:** 2026.12.07 12:39:27  
+**버전:** Draft 0.48  
+**최근작성일:** 2026.12.13 22:56:41  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -251,7 +251,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 | **만료 세션·멱등성 키 정리** | 매일 `03:00 KST` | 만료/철회 후 30일 경과한 `admin_sessions` 및 만료된 `idempotency_keys` 삭제 |
 | **가입 대기 정리·거절 계정 삭제 (`purge-rejected-users`)** | 매일 `03:15 KST` | `PENDING` 7일 경과 계정 알림 채널 `[업무]` 리마인더 1회(`USER_PENDING_REMINDER`), 30일 경과 `PENDING` 자동 `REJECTED`(`SYSTEM`, `USER_REJECT`), `rejected_at` 90일 경과 `REJECTED` 계정은 `activity_logs` 수행자 이메일·이름 및 해당 계정이 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹 후 `admin_users` 물리 삭제(`PII_ANONYMIZE`) |
 | **1년 경과 PII 마스킹** | 매일 `03:30 KST` | `reserved_date < today_kst - 1년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 |
-| **방문일 +3일 보증금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매일 `04:00 KST` | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 3일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYPAL_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
+| **방문일 +2일 보증금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 2일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYPAL_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
 | **외부 호출 대기열 처리 (`process-outbox`)** | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`의 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송을 실행하고 실패 건은 지수 백오프 재시도(최대 8회), 한도 초과 시 `DEAD` + 알림 채널 `[시스템]` 경보. 재시작으로 중단된 PayPal 작업은 재호출 전 상태 조회로 DB를 수렴 |
 | **방문 전날 리마인더 (`send-visit-reminders`)** | 매 1시간 | 방문 전날 `10:00 KST` 이후 다음 날 방문하는 `CONFIRMED` 예약(비익명화·이메일 보유)에 `VISIT_REMINDER` 메일 1통을 outbox로 적재. `reservations.reminder_sent_date` 선점으로 중복 방지, 방문일 변경 시 재발송 |
 | **공휴일 동기화 (`sync-public-holidays`)** | 매년 12월 1일 `05:00 KST`(다음 해) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)를 `DATA_GO_KR_SERVICE_KEY`로 조회해 `public_holidays`의 `API` 행 UPSERT(`MANUAL` 행 유지), 원본에서 사라진 `API` 행은 `is_active = false`. 실패 시 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도 |

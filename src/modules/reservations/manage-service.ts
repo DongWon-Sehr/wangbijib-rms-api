@@ -241,11 +241,11 @@ export async function patchManageReservation(
       );
     }
     const paxReauth = nextPax > r.pax && calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > currentAuthorizedUsd;
-    // The hold must outlive the no-show window: the (newDate + 3d) 04:00 KST auto-void runs before expiry.
+    // The hold must outlive the no-show window: the (newDate + 2d) auto-void (04:00 KST margin) runs before expiry.
     const dateReauth =
       dateChanged &&
       active?.expiresAt != null &&
-      kstDateTimeToUtc(addDaysYmd(nextDate, 3), '04:00') > active.expiresAt;
+      kstDateTimeToUtc(addDaysYmd(nextDate, 2), '04:00') > active.expiresAt;
     const reauthorizationReason: ReauthorizationReason | null =
       paxReauth && dateReauth ? 'BOTH' : paxReauth ? 'PAX_INCREASE' : dateReauth ? 'DATE_EXPIRY' : null;
     if (reauthorizationReason && emailChanged) {

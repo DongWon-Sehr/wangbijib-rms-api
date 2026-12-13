@@ -541,11 +541,11 @@ export async function changeAdminReservationStatus(
         throw new ConflictError('CONFLICT', 'Only CONFIRMED reservations can be marked NO_SHOW.');
       }
       const tenMinAfterVisit = existing.reservedAt.getTime() + 10 * 60 * 1000;
-      const maxNoShowDate = addDaysYmd(existing.reservedDate, 2);
+      const maxNoShowDate = addDaysYmd(existing.reservedDate, 1);
       if (now.getTime() < tenMinAfterVisit || todayKst > maxNoShowDate) {
         throw new ConflictError(
           'NO_SHOW_WINDOW_INVALID',
-          'NO_SHOW can only be marked from 10 minutes after visit time through D+2.',
+          'NO_SHOW can only be marked from 10 minutes after visit time through D+1.',
         );
       }
     } else if (body.status === 'CONFIRMED') {
