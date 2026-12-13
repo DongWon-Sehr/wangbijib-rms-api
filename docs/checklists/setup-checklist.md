@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.13 22:56:41  
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.14 01:27:10  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -19,7 +19,7 @@
   - Live 앱 생성: `wangbijib-rms-prod`
   - Features 설정: `Transaction search`, `JavaScript SDK` 활성화 (나머지 해제)
   - 구현 방식 확정: 한국 비즈니스 계정 기준 표준 JS SDK `Debit or Credit Card` 게스트 카드 폼 + Orders v2 `intent: "AUTHORIZE"`
-  - [ ] *(후속 — API 배포 후)* Sandbox(2026.12.05 완료) / Live 각 앱에 Webhook URL 등록 (`https://dev-api.<도메인>/api/v1/webhooks/paypal`, `https://api.<도메인>/api/v1/webhooks/paypal`) — 구독 이벤트: `Checkout order approved`, `Payment authorization created/voided`, `Payment capture completed/declined/denied/refunded`
+  - [ ] *(후속 — API 배포 후)* Sandbox(2026.12.05 완료) / Live 각 앱에 Webhook URL 등록 (`https://dev-api.<도메인>/api/v1/webhooks/paypal`, `https://api.<도메인>/api/v1/webhooks/paypal`) — 구독 이벤트: `Checkout order approved`, `Payment authorization created/voided/expired`, `Payment capture completed/denied/refunded`
 - [x] **Kakao Developers 설정 및 비즈앱 연동** *(2026.12.02 완료)*
   - 기존 비즈앱 전환 완료된 앱 하위에 전용 플랫폼 키(REST API 키) **`wangbijib-rms-console`** 추가
   - Redirect URI 3개 등록:
@@ -36,7 +36,7 @@
   - `@BotFather` 봇 생성 → `TELEGRAM_BOT_TOKEN` 발급 및 로컬 `.env` 기입 완료
   - 테스트 채널(`TELEGRAM_CHAT_ID_TEST`) · 본사 예약 채널(`HQ`) · 지점별 비공개 채널 개설, 봇 관리자 등록 및 `chat_id` 확보 → 테스트 채널만 로컬 `.env` 기입 (본사·지점 chat ID는 환경변수가 아닌 DB `telegram_channels`·`branches.telegram_chat_id`에 저장)
   - [x] 로컬: `seed/telegram-channels.local.json` 작성(`HQ`·`ALERT`·지점별 chat ID, `chmod 600`, gitignore) 및 로컬 `.env`의 예전 채널 ID 항목 삭제 *(2026.12.04 완료)*
-  - [ ] 로컬: `scripts/seed.ts` 실행 *(구현 단계 — 스크립트 작성 후)*
+  - [ ] 로컬: `pnpm db:seed` 실행 (`src/scripts/seed.ts`)
   - [ ] *(오픈 전)* 기존 매장 카톡 단톡방 직원들을 각 지점 텔레그램 채널로 초대
   - [x] 본사 알림 채널(`ALERT`, `[업무]`/`[시스템]` 경보) 개설, 봇 관리자 등록 및 `chat_id` 확보 → `seed/telegram-channels.local.json`의 `ALERT`에 기입 *(2026.12.04 완료)*
 
@@ -54,7 +54,7 @@
   - [x] OCI 콘솔에서 인스턴스 표시 이름 변경: `wangbijib-rms-prod-api`, `wangbijib-rms-dev-api` (VNIC 이름·내부 hostname은 그대로 둬도 무방)
   - [x] OCI Limits 확인(A1 Usage 2 OCPU / 12GB — PAYG라 한도 표시는 `Dynamic`, 무료는 합계 4 / 24) 및 예산 `wangbijib-rms-budget`(월 $1, Actual Spend 1% = $0.01 초과 시 메일, 수신 주소 확인 완료) 설정 *(2026.12.03)*
 - [ ] **서버 초기 설정 (`prod` / `dev` 각각)** ([infrastructure.md](../architecture/infrastructure.md) 4.1·4.2절)
-  - **재구축·이전 시:** 아래 수동 작업은 `ops/setup-host.sh`로 자동화됨 — 서버에 복사 후 `sudo ./setup-host.sh --env prod|dev` → Tailscale SSH 확인 → `sudo ./setup-host.sh --env prod|dev --close-public-ssh`. 이후 Tailscale 키 만료 비활성화·클라우드 방화벽(80·443만)·DNS·`.env.*`는 수동
+  - **재구축·이전 시:** 아래 수동 작업은 `ops/setup-host.sh`로 자동화됨 — 서버에 복사 후 `sudo ./setup-host.sh --env prod|dev` → Tailscale SSH 확인 → `sudo ./setup-host.sh --env prod|dev --close-public-ssh`. 이후 Tailscale 키 만료 비활성화·클라우드 방화벽(80·443만)·DNS·`.env`의 나머지 값은 수동
   - [x] 로컬 `~/.ssh/config`에 접속 별칭 등록, 개인키 `chmod 600` *(주의: `chmod`는 반드시 키 파일 경로에만 — 2026.12.03 작업 폴더에서 잘못 실행해 하위 repo 권한이 `drw-------`로 바뀌어 `755`로 복구함)*
   - [x] OS 호스트명: `sudo hostnamectl set-hostname wangbijib-rms-prod-api` / `wangbijib-rms-dev-api`, `/etc/hosts`에 `127.0.1.1 <호스트명>`, `/etc/cloud/cloud.cfg.d/99-hostname.cfg`에 `preserve_hostname: true`
   - [x] 스왑 2GB (`/swapfile`, `/etc/fstab` 등록, `vm.swappiness=10`) — `free -h`로 `Swap: 2.0Gi` 확인
@@ -66,7 +66,7 @@
     - [x] 관리 화면에서 두 서버 **Disable key expiry**
     - [x] Mac `~/.ssh/config`의 `HostName`을 Tailscale IP로 변경, Tailscale 경로 SSH 접속 확인
     - [x] 태그 4개(`tag:prod-vm` / `tag:dev-vm` / `tag:ci-prod` / `tag:ci-dev`) 생성, ACL(grants: 멤버→전체, `ci-prod`→`prod-vm:22`, `ci-dev`→`dev-vm:22`, tests 포함) 저장, 서버 2대 태그 부착 후 접속 확인 *(2026.12.04 완료)*
-    - [ ] *(CI 작업 시)* GitHub Actions용 Tailscale OAuth client 발급(태그 `tag:ci-prod` / `tag:ci-dev`, 일반 Auth Key는 최대 90일 만료라 비권장)
+    - [x] *(CI 작업 시)* GitHub Actions용 Tailscale OAuth client 발급(태그 `tag:ci-prod` / `tag:ci-dev`, 일반 Auth Key는 최대 90일 만료라 비권장)
   - [x] **호스트 방화벽 (`ufw` 미사용, OCI 기본 iptables 사용)** — 웹 포트만 허용, 공인 IP SSH 차단 확인, 영구 규칙 반영 *(`netfilter-persistent save` 사용 금지 — Tailscale 규칙까지 저장됨)*
   - [x] Tailscale SSH 접속 확인 후 **OCI Security List에서 TCP `22` 인바운드 삭제** (80·443 규칙이 없던 것도 이때 추가)
   - [x] `/opt/wangbijib/` 디렉터리 생성(`ubuntu`, `750`), `.env`(`600`)에 `COMPOSE_FILE` 지정 (`compose.prod.yml` / `compose.dev.yml`) *(2026.12.04 완료, prod·dev)*
