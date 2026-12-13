@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.48  
-**최근작성일:** 2026.12.13 22:56:41  
+**버전:** Draft 0.49  
+**최근작성일:** 2026.12.14 01:27:10  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -67,7 +67,7 @@ flowchart LR
     DevWeb -.->|"JS SDK"| PayPalSand
     CaddyD -->|"dev-api."| ApiD --> PGD
     ApiD --> PayPalSand
-    ApiD -.->|"Allowlist/DryRun"| ExtEmail
+    ApiD -.->|"DryRun / DEV 접두사"| ExtEmail
     ApiD -.->|"TEST 채널 전용"| Telegram
 ```
 
@@ -217,7 +217,7 @@ dev-api.wangbijib-restaurant.com {
 - **실시간 SSE 스트리밍 버퍼링 방지:** `/api/v1/admin/events`(`text/event-stream`) 경로는 `encode gzip zstd` 압축 버퍼링 대상에서 제외하고 `reverse_proxy`에 `flush_interval -1`을 설정해 관리자 콘솔 실시간 무효화 이벤트와 하트비트(30초 간격 `: keep-alive` 주석 프레임)가 지연 없이 즉시 전달되도록 보장한다.
 - **신뢰 프록시(`TRUST_PROXY=true`):** Fastify에서 `trustProxy: true`를 활성화해 Caddy가 전달하는 `X-Forwarded-For` 기반 실제 클라이언트 IP를 Rate Limiting 및 감사 로그(`activity_logs.ip`)에 정확히 기록한다.
 - **CORS 및 봇 방어:** 허용 Origin은 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발은 `dev-booking.`·`dev-admin.`)만 명시적으로 허용하며, API 애플리케이션 Rate Limiting과 Cloudflare Turnstile을 조합한다. API는 Cloudflare 프록시 뒤에 있지 않으므로(Squarespace DNS → OCI 직결) Cloudflare 봇 차단 기능 대신, 예약 흐름 진입 시 Turnstile로 발급하는 30분 예약 세션 토큰(`X-Booking-Session`)으로 슬롯 조회·예약 생성을 보호한다([reservation-api.md](../api/reservation-api.md) 4.1.1절).
-- **운영 환경 `/openapi.json` · Swagger 접근 제어:** `dev` 환경(`dev-api.`)에서는 프론트엔드 개발 및 QA 편의를 위해 `/docs`(Swagger UI)와 `/openapi.json`을 개방(필요 시 Basic Auth)하지만, **운영 환경(`api.`)에서는 `/docs` 및 `/openapi.json` 라우트를 기본 비활성화** (애플리케이션 `APP_ENV === 'prod'` 기준 미등록, 필요 시 내부망/관리자 인증 한정)하여 내부 API 구조 노출을 차단한다.
+- **운영 환경 `/openapi.json` 접근 제어:** `dev`·`local` 환경에서는 프론트엔드 개발 및 QA 편의를 위해 `/openapi.json`을 개방하지만, **운영 환경(`api.`)에서는 라우트를 등록하지 않아** (애플리케이션 `APP_ENV === 'prod'` 기준) 내부 API 구조 노출을 차단한다. Swagger UI(`/docs`)는 제공하지 않는다.
 
 ### 4.4 풀 Docker Compose 구성 (`ae-seoul-bike-analytics-api` 컨벤션 준용)
 
@@ -238,19 +238,20 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 - **공통 운영 규칙:**
   - 모든 상시 컨테이너에 `restart: unless-stopped` 적용.
   - **타임존 정책:** PostgreSQL 컨테이너(`postgres-prod`, `postgres-dev`)는 `TIMESTAMPTZ` 일관성과 로그·백업 기준 통일을 위해 **`TZ: UTC`를 권장** 한다. 애플리케이션(`api-prod`, `api-dev`)은 모든 비즈니스 날짜·마감 계산 시 명시적으로 `Asia/Seoul`(KST)을 적용한다.
-  - **구조화 로그 및 로테이션:** API는 Fastify 내장 **Pino JSON 구조화 로깅** 을 출력하며 고객 이메일·전화번호·이름·세션 쿠키·관리 토큰 등 **PII 자동 레닥션** 을 적용한다. Docker Compose에는 YAML 앵커(`x-logging: &logging-default`)로 전 컨테이너 로그 로테이션(`json-file`, `max-size: "10m"`, `max-file: "5"`)을 강제해 디스크 고갈을 방지한다.
+  - **구조화 로그 및 로테이션:** API는 Fastify 내장 **Pino JSON 구조화 로깅** 을 출력하며 고객 이메일·전화번호·이름·세션 쿠키·관리 토큰 등 **PII 자동 레닥션** 을 적용한다. Docker Compose에는 YAML 앵커(`x-logging: &logging`)로 전 컨테이너 로그 로테이션(`json-file`, `max-size: "10m"`, `max-file: "5"`)을 강제해 디스크 고갈을 방지한다.
   - **Webhook 서명 검증:** PayPal Webhook(`POST /api/v1/webhooks/paypal`) 및 Brevo 바운스 Webhook(`POST /api/v1/webhooks/brevo`)은 원문 바디 서명 검증과 `webhook_events` 멱등성 테이블을 필수로 통과한다.
 
 ### 4.5 백그라운드 배치 스케줄러 (Advisory Lock 리더 락 기반)
 
-별도 워커 컨테이너나 Redis 큐 없이 `api-prod` / `api-dev` 프로세스 내장 스케줄러로 운영하며, 모든 잡은 **PostgreSQL Advisory Lock(`pg_try_advisory_lock`) 리더 락** 을 획득한 단일 인스턴스만 실행한다(상세 구현은 [백엔드 아키텍처 상세설계](./backend-architecture.md#6-백그라운드-배치-스케줄러-아키텍처) 참조).
+별도 워커 컨테이너나 Redis 큐 없이 `api-prod` / `api-dev` 프로세스 내장 스케줄러로 운영하며, 모든 잡은 **PostgreSQL 트랜잭션 범위 Advisory Lock(`pg_try_advisory_xact_lock`) 리더 락** 을 획득한 단일 인스턴스만 실행한다(상세 구현은 [백엔드 아키텍처 상세설계](./backend-architecture.md#6-백그라운드-배치-스케줄러-아키텍처) 참조).
 
 | 배치 잡 | 실행 주기 | 처리 내용 |
 |---|---|---|
 | **10분 결제 TTL 만료 정리** | 매 1분 | ① 신규 예약: `reservations`의 `status = 'PENDING_PAYMENT' AND pending_expires_at <= NOW()` → `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`<br>② 증원 재가승인(교체) 주문: `reservation_payments`의 `payment_kind = 'INCREMENTAL' AND status = 'CREATED' AND pending_expires_at <= NOW()` → `status = 'EXPIRED'` (기존 확정 예약·기존 가승인 유지) |
-| **만료 세션·멱등성 키 정리** | 매일 `03:00 KST` | 만료/철회 후 30일 경과한 `admin_sessions` 및 만료된 `idempotency_keys` 삭제 |
-| **가입 대기 정리·거절 계정 삭제 (`purge-rejected-users`)** | 매일 `03:15 KST` | `PENDING` 7일 경과 계정 알림 채널 `[업무]` 리마인더 1회(`USER_PENDING_REMINDER`), 30일 경과 `PENDING` 자동 `REJECTED`(`SYSTEM`, `USER_REJECT`), `rejected_at` 90일 경과 `REJECTED` 계정은 `activity_logs` 수행자 이메일·이름 및 해당 계정이 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹 후 `admin_users` 물리 삭제(`PII_ANONYMIZE`) |
-| **1년 경과 PII 마스킹** | 매일 `03:30 KST` | `reserved_date < today_kst - 1년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 |
+| **만료 세션·멱등성 키 정리 (`cleanup-expired-sessions`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | 만료/철회 후 30일 경과한 `admin_sessions` 및 만료된 `idempotency_keys` 삭제 |
+| **가입 대기 정리·거절 계정 삭제 (`purge-rejected-users`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `PENDING` 7일 경과 계정 알림 채널 `[업무]` 리마인더 1회(`USER_PENDING_REMINDER`), 30일 경과 `PENDING` 자동 `REJECTED`(`SYSTEM`, `USER_REJECT`), `rejected_at` 90일 경과 `REJECTED` 계정은 `activity_logs` 수행자 이메일·이름 및 해당 계정이 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹 후 `admin_users` 물리 삭제(`PII_ANONYMIZE`) |
+| **1년 경과 PII 마스킹 (`anonymize-old-pii`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `reserved_date < today_kst - 1년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 |
+| **미결제 만료 예약 정리 (`purge-abandoned-holds`)** | 기동 직후 1회 + 1시간 간격 | `status = 'EXPIRED'`이고 30일(`ABANDONED_HOLD_RETENTION_DAYS`)이 지난 예약 중 가승인 이력이 없고 지점 이동 연결이 없는 건을 500건 단위로 삭제(`outbox_jobs`·`email_logs`·`reservation_payments` 포함), 삭제가 있으면 `activity_logs`(`RESERVATION_PURGE`) 1건 기록 |
 | **방문일 +2일 보증금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 2일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYPAL_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
 | **외부 호출 대기열 처리 (`process-outbox`)** | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`의 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송을 실행하고 실패 건은 지수 백오프 재시도(최대 8회), 한도 초과 시 `DEAD` + 알림 채널 `[시스템]` 경보. 재시작으로 중단된 PayPal 작업은 재호출 전 상태 조회로 DB를 수렴 |
 | **방문 전날 리마인더 (`send-visit-reminders`)** | 매 1시간 | 방문 전날 `10:00 KST` 이후 다음 날 방문하는 `CONFIRMED` 예약(비익명화·이메일 보유)에 `VISIT_REMINDER` 메일 1통을 outbox로 적재. `reservations.reminder_sent_date` 선점으로 중복 방지, 방문일 변경 시 재발송 |
@@ -335,7 +336,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 
 | 경로 | 역할 |
 |---|---|
-| `ops/setup-host.sh` | 새 Ubuntu 24.04 VM 초기 설정(재실행 안전): 호스트명(`wangbijib-rms-<env>-api`, `preserve_hostname`), 스왑 2GB(`swappiness=10`), `apt upgrade`·`Asia/Seoul`, Docker 공식 저장소 설치, Tailscale 설치·로그인(`TS_AUTHKEY` 지정 시 비대화식), 방화벽 80·443 허용(OCI 이미지는 `/etc/iptables/rules.v4` 수정, 그 외는 `ufw`), `/opt/wangbijib/.env`의 `COMPOSE_FILE`. `--close-public-ssh`는 Tailscale 연결이 확인될 때만 공인 22번을 닫는다. 사용: `sudo ./setup-host.sh --env prod\|dev [--close-public-ssh]` — Tailscale 키 만료 비활성화·클라우드 방화벽·DNS·`.env.*`는 수동 |
+| `ops/setup-host.sh` | 새 Ubuntu 24.04 VM 초기 설정(재실행 안전): 호스트명(`wangbijib-rms-<env>-api`, `preserve_hostname`), 스왑 2GB(`swappiness=10`), `apt upgrade`·`Asia/Seoul`, Docker 공식 저장소 설치, Tailscale 설치·로그인(`TS_AUTHKEY` 지정 시 비대화식), 방화벽 80·443 허용(OCI 이미지는 `/etc/iptables/rules.v4` 수정, 그 외는 `ufw`), `/opt/wangbijib/.env`의 `COMPOSE_FILE`. `--close-public-ssh`는 Tailscale 연결이 확인될 때만 공인 22번을 닫는다. 사용: `sudo ./setup-host.sh --env prod\|dev [--close-public-ssh]` — Tailscale 키 만료 비활성화·클라우드 방화벽·DNS·`.env`의 나머지 값은 수동 |
 | `ops/backup-db.sh` | `pg_dump`(`postgres-prod`, `--format=custom`) → `age` 공개키 암호화 → R2 `db/` 업로드, `.env`·`Caddyfile`·compose 파일 → `age` → R2 `dr-config/` 업로드 → 임시 디렉터리 삭제 (5.2절). 어느 단계든 실패하면 알림 채널에 `[시스템] 일일 백업 실패 (단계: config\|pg_dump\|dr-config\|upload, 종료 코드 N)` 경보. 환경변수 `BACKUP_LOCAL_DIR`를 주면 R2 대신 해당 디렉터리로 복사(테스트·수동 점검), `PG_SERVICE`로 대상 서비스 변경 가능 |
 | `ops/restore-db.sh` | 복구 검증 전용(운영자 맥, age 비밀키 필요): `--identity <비밀키> [--keep] <*.dump.age>` → 임시 `postgres:16-alpine` 컨테이너에 복호화·`pg_restore` → 테이블별 정확한 행 수·소요 시간 출력 → 컨테이너 삭제(`--keep`이면 유지). macOS 기본 bash 3.2 호환 |
 | `ops/check-host.sh` | 루트(`/`) 디스크 사용률 **80% 이상**, 메모리 사용률 **90% 이상** (`MemAvailable` 기준), compose 컨테이너 비정상 재시작(`RestartCount` 증가), `unhealthy` 컨테이너 감지 시 알림 채널에 `[시스템] 호스트 경고` 텔레그램 경보. 디스크·메모리·unhealthy는 상태에 **진입할 때 1회만** 보내고(해소 후 재진입 시 다시 발송) 재시작은 횟수가 늘 때마다 보낸다. 상태 파일은 `/opt/wangbijib/.state/check-host.state`, 기준값은 환경변수 `DISK_ALERT_PERCENT`·`MEM_ALERT_PERCENT`로 변경 가능 |
@@ -386,7 +387,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 
 | 단계 / 이벤트 | `wangbijib-rms-api` (GitHub Actions · `ubuntu-24.04-arm`) | `wangbijib-rms-booking` / `wangbijib-rms-console` |
 |---|---|---|
-| **PR 생성 / 업데이트** | `lint` → `typecheck` → `Vitest(Unit + Testcontainers Integration)` → OpenAPI drift 검증(`pnpm openapi:check`) → Docker 빌드 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
+| **PR 생성 / 업데이트** | `shellcheck`(`ops/*.sh`) → `typecheck` → `Vitest(Unit + Testcontainers Integration)` → OpenAPI drift 검증(`pnpm openapi:check`) → Docker 빌드 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
 | **`dev` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:dev-<sha>`, `:dev`) → **Tailscale OAuth client** (`tag:ci-dev`)로 사설망 합류 → **`dev` VM** SSH 접속 → `docker compose pull api-dev` → DB 마이그레이션(`docker compose run --rm --no-deps api-dev node dist/scripts/migrate.js`) → `API_DEV_TAG=dev-<sha> docker compose up -d api-dev` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
 | **`main` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → **Tailscale OAuth client** (`tag:ci-prod`)로 사설망 합류 → **`prod` VM** SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm --no-deps api-prod node dist/scripts/migrate.js`) → `API_PROD_TAG=<sha> docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
 
@@ -421,7 +422,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. 서버는 VM마다 `/
 - [x] `/opt/wangbijib/.env`에 `COMPOSE_FILE` 지정
 - [x] DNS `api` → `prod` VM IP, `dev-api` → `dev` VM IP A 레코드 등록
 - [x] Tailscale 태그 4개(`tag:prod-vm` / `tag:dev-vm` / `tag:ci-prod` / `tag:ci-dev`)·ACL 설정, 서버 2대 태그 부착
-- [ ] GitHub Actions용 Tailscale OAuth client 발급 (CI 작업 시)
+- [x] GitHub Actions용 Tailscale OAuth client 발급 (CI 작업 시)
 - [x] Cloudflare R2 버킷 생성, 30일 Lifecycle Rule 설정, R2 API 토큰 및 `age` 암호화 키 발급(비밀키 오프라인 보관)
 - [x] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화
 - [ ] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)

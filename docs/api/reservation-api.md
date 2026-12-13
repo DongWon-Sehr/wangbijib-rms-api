@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.54  
-**최근작성일:** 2026.12.13 23:38:44  
+**버전:** Draft 0.56  
+**최근작성일:** 2026.12.14 01:37:48  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -62,10 +62,12 @@
       "branchSlug": "myeongdong-central",
       "reservedDate": "2026-12-24",
       "slotTime": "18:30"
-    }
+    },
+    "requestId": "req-1a2b"
   }
 }
 ```
+- `requestId`: 요청 추적 ID(항상 포함). 스키마 검증 실패(`400 VALIDATION_ERROR`)의 `details`는 `{ "issues": [{ "field": "...", "message": "..." }] }` 형태다.
 
 ### 1.4 기술 스택 및 OpenAPI 3.1 계약 관리
 
@@ -377,13 +379,8 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
     "reservationCode": "WBJ-8K3P2M",
     "status": "CONFIRMED",
     "depositStatus": "AUTHORIZED",
-    "payment": {
-      "authorizationId": "0VF52814937998046",
-      "currency": "USD",
-      "authorizedAmountUsd": 100,
-      "status": "AUTHORIZED",
-      "expiresAt": "2026-12-29T06:05:00.000Z"
-    }
+    "totalAuthorizedAmountUsd": 100,
+    "depositExpiresAt": "2026-12-29T06:05:00.000Z"
   }
 }
 ```
@@ -397,13 +394,13 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 {
   "data": {
     "reservationCode": "WBJ-8K3P2M",
+    "version": 3,
     "branch": {
       "id": "11111111-1111-4111-8111-111111111101",
       "slug": "myeongdong-central",
       "nameI18n": { "en": "Wangbijib Myeongdong Central Branch", "ko": "왕비집 명동 센터점" },
       "address": "2nd Floor, 45 Myeongdong 8na-gil, Jung District, Seoul",
       "googleMapLink": "https://maps.google.com/?q=...",
-      "googleMapEmbedUrl": "https://www.google.com/maps/embed?pb=...",
       "maxPax": 38,
       "bookingCutoffHours": 6,
       "modifyCutoffMinutes": 30,
@@ -454,6 +451,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
   }
 }
 ```
+- `version`: 낙관적 락 버전. `PATCH /public/manage/:token` 요청의 `version`에 그대로 보낸다.
 - `modifyCutoffAt` / `cancelCutoffAt`: 각각 **고객 셀프 변경 마감(`modifyCutoffMinutes`, 기본 30분 전)** 과 **고객 셀프 취소 마감(`cancelCutoffMinutes`, 기본 1분 전)** 기준 UTC 시각이다. (예: `2026-12-24 18:30 KST` = `09:30Z` 기준 30분 전은 `2026-12-24T09:00:00.000Z`, 1분 전은 `2026-12-24T09:29:00.000Z`. 참고로 신규 예약 및 변경 시 새 대상 슬롯에 적용되는 `bookingCutoffHours` 6시간 전은 `2026-12-24T03:30:00.000Z`.) `canModify`·`canCancel`은 각각 `modifyCutoffAt`·`cancelCutoffAt` 및 예약 상태를 반영한 가능 여부다.
 - `payments[]` / `totalAuthorizedAmountUsd` / `depositExpiresAt`:
   - `payments[]`는 해당 예약의 결제 이력 목록(`INITIAL` + 증원 재가승인(교체) `INCREMENTAL`)이며, 보증금 결제가 없는 예약은 빈 배열(`[]`)을 반환한다. 예시는 인원 증가 재가승인 후 기존 `INITIAL` 가승인이 해제(`VOIDED`)되고 새 전체 금액 `INCREMENTAL` 건이 활성인 상태다. 활성 `AUTHORIZED` 건은 항상 최대 1건이다.
@@ -529,7 +527,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 ```
 - `pendingChanges`: 재가승인 확정 시 반영될 최종 값(`reservedDate`·`slotTime`(`HH:mm`)·`pax`·`notes`, 요청에 없던 필드는 현재 값)이며 항상 4개 필드를 모두 포함한다. `paymentExpiresAt`는 PATCH 시각 + 10분.
 - `currentAuthorizedTotalUsd`: 현재 단일 활성 가승인 금액(활성 가승인이 없으면 `0`, 재가승인 성공 시 `PAYPAL_VOID`로 해제될 금액). `newDepositAmountUsd`: 새 전체 보증금액 `MAX(calcDeposit(newPax), currentAuthorizedTotalUsd)`이며 `paypal.amount`와 같다. `reauthorizationReason`: `"PAX_INCREASE"` \| `"DATE_EXPIRY"` \| `"BOTH"` (날짜 연기만으로 재가승인하는 경우 `newDepositAmountUsd`는 `currentAuthorizedTotalUsd`와 같거나 클 수 있으며, 작아지지 않는다).
-- **주요 에러:** `400 VALIDATION_ERROR` (이메일 형식 오류 등), `400 MAX_PAX_EXCEEDED`, `400 DATE_OUT_OF_RANGE`, `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 MODIFY_RESTRICTED_PENALTY_WINDOW`, `409 SLOT_FULL`, `409 BRANCH_CLOSED`, `409 VERSION_CONFLICT`, `502 PAYMENT_PROVIDER_ERROR`
+- **주요 에러:** `400 VALIDATION_ERROR` (이메일 형식 오류 등), `400 MAX_PAX_EXCEEDED`, `400 DATE_OUT_OF_RANGE`, `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 MODIFY_RESTRICTED_PENALTY_WINDOW`, `409 SLOT_FULL`, `409 BRANCH_CLOSED`, `409 VERSION_CONFLICT`, `409 RESERVATION_NOT_MODIFIABLE` (`CONFIRMED`가 아닌 예약), `502 PAYMENT_PROVIDER_ERROR`
 
 ### 4.7 `POST /public/manage/:token/paypal/authorize-additional`
 `PATCH /public/manage/:token`에서 `requiresAdditionalDeposit: true`로 발급된 재가승인(교체, `INCREMENTAL` — 증원 및 날짜 연기 만료 범위 초과 공통) PayPal Order(새 전체 보증금액)를 고객이 PayPal JS SDK에서 승인 완료한 뒤 호출한다. 요청 헤더 **`Idempotency-Key`** (UUID, 1.5절 규약)가 필수다.
@@ -599,7 +597,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - 위약금 구간·금액은 같은 시각의 `GET /public/manage/:token` `cancellationPreview`와 동일한 식(`penaltyAmountUsd` = `capturedAmountUsd`, `releaseAmountUsd` = `releasedAmountUsd`)으로 계산한다. Outbox 작업은 공용 헬퍼(`payments/deposit-actions.ts` `enqueueDepositAction`)로 `PAYPAL_VOID`(`requestKey = void:{paymentId}`) 또는 `PAYPAL_CAPTURE`(`requestKey = capture:{paymentId}`, `final_capture: true`, `capture_reason = LATE_CANCEL_50 | LATE_CANCEL_100`)를 기록하며, 같은 트랜잭션에서 결제 대기(`CREATED`) `INCREMENTAL` 재가승인 주문은 `EXPIRED` 처리한다.
 - `depositProcessing: "RETRYING"`이면 PayPal 호출이 실패해 결제 건이 `AUTHORIZED`로 남은 상태이며 응답 `depositStatus`도 `"AUTHORIZED"`다(취소 자체는 확정, `process-outbox`가 재시도). 승인 거절(`CAPTURE_DECLINED`)은 재시도 대상이 아니므로 `"COMPLETED"`와 `depositStatus: "CAPTURE_DECLINED"`를 반환한다.
 - 활동 로그 `RESERVATION_CANCEL`(actor `GUEST`, `changes_json.deposit`에 `penaltyRate`·`capturedAmountUsd`·`releasedAmountUsd`)을 기록한다. 메일: `BOOKING_CANCELLED`(커밋 시 확정한 위약금·해제 금액 표시) + 승인(50%/100%) 성공 시 outbox 핸들러가 `DEPOSIT_CAPTURED`를 추가 발송한다. 0% `Void`는 `DEPOSIT_VOIDED`를 별도 발송하지 않는다(notification-and-template-policy.md 보증금 처리 공통).
-- **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
+- **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 ALREADY_CANCELLED`, `409 RESERVATION_NOT_CANCELLABLE` (`CONFIRMED`가 아닌 예약), `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
 ### 4.9 `POST /public/manage/resend-link`
 예약번호 없이 **이메일만으로 관리 링크를 복구** 한다. 해당 이메일(정규화: 소문자·trim)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 `PENDING_PAYMENT` + `pending_expires_at > NOW()` — 4.3절 1건 제한과 동일 정의) 을 예약 상세와 **현재 유효한 관리 링크(관리 버튼)** 로 **그 이메일 주소로만** 발송한다(자동 메일 `MANAGE_LINK_RESEND`). 결과가 항상 같은 중립 응답이고 3분 쿨다운·Rate Limit으로 중복 발송을 막으므로 `Idempotency-Key`는 사용하지 않는다. 메일을 실제로 발송 대기열에 넣은 경우에만 감사 로그(`activity_logs`)에 `MANAGE_LINK_RESEND`(`actor_type = GUEST`, 대상 예약, 요청 IP)를 남긴다. 일치하는 예약이 없거나 쿨다운으로 발송하지 않은 요청은 남기지 않는다.
@@ -986,10 +984,14 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
       "depositCapturedAmountUsd": null,
       "depositExpiresAt": "2027-01-03T11:20:00.000Z",
       "isRead": true,
+      "isDuplicateSuspect": false,
       "emailBounceStatus": "NONE",
       "telegramStatus": "SENT",
       "telegramLastSentAt": "2026-12-23T09:00:00.000Z",
       "version": 1,
+      "notes": "Window seat if possible",
+      "internalNotes": null,
+      "privateNotes": null,
       "createdAt": "2026-11-30T06:04:15.000Z",
       "updatedAt": "2026-11-30T06:05:10.000Z"
     }
@@ -998,7 +1000,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     "page": 1,
     "pageSize": 50,
     "total": 142,
-    "totalPages": 3
+    "totalPages": 3,
+    "duplicateCount": 2,
+    "bouncedCount": 1
   }
 }
 ```
@@ -1041,13 +1045,17 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     "status": "CONFIRMED",
     "depositStatus": "AUTHORIZED",
     "totalAuthorizedAmountUsd": 200,
+    "depositAmountUsd": 200,
+    "depositCapturedAmountUsd": null,
     "depositExpiresAt": "2027-01-03T11:20:00.000Z",
     "notes": "Window seat if possible",
     "internalNotes": "VIP 소개",
     "privateNotes": "",
+    "suggestedEmail": null,
     "transferredFrom": null,
     "transferredTo": null,
     "isRead": true,
+    "isDuplicateSuspect": false,
     "emailBounceStatus": "NONE",
     "telegramStatus": "SENT",
     "telegramLastSentAt": "2026-12-23T09:00:00.000Z",
@@ -1069,11 +1077,16 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
         "refundedAmountUsd": null,
         "paypalFeeUsd": null,
         "netAmountUsd": null,
+        "refundedFeeUsd": null,
         "penaltyRate": null,
         "captureReason": null,
         "status": "VOIDED",
+        "authorizedAt": "2026-11-30T06:05:00.000Z",
         "expiresAt": "2026-12-29T06:05:00.000Z",
-        "pendingExpiresAt": null
+        "capturedAt": null,
+        "voidedAt": "2026-12-01T03:00:01.000Z",
+        "refundedAt": null,
+        "createdAt": "2026-11-30T06:04:15.000Z"
       },
       {
         "id": "44444444-4444-4444-8444-444444444402",
@@ -1089,11 +1102,16 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
         "refundedAmountUsd": null,
         "paypalFeeUsd": null,
         "netAmountUsd": null,
+        "refundedFeeUsd": null,
         "penaltyRate": null,
         "captureReason": null,
         "status": "AUTHORIZED",
+        "authorizedAt": "2026-12-05T11:20:00.000Z",
         "expiresAt": "2027-01-03T11:20:00.000Z",
-        "pendingExpiresAt": null
+        "capturedAt": null,
+        "voidedAt": null,
+        "refundedAt": null,
+        "createdAt": "2026-12-05T11:15:00.000Z"
       }
     ],
     "depositJobs": [
@@ -1128,19 +1146,21 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     "telegramLogs": [
       {
         "id": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a101",
-        "target": "BRANCH",
+        "targetType": "BRANCH",
         "eventType": "BOOKING_CONFIRMED",
         "status": "SENT",
         "errorMessage": null,
-        "sentAt": "2026-12-23T09:00:00.000Z"
+        "sentAt": "2026-12-23T09:00:00.000Z",
+        "createdAt": "2026-12-23T09:00:00.000Z"
       },
       {
         "id": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a102",
-        "target": "HQ",
+        "targetType": "HQ",
         "eventType": "BOOKING_CONFIRMED",
         "status": "SENT",
         "errorMessage": null,
-        "sentAt": "2026-12-23T09:00:00.000Z"
+        "sentAt": "2026-12-23T09:00:00.000Z",
+        "createdAt": "2026-12-23T09:00:00.000Z"
       }
     ],
     "lastEmailSentAt": "2026-11-30T06:05:10.000Z",
@@ -1150,6 +1170,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 }
 ```
 - **원본 알림 로그는 슈퍼 관리자 전용:** `emailLogs[]`/`telegramLogs[]`는 슈퍼 관리자(`isSuperAdmin`, 5.2절)에게만 채워 반환하고, 그 외 관리자에게는 둘 다 `[]`를 반환한다. 대신 모든 관리자에게 요약 필드를 준다 — `lastEmailSentAt`(최신 메일 로그 `sentAt`, 없으면 `null`), `lastTelegramSentAt`(최신 텔레그램 로그 `sentAt`, 없으면 `null`), `branchTelegramChannelUnset`(최신 `BRANCH` 타깃 텔레그램 로그 상태가 `SKIPPED`이면 `true`). 콘솔은 슈퍼 관리자에게 알림 로그 타임라인 전체를, 그 외에는 "최근 메일 발송 / 최근 텔레그램 발송" 시각(KST, 없으면 `—`)만 표시하며 지점 채널 미설정 안내는 `branchTelegramChannelUnset`으로 판단한다. 생성·수정·상태 변경·지점 이동 응답의 상세 객체도 같은 규칙을 따른다.
+- `suggestedEmail`: 현재 `guestEmail`의 도메인 오타 교정 제안(없으면 `null`).
 - `totalAuthorizedAmountUsd`: 단일 활성 `AUTHORIZED` 결제 건의 `authorizedAmountUsd` (예약당 활성 가승인은 최대 1건).
 - `transferredFrom` / `transferredTo`: 지점 이동 연결 예약 요약 `{ "id", "reservationCode", "branchId", "branchNameKo" }` (새 예약은 `transferredFrom`, 이동된 원래 예약은 `transferredTo`, 해당 없으면 `null`). 콘솔은 "이전 예약 WBJ-… / 이동된 예약 WBJ-…" 링크로 표시한다.
 - `depositExpiresAt`: 단일 활성 `AUTHORIZED` 결제 건의 만료 시각 (`expires_at`, 활성 가승인이 없으면 `null`).
@@ -1245,7 +1266,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **주요 에러:** `400 VALIDATION_ERROR`, `400 MAX_PAX_EXCEEDED`, `403 FORBIDDEN_BRANCH`, `409 CONFLICT`, `409 VERSION_CONFLICT`, `409 SLOT_FULL`, `409 BRANCH_CLOSED`, `409 REAUTHORIZATION_REQUIRED`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
 ### 6.7 `PATCH /admin/reservations/:id/status`
-예약 상태를 변경한다. **정상 방문은 별도 방문 마킹(`VISITED`) 없이 `CONFIRMED` 상태를 유지** 하며, 매장 직원은 **방문일 기준 2일 이내(방문 당일 D+0 ~ D+1)** 에 노쇼가 발생한 경우에만 `NO_SHOW`로 수동 마킹한다. 방문일 +2일까지 노쇼 미처리된 `CONFIRMED` + `AUTHORIZED` 예약은 매시간(방문일 +2일 `00:00 KST` 이후 대상) 자동 릴리즈 배치(`auto-void-visited-deposits`)가 정상 방문으로 판단해 자동 `Void` 처리하며, 고객이 현장 즉시 해제를 요청하는 경우 `POST /admin/reservations/:id/deposit/void`를 수동 호출할 수 있다.
+예약 상태를 변경한다. **정상 방문은 별도 방문 마킹(`VISITED`) 없이 `CONFIRMED` 상태를 유지** 하며, 매장 직원은 **방문일 기준 2일 이내(방문 당일 D+0 ~ D+1)** 에 노쇼가 발생한 경우에만 `NO_SHOW`로 수동 마킹한다. 방문일 D+1 23:59 KST까지 노쇼 미처리된 `CONFIRMED` + `AUTHORIZED` 예약은 매시간(방문일 +2일 `00:00 KST` 이후 대상) 자동 릴리즈 배치(`auto-void-visited-deposits`)가 정상 방문으로 판단해 자동 `Void` 처리하며, 고객이 현장 즉시 해제를 요청하는 경우 `POST /admin/reservations/:id/deposit/void`를 수동 호출할 수 있다.
 - **취소·노쇼 보증금 처리는 이 엔드포인트의 `depositAction`으로만 수행** 한다(상태 변경과 단일 활성 결제 건 처리를 한 번에 묶음). 별도 승인 엔드포인트는 없으며, `/deposit/void`는 정상 방문 해제(상태 `CONFIRMED` 유지) 전용이다. `NO_SHOW`는 항상 `CAPTURE_100`이다(다른 값 지정 시 `400 VALIDATION_ERROR`). 보증금이 이미 `VOIDED`·`CAPTURED` 등으로 정리된 예약에 `depositAction`을 지정하면 `409 CONFLICT`(`details.reason: "INVALID_DEPOSIT_STATE"`).
 - **관리자 취소 시 위약금 예외 선택 규칙 (`status = "CANCELLED"` + `depositStatus === "AUTHORIZED"`):**
   - 기본 선택값은 현재 KST D-Day 4단계 정책대로 자동 제안된다 (`D-3+`: `VOID`, `D-2`: `CAPTURE_50`, `D-1`·당일: `CAPTURE_100`).
@@ -1271,7 +1292,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **복구 권한:** `NO_SHOW`→`CONFIRMED`(노쇼 복구)와 `CANCELLED`→`CONFIRMED`(취소 복구)는 `ADMIN` 전용이며 그 외 역할은 `403 FORBIDDEN`.
 - **취소 복구 (`CANCELLED`→`CONFIRMED`) 규칙:**
   - 지점 이동으로 취소된 예약은 복구할 수 없다(`409 CONFLICT`, `details.reason: "TRANSFERRED"`).
-  - 신규 관리자 예약과 같이 슬롯을 재검증한다 — 지난 슬롯 `400 VALIDATION_ERROR`, 휴무·영업시간 외 `409 BRANCH_CLOSED`, 정원 초과 `409 SLOT_FULL`(오버부킹 옵션 없음).
+  - 신규 관리자 예약과 같이 슬롯을 재검증한다 — 지난 슬롯 `400 VALIDATION_ERROR`, 휴무일 `409 BRANCH_CLOSED`, 영업시간 외·브레이크타임·정원 초과 `409 SLOT_FULL`(오버부킹 옵션 없음).
   - 고객당 방문 예정 예약 1건: 취소 후 같은 고객(이메일 또는 전화번호)이 다시 예약했으면 `409 ACTIVE_RESERVATION_EXISTS` 로 막는다(결제 대기 건 포함).
   - `cancelled_at`·`cancel_reason`을 비운다. 취소 시 이미 해제·승인된 보증금은 다시 가승인하지 않는다.
   - 활동 로그 `RESERVATION_STATUS_CHANGE`(상태 before/after)를 남긴다.
@@ -1283,9 +1304,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   | 노쇼 (`NO_SHOW`) | 없음 | `[노쇼]` |
   | 노쇼 복구 (`NO_SHOW`→`CONFIRMED`) | 없음 | 없음 |
   | 취소 복구 (`CANCELLED`→`CONFIRMED`) | `BOOKING_CONFIRMED` | `[취소 복구]` (eventType `BOOKING_RESTORED`) |
-- **노쇼 마킹 가능 구간 (서버 강제):** `status = "NO_SHOW"`는 `reserved_at + 10분 <= NOW()`이고 `today_kst <= reserved_date + 2일`일 때만 허용하며, 그 외에는 `409 NO_SHOW_WINDOW_INVALID`를 반환한다.
+- **노쇼 마킹 가능 구간 (서버 강제):** `status = "NO_SHOW"`는 `reserved_at + 10분 <= NOW()`이고 `today_kst <= reserved_date + 1일`(방문일 D+1 23:59 KST까지)일 때만 허용하며, 그 외에는 `409 NO_SHOW_WINDOW_INVALID`를 반환한다.
 - **승인 경로 및 정산:** 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며(PayPal `POST /v2/payments/authorizations/{authorizationId}/capture`, `final_capture: true`, `PayPal-Request-Id: capture:{paymentId}`), 성공 시 `seller_receivable_breakdown`에서 추출한 `payment.paypal_fee`, `payment.net_amount`와 함께 `payment.status = "CAPTURED"`, `payment.captured_amount`, `payment.penalty_rate`, `payment.capture_reason`을 기록하고 `reservation.depositStatus = "CAPTURED"`로 확정한다. 본사는 수수료를 제외한 순수령액 기준으로 각 지점에 정산한다. 인원 축소 여부와 무관하게 활성 가승인액 기준으로 승인한다.
-- **보증금 처리:** 상태 변경과 outbox 작업(`PAYPAL_VOID`/`PAYPAL_CAPTURE`)을 한 트랜잭션으로 커밋한 뒤 PayPal 호출을 실행하므로, 응답은 항상 상태 변경 결과와 `depositProcessing: "COMPLETED" | "RETRYING"`를 포함한다(6.9절).
+- **보증금 처리:** 상태 변경과 outbox 작업(`PAYPAL_VOID`/`PAYPAL_CAPTURE`)을 한 트랜잭션으로 커밋한 뒤 PayPal 호출을 실행하므로, 응답은 상태 변경 결과(예약 상세)이며, 보증금 처리(`VOID`/`CAPTURE_*`)가 실행된 경우에만 `depositProcessing: "COMPLETED" | "RETRYING"`를 포함한다(6.9절).
 - **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `409 VERSION_CONFLICT`, `409 NO_SHOW_WINDOW_INVALID`, `409 CONFLICT`, `409 BRANCH_CLOSED`, `409 SLOT_FULL`
 
 ### 6.8 `POST /admin/reservations/:id/read`
@@ -1315,7 +1336,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - 0~2일 전 취소 승인 건·노쇼 승인 건·오조작 승인 건 등 승인 완료(`CAPTURED`) 보증금의 사후 수동 환불을 위해 해당 예약의 `CAPTURED` 결제 건에 대해 PayPal `POST /v2/payments/captures/{capture_id}/refund` (`PayPal-Request-Id: refund:{paymentId}`)를 호출한다. (이중 확인 + `reason` 사유 필수 + 감사 로그 기록 + 알림 채널 `[업무]` 알림)
   - **Request 본문:** `{ "refundRate": 50, "reason": "고객 불가항력 사정 확인 — 50% 사후 부분 환불" }`
     - `refundRate` ( **필수, 기본값 없음 — 명시 선택 필수** ): `100` (전체 환불 100%) \| `50` (부분 환불 50%). 누락 또는 허용 외 값이면 `400 VALIDATION_ERROR`를 반환한다.
-    - `reason` (필수): 환불 사유 (최소 5자 이상, 감사 로그 기록).
+    - `reason` (필수): 환불 사유 (공백 제거 후 3~500자, 감사 로그 기록).
   - **PayPal 호출 및 상태 갱신:**
     - `refundRate === 100`: `capturedAmountUsd` 전액을 환불하고 `payment.refunded_amount = captured_amount`, `payment.status = "REFUNDED"`, `payment.refunded_at = NOW()`를 기록한 뒤 `reservation.depositStatus = "REFUNDED"`로 확정한다.
     - PayPal 승인·환불 호출은 `Prefer: return=representation`으로 보내 응답에 수수료 내역(`seller_receivable_breakdown`·`seller_payable_breakdown`)을 받고, 환불 시 돌려받은 수수료를 `payment.refunded_fee`에 기록한다.
@@ -1325,22 +1346,13 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     {
       "data": {
         "reservationId": "33333333-3333-4333-8333-333333333301",
-        "depositStatus": "PARTIALLY_REFUNDED",
-        "refundRate": 50,
-        "refundedAmountUsd": 100,
-        "payments": [
-          {
-            "id": "44444444-4444-4444-8444-444444444402",
-            "status": "PARTIALLY_REFUNDED",
-            "capturedAmountUsd": 200,
-            "refundedAmountUsd": 100,
-            "refundId": "1JU08902781691411",
-            "refundedAt": "2026-12-25T05:00:00.000Z"
-          }
-        ]
+        "paymentId": "44444444-4444-4444-8444-444444444402",
+        "refundAmountUsd": 100,
+        "depositProcessing": "COMPLETED"
       }
     }
     ```
+  - 갱신된 `depositStatus`·결제 건 상태는 응답에 없으므로 `GET /admin/reservations/:id`를 다시 조회한다.
 - **PayPal 호출 실패 처리 (Outbox 자동 재시도):**
   - 즉시 실행이 실패하면 결제 건을 `AUTHORIZED`(환불 시 `CAPTURED`)로 남겨 `process-outbox`가 백오프 재시도한다. 관리자가 같은 버튼을 다시 누를 필요가 없다.
   - 재시도 한도(8회)를 넘기거나 4xx 영구 오류로 `DEAD`가 된 작업만 알림 채널 `[시스템]` 경보 후 `POST /admin/reservations/:id/deposit/retry`로 다시 대기열에 넣는다.
@@ -1350,12 +1362,12 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 {
   "data": {
     "reservationId": "33333333-3333-4333-8333-333333333301",
-    "depositStatus": "AUTHORIZED",
-    "depositProcessing": "RETRYING",
-    "paymentResult": { "paymentId": "44444444-4444-4444-8444-444444444402", "paymentKind": "INCREMENTAL", "status": "AUTHORIZED", "succeeded": false, "outboxStatus": "PENDING", "nextAttemptAt": "2026-12-25T05:02:00.000Z", "errorMessage": "PayPal upstream timeout" }
+    "paymentId": "44444444-4444-4444-8444-444444444402",
+    "depositProcessing": "RETRYING"
   }
 }
 ```
+- 재시도 상태(`nextAttemptAt`·`lastError`)는 `GET /admin/reservations/:id`의 `depositJobs[]`로 확인한다. `POST .../deposit/retry` 응답은 `{ "data": { "reservationId": "...", "retriedCount": 1 } }`이며, `DEAD` 작업이 없으면 `400 VALIDATION_ERROR`를 반환한다.
 - **멱등성 vs `409 CONFLICT` 구분:**
   - **동일한 `Idempotency-Key` + 동일 payload 재시도:** 네트워크 타임아웃 복구 등 동일 요청 재전송은 **`200 OK`** 와 최초 처리 결과를 멱등하게 반환한다.
   - **동일한 `Idempotency-Key` + 상이한 payload:** **`409 IDEMPOTENCY_MISMATCH`** 를 반환한다.
@@ -1364,7 +1376,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 6.10 `POST /admin/reservations/:id/notify/telegram`
 예약의 매장 텔레그램 채널 및 본사 예약 채널 알림을 수동 재발송하고 결과를 `telegram_logs`에 기록한다. `internalNotes`는 포함하되 `privateNotes`는 제외한다.
-- **60초 쿨다운 (`telegram_logs` 기준):** `telegram_logs`에서 동일 예약의 직전 발송 시도로부터 60초 이내 재요청 시 `429 RATE_LIMITED` (`Retry-After` 헤더 포함)를 반환한다.
+- **60초 쿨다운 (`telegram_logs` 기준):** `telegram_logs`에서 동일 예약의 직전 발송 시도로부터 60초 이내 재요청 시 `429 RATE_LIMITED`(`details.retryAfter`에 남은 초, `Retry-After` 헤더 없음)를 반환한다.
 - **`MANAGER` 실패 확인:** `MANAGER`는 권한 내 지점 예약의 `telegramStatus`(`PARTIAL_FAILED`/`FAILED`)와 `telegramLogs[]`의 상세 실패 사유를 알림 항목·예약 상세에서 확인하고 재발송할 수 있다.
 
 **Request** (선택)
@@ -1418,8 +1430,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN_BRANCH`
 
 ### 6.12 `POST /admin/reservations/:id/email/send-template`
-고객에게 메일을 수동 발송한다. 요청 본문에 **`templateId`(DB 직원 수동 템플릿) 또는 `systemTemplate: "BOOKING_CONFIRMED"`(확인 메일 재발송 — 코드 템플릿, 현재 관리 링크 포함) 중 정확히 하나** 를 지정한다(둘 다 있거나 둘 다 없으면 `400 VALIDATION_ERROR`). 수동 템플릿의 `requiresAltBranch === true`인 경우 `altBranchId`가 필수다(누락 또는 지점 주소·구글맵 링크 등 필수 정보 미충족 시 `400 VALIDATION_ERROR`).
-- **치환 변수(`[[...]]`):** `[[customer_name]]`, `[[pax]]`, `[[reservation_date]]`, `[[reservation_time]]`, `[[branch_name_en]]`, `[[branch_address]]`, `[[branch_google_link]]`, `[[deposit_amount]]`, `[[alt_branch_name_en]]`, `[[alt_branch_address]]`, `[[alt_branch_google_link]]`, `[[reservation_code]]`, `[[manage_url]]`을 지원한다.
+고객에게 메일을 수동 발송한다. 요청 본문에 **`templateId`(DB 직원 수동 템플릿) 또는 `systemTemplate: "BOOKING_CONFIRMED"`(확인 메일 재발송 — 코드 템플릿, 현재 관리 링크 포함) 중 정확히 하나** 를 지정한다(둘 다 있거나 둘 다 없으면 `400 VALIDATION_ERROR`). 수동 템플릿의 `requiresAltBranch === true`인 경우 `altBranchId`가 필수다(누락 또는 존재하지 않는 `altBranchId`면 `400 VALIDATION_ERROR`; 비활성(`isActive = false`)·없는 템플릿은 `404 NOT_FOUND`).
+- **치환 변수(`[[...]]`):** `[[customer_name]]`, `[[pax]]`, `[[reservation_date]]`, `[[reservation_time]]`, `[[branch_name_en]]`, `[[branch_address]]`, `[[branch_google_link]]`, `[[deposit_amount]]`, `[[alt_branch_name_en]]`, `[[alt_branch_address]]`, `[[alt_branch_google_link]]`, `[[reservation_code]]`, `[[manage_url]]`, `[[custom_note]]`(요청 `variables.customNote` 값), `[[branch_name_ko]]`, `[[notes]]`, `[[booking_url]]`, `[[deposit_status]]`을 지원한다.
 
 **Request**
 ```json
@@ -1443,12 +1455,12 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 |---|---|---|---|
 | `GET` | `/admin/branches` | `VIEWER` | 지점 목록(`bookingMode`, `nameI18n`, `descriptionI18n`, `promoTextI18n`, `holidayUsesSundayHours`) 및 요일별 영업시간(`operatingHours`) 조회 (권한 범위 내; `telegramChatId`는 `ADMIN` 응답에만 포함) |
 | `POST` | `/admin/branches` | `ADMIN` | 신규 지점 등록 (`slug`, `nameI18n`(`en`·`ko` 필수), 선택 `address`·`googleMapLink`·`displayOrder`·`maxPax`·`bookingMode`·`holidayUsesSundayHours`; 기본 7일 `branch_operating_hours`(11:30–21:00, 브레이크 없음) 및 영업시간 기준 10분 간격 `slot_defaults`(`capacity = 1`) 자동 생성, `bookingMode` 미지정 시 `HIDDEN`, 중복 `slug`는 `409 CONFLICT`(`details.reason = "SLUG_ALREADY_EXISTS"`), 응답 `201`은 `GET /admin/branches` 항목과 같은 형태) |
-| `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `displayOrder`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, `holidayUsesSundayHours`(공휴일 일요일 영업시간 적용 여부), 주소, `googleMapLink`, `googleMapEmbedUrl`) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
+| `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `isNew`, `displayOrder`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, `holidayUsesSundayHours`(공휴일 일요일 영업시간 적용 여부), 주소, `googleMapLink`, `googleMapEmbedUrl`) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
 | `PUT` | `/admin/branches/:id/operating-hours` | `MANAGER` | 지점 요일별 영업시간·브레이크타임(`branch_operating_hours`) 7일 전체 원자적 교체 |
 | `GET` | `/admin/slots/defaults` | `VIEWER` | 지점 슬롯 목록 및 기본 정원 조회 (`?branchId=`, 행이 있는 시각만 해당 지점에 존재, `capacity >= 0`, 기본 `1`, `0` = 마감) |
 | `PUT` | `/admin/slots/defaults` | `MANAGER` | 지점 슬롯 목록 전체 교체 (`?branchId=`, 시각 추가·제거 및 `capacity` 변경, **10분 단위** 만 허용, 7.1.1절) |
-| `GET` | `/admin/slots/overrides` | `VIEWER` | 지점·기간의 일자별 슬롯 오버라이드 조회 (`?branchIds=&dateFrom=&dateTo=`, 단일 `branchId` 별칭 허용) |
-| `PATCH` | `/admin/slots/overrides` | `MANAGER` | 단일·복수 일자(`dates[]`) 슬롯 오버라이드 일괄 반영 (`capacity: 0` 마감, `capacity: 1` 오픈, `capacity: null` 또는 기본값 동일 시 오버라이드 삭제) |
+| `GET` | `/admin/slots/overrides` | `VIEWER` | 지점·기간의 일자별 슬롯 오버라이드 조회 (`?branchId=&dateFrom=&dateTo=`, `branchId` 필수·단일) |
+| `PATCH` | `/admin/slots/overrides` | `MANAGER` | 지점 1곳의 단일·복수 일자(`dates[]`) × 시간대(`slotTimes[]`) 슬롯 오버라이드 일괄 반영 (`capacity: 0` 마감, `capacity: 1` 오픈, `capacity: null` 오버라이드 삭제) |
 | `GET` | `/admin/slots/effective` | `VIEWER` | 다중 지점·기간 기준 최종 유효 정원(`branch_operating_hours`(공휴일 일요일 영업시간 적용 포함) → `slot_overrides` > `slot_defaults`) 및 현재 점유 팀 수 조회 (`?branchIds=&dateFrom=&dateTo=`) |
 | `GET` | `/admin/holidays` | `VIEWER` | 연도별 공휴일 목록 조회 (`?year=YYYY`, `API`·`MANUAL` 및 비활성 행 포함, 7.4절) |
 | `POST` | `/admin/holidays` | `ADMIN` | 수동(`MANUAL`) 공휴일 추가 |
@@ -1459,17 +1471,17 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `PATCH` | `/admin/telegram-channels/:code` | `ADMIN` | 본사 텔레그램 채널 Chat ID 수정 (`code`: `HQ` \| `ALERT`, 7.5절) |
 
 ### 7.1 `PUT /admin/branches/:id/operating-hours`
-지점의 요일별 영업시간·정기 휴무·브레이크타임(`branch_operating_hours`) **7일(`dayOfWeek: 0..6`) 전체를 단일 트랜잭션으로 원자적 교체** 한다. `MANAGER` 이상 권한과 해당 지점 스코프가 필요하며, 변경 diff를 `activity_logs.changes_json`(`BRANCH_OPERATING_HOURS_UPDATE`)에 기록한다.
+지점의 요일별 영업시간·정기 휴무·브레이크타임(`branch_operating_hours`) **7일(`dayOfWeek: 0..6`) 전체를 단일 트랜잭션으로 원자적 교체** 한다. `MANAGER` 이상 권한과 해당 지점 스코프가 필요하며, 감사 로그 `BRANCH_OPERATING_HOURS_UPDATE`를 남긴다(변경 diff는 기록하지 않음).
 
-- **Zod 검증 규칙:**
-  - `operatingHours` 배열은 정확히 7개 요소여야 하며, `dayOfWeek` `0`~`6`이 중복 없이 모두 포함되어야 한다.
-  - 각 요일의 `openTime`, `closeTime`은 `HH:mm` 형식이며 반드시 **`openTime < closeTime`** 을 충족해야 한다.
-  - `breakStartTime`, `breakEndTime`은 둘 다 `null`이거나, 둘 다 `HH:mm`이면서 **`openTime < breakStartTime < breakEndTime <= closeTime`** 을 충족해야 한다. 위반 시 `400 VALIDATION_ERROR`를 반환한다.
+- **검증 규칙:**
+  - 본문 `hours` 배열은 정확히 7개 요소여야 하며(아니면 `400 VALIDATION_ERROR`), 각 요소의 `dayOfWeek`는 `0`~`6`, `openTime`·`closeTime`은 `HH:mm` 형식이다. `breakStartTime`·`breakEndTime`은 `HH:mm` 또는 `null`(생략 가능)이다.
+  - `dayOfWeek` 중복 여부는 검증하지 않으며 요일별로 upsert한다(중복 요일은 뒤 요소가 적용되고, 빠진 요일은 기존 값이 유지된다).
+  - `openTime < closeTime` 및 브레이크 범위(둘 다 `null`이거나 `openTime < breakStartTime < breakEndTime <= closeTime`)는 DB 체크 제약으로만 강제되어, 위반 시 현재 `500 INTERNAL_ERROR`가 반환된다.
 
 **Request**
 ```json
 {
-  "operatingHours": [
+  "hours": [
     { "dayOfWeek": 0, "isClosed": false, "openTime": "17:00", "closeTime": "21:00", "breakStartTime": null, "breakEndTime": null },
     { "dayOfWeek": 1, "isClosed": false, "openTime": "11:30", "closeTime": "21:00", "breakStartTime": "14:00", "breakEndTime": "17:00" },
     { "dayOfWeek": 2, "isClosed": false, "openTime": "11:30", "closeTime": "21:00", "breakStartTime": "14:00", "breakEndTime": "17:00" },
@@ -1483,25 +1495,12 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 **Response `200 OK`**
 ```json
-{
-  "data": {
-    "branchId": "11111111-1111-4111-8111-111111111105",
-    "operatingHours": [
-      { "dayOfWeek": 0, "isClosed": false, "openTime": "17:00", "closeTime": "21:00", "breakStartTime": null, "breakEndTime": null },
-      { "dayOfWeek": 1, "isClosed": false, "openTime": "11:30", "closeTime": "21:00", "breakStartTime": "14:00", "breakEndTime": "17:00" },
-      { "dayOfWeek": 2, "isClosed": false, "openTime": "11:30", "closeTime": "21:00", "breakStartTime": "14:00", "breakEndTime": "17:00" },
-      { "dayOfWeek": 3, "isClosed": false, "openTime": "11:30", "closeTime": "21:00", "breakStartTime": "14:00", "breakEndTime": "17:00" },
-      { "dayOfWeek": 4, "isClosed": false, "openTime": "11:30", "closeTime": "21:00", "breakStartTime": "14:00", "breakEndTime": "17:00" },
-      { "dayOfWeek": 5, "isClosed": false, "openTime": "11:30", "closeTime": "21:00", "breakStartTime": "14:00", "breakEndTime": "17:00" },
-      { "dayOfWeek": 6, "isClosed": false, "openTime": "17:00", "closeTime": "21:00", "breakStartTime": null, "breakEndTime": null }
-    ]
-  }
-}
+{ "ok": true }
 ```
 
 ### 7.1.1 `PUT /admin/slots/defaults?branchId=` (지점 슬롯 목록 교체)
 지점의 슬롯 목록(`slot_defaults`)을 **요청 본문 전체로 원자적 교체** 한다. 전역 시간대 마스터는 없으며, 이 목록에 있는 시각만 해당 지점에 존재한다. `MANAGER` 이상과 해당 지점 스코프가 필요하며 `SLOT_DEFAULT_UPSERT` 감사 로그를 남긴다.
-- **검증:** `slotTime`은 `HH:mm` **10분 단위** 이며 중복 불가, `capacity`는 `0` 이상 정수(기본 `1`). 위반 시 `400 VALIDATION_ERROR`.
+- **검증:** `slotTime`은 `HH:mm` **10분 단위** (위반 시 `400 VALIDATION_ERROR`), `capacity`는 `0`~`50` 정수다. 중복 `slotTime`은 별도 검증이 없어 현재 `500 INTERNAL_ERROR`가 반환된다. 응답은 `{ "ok": true }`.
 - **시각 제거:** 목록에서 빠진 시각의 행은 삭제되며, 그 시각의 `slot_overrides`도 FK `ON DELETE CASCADE`로 함께 삭제된다(기존 예약은 유지).
 - **복수 지점 적용:** 콘솔의 "선택 지점에 일괄 적용"은 같은 목록으로 지점마다 이 API를 1회씩 호출한다.
 
@@ -1517,22 +1516,23 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ```
 
 ### 7.2 `PATCH /admin/slots/overrides` 동작 규칙
-1개 또는 복수 일자(`dates[]`)에 대해 지점·시간대(`branchId`, `slotTime`)별 정원(`capacity`) 및 사유(`reason`)를 일괄 반영한다. `slot_overrides`와 `slot_defaults` 모두 별도의 `enabled` 플래그를 두지 않고 `capacity` 단일 값으로 제어한다.
-- **허용 값:** `capacity`는 `0` 이상의 정수 또는 `null`이며 음수는 `400 VALIDATION_ERROR`를 반환한다. 현재 운영 기준은 슬롯당 **1팀** 이므로 콘솔은 기본적으로 `0`/`1`을 입력한다.
+지점 1곳(`branchId`)의 1개 또는 복수 일자(`dates[]`) × 시간대(`slotTimes[]`) 조합 전체에 같은 정원(`capacity`) 및 사유(`reason`)를 일괄 반영한다. `slot_overrides`와 `slot_defaults` 모두 별도의 `enabled` 플래그를 두지 않고 `capacity` 단일 값으로 제어한다.
+- **요청 범위:** 요청 1건은 지점 1곳이며 `dates[]`는 1~31개, `slotTimes[]`는 1개 이상(`HH:mm`)이다. 지점·시간대별로 다른 정원을 주려면 요청을 나눠 보낸다.
+- **허용 값:** `capacity`는 `0`~`50` 정수 또는 `null`이며 범위 밖 값은 `400 VALIDATION_ERROR`를 반환한다. `reason`은 선택(200자 이하)이다. 현재 운영 기준은 슬롯당 **1팀** 이므로 콘솔은 기본적으로 `0`/`1`을 입력한다.
 - **`capacity: 0`:** 해당 시간대를 마감(예약 불가) 처리한다.
-- **`capacity: null` 또는 `slot_defaults`와 동일한 값:** 해당 오버라이드 행을 테이블에서 자동 삭제하여 지점 기본 정원(`slot_defaults`)으로 복원한다.
-- **대상 시각 제한:** `slotTime`은 해당 지점 `slot_defaults`에 존재하는 시각이어야 한다(FK `(branch_id, slot_time)`, 없으면 `400 VALIDATION_ERROR`).
-- **권한 검증:** `items`에 포함된 모든 `branchId`는 호출자의 지점 권한 범위 내에 있어야 하며, 미허용 지점이 포함되면 `403 FORBIDDEN_BRANCH`를 반환한다.
+- **`capacity: null`:** 해당 오버라이드 행을 삭제하여 지점 기본 정원(`slot_defaults`)으로 복원한다. 기본 정원과 같은 값을 보내면 삭제하지 않고 오버라이드 행으로 그대로 저장한다.
+- **대상 시각 제한:** `slotTimes[]`의 시각은 해당 지점 `slot_defaults`에 존재해야 한다(FK `(branch_id, slot_time)`). 별도 사전 검증이 없어 `capacity`가 `null`이 아닌 요청에 없는 시각을 보내면 현재 `500 INTERNAL_ERROR`가 반환된다.
+- **권한 검증:** `branchId`는 호출자의 지점 권한 범위 내에 있어야 하며, 미허용 지점이면 `403 FORBIDDEN_BRANCH`를 반환한다.
+- **응답:** `{ "ok": true }`. `GET /admin/slots/overrides` 응답 행은 `{ "branchId", "overrideDate", "slotTime", "capacity", "reason" }` 형태다.
 
 **Request**
 ```json
 {
+  "branchId": "11111111-1111-4111-8111-111111111101",
   "dates": ["2026-12-24", "2026-12-25"],
-  "items": [
-    { "branchId": "11111111-1111-4111-8111-111111111101", "slotTime": "18:00", "capacity": 1, "reason": "크리스마스 특별 오픈 (기본 정원 0 슬롯)" },
-    { "branchId": "11111111-1111-4111-8111-111111111101", "slotTime": "18:30", "capacity": 0, "reason": "단체 대관 마감" },
-    { "branchId": "11111111-1111-4111-8111-111111111101", "slotTime": "19:00", "capacity": null }
-  ]
+  "slotTimes": ["18:00", "18:30"],
+  "capacity": 0,
+  "reason": "단체 대관 마감"
 }
 ```
 
@@ -1567,7 +1567,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ### 7.4 공휴일 (`/api/v1/admin/holidays`)
 한국 공휴일(`public_holidays`)을 관리한다. 콘솔 설정 "공휴일" 탭에서 사용하며 조회는 `VIEWER` 이상, 모든 변경·동기화는 `ADMIN` 전용이다. 공휴일 데이터는 `sync-public-holidays` 배치(매년 12월 1일 05:00 KST 다음 해 / 매월 1일 05:00 KST 당해·다음 해 재동기화)가 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)에서 자동 적재한다(`backend-architecture.md` 6.2절).
 - **`source`:** `API`(자동 동기화) | `MANUAL`(관리자 수동 추가). 동기화는 `API` 행만 UPSERT하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않는다. 원본에서 사라진 `API` 행은 `isActive = false`로 전환하고 다시 나타나면 재활성화한다. 관리자가 `API` 행의 `isActive`를 바꾸면 `adminOverride = true`가 되어 이후 동기화가 그 값을 유지한다.
-- **변경 규칙:** `POST`는 `source = 'MANUAL'` 행을 만든다(같은 날짜 행이 이미 있으면 `409 CONFLICT`). `PATCH`는 `MANUAL` 행의 `name`·`isActive`, `API` 행의 `isActive`(비활성화·재활성화)만 수정한다(`API` 행 `name` 수정 시 `400 VALIDATION_ERROR`). `DELETE`는 `MANUAL` 행만 허용하며 `API` 행은 `409 CONFLICT`(비활성화로 대체).
+- **변경 규칙:** `POST`는 `source = 'MANUAL'` 행을 만들고 `201 { "ok": true }`를 반환한다(같은 날짜 행이 이미 있으면 이름을 덮어쓰고 `MANUAL`·`isActive = true`로 바꾼다). `PATCH`는 `MANUAL` 행의 `name`·`isActive`, `API` 행의 `isActive`(비활성화·재활성화)만 수정한다(`API` 행 `name` 수정 시 `400 VALIDATION_ERROR`, 응답 `{ "ok": true }`). `DELETE`는 `MANUAL` 행만 허용하며(`204 No Content`) `API` 행은 `400 VALIDATION_ERROR`(비활성화로 대체).
 - **감사·실시간:** 추가·수정은 `HOLIDAY_UPSERT`, 삭제는 `HOLIDAY_DELETE`, 동기화(수동·배치)는 `HOLIDAY_SYNC` 액션으로 `targetType = HOLIDAY` 감사 로그를 남기고, 변경 시 `SLOT_CHANGED` SSE 이벤트를 발행한다.
 - **동기화 실패:** `POST /admin/holidays/sync`에서 공공데이터포털 호출이 실패(네트워크 오류·HTTP 오류·`resultCode` ≠ `00`)하면 `502 HOLIDAY_SYNC_FAILED`(메시지에 원인 포함)를 반환하고 기존 행은 변경하지 않는다(배치 실패는 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도). 서버에 `DATA_GO_KR_SERVICE_KEY`가 없으면 외부 호출 없이 `400 VALIDATION_ERROR`("not configured")를 반환한다.
 
@@ -1583,14 +1583,14 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 **`POST /admin/holidays` Request**
 ```json
-{ "date": "2026-12-31", "name": "회사 지정 휴일" }
+{ "holidayDate": "2026-12-31", "name": "회사 지정 휴일" }
 ```
 
 **`POST /admin/holidays/sync` (본문 `{ "year": 2027 }`, 생략 시 올해) Response `200 OK`**
 ```json
 { "data": { "syncedCount": 15, "deactivatedCount": 0 } }
 ```
-- **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT`, `502 HOLIDAY_SYNC_FAILED`
+- **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `502 HOLIDAY_SYNC_FAILED`
 
 ### 7.5 본사 텔레그램 채널 (`/api/v1/admin/telegram-channels`)
 본사 예약 채널(`HQ`)·알림 채널(`ALERT`, `[업무]`/`[시스템]`)의 Chat ID를 관리한다(`telegram_channels`, 환경변수 없음). 조회·수정 모두 `ADMIN` 전용이며 비 `ADMIN`은 `403 FORBIDDEN`. 지점 채널은 `PATCH /admin/branches/:id`의 `telegramChatId`로 관리한다. 초기값은 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재된다([data-model.md](../architecture/data-model.md) 6장).
@@ -1626,7 +1626,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 |---|---|---|---|
 | `GET` | `/admin/mail-templates` | `VIEWER` | 수동 메일 템플릿 전체 조회 (`requiresAltBranch` 포함) |
 | `POST` | `/admin/mail-templates` | `MANAGER` | 수동 템플릿 생성 (`isActive` 선택, 기본 `true`) |
-| `PATCH` | `/admin/mail-templates/:id` | `MANAGER` | 템플릿 이름(`templateName`)·제목·본문·`requiresAltBranch`·`enabled` 수정 |
+| `PATCH` | `/admin/mail-templates/:id` | `MANAGER` | 템플릿 이름(`name`)·제목(`subject`)·본문(`bodyHtml`)·`requiresAltBranch`·`isActive` 수정 |
 | `DELETE` | `/admin/mail-templates/:id` | `MANAGER` | 수동 템플릿 삭제 |
 | `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤100,000자, 선택 `systemCode`)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
 
@@ -1639,11 +1639,11 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   "data": [
     {
       "id": "66666666-6666-4666-8666-666666666602",
-      "templateName": "Alternative Branch Guidance",
+      "name": "Alternative Branch Guidance",
       "subject": "Alternative Branch Available — Wangbijib",
-      "body": "We can accommodate your party at [[alt_branch_name_en]]...",
+      "bodyHtml": "We can accommodate your party at [[alt_branch_name_en]]...",
       "requiresAltBranch": true,
-      "enabled": true,
+      "isActive": true,
       "updatedAt": "2026-11-30T06:00:00.000Z"
     }
   ]
@@ -1747,9 +1747,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 **표준 `action` Enum** (정본: [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 4.4절):
 - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE`, `RESERVATION_TRANSFER`
 - 결제·보증금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`, `PAYMENT_RECONCILE`
-- 알림·이메일·템플릿: `EMAIL_SEND`, `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `TELEGRAM_SEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
+- 알림·이메일·템플릿: `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
 - 지점·슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
-- 계정·보안·배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `SESSION_REVOKE_ALL`, `PII_ANONYMIZE`
+- 계정·보안·배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`
 - 이관: `LEGACY_RESERVATION_IMPORT` (성공 `SUCCESS`, 실패 `FAILURE`)
 - 기록 범위: 추가·수정·삭제 작업 전부(조회·`preview`·개인 읽음 상태 제외) — 정본은 보안 정책 4.4절.
 
@@ -1795,6 +1795,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
 | `GET` | `/admin/analytics/overview` | `VIEWER` | 기간·지점별 유효 예약 수, 노쇼율·취소율, 전화번호 국가코드 기준 국가별 예약 분포, 시계열 추이 조회 (`?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD&branchIds=&groupBy=day\|week\|month`, 단일 `branchId` 별칭 허용) |
+| `GET` | `/admin/analytics/card-payments` | `VIEWER` | 해외 카드 결제 통계(임시 외부 페이지) 주소와 지금 삽입 가능한지 여부. 응답 `{ "data": { "url": "https://script.google.com/…/exec", "available": true } }`. 서버가 그 주소를 직접 호출해(5초 제한) 2xx 응답이고, Google 로그인 화면으로 넘어가지 않았고, `X-Frame-Options` 헤더가 없을 때만 `available: true` — 콘솔은 `true` 면 `iframe` 으로 띄우고 `false` 면 오류 화면을 보여 준다. 주소는 코드 상수(`admin-ops/external-report.ts`)이며, 카드 결제 통계를 직접 구현하면 이 경로는 삭제한다 |
 
 - **조회 기간 상한:** `dateFrom` ~ `dateTo` 기간은 **최대 366일** 까지 허용하며, 초과 시 `400 VALIDATION_ERROR`를 반환한다.
 - **`groupBy`:** 기본 `day`. `week`는 월요일 시작 주의 시작일(`YYYY-MM-DD`), `month`는 `YYYY-MM`을 `trend[].bucket`으로 쓴다. 비율은 소수 셋째 자리 반올림.
@@ -1953,24 +1954,28 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 
 | Error Code | HTTP | 발생 상황 |
 |---|---|---|
-| `VALIDATION_ERROR` | `400` / `422` | 필수 파라미터 누락(`policyAgreed`, `requiresAltBranch` 시 `altBranchId` 등), 날짜/이메일/E.164 형식 오류, `notes`·`branchId` 수정 시도(`PATCH /admin/reservations/:id`), 지점 이동 `reason` 5자 미만·원래 지점과 같은 `targetBranchId`, 조회 기간 상한(366일/42일/7일) 초과, 음수 슬롯 정원 |
+| `VALIDATION_ERROR` | `400` | 필수 파라미터 누락(`policyAgreed`, `requiresAltBranch` 시 `altBranchId` 등), 날짜/이메일/E.164 형식 오류, `notes`·`branchId` 수정 시도(`PATCH /admin/reservations/:id`), 지점 이동 `reason` 5자 미만·원래 지점과 같은 `targetBranchId`, 조회 기간 상한(366일/42일/7일) 초과, 음수 슬롯 정원 |
 | `MAX_PAX_EXCEEDED` | `400` | 고객 경로 전역 상한(79명) 또는 지점 `maxPax` 초과 (관리자 수동 예약은 `allowOverbooking` 없이 `maxPax` 초과 시, 또는 100명 초과 시) |
 | `DATE_OUT_OF_RANGE` | `400` | 과거 일자 또는 최대 사전예약 기간(`maxAdvanceDays`, 기본 21일) 초과 날짜 요청 |
 | `TURNSTILE_FAILED` | `400` | Cloudflare Turnstile 봇 검증 토큰 누락 또는 실패 |
+| `INVALID_REDIRECT_URI` | `400` | OAuth `redirectUri`가 `.env` 화이트리스트와 불일치 |
+| `INVALID_OAUTH_STATE` | `400` | OAuth `state` 위조·만료(10분) |
 | `BOOKING_SESSION_REQUIRED` | `401` | 예약 세션 토큰(`X-Booking-Session`) 누락·위조·만료 — Turnstile 재실행 후 `POST /public/booking-session`으로 재발급 |
 | `UNAUTHORIZED` | `401` | 관리자 미로그인, 세션 만료/무효화, Webhook 서명 검증 실패 |
+| `OAUTH_EXCHANGE_FAILED` | `401` | Google·Kakao 인가 코드 교환 실패 또는 프로필 식별자 없음 |
 | `FORBIDDEN` | `403` | 역할 권한 부족 (`VIEWER`의 운영 데이터 변경 요청 — 본인 개인 읽음 `POST /admin/reservations/:id/read` 제외, 비 `ADMIN`의 사용자 관리·지점 `telegramChatId` 수정·`NO_SHOW`/`CANCELLED` → `CONFIRMED` 예외 복구) |
 | `FORBIDDEN_SUPER_ADMIN_ONLY` | `403` | 슈퍼 관리자 전용 기능(레거시 CSV 마이그레이션, 슈퍼 관리자 부여·회수 및 슈퍼 관리자 계정 변경)을 일반 `ADMIN`이 요청 |
 | `FORBIDDEN_BRANCH` | `403` | 할당되지 않은 지점의 예약/슬롯/통계 접근 시도 |
 | `ACCOUNT_PENDING_APPROVAL` | `403` | 간편가입 신청 완료 후 본사 관리자 승인 대기 중 (`PENDING`) |
 | `ACCOUNT_REJECTED` | `403` | 가입 신청이 거절된 계정 (`REJECTED`) |
 | `ACCOUNT_DISABLED` | `403` | 관리자에 의해 비활성화된 계정 (`DISABLED`) |
+| `CSRF_ORIGIN_MISMATCH` / `CSRF_ORIGIN_REQUIRED` | `403` | 관리자 상태 변경 요청의 `Origin`/`Referer`가 허용 목록과 다르거나 없음 |
 | `NOT_FOUND` | `404` | 존재하지 않는 지점(`HIDDEN` 지점의 Public 조회 포함)·예약·템플릿 |
 | `INVALID_MANAGE_TOKEN` | `404` | 서명이 맞지 않거나 버전이 올라가(관리자 이메일 교정·고객 이메일 수정·PII 마스킹) 폐기된 고객 관리 토큰 |
 | `INVALID_PENDING_TOKEN` | `404` | 결제 대기 홀드 해제(`POST /public/reservations/:code/release`)의 `pendingToken` 서명 불일치 또는 예약번호와 토큰의 예약 불일치 |
 | `RESERVATION_LOOKUP_FAILED` | `404` | 예약 조회(`POST /public/manage/lookup`) 불일치 — 예약번호 없음·이메일/전화번호 불일치 등 사유와 무관하게 동일한 일반 메시지 |
-| `SLOT_FULL` | `409` | 해당 시간대 잔여 예약 가능 팀 수 소진 |
-| `BRANCH_CLOSED` | `409` | `bookingMode !== "ONLINE"` 지점(`WALK_IN_ONLY` 등), 정기 휴무(`branch_operating_hours`), `slot_overrides`/`slot_defaults` 정원 `0` 마감, 브레이크타임/영업 외 시간대 예약 시도 |
+| `SLOT_FULL` | `409` | 해당 시간대 잔여 예약 가능 팀 수 소진, `slot_overrides`/`slot_defaults` 정원 `0` 마감, 브레이크타임·영업시간 외 시각, 지점 슬롯 목록에 없는 시각 |
+| `BRANCH_CLOSED` | `409` | `WALK_IN_ONLY` 지점에 대한 온라인 예약·가용성 조회, 정기 휴무일(`branch_operating_hours.is_closed`, 공휴일 일요일 영업시간 적용 포함) 예약 시도 |
 | `ACTIVE_RESERVATION_EXISTS` | `409` | 고객 신규 예약·고객 이메일 변경, 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정 시 동일 고객(정규화 이메일 또는 E.164 전화번호 일치)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)이 이미 존재 — 기존 예약 정보 미노출 일반 메시지, 관리 링크·예약 조회·링크 재발송 안내 |
 | `CUTOFF_EXCEEDED` | `409` | 신규 예약 마감(`bookingCutoffHours`, 기본 6시간 전), 고객 셀프 변경 마감(`modifyCutoffMinutes`, 기본 30분 전), 또는 고객 셀프 취소 마감(`cancelCutoffMinutes`, 기본 1분 전) 경과 |
 | `MODIFY_RESTRICTED_PENALTY_WINDOW` | `409` | 보증금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간(`daysUntilVisit <= 2`, KST)에 진입하여 고객 셀프 날짜 변경(연기) 차단 |
@@ -1979,6 +1984,9 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `PAYMENT_TTL_EXPIRED` | `409` | 10분 결제 대기 시간 초과로 신규 `PENDING_PAYMENT` 예약 또는 인원 증가 `INCREMENTAL` 증원 재가승인(교체) 주문 만료(`EXPIRED`). PayPal authorize를 호출하지 않으므로 청구·홀드 없음 |
 | `PAYMENT_ORDER_SUPERSEDED` | `409` | 결제 대기 홀드 재사용(4.3.1절)으로 보증금액이 바뀌어 교체(`EXPIRED`)된 이전 PayPal 주문으로 authorize 호출. PayPal authorize를 호출하지 않으므로 청구·홀드 없음 — 마지막 응답의 `paypal.orderId` 사용 |
 | `RESERVATION_ALREADY_CONFIRMED` | `409` | 이미 확정(또는 확정 후 노쇼·취소)된 예약에 결제 대기 홀드 해제 요청 — 상태 변경 없음 |
+| `RESERVATION_NOT_MODIFIABLE` | `409` | 고객 셀프 변경 대상 예약이 `CONFIRMED`가 아님 |
+| `ALREADY_CANCELLED` | `409` | 이미 취소된 예약에 고객 셀프 취소 요청 |
+| `RESERVATION_NOT_CANCELLABLE` | `409` | 고객 셀프 취소 대상 예약이 `CONFIRMED`·`CANCELLED`가 아님(`NO_SHOW`·`EXPIRED` 등) |
 | `IDEMPOTENCY_MISMATCH` | `409` | 동일 `Idempotency-Key` 헤더로 최초 요청과 상이한 payload 재전송 |
 | `VERSION_CONFLICT` | `409` | 낙관적 락 `version` 불일치 (다른 관리자가 먼저 수정함) |
 | `LAST_ADMIN_PROTECTED` | `409` | 시스템 내 마지막 활성 `ADMIN` 계정의 비활성화 또는 역할 강등 시도 |
@@ -1986,9 +1994,10 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `IDEMPOTENCY_IN_PROGRESS` | `409` | 동일 `Idempotency-Key` 최초 요청이 아직 처리 중(in-flight) |
 | `CONFLICT` | `409` | 이미 취소·만료된 예약 변경·지점 이동(`CONFIRMED` 아님), 보증금 처리(6.7절 `depositAction`·6.9절) 신규 키 호출 시 대상 결제 건에 같은 Void/Refund가 이미 완료(`details.reason = "ALREADY_PROCESSED"`) 또는 허용되지 않는 보증금 상태 전이(`details.reason = "INVALID_DEPOSIT_STATE"`), 허용되지 않은 관리자 계정 상태 전이(`details.reason = "INVALID_ACCOUNT_STATE"`) |
 | `PAYMENT_AUTHORIZATION_FAILED` | `422` | PayPal 카드 가승인 거절 또는 결제 금액 불일치 |
-| `RATE_LIMITED` | `429` | IP·세션·엔드포인트별 호출 한도 또는 `telegram_logs` 기준 텔레그램 재발송 60초 쿨다운 초과 (`Retry-After` 헤더 포함) |
+| `RATE_LIMITED` | `429` | IP·세션·엔드포인트별 호출 한도 또는 `telegram_logs` 기준 텔레그램 재발송 60초 쿨다운 초과 (Rate Limit 초과는 `Retry-After` 헤더 + `details.retryAfterSeconds`, 텔레그램 쿨다운은 `details.retryAfter`, SSE 연결 초과는 `details.maxConnections`) |
 | `INTERNAL_ERROR` | `500` | 예기치 못한 서버 내부 오류 |
 | `HOLIDAY_SYNC_FAILED` | `502` | 공휴일 수동 동기화(`POST /admin/holidays/sync`) 중 공공데이터포털 특일정보 API 호출 실패 (기존 `public_holidays` 행 변경 없음) |
+| `OAUTH_NOT_CONFIGURED` / `OAUTH_USERINFO_FAILED` | `502` | OAuth 제공자 미설정 또는 프로필 조회 실패 |
 | `PAYMENT_PROVIDER_ERROR` | `502` | PayPal 주문 생성·가승인 등 고객 결제 단계의 외부 결제 제공사 오류 (Void·Capture·Refund 실패는 outbox 자동 재시도로 처리하며 `200 OK` + `depositProcessing: "RETRYING"`으로 응답) |
 
 ---
@@ -2017,6 +2026,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `POST /public/manage/resend-link` | 5 req / 15분 (IP 및 이메일 기준) | Cloudflare Turnstile + 이메일당 3분 쿨다운 |
 | `POST /public/manage/lookup` | 5 req / 15분 (IP 및 예약번호 기준) | Cloudflare Turnstile + 불일치 시 동일 `404 RESERVATION_LOOKUP_FAILED` |
 | `GET /admin/auth/oauth/:provider/start` | 30 req / 5분 | `redirectUri` `.env` 화이트리스트 검증 |
+| `POST /admin/auth/google`, `POST /admin/auth/kakao` | 20 req / 15분 | OAuth `state`·`redirectUri` 검증 |
 | `POST /admin/reservations/:id/notify/telegram` | 예약당 1 req / 60초 쿨다운 (`telegram_logs` 기준) | Admin 세션 + RBAC |
 | `GET /admin/events` | 세션당 동시 SSE 연결 **5개** (초과 시 `429 RATE_LIMITED`, `details.maxConnections`) | Admin 세션 + 지점 스코프 필터링 |
 | `/api/v1/admin/*` | 300 req / 1분 (세션 쿠키 기준, 세션 없는 요청은 IP 기준; 초과 시 `429 RATE_LIMITED` + `Retry-After`) | Google·Kakao OAuth + RBAC |

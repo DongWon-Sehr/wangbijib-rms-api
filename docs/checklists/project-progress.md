@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.42  
-**최근작성일:** 2026.12.13 23:38:44  
+**버전:** Draft 0.44  
+**최근작성일:** 2026.12.14 01:37:48  
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,7 +52,7 @@
 
 **최근 작업 (2026.12.08)**
 
-- ✅ 카드 폼 기본 국가·booking 화면 다듬기 (api #90 · booking #50 → `dev`, 운영 미배포): PayPal 주문에 고객 전화번호 국가를 결제자 국가(`payer.address.country_code`)로 넣어 카드 폼 국가 선택이 그 국가로 열리게 함(운영 폼에서 확인) — booking은 국기 옆 `카드 발급 국가` 안내 삭제(운영 폼 203개국 실측: 국가별로 국기 위치가 달라 어긋남), Step 4 결제 버튼 문구를 Step 3과 같은 형식으로 통일, 선택 목록 포커스 색·하단 바 인원 글씨 강조, 타이머 라벨 `Time left to pay`, GNB 메뉴명 영어 고정
+- ✅ 카드 폼 기본 국가·booking 화면 다듬기 (api #90 → `dev`·운영(릴리스 #93), booking #50 → `dev`): PayPal 주문에 고객 전화번호 국가를 결제자 국가(`payer.address.country_code`)로 넣어 카드 폼 국가 선택이 그 국가로 열리게 함(운영 폼에서 확인) — booking은 국기 옆 `카드 발급 국가` 안내 삭제(운영 폼 203개국 실측: 국가별로 국기 위치가 달라 어긋남), Step 4 결제 버튼 문구를 Step 3과 같은 형식으로 통일, 선택 목록 포커스 색·하단 바 인원 글씨 강조, 타이머 라벨 `Time left to pay`, GNB 메뉴명 영어 고정
 
 **최근 작업 (2026.12.07)**
 
@@ -76,8 +76,10 @@
 - ✅ 슈퍼 관리자·상태 변경 정리 (api #70 · console #43, dev·prod 배포): api `admin_users.is_super_admin` 저장 플래그(마이그레이션 `0009`, 부트스트랩 자동 부여·콘솔 부여/회수·마지막 슈퍼 관리자 보호), 예약 상세 원본 알림 로그 슈퍼 관리자 전용(그 외 최근 메일·텔레그램 발송 시각만), 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN`, 슬롯 재검증, `[취소 복구]`), 본인 이름 변경 `PATCH /admin/auth/me`, 텔레그램 콘솔 링크 규칙(`consoleLinkLine`)·예약 연결 경보 링크 — console Danger Zone 상태 변경 확인 대화상자, 사용자 탭 `SUPER ADMIN` 부여, 계정 설정 `/account`, 좌측 사이드바 GNB
 - ✅ console UI 피드백 (console #43, dev·prod 배포): 공통 `Select`·상태 배지·다중 선택 필터(`전체 해제`·0개 선택 시 결과 없음), 목록 기본 필터, 새로고침·텔레그램 컬럼 제거, 캘린더 조회 전용(일간 오버라이드 수정·월간 `점유` 배지 제거)
 - ✅ api `feat/payment-test-deposit`: 운영 실카드 소액 검증용 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(목록 이메일 9인+ 보증금 `$2`, 노쇼 `$2`·D-2 50% `$1` 승인) — booking·console은 서버 금액을 그대로 표시해 변경 없음
-- ✅ api #94 · 릴리스 #95: 노쇼 마킹 구간을 방문일 D+1 23:59 KST까지로 단축, 정상 방문 보증금 자동 `Void`를 방문일 +2일 `00:00 KST` 이후 매시간 배치로 변경(날짜 연기 재가승인 판정도 `+2일` 기준) — console·booking의 `D+2`·`3일` 안내 문구 확인 필요
-- 🔧 앱 버전 표기: api `package.json` `version` 단일 관리 + `GET /health` 의 `version` 응답, console 로고 옆 `v<버전>` 표기(툴팁에 api 버전) — 두 저장소 `AGENTS.md` "앱 버전" 규칙 추가
+- ✅ api #94 · 릴리스 #95: 노쇼 마킹 구간을 방문일 D+1 23:59 KST까지로 단축, 정상 방문 보증금 자동 `Void`를 방문일 +2일 `00:00 KST` 이후 매시간 배치로 변경(날짜 연기 재가승인 판정도 `+2일` 기준) — console(`fix/no-show-window`: 노쇼 버튼·재승인 사전 경고·안내 문구)·booking #53(재가승인 사전 안내 판정·5개 언어 안내 문구)도 같은 기준으로 수정
+- ✅ 앱 버전 표기 (api #96 · 릴리스 #97, console #56 · 릴리스 #57): api `package.json` `version` 단일 관리 + `GET /health` 의 `version` 응답, console 로고 옆 `v<버전>` 표기(툴팁에 api 버전) — 두 저장소 `AGENTS.md` "앱 버전" 규칙 추가
+- 🔧 문서 전면 점검(2026.12.14): 세 저장소 문서를 현재 코드와 대조해 어긋난 내용 정리(api `docs/sync-with-code`, console `fix/no-show-window`, booking #53) — 만들지 않은 기능은 "구현 예정"으로 표시
+- 🔧 통계 탭 분리(`feat/card-payment-stats-link`): console 통계 메뉴를 `예약 보증금`(`/analytics/deposits`)·`해외 카드 결제`(`/analytics/card-payments`) 탭으로 나누고, 카드 결제 탭은 임시로 Apps Script 페이지를 `iframe` 으로 표시 — api `GET /admin/analytics/card-payments` 가 삽입 가능 여부를 확인하고 안 되면 콘솔이 500 공통 화면 표시(직접 구현 전 임시)
 - ✅ booking #29 (Step 2~4 공용 하단 선택 바 `SelectionBar`, 입력칸 검증 스타일, 고객 문구 `Charged`·`Released (not charged)`, Step 4 제목에서 PayPal 제거) · #30 (결제 시간 만료 → Step 2 슬롯 재확인·입력 정보 유지, 단계 이동 시 맨 위로 스크롤) — `dev` 머지·배포 완료
 - ✅ booking #31 (Step 4 위약금 동의 전 PayPal 버튼 비활성·클릭 시 안내, PayPal 카드 폼 z-index, 결제 완료 직후 깜빡임 수정, 공용 `CopyButton`·복사 토스트, Step 4·재가승인 화면 간소화, Step 1~3 가독성, 탭 잔여 수 제거, 홀드 재사용·이탈 해제 연동) — `dev` 머지·배포 완료
 - ✅ api #65 (결제 단계 재제출 시 같은 홀드 재사용 `resumePendingToken`, 이탈 해제 `POST /public/reservations/:code/release`, 30일 후 미결제 홀드 삭제 `purge-abandoned-holds`, 가승인 경합 가드) — `dev` 머지·배포 완료
@@ -143,7 +145,7 @@
 - [ ] 방문 분석: 공식 사이트 빌더(Squarespace) 쪽 분석 도구로 처리(예약 사이트 교차 도메인 분석은 보류)
 - [ ] 운영 실결제 검증(`$2`): prod 배포 후 `PAYMENT_TEST_EMAILS=<본인 이메일>` → 노쇼 `$2` 승인·D-2 취소 `$1` 부분 승인·환불 → **고객 오픈 전 변수 비우고 재시작 후 `$100` 표시 확인(필수)** ([setup-checklist.md](setup-checklist.md))
 - [ ] 신규 언어(ja·zh-Hans·zh-Hant) 원어민 검수
-- [ ] `main`(운영) 배포 — 아직 안 함(위 항목 정리 후 `dev` → `main` 릴리스 PR)
+- [x] `main`(운영) 배포 — 첫 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이후 api 릴리스 #78 · #80 · #82 · #84 · #89 · #93 · #95 · #97
 
 ## 6. 갱신 규칙
 

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.13 22:56:41  
+**버전:** Draft 0.22  
+**최근작성일:** 2026.12.14 01:27:10  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -58,14 +58,14 @@ flowchart LR
         P_Pay["PaymentProviderPort"]
         P_Mail["EmailProviderPort"]
         P_Tg["TelegramNotifierPort"]
-        P_OAuth["OAuthProviderPort"]
+        P_OAuth["OAuthPort"]
         P_Bot["BotProtectionPort"]
         P_Clk["ClockPort"]
     end
 
     subgraph ADAPTERS["Environment-Bound Adapters (src/adapters/*)"]
         Real["Real (PayPal / Brevo / Telegram / Google·Kakao / Turnstile)"]
-        Guard["Dev-Guard (Allowlist·DryRun / TEST Chat Redirect)"]
+        Guard["Dev-Guard (Email DryRun·DEV 접두사 / TEST Chat Redirect)"]
         Fake["Fake (Deterministic In-Memory for Tests)"]
     end
 
@@ -81,10 +81,10 @@ flowchart LR
 
 | Port 인터페이스 | 책임 | `prod` (Real) | `dev` / `local` (Dev-Guard) | `test` (Fake) |
 |---|---|---|---|---|
-| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
-| `EmailProviderPort` | 트랜잭션 이메일 발송, 제공사 메시지 ID 반환, 바운스 Webhook 검증 | `BrevoEmailAdapter` | `DevGuardEmailAdapter` (화이트리스트 외 Dry-Run 차단) | `FakeEmailAdapter` (메모리 아웃박스 수집) |
+| `PaymentProviderPort` | 주문 생성, 가승인(`authorize`), 승인(`capture`, 부분 승인 및 `seller_receivable_breakdown` 수수료·순수령액 추출), 해제(`void`), 환불(`refund`), Webhook 서명 검증 | `PayPalPaymentAdapter` (`PAYPAL_ENV=live`) | `PayPalPaymentAdapter` (`PAYPAL_ENV=sandbox` 강제, `live` 감지 시 Fail-Fast; `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 미설정 시 환경과 무관하게 `FakePaymentAdapter`) | `FakePaymentAdapter` (지연/실패/만료 시나리오 시뮬레이션) |
+| `EmailProviderPort` | 트랜잭션 이메일 발송, 제공사 메시지 ID 반환, 바운스 Webhook 검증 | `BrevoEmailAdapter` | `DevGuardEmailAdapter` (`EMAIL_DRY_RUN=true`면 미발송, `false`면 `[DEV]` 접두사로 실발송) | `FakeEmailAdapter` (메모리 아웃박스 수집) |
 | `TelegramNotifierPort` | 지점·본사 예약·본사 알림 채널 발송 | `TelegramBotAdapter` | `DevGuardTelegramAdapter` (`TELEGRAM_CHAT_ID_TEST` 강제 리다이렉트) | `FakeTelegramAdapter` (발송 내역 기록) |
-| `OAuthProviderPort` | Google / Kakao 인가 코드 교환 및 사용자 프로필 조회 | `GoogleKakaoOAuthAdapter` | `GoogleKakaoOAuthAdapter` (개발용 OAuth 앱 자격증명) | `FakeOAuthAdapter` |
+| `OAuthPort` | Google / Kakao 인가 코드 교환 및 사용자 프로필 조회 | `HttpOAuthAdapter` | `HttpOAuthAdapter` (개발용 OAuth 앱 자격증명) | `FakeOAuthAdapter` |
 | `BotProtectionPort` | Cloudflare Turnstile 토큰 서버 검증 | `TurnstileAdapter` | `TurnstileAdapter` (테스트 키 또는 `local` 전용 `BypassBotProtectionAdapter`) | `FakeBotProtectionAdapter` |
 | `ClockPort` | 현재 UTC/KST 시각 제공 | `SystemClockAdapter` | `SystemClockAdapter` | `FixedClockAdapter` (마감 6시간/30분/1분, 10분 TTL, 1년 마스킹 결정적 검증) |
 
@@ -94,7 +94,8 @@ flowchart LR
 
 1. **부팅 시점 Fail-Fast 검증 (`src/config/env.ts`):**
    - `APP_ENV !== 'prod'`인데 `PAYPAL_ENV === 'live'`이면 프로세스 즉시 종료.
-   - `APP_ENV === 'prod'`인데 필수 시크릿(`APP_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_API_KEY`, `TELEGRAM_BOT_TOKEN`)이 누락되면 부팅 실패. 텔레그램 채널 chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`) 값이므로 기동 검증 대상이 아니다. 런타임에 `ALERT`가 `NULL`이면 알림 채널 메시지를 태그 유지한 채 `HQ`로 폴백 발송하고, `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
+   - `DEV_LOGIN_ENABLED=true`인데 `APP_ENV !== 'local'`이면 부팅 실패.
+   - `APP_ENV === 'prod'`인데 필수 시크릿(`PAYPAL_WEBHOOK_ID`, `EMAIL_API_KEY`, `EMAIL_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`)이 누락되면 부팅 실패(`APP_SECRET`·`MANAGE_TOKEN_SECRET`은 모든 환경에서 32자 이상 필수). 텔레그램 채널 chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`) 값이므로 기동 검증 대상이 아니다. 런타임에 `ALERT`가 `NULL`이면 알림 채널 메시지를 태그 유지한 채 `HQ`로 폴백 발송하고, `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
 2. **이메일 가드레일 (`DevGuardEmailAdapter`):**
    - `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 Dry-Run(로그·`email_logs` 기록만), `false`이면 제목에 `[DEV]` 접두사를 붙여 실제 발송한다(수신자 허용 목록은 두지 않음 — PR #24 결정, 실발송 점검 시에만 `false`로 잠시 전환).
 3. **텔레그램 가드레일 (`DevGuardTelegramAdapter`):**
@@ -109,18 +110,22 @@ flowchart LR
 
 ```text
 src/
-├── app.ts                       # Fastify 앱 팩토리 + DI Composition Root (테스트 재사용)
-├── server.ts                    # 엔트리포인트 (listen, 스케줄러 시작, Graceful Shutdown)
+├── app.ts                       # Fastify 앱 팩토리 + DI Composition Root + 배치 스케줄러 등록 (테스트 재사용)
+├── server.ts                    # 엔트리포인트 (env 검증, listen, Graceful Shutdown)
 ├── config/
 │   ├── env.ts                   # Zod 환경변수 스키마 검증 및 Fail-Fast 가드
-│   └── constants.ts             # 정책 상수 (보증금 구간, TTL 10분, 최대 79인 등)
+│   ├── constants.ts             # 정책 상수 (보증금 구간, TTL 10분, 최대 79인 등)
+│   └── fixture-env.ts           # 테스트·OpenAPI 추출용 고정 env
 ├── infra/
 │   ├── db/
-│   │   ├── client.ts            # postgres/pg 풀 + Drizzle 인스턴스 + withTransaction()
+│   │   ├── client.ts            # postgres 풀 + Drizzle 인스턴스 (createDb)
+│   │   ├── migrate.ts           # runMigrations (마이그레이션 적용 + 자동 메일 10종 없는 행만 삽입)
+│   │   ├── seed-mail-templates.ts  # seed-data/mail-templates.json 적재 함수
+│   │   ├── seed-data/           # mail-templates.json (자동 메일 10종 + 직원 템플릿 `지점 변경 문의`)
 │   │   ├── schema/              # 테이블별 Drizzle 스키마 정의
 │   │   └── migrations/          # drizzle-kit 생성 SQL 마이그레이션
 │   ├── lock/
-│   │   └── advisory-lock.ts     # 64-bit pg_advisory_xact_lock 헬퍼 (배치 리더 락은 pg_try_advisory_xact_lock)
+│   │   └── advisory-lock.ts     # 64-bit pg_advisory_xact_lock 헬퍼 (키 정렬·중복 제거)
 │   ├── logger/
 │   │   └── pino.ts              # Pino 설정 + PII 자동 레닥션 경로 정의
 │   ├── context/
@@ -129,9 +134,12 @@ src/
 │   │   └── event-bus.ts         # 프로세스 내 EventEmitter (향후 PG LISTEN/NOTIFY 교체 추상화)
 │   └── http/
 │       ├── errors.ts            # DomainError 계층 + 전역 Error Handler (표준 Envelope)
-│       ├── idempotency.ts       # Idempotency-Key 플러그인/미들웨어
-│       ├── auth-guards.ts       # 세션 검증, RBAC, 지점 스코프 가드
-│       └── swagger.ts           # @fastify/swagger OpenAPI 3.1 설정 (prod 접근 제어)
+│       ├── idempotency.ts       # Idempotency-Key 처리
+│       ├── cors.ts / csrf.ts / cookies.ts
+│       ├── rate-limit.ts        # 인메모리 Rate Limiter
+│       ├── booking-session.ts   # 예약 세션 토큰(X-Booking-Session)
+│       ├── manage-token.ts      # 비회원 관리 링크 HMAC 토큰
+│       └── pending-token.ts     # 결제 대기 홀드 재사용 토큰(pendingToken)
 ├── ports/                       # Outbound Ports 6종 인터페이스 및 계약 DTO
 │   ├── payment.port.ts
 │   ├── email.port.ts
@@ -139,43 +147,33 @@ src/
 │   ├── oauth.port.ts
 │   ├── bot-protection.port.ts
 │   └── clock.port.ts
-├── adapters/                    # Port 구현체 (Real / Dev-Guard / Fake)
-│   ├── paypal/
-│   ├── brevo/
-│   ├── telegram/
-│   ├── oauth/
-│   ├── turnstile/
-│   ├── clock/
-│   ├── dev-guards/
-│   └── fakes/
-├── modules/                     # 도메인 모듈 (내부 구조 통일)
-│   ├── branches/                # 지점 마스터(booking_mode·i18n·ADMIN 전용 telegram_chat_id·holiday_uses_sunday_hours), branch_operating_hours, 운영 설정, 신규 지점 slot_defaults 자동 생성
-│   ├── holidays/                # public_holidays CRUD(ADMIN)·공공데이터포털 특일정보(getRestDeInfo) 동기화 — 읽기 전용 공공 API라 Port 없이 모듈 내부 클라이언트로 호출(DATA_GO_KR_SERVICE_KEY, 테스트는 응답 fixture 주입)
-│   ├── slots/                   # slot_defaults(지점 슬롯 목록), slot_overrides, 잔여 정원 계산(공휴일 일요일 영업시간 적용 포함)
-│   ├── reservations/            # 예약 생성·조회·변경·취소·노쇼, 비회원 토큰 관리
-│   ├── payments/                # PayPal 가승인·승인·해제, reservation_payments 관리
-│   ├── notifications/           # 고객 이메일(email_logs)·직원 텔레그램(telegram_logs, telegramStatus·emailBounceStatus 파생 계산)·예약 열람(reservation_reads)·콘솔 SSE(GET /api/v1/admin/events)·예약 알림 피드(activity_logs 기반, admin_users.activity_feed_seen_at)·본사 텔레그램 채널 설정(telegram_channels HQ/ALERT, ADMIN 전용)
-│   ├── templates/               # 메일 렌더링(자동 메일·직원 템플릿 모두 mail_templates 행, 자동 메일은 system_code) + 치환 변수·블록 변수·data-if 처리
-│   ├── admin-auth/              # Google·Kakao OAuth, admin_sessions, 쿠키 인증
-│   ├── admin-users/             # 가입 승인·거절·재심사(허용 상태 전이표 검증, 그 외 409), RBAC, 지점 권한
-│   ├── analytics/               # 예약율·노쇼율·국가별 통계 읽기 전용 집계
-│   ├── audit/                   # activity_logs(changes_json) 기록 및 조회
-│   └── webhooks/                # PayPal(POST /api/v1/webhooks/paypal) / Brevo(POST /api/v1/webhooks/brevo) Webhook 수신·서명 검증·멱등 처리
-├── jobs/                        # 내장 배치 스케줄러 (Advisory Leader Lock)
-│   ├── scheduler.ts
-│   ├── expire-pending-payments.job.ts
-│   ├── cleanup-expired-sessions.job.ts
-│   ├── purge-rejected-users.job.ts  # 가입 대기 정리(7일 리마인더·30일 자동 거절) + 거절 90일 경과 계정 삭제
-│   ├── anonymize-old-pii.job.ts
-│   ├── auto-void-visited-deposits.job.ts
-│   ├── send-visit-reminders     # 방문 전날 리마인더 VISIT_REMINDER (notifications/visit-reminder.ts)
-│   ├── sync-public-holidays.job.ts  # 공공데이터포털 특일정보 → public_holidays 동기화
-│   └── process-outbox.job.ts    # outbox_jobs 대기열 처리 (PayPal·메일·텔레그램 재시도)
-└── scripts/
-    ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드(holiday_uses_sunday_hours는 jongno만 true) + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert + seed-data/mail-templates.json 의 메일 템플릿(자동 메일 10종 + 직원 템플릿 `지점 변경 문의`, 없는 행만 삽입). 자동 메일 10종은 배포 마이그레이션(infra/db/migrate.ts)도 매번 같은 파일에서 없는 행만 넣는다
-    ├── migrate-legacy.ts        # Google Sheets CSV → PostgreSQL 과거 데이터 1회 이관 CLI (--dry-run|--apply, 드라이런: 이상치·deposit_amount 분포/KRW 의심값 리포트 + Responses↔reservation 대조 미이관 행 출력, data-model.md 8.3·8.4절)
-    ├── migrate-legacy-lib.ts    # 이관 본체(CSV 파서·정규화·적재·리포트)
-    └── export-openapi.ts        # openapi.json 추출 CLI (CI drift 검사)
+├── adapters/                    # Port 구현체 — Real / Dev-Guard / Fake 를 같은 파일에 둔다
+│   ├── index.ts                 # createAdapters(env): 환경별 어댑터 선택
+│   ├── paypal/                  # PayPalPaymentAdapter, FakePaymentAdapter
+│   ├── email/                   # BrevoEmailAdapter, DevGuardEmailAdapter, FakeEmailAdapter
+│   ├── telegram/                # TelegramBotAdapter, DevGuardTelegramAdapter, FakeTelegramAdapter
+│   ├── oauth/                   # HttpOAuthAdapter, FakeOAuthAdapter
+│   ├── turnstile/               # TurnstileAdapter, BypassBotProtectionAdapter
+│   ├── clock/                   # SystemClockAdapter
+│   └── fakes/                   # FakeBotProtectionAdapter, FixedClockAdapter
+├── modules/                     # 도메인 모듈
+│   ├── branches/                # 공개 지점 목록, 지점·영업시간·slot_defaults 시드(seed.ts, seed-data.ts), 지점 정책(policy.ts)
+│   ├── slots/                   # 예약 세션 발급, 공개 잔여 슬롯 조회, 유효 정원 계산(공휴일 일요일 영업시간 적용 포함)
+│   ├── reservations/            # 고객 예약 생성·결제 대기 홀드, 비회원 관리(manage-*: 조회·변경·취소·링크 재발송)
+│   ├── admin-reservations/      # 관리자 예약 목록·캘린더·상세(query-service), 생성·수정·상태 변경·지점 이동·읽음(command-service)
+│   ├── payments/                # PayPal 가승인·승인·해제·환불(service, deposit-actions), PayPal Webhook(POST /api/v1/webhooks/paypal), outbox 핸들러, 결제 배치(jobs.ts)
+│   ├── notifications/           # 메일·텔레그램 발송과 템플릿 렌더링(templates.ts), outbox 처리(outbox.ts), Brevo Webhook(POST /api/v1/webhooks/brevo), 콘솔 SSE(GET /api/v1/admin/events)·예약 알림 피드, 배치 스케줄러(scheduler.ts), 방문 전날 리마인더(visit-reminder.ts)
+│   ├── auth/                    # Google·Kakao OAuth, admin_sessions, 세션·RBAC·지점 스코프 가드(guard.ts), PII 마스킹, 로컬 dev-login
+│   ├── admin-ops/               # 관리자 운영 API: 사용자 승인·거절·재심사, 지점·영업시간, slot_defaults·slot_overrides, 공휴일 CRUD·동기화, 메일 템플릿(직원·자동), 텔레그램 채널, 통계(analytics/overview), 활동 로그, 바운스 메일, 레거시 예약 CSV 업로드(legacy-import.ts)
+│   ├── audit/                   # activity_logs(changes_json) 기록(activity-log.ts)
+│   └── system/                  # GET /health, 일 단위 유지보수 잡(jobs.ts: 세션 정리·가입 대기 정리·PII 마스킹·미결제 만료 예약 삭제·공휴일 동기화)
+├── scripts/
+│   ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드(holiday_uses_sunday_hours는 jongno만 true) + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert + seed-data/mail-templates.json 의 메일 템플릿(자동 메일 10종 + 직원 템플릿 `지점 변경 문의`, 없는 행만 삽입)
+│   ├── migrate.ts               # 배포 마이그레이션 CLI (runMigrations + BOOTSTRAP_ADMIN_EMAIL 슈퍼 관리자 부여)
+│   ├── migrate-legacy.ts        # Google Sheets CSV → PostgreSQL 과거 데이터 1회 이관 CLI (--dry-run|--apply, data-model.md 8.3·8.4절)
+│   ├── migrate-legacy-lib.ts    # 이관 본체(CSV 파서·정규화·적재·리포트)
+│   └── export-openapi.ts        # openapi.json 추출 CLI (CI drift 검사)
+└── test-support/                # 통합 테스트 하니스(harness.ts), 시드 템플릿 헬퍼
 ```
 
 #### 모듈 내부 표준 파일 구성 (`src/modules/<module>/`)
@@ -191,8 +189,8 @@ src/
 ### 3.2 모듈 경계 규칙
 
 1. **타 모듈 테이블 직접 쓰기 금지:** 각 테이블은 정확히 하나의 소유 모듈을 가진다. 예를 들어 `reservations` 모듈이 `reservation_payments`나 `activity_logs`에 직접 `INSERT`/`UPDATE`하지 않고, `paymentsService`·`auditService`의 공개 메서드를 호출한다(단, 원자성이 필요한 경우 호출자가 연 Drizzle `tx` 객체를 인자로 전달해 동일 트랜잭션에 참여시킨다).
-2. **읽기 전용 크로스-모듈 쿼리 허용 범위:** `analytics` 모듈의 통계 집계나 관리자 예약 목록의 복합 필터·조인은 성능상 별도 Read Repository에서 타 모듈 테이블을 **읽기 전용(`SELECT`)** 으로 조인하는 것을 허용한다.
-3. **순환 참조 금지:** `notifications`·`audit`는 하위 지원 모듈로 두어 역방향 의존을 막는다. Webhook 이벤트 처리(`webhooks`)는 각 도메인 서비스(`payments`, `notifications`)를 단방향 호출한다.
+2. **읽기 전용 크로스-모듈 쿼리 허용 범위:** `admin-ops` 모듈의 통계 집계(`GET /admin/analytics/overview`)나 `admin-reservations` 모듈의 관리자 예약 목록(`query-service.ts`) 복합 필터·조인은 성능상 별도 Read Repository에서 타 모듈 테이블을 **읽기 전용(`SELECT`)** 으로 조인하는 것을 허용한다.
+3. **순환 참조 금지:** `notifications`·`audit`는 하위 지원 모듈로 두어 역방향 의존을 막는다. 별도 `webhooks` 모듈은 두지 않고 Webhook 라우트를 해당 도메인 모듈에 둔다(PayPal은 `payments/routes.ts`, Brevo는 `notifications/routes.ts`). 각 라우트는 자기 모듈 서비스를 단방향 호출한다.
 4. **순수 도메인 정책 분리:** 날짜/시각 계산, 보증금 구간, 상태 전이 가능 여부는 반드시 `policy.ts` 순수 함수로 추출해 DB 없이 단위 테스트가 가능하도록 유지한다.
 
 ---
@@ -384,14 +382,14 @@ flowchart LR
 ```
 
 - **단일 진실 공급원(SSOT):** `fastify-type-provider-zod`로 라우트에 선언한 Zod 스키마가 런타임 입력 검증, 응답 직렬화, OpenAPI 3.1 스펙을 동시에 생성한다.
-- **CI Drift 검사:** `wangbijib-rms-api`의 PR CI에서 `pnpm openapi:export`를 실행해 레포 내 `openapi.json`과 diff가 발생하면 빌드를 실패시켜 문서·계약 누락을 방지한다.
+- **CI Drift 검사:** `wangbijib-rms-api`의 PR CI에서 `pnpm openapi:check`를 실행해 레포 내 `openapi.json`과 diff가 발생하면 빌드를 실패시켜 문서·계약 누락을 방지한다.
 - **프론트엔드 동기화:** `booking` / `console` 레포는 `pnpm generate:api`로 `openapi-typescript` 타입을 생성하며, API 계약 변경 시 프론트 타입체크에서 즉시 깨짐을 탐지한다.
-- **운영 보안:** `/docs`(Swagger UI) 및 `/openapi.json`은 `dev`/`local`에서만 노출하고 `prod`에서는 기본 비활성화한다.
+- **운영 보안:** `/openapi.json`은 `dev`/`local`에서만 노출하고 `prod`에서는 등록하지 않는다(Swagger UI `/docs`는 제공하지 않음).
 
 ### 7.2 3계층 테스트 전략 (Vitest + Testcontainers)
 
 | 테스트 계층 | 도구 / 환경 | 주요 검증 대상 |
 |---|---|---|
 | **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 보증금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일 + `holiday_uses_sunday_hours` 시 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
-| **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 8종 배치 잡·`outbox_jobs` 재시도 |
+| **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 9종 배치 잡·`outbox_jobs` 재시도 |
 | **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +2일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |
