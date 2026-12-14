@@ -2,7 +2,7 @@ import { ExternalProviderError } from '../ports/email.port.js';
 import type { PaymentProviderPort } from '../ports/payment.port.js';
 
 // Stripe object ids carry a type prefix (PaymentIntent, charge, refund); PayPal ids never look like this.
-const isStripeId = (id: string) => /^(pi|ch|re)_/.test(id);
+const isStripeId = (id: string) => /^(pi|ch|re|seti)_/.test(id);
 
 /** One port over both providers: a new order goes where the caller says, every later call follows the id. */
 export class RoutingPaymentAdapter implements PaymentProviderPort {
@@ -15,6 +15,7 @@ export class RoutingPaymentAdapter implements PaymentProviderPort {
     this.stripe = stripe ?? {
       createOrder: off,
       authorizeOrder: off,
+      authorizeSavedCard: off,
       voidAuthorization: off,
       captureAuthorization: off,
       refundCapture: off,
@@ -31,6 +32,8 @@ export class RoutingPaymentAdapter implements PaymentProviderPort {
 
   createOrder: PaymentProviderPort['createOrder'] = (i) => (i.provider === 'stripe' ? this.stripe : this.paypal).createOrder(i);
   authorizeOrder: PaymentProviderPort['authorizeOrder'] = (i) => this.by(i.orderId).authorizeOrder(i);
+  // Only Stripe saves cards.
+  authorizeSavedCard: PaymentProviderPort['authorizeSavedCard'] = (i) => this.stripe.authorizeSavedCard(i);
   voidAuthorization: PaymentProviderPort['voidAuthorization'] = (i) => this.by(i.authorizationId).voidAuthorization(i);
   captureAuthorization: PaymentProviderPort['captureAuthorization'] = (i) => this.by(i.authorizationId).captureAuthorization(i);
   refundCapture: PaymentProviderPort['refundCapture'] = (i) => this.by(i.captureId).refundCapture(i);

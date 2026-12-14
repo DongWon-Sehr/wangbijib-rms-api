@@ -25,7 +25,7 @@ import {
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import { triggerOutboxImmediate } from '../notifications/outbox.js';
-import { calcDepositUsd, type PaymentTestDeposit } from '../payments/policy.js';
+import { calcDepositUsd, savedCardHoldAt, savesCardFirst, type PaymentTestDeposit } from '../payments/policy.js';
 import { checkout, pickCheckoutProvider } from '../payments/providers.js';
 import { assertAvailabilityPreconditions } from '../slots/policy.js';
 import {
@@ -286,6 +286,8 @@ export async function createPublicReservation(
           const reservationId = created.reservation.id;
           const provider = await pickCheckoutProvider(db, body.paymentProvider);
           if (!provider) throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'No payment provider is enabled.');
+          // Stripe holds last days: a visit further out saves the card now and is held later (policy 3.6).
+          const saveCardOnly = savesCardFirst(provider, created.reservation.reservedDate, now);
           let order: { orderId: string; clientSecret?: string } | null = null;
           if (created.reused) {
             const [current] = await db
@@ -316,6 +318,7 @@ export async function createPublicReservation(
                 ? `order:${reservationId}:v${created.reservation.version}`
                 : `order:${reservationId}`,
               payerCountryCode: guestCountryCode,
+              saveCardOnly,
             });
             await db.transaction(async (tx) => {
               // Replaced order is abandoned: an unauthorized AUTHORIZE order holds no money, and a late
@@ -353,7 +356,12 @@ export async function createPublicReservation(
                 depositStatus: 'PENDING',
                 depositAmountUsd: created.depositUsd,
                 paymentExpiresAt: created.pendingExpiresAt!.toISOString(),
-                ...checkout(provider, order, created.depositUsd.toFixed(2)),
+                ...checkout(
+                  provider,
+                  order,
+                  created.depositUsd.toFixed(2),
+                  saveCardOnly ? savedCardHoldAt(created.reservation.reservedDate) : null,
+                ),
                 pendingToken: issuePendingToken(deps.appSecret, reservationId),
               },
             },

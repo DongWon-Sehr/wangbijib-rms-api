@@ -105,9 +105,11 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
             data: z.object({
               reservationCode: z.string(),
               status: z.literal('CONFIRMED'),
-              depositStatus: z.literal('AUTHORIZED'),
+              // CARD_SAVED: Stripe saved the card and holds nothing until `depositHoldAt`.
+              depositStatus: z.enum(['AUTHORIZED', 'CARD_SAVED']),
               totalAuthorizedAmountUsd: z.number(),
               depositExpiresAt: z.string().nullable(),
+              depositHoldAt: z.string().nullable(),
             }),
           }),
         },
@@ -155,6 +157,7 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
               depositStatus: z.string(),
               totalAuthorizedAmountUsd: z.number(),
               depositExpiresAt: z.string().nullable(),
+              depositHoldAt: z.string().nullable(),
             }),
           }),
         },

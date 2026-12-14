@@ -614,7 +614,7 @@ export async function getAdminReservationDetail(
       : null,
     payments: pLogs.map((p) => ({
       id: p.id,
-      provider: p.provider,
+      provider: principal.role === 'ADMIN' ? p.provider : null,
       paymentKind: p.paymentKind,
       orderId: p.orderId,
       authorizationId: p.authorizationId,

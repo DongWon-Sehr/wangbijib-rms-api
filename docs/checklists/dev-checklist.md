@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.75
-**최근작성일:** 2026.12.14 13:33:14
+**버전:** Draft 0.76
+**최근작성일:** 2026.12.14 16:47:31
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -193,6 +193,9 @@
 - [x] 메일 로고를 api 가 제공(2026.12.14): `assets/brand/`, `GET /api/v1/assets/brand/wangbijib-logo.png`, 환경변수 `API_BASE_URL`(`/api/v1` 포함)(없으면 예약 사이트 사본) (`app.test.ts`, `templates.unit.test.ts`)
 - [x] 환경변수 정리(2026.12.14): 코드 기본값 제거(필수 값 없으면 부팅 실패, `env.test.ts`), `API_PUBLIC_URL` → `API_BASE_URL`(`/api/v1` 포함) 복원, `.env.example` 그룹 제목·선택값 옵션 주석, 공개 문서·주석에서 서버 경로 제거
 - [x] 메일 로고 단일화(2026.12.14): 발송·미리보기 모두 api 로고만 사용, 예약 사이트 사본으로 넘어가는 대체 로직 제거, `API_BASE_URL` 필수화 (`templates.unit.test.ts`, `env.test.ts`)
+- [x] Stripe 카드 저장 후 방문 3일 전 가승인(2026.12.14, 마이그레이션 `0015_saved_card_deposit`): 방문일이 3일보다 멀면 SetupIntent 로 카드만 저장(`CARD_SAVED`), `hold-saved-cards` 배치(5분)가 방문 3일 전 12:00 KST 부터 저장 카드로 가승인, 거절 시 `AUTH_FAILED` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램(예약 유지), 관리 화면 재결제(`DEPOSIT_RETRY`), 카드 저장 상태의 증원·날짜 변경은 결제 없이 반영, 지점 이동 시 저장 카드 이전, `setup_intent.succeeded` 웹훅 (`payment-providers.int.test.ts`, `stripe.adapter.unit.test.ts`)
+- [x] 예약 상세 `payments[].provider` 는 `ADMIN` 에게만 반환(2026.12.14)
+- [x] 배치 스케줄러 직렬 실행(2026.12.14): 작업마다 잠금용 DB 연결을 하나 잡고 일하는 데 하나를 더 쓰므로, 연결 수(10)만큼의 작업이 기동 시 동시에 시작하면 서로 기다려 API 가 멈춘다 — 한 번에 하나씩 실행하도록 변경(`scheduler.ts`). 배치 실패 경보는 원인(`cause`)을 SQL 본문보다 앞에 표시
 - [ ] Stripe 실제 연동 검증: 테스트 키로 가승인·해제·부분 승인·환불·웹훅 실호출, 대시보드에서 직접 한 승인·환불의 웹훅 반영 — 구현 예정
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
 - [x] 보증금 승인 거절을 500이 아닌 `422 PAYMENT_AUTHORIZATION_FAILED` 로 응답(2026.12.14): 결제사가 승인되지 않은 주문이라고 답한 경우(카드 미입력·거절) (`payments.int.test.ts`)

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.35  
-**최근작성일:** 2026.12.14 10:53:42  
+**버전:** Draft 0.36
+**최근작성일:** 2026.12.14 16:41:38
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -142,7 +142,7 @@
 ### 4.1 자동 메일(DB 시드, 수정만)과 수동 템플릿 분리, 언어 정책 및 `requires_alt_branch`
 
 - **자동 메일 (DB 단일 소스, 수정만 가능):** 시스템이 자동 발송하는 메일의 제목·본문은 `mail_templates` 의 `system_code` 가 있는 행(메일 코드당 1행)에만 저장한다. 초기 문구는 시드 파일 `src/infra/db/seed-data/mail-templates.json` 에 있고, 배포 때마다 `runMigrations` 가 없는 코드의 행만 넣는다(`ON CONFLICT DO NOTHING`, 수정본은 덮어쓰지 않음). 코드에는 메일별 한글 이름·설명·허용 변수 메타데이터(`SYSTEM_MAIL_TEMPLATES`)만 남는다. `ADMIN` 이 콘솔에서 제목·본문을 수정하고 자동 발송을 켜고 끌 수 있으며(`is_active`, 아래 자동 발송 켜기·끄기) 생성·삭제는 없다(직원 템플릿 API는 `system_code` 행을 다루지 않음). 모든 발송 경로(outbox 적재, 이메일 교정 재발송, 직원의 `BOOKING_CONFIRMED` 재발송, 관리 링크 재발송)는 `renderSystemEmail(code, ctx, template)` 로 저장된 행을 렌더링하고, 행이 없거나 꺼져 있으면 outbox 경로는 메일을 건너뛰고 경고 로그(`warn`)를 남긴다(관리 링크 재발송 경로는 로그 없이 건너뜀, 행이 없을 때 직원 재발송은 `404`). 브랜드 헤더·푸터 외곽은 계속 코드가 붙인다. 저장 HTML은 직원 수동 템플릿과 같은 규칙으로 정화한다(4.4절).
-  - **자동 메일 코드 (10종):** `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `VISIT_REMINDER` (방문 전날 리마인더, 2절), `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED` (관리자 지점 이동 안내 — 새 지점·일시·인원, 새 예약번호, 새 관리 링크. 보증금은 상세 표의 금액 행만 표시하며 가승인 이전 안내 문구는 시드 본문에 없음. 기존 관리 링크는 이동된 원래 예약 안내 화면만 표시)
+  - **자동 메일 코드 (11종):** `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `VISIT_REMINDER` (방문 전날 리마인더, 2절), `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED` (Stripe 저장 카드로 방문 3일 전 가승인이 거절됐을 때 — 예약은 유지되고 관리 링크에서 카드를 다시 입력하도록 안내, 지점·본사 텔레그램 `[보증금]` 동시 발송, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절), `BOOKING_TRANSFERRED` (관리자 지점 이동 안내 — 새 지점·일시·인원, 새 예약번호, 새 관리 링크. 보증금은 상세 표의 금액 행만 표시하며 가승인 이전 안내 문구는 시드 본문에 없음. 기존 관리 링크는 이동된 원래 예약 안내 화면만 표시)
   - **`PAYMENT_EXPIRED_VOIDED` 형식:** 예약이 만들어지지 않았음을 확정 메일과 헷갈리지 않게 보인다 — 제목 `⚠️ NOT Confirmed`, 맨 위 빨간 경고 상자("Your reservation was NOT made" + 카드 미청구·가승인 해제), 예약번호·예약 상세 표·관리 버튼 없음, 시도한 지점·일시는 본문 한 줄, `[[booking_url]]` 다시 예약하기(`Book Again`) 버튼. 결제 승인을 하지 않은 고객(가승인 없음)에게는 발송하지 않는다.
   - **고객 문구 원칙 (영문):** 결제 업계 용어·enum을 쓰지 않는다 — captured → "charged to your card", voided → "released", authorization hold → "temporary hold on your card". 결제되지 않은 가승인 해제에는 "refund"를 쓰지 않고 "You have not been charged."로 안내하며, "refund"는 청구된 금액을 돌려줄 때(`DEPOSIT_REFUNDED`)만 쓴다. `DEPOSIT_CAPTURED`는 "a cancellation fee of $50 USD (50% of your $100 USD deposit) has been charged to your card for reservation {code}. The remaining $50 USD hold has been released and will not be charged."(100%면 둘째 문장 생략; 템플릿 컨텍스트에 취소/노쇼 구분이 없어 노쇼도 "cancellation fee"로 안내). 상세 표의 보증금 라벨은 `Deposit`.
   - **자동 발송 켜기·끄기:** 자동 메일 행도 `is_active` 를 쓴다(`ADMIN`, 콘솔 메일 템플릿 탭 `활성`). 꺼진 코드는 자동 발송을 오류 없이 건너뛰고, `VISIT_REMINDER` 잡은 예약을 선점하지 않고 끝낸다. 직원이 콘솔에서 직접 보내는 메일은 꺼져 있어도 발송한다.

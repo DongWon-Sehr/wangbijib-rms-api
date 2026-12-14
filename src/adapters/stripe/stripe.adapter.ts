@@ -35,6 +35,8 @@ const usd = (c: number) => c / 100;
 /**
  * Stripe card hold on the same port as PayPal. One PaymentIntent (`capture_method=manual`) plays three port roles:
  * order id = authorization id = the PaymentIntent id; capture id = its charge id.
+ * A booking made before the hold window saves the card instead (SetupIntent `seti_…` as the order id) and
+ * `authorizeSavedCard` places the hold later with an off-session PaymentIntent.
  * Status lookups answer in the port's PayPal vocabulary so the reconcile code needs no provider branch.
  * Webhooks are verified in the Stripe webhook route (`verifyStripeSignature`), which keeps the raw body.
  */
@@ -81,7 +83,29 @@ export class StripePaymentAdapter implements PaymentProviderPort {
     description: string;
     requestId: string;
     payerCountryCode?: string;
+    saveCardOnly?: boolean;
   }): Promise<CreateOrderResult> {
+    if (input.saveCardOnly) {
+      // A saved card can only be charged later through a customer.
+      const customer = await this.call<{ id: string }>(
+        'POST',
+        '/v1/customers',
+        { 'metadata[reference_id]': input.referenceId },
+        `${input.requestId}:cus`,
+      );
+      const { client_secret: secret, ...setup } = await this.call<{ id: string; client_secret?: string }>(
+        'POST',
+        '/v1/setup_intents',
+        {
+          customer: customer.id,
+          usage: 'off_session',
+          'payment_method_types[]': 'card',
+          'metadata[reference_id]': input.referenceId,
+        },
+        input.requestId,
+      );
+      return { orderId: setup.id, approvalUrl: null, ...(secret ? { clientSecret: secret } : {}), raw: setup };
+    }
     const { client_secret, ...data } = await this.call<Intent>(
       'POST',
       '/v1/payment_intents',
@@ -101,7 +125,61 @@ export class StripePaymentAdapter implements PaymentProviderPort {
 
   /** The browser confirms the card with Stripe.js; this only checks that the hold really exists. */
   async authorizeOrder(input: { orderId: string; requestId: string }): Promise<AuthorizeOrderResult> {
+    if (input.orderId.startsWith('seti_')) {
+      const { client_secret: _s, ...setup } = await this.call<{
+        id: string;
+        status: string;
+        client_secret?: string;
+        customer?: string | null;
+        payment_method?: string | null;
+      }>('GET', `/v1/setup_intents/${encodeURIComponent(input.orderId)}`);
+      if (setup.status !== 'succeeded' || !setup.customer || !setup.payment_method) {
+        throw new ExternalProviderError(`Stripe SetupIntent ${setup.id} is ${setup.status}, card not saved`, 422, true);
+      }
+      return {
+        authorizationId: '',
+        amountUsd: 0,
+        currency: 'USD',
+        expiresAt: null,
+        savedCard: { customerId: setup.customer, paymentMethodId: setup.payment_method },
+        raw: setup,
+      };
+    }
     const { client_secret: _secret, ...data } = await this.intent(input.orderId, true);
+    return this.held(data);
+  }
+
+  /** Off-session hold on the saved card. A declined card or one that wants the guest present answers 402. */
+  async authorizeSavedCard(input: {
+    customerId: string;
+    paymentMethodId: string;
+    amountUsd: number;
+    referenceId: string;
+    description: string;
+    requestId: string;
+  }): Promise<AuthorizeOrderResult> {
+    const { client_secret: _secret, ...data } = await this.call<Intent>(
+      'POST',
+      '/v1/payment_intents',
+      {
+        amount: cents(input.amountUsd),
+        currency: 'usd',
+        capture_method: 'manual',
+        'payment_method_types[]': 'card',
+        customer: input.customerId,
+        payment_method: input.paymentMethodId,
+        off_session: 'true',
+        confirm: 'true',
+        description: input.description,
+        'metadata[reference_id]': input.referenceId,
+        'expand[]': 'latest_charge',
+      },
+      input.requestId,
+    );
+    return this.held(data);
+  }
+
+  private held(data: Intent): AuthorizeOrderResult {
     if (data.status !== 'requires_capture') {
       throw new ExternalProviderError(`Stripe PaymentIntent ${data.id} is ${data.status}, not authorized`, 422, true);
     }

@@ -121,7 +121,8 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
       systemTemplateCode: z.string().nullable(),
       recipientEmail: z.string(),
       subject: z.string(),
-      provider: z.string(),
+      // Which provider took the deposit: ADMIN only (settlement, provider enquiries); null for other roles.
+      provider: z.string().nullable(),
       providerMessageId: z.string().nullable(),
       status: z.enum(EMAIL_LOG_STATUSES),
       // Full provider error/bounce reason, capped at 8KB with a `…[truncated N chars]` marker.
