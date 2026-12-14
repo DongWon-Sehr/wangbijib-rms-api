@@ -2,7 +2,7 @@
 # Usage: ops/backup-db.sh   (prod VM only, run by wangbijib-backup.timer — infrastructure.md 5.2·5.3)
 # pg_dump --format=custom | age -> R2 db/, and tar(.env, Caddyfile, compose file) | age -> R2 dr-config/.
 # Plaintext never touches disk. Retention is the R2 lifecycle rule (30 days), not this script.
-# Overrides: APP_DIR (default /opt/wangbijib), PG_SERVICE (default postgres-prod),
+# Overrides: APP_DIR (default in lib.sh), PG_SERVICE (default postgres-prod),
 #   BACKUP_LOCAL_DIR (copy encrypted files there instead of uploading to R2 — tests / manual runs).
 set -Eeuo pipefail
 # shellcheck source=ops/lib.sh

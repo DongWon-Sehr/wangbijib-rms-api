@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: /opt/wangbijib/ops/restart-api.sh [--edit]   (prod·dev VM — infrastructure.md 5.3)
+# Usage: <deploy dir>/ops/restart-api.sh [--edit]   (prod·dev VM — infrastructure.md 5.3)
 # Recreates the API container so .env changes apply (`docker compose restart` does not re-read env_file).
 # Keeps the running image tag: API_<ENV>_TAG in .env can be older than what the deploy job started.
 # --edit: open .env in $EDITOR (default vi) first.

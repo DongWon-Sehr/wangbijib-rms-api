@@ -56,7 +56,7 @@ export interface AppDeps {
 // App factory + composition root (backend-architecture.md 3.1). Tests build it with fakes.
 export async function buildApp(deps: AppDeps) {
   const { env } = deps;
-  setMailAssetOrigin(env.API_PUBLIC_URL);
+  setMailAssetOrigin(env.API_BASE_URL);
   const base = Fastify({
     logger: deps.logger ?? loggerOptions(env) ?? false,
     trustProxy: env.TRUST_PROXY,

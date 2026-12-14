@@ -19,7 +19,7 @@ async function make(checkDb = async () => true, envOverrides: NodeJS.ProcessEnv 
 
 describe('GET /health', () => {
   it('serves the mail logo to other origins', async () => {
-    const res = await (await make()).inject({ method: 'GET', url: '/assets/brand/wangbijib-logo.png' });
+    const res = await (await make()).inject({ method: 'GET', url: '/api/v1/assets/brand/wangbijib-logo.png' });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('image/png');
     expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
