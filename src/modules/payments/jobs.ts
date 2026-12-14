@@ -205,8 +205,10 @@ export async function holdSavedCardsJob(
         requestId: `savedhold:${p.id}`,
       });
     } catch (err) {
-      // Outage or rate limit: the next run tries again; the others still get their turn, then the batch alert fires.
-      if (!(err instanceof ExternalProviderError && err.permanent)) {
+      // Only 402 is the card being refused (declined, or the bank wants the guest present). Anything else (outage, rate
+      // limit, a key without permission, a request still in flight) is ours to fix: the next run tries again and the
+      // batch alert fires, and no guest is told to pay again or cancelled for it.
+      if (!(err instanceof ExternalProviderError && err.httpStatus === 402)) {
         outage ??= err;
         continue;
       }

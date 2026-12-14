@@ -174,16 +174,17 @@ export async function buildApp(deps: AppDeps) {
       },
       true,
     );
-    scheduler.register(
-      {
-        name: 'hold-saved-cards',
-        intervalMs: 300_000,
-        run: async () => {
-          await holdSavedCardsJob(deps.db!, adapters.clock, adapters.payment, notificationConfig);
-        },
+    const holdSavedCards = {
+      name: 'hold-saved-cards',
+      intervalMs: 300_000,
+      run: async () => {
+        await holdSavedCardsJob(deps.db!, adapters.clock, adapters.payment, notificationConfig);
       },
-      true,
-    );
+    };
+    scheduler.register(holdSavedCards, true);
+    // A date moved inside the hold window is held at once. Same lock as the batch, so the two never hold one card twice;
+    // if the batch is mid-run this is skipped and its next tick picks the card up.
+    notificationConfig.holdSavedCardsNow = () => void scheduler.runWithLeaderLock(holdSavedCards);
     // Daily jobs (backend-architecture.md 6.2) run hourly + on start: their queries only pick due rows.
     const hourly = (name: string, run: () => Promise<unknown>) =>
       scheduler.register({ name, intervalMs: 3_600_000, run: async () => void (await run()) }, true);

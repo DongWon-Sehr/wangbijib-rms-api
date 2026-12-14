@@ -51,6 +51,8 @@ import {
 } from './templates.js';
 
 export interface NotificationRuntimeConfig {
+  /** Runs hold-saved-cards now instead of at its next 5-minute tick (set where the scheduler runs). */
+  holdSavedCardsNow?: () => void;
   manageTokenSecret: string;
   bookingOrigin: string;
   consoleOrigin: string;
