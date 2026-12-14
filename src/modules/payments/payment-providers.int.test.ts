@@ -107,7 +107,7 @@ describe('payment providers: console switch with connection check, guest choice,
       },
     });
 
-  it('starts PayPal-only; Stripe turns on only after a passing check; the last provider cannot be turned off', async () => {
+  it('starts PayPal-only; Stripe turns on only after a passing check and PayPal goes off with it; the active one cannot be turned off', async () => {
     expect(await publicProviders()).toEqual(['paypal']);
     expect((await app.inject({ method: 'GET', url: '/api/v1/admin/payment-providers', headers: { cookie: viewerCookie } })).statusCode).toBe(403);
     expect((await setEnabled('stripe', true, viewerCookie)).statusCode).toBe(403);
@@ -128,12 +128,10 @@ describe('payment providers: console switch with connection check, guest choice,
     const ok = await setEnabled('stripe', true);
     expect(ok.statusCode).toBe(200);
     expect(ok.json().data).toMatchObject({ code: 'stripe', configured: true, enabled: true, checkedAt: clock.now().toISOString() });
-    expect(await publicProviders()).toEqual(['paypal', 'stripe']);
-    expect(await db.select().from(activityLogs).where(eq(activityLogs.action, 'PAYMENT_PROVIDER_UPDATE'))).toHaveLength(1);
-
-    expect((await setEnabled('paypal', false)).statusCode).toBe(200);
+    // One provider at a time: PayPal went off in the same step, and both changes are logged.
     expect(await publicProviders()).toEqual(['stripe']);
-    expect((await setEnabled('paypal', true)).statusCode).toBe(200);
+    expect(await db.select().from(activityLogs).where(eq(activityLogs.action, 'PAYMENT_PROVIDER_UPDATE'))).toHaveLength(2);
+    expect((await setEnabled('stripe', false)).json().error.code).toBe('LAST_PROVIDER');
   });
 
   it('site settings: the all-branches map is off by default and an admin switches it on and off', async () => {
@@ -149,8 +147,9 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(await db.select().from(activityLogs).where(eq(activityLogs.action, 'SITE_SETTING_UPDATE'))).toHaveLength(2);
   });
 
-  it('the guest choice opens the order at that provider; default is PayPal', async () => {
-    const viaStripe = (await book({ paymentProvider: 'stripe' })).json().data;
+  it('a new order opens at the one enabled provider; an order made before a switch still settles at its own', async () => {
+    expect((await book({ paymentProvider: 'paypal' })).statusCode).toBe(400);
+    const viaStripe = (await book()).json().data;
     expect(viaStripe.paypal).toBeNull();
     expect(viaStripe.stripe).toMatchObject({ currency: 'USD', amount: '100.00' });
     expect(viaStripe.stripe.clientSecret).toContain(viaStripe.stripe.paymentIntentId);
@@ -158,6 +157,8 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(row!.provider).toBe('stripe');
     expect(JSON.stringify(row!.rawPayload)).not.toContain('secret');
 
+    expect((await setEnabled('paypal', true)).statusCode).toBe(200);
+    expect(await publicProviders()).toEqual(['paypal']);
     const byDefault = (await book()).json().data;
     expect(byDefault.stripe).toBeNull();
     expect(byDefault.paypal.orderId).toBeTruthy();
@@ -174,7 +175,8 @@ describe('payment providers: console switch with connection check, guest choice,
   });
 
   it('Stripe webhook: bad signature 401; a confirmed hold the browser never reported confirms the reservation; replay is a duplicate', async () => {
-    const pending = (await book({ paymentProvider: 'stripe' })).json().data;
+    expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+    const pending = (await book()).json().data;
     const body = JSON.stringify({ id: 'evt_1', type: 'payment_intent.amount_capturable_updated', data: { object: { id: pending.stripe.paymentIntentId } } });
     const t = Math.floor(clock.now().getTime() / 1000);
     const send = (signature: string) =>

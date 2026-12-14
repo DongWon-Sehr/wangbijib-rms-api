@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import { CHECKOUT_PROVIDERS, paymentProviderSettings, type CheckoutProvider } from '../../infra/db/schema/index.js';
 import type { ClockPort } from '../../ports/clock.port.js';
@@ -10,7 +10,7 @@ export type PaymentChecks = Partial<Record<CheckoutProvider, () => Promise<void>
 // Apps built without checks (tests): PayPal only, always passing.
 const DEFAULT_CHECKS: PaymentChecks = { paypal: async () => {} };
 
-/** Providers a guest can pay a new deposit with, PayPal first. */
+/** The provider guests pay a new deposit with: exactly one is on at a time (setProviderEnabled); a list for API compatibility. */
 export async function listEnabledProviders(db: Pick<Db, 'select'>): Promise<CheckoutProvider[]> {
   const rows = await db
     .select({ code: paymentProviderSettings.code })
@@ -62,15 +62,24 @@ export async function setProviderEnabled(
     }
     checkedAt = now;
   } else if ((await listEnabledProviders(db)).every((c) => c === code)) {
-    throw new DomainError(409, 'LAST_PROVIDER', 'At least one payment provider must stay enabled.');
+    throw new DomainError(409, 'LAST_PROVIDER', 'One payment provider must stay enabled; switch the other one on instead.');
   }
-  await db
-    .insert(paymentProviderSettings)
-    .values({ code, enabled, checkedAt: checkedAt ?? null, updatedAt: now })
-    .onConflictDoUpdate({
-      target: paymentProviderSettings.code,
-      set: { enabled, updatedAt: now, ...(checkedAt ? { checkedAt } : {}) },
-    });
+  // One provider at a time: switching one on switches the other off in the same transaction.
+  const switchedOff = await db.transaction(async (tx) => {
+    await tx
+      .insert(paymentProviderSettings)
+      .values({ code, enabled, checkedAt: checkedAt ?? null, updatedAt: now })
+      .onConflictDoUpdate({
+        target: paymentProviderSettings.code,
+        set: { enabled, updatedAt: now, ...(checkedAt ? { checkedAt } : {}) },
+      });
+    if (!enabled) return [];
+    return tx
+      .update(paymentProviderSettings)
+      .set({ enabled: false, updatedAt: now })
+      .where(and(ne(paymentProviderSettings.code, code), eq(paymentProviderSettings.enabled, true)))
+      .returning({ code: paymentProviderSettings.code });
+  });
   await writeActivityLog(db, {
     actorType: 'ADMIN',
     actorId: principal.id,
@@ -81,6 +90,19 @@ export async function setProviderEnabled(
     targetId: code,
     changes: { enabled: { before: !enabled, after: enabled } },
   });
+  for (const other of switchedOff) {
+    await writeActivityLog(db, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: 'PAYMENT_PROVIDER_UPDATE',
+      targetType: 'PAYMENT_PROVIDER',
+      targetId: other.code,
+      details: `Switched off because ${code} was switched on (one provider at a time)`,
+      changes: { enabled: { before: true, after: false } },
+    });
+  }
   return (await listProviderSettings(db, checks)).find((p) => p.code === code)!;
 }
 
