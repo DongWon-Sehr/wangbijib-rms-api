@@ -143,17 +143,24 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     if (!auth) {
       throw new ExternalProviderError('PayPal authorize response missing authorization', 502, false);
     }
+    // Card payments carry the masked card; a PayPal-wallet payment has none.
+    const card = (data.payment_source as { card?: { brand?: string; last_digits?: string } } | undefined)?.card;
     return {
       authorizationId: auth.id,
       amountUsd: Number(auth.amount.value),
       currency: auth.amount.currency_code,
       expiresAt: auth.expiration_time ?? null,
+      ...(card?.brand && card.last_digits ? { card: { brand: card.brand.toUpperCase(), last4: card.last_digits } } : {}),
       raw: data,
     };
   }
 
   // PayPal holds for 29 days from booking, so it never saves a card for later.
   async authorizeSavedCard(): Promise<AuthorizeOrderResult> {
+    throw new ExternalProviderError('PayPal does not hold saved cards', 501, true);
+  }
+
+  async deleteSavedCard(): Promise<void> {
     throw new ExternalProviderError('PayPal does not hold saved cards', 501, true);
   }
 
@@ -280,6 +287,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   public voidedIds: string[] = [];
   public authorizedOrderIds: string[] = [];
   public savedCardHolds: Array<{ customerId: string; amountUsd: number }> = [];
+  public deletedSavedCards: string[] = [];
   public capturedIds: Array<{ authorizationId: string; amountUsd: number }> = [];
   public refundedIds: Array<{ captureId: string; amountUsd: number }> = [];
   public failNext: Error | null = null;
@@ -339,6 +347,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
         currency: 'USD',
         expiresAt: null,
         savedCard: { customerId: `FAKE-CUS-${this.run}-${this.seq}`, paymentMethodId: `FAKE-PM-${this.run}-${this.seq}` },
+        card: { brand: 'VISA', last4: '4242' },
       };
     }
     return {
@@ -347,6 +356,10 @@ export class FakePaymentAdapter implements PaymentProviderPort {
       currency: 'USD',
       expiresAt: new Date(Date.now() + 29 * 86_400_000).toISOString(),
     };
+  }
+
+  async deleteSavedCard(input: { customerId: string }): Promise<void> {
+    this.deletedSavedCards.push(input.customerId);
   }
 
   async authorizeSavedCard(input: { customerId: string; amountUsd: number }): Promise<AuthorizeOrderResult> {

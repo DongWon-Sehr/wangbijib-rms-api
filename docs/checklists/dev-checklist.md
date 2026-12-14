@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.78
-**최근작성일:** 2026.12.14 18:43:15
+**버전:** Draft 0.79
+**최근작성일:** 2026.12.15 08:34:30
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -21,7 +21,7 @@
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
 - **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이어서 api #78 · console #50(자동 메일 편집·전날 리마인더·고객당 방문 예정 1건 제한). 이어서 booking #49(운영 릴리스, #42~#47: Step 4 카드 버튼만 표시·카드 발급 국가 안내·뱃지 색·자체 결제 버튼, Step 3 Turnstile 대기·제출 로딩·결제 버튼 문구). 현재 `dev`와 `main` 내용이 같다. 1~5단계 코드는 완료, 남은 일은 사용자 작업(PayPal Sandbox Void·수동 환불 확인, 운영 실결제 `$2` 검증, prod 백업 타이머·R2, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(운영 도메인·Elfsight 교체)이다.
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션은 배포 때마다 적용 — 저장소 기준 `0000`~`0011`). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션은 배포 때마다 적용 — 저장소 기준 `0000`~`0018`). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
   - `console`: `https://dev-admin.wangbijib-restaurant.com` 배포(응답 확인 2026.12.05). DNS `dev-admin.` CNAME·Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
@@ -194,6 +194,7 @@
 - [x] 환경변수 정리(2026.12.14): 코드 기본값 제거(필수 값 없으면 부팅 실패, `env.test.ts`), `API_PUBLIC_URL` → `API_BASE_URL`(`/api/v1` 포함) 복원, `.env.example` 그룹 제목·선택값 옵션 주석, 공개 문서·주석에서 서버 경로 제거
 - [x] 메일 로고 단일화(2026.12.14): 발송·미리보기 모두 api 로고만 사용, 예약 사이트 사본으로 넘어가는 대체 로직 제거, `API_BASE_URL` 필수화 (`templates.unit.test.ts`, `env.test.ts`)
 - [x] Stripe 카드 저장 후 방문 3일 전 가승인(2026.12.14, 마이그레이션 `0015_saved_card_deposit`): 방문일이 3일보다 멀면 SetupIntent 로 카드만 저장(`CARD_SAVED`), `hold-saved-cards` 배치(5분)가 방문 3일 전 12:00 KST 부터 저장 카드로 가승인, 거절 시 `AUTH_FAILED` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램(예약 유지), 관리 화면 재결제(`DEPOSIT_RETRY`), 카드 저장 상태의 증원·날짜 변경은 결제 없이 반영, 지점 이동 시 저장 카드 이전, `setup_intent.succeeded` 웹훅 (`payment-providers.int.test.ts`, `stripe.adapter.unit.test.ts`)
+- [x] 마스킹 카드 저장 + 저장 카드 삭제(2026.12.15, v0.9.0): `card_brand`·`card_last4`(마이그레이션 `0018`), 정산 끝난 저장 카드는 `hold-saved-cards` 배치가 Stripe 에서 삭제(`payment-providers.int.test.ts`)
 - [x] 결제 확인 경합 수정(2026.12.14, v0.8.2): 브라우저 `authorize` 와 결제사 웹훅이 겹쳐도 확정된 가승인을 해제하지 않음(`payment-providers.int.test.ts`). 아웃박스 오류 문구에 네트워크 원인(`fetch failed (ETIMEDOUT…)`) 포함
 - [x] 예약 변경 직후 저장 카드 즉시 가승인 + 카드 거절은 402 만 인정(2026.12.14, v0.8.2): 권한 부족(403)·중복 요청(409)으로 고객이 `AUTH_FAILED`·자동 취소되지 않음
 - [x] 카드 저장 예약 메일 안내(2026.12.14, 마이그레이션 `0017_mail_deposit_notice`): 확정·변경 메일 `[[deposit_notice]]`(가승인 일시·자동 취소 규칙, 카드 저장 예약만), 가승인 완료 메일 `DEPOSIT_HOLD_PLACED`, 자동 취소 메일의 취소 사유

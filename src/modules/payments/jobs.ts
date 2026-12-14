@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, lte, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, lte, ne, notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
@@ -257,6 +257,7 @@ export async function holdSavedCardsJob(
           status: 'AUTHORIZED',
           authorizedAt: now,
           expiresAt: auth.expiresAt ? new Date(auth.expiresAt) : null,
+          ...(auth.card ? { cardBrand: auth.card.brand, cardLast4: auth.card.last4 } : {}),
           rawPayload: auth.raw ?? null,
           updatedAt: now,
         })
@@ -338,6 +339,26 @@ export async function holdSavedCardsJob(
     if (!done) continue;
     cancelled += 1;
     notifications.outbox.eventBus.emit({ type: 'PAYMENT_CHANGED', branchId: r.branchId, reservationId: r.id, occurredAt: now.toISOString() });
+  }
+
+  // A saved card is kept only while it can still be needed: until its hold is settled (released, charged, refused,
+  // or never placed). Then it is deleted at the provider and only the masked card stays here.
+  // shortcut: a card whose hold is still open stays until that hold is settled (visit +2 days at most); delete right
+  // after the hold once it is verified that an open hold survives the deletion.
+  const spent = await db
+    .select({ id: reservationPayments.id, customerId: reservationPayments.savedCustomerId })
+    .from(reservationPayments)
+    .where(and(isNotNull(reservationPayments.savedCustomerId), notInArray(reservationPayments.status, ['CARD_SAVED', 'AUTHORIZED', 'VOID_PENDING'])));
+  for (const s of spent) {
+    try {
+      await payment.deleteSavedCard({ customerId: s.customerId! });
+      await db
+        .update(reservationPayments)
+        .set({ savedCustomerId: null, savedPaymentMethodId: null, updatedAt: now })
+        .where(eq(reservationPayments.id, s.id));
+    } catch (err) {
+      outage ??= err;
+    }
   }
 
   if (held > 0 || failed > 0 || cancelled > 0) triggerOutboxImmediate(notifications.outbox);

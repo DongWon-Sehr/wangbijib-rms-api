@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.63
-**최근작성일:** 2026.12.14 17:41:31
+**버전:** Draft 0.64
+**최근작성일:** 2026.12.15 08:34:30
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1177,7 +1177,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - `totalAuthorizedAmountUsd`: 단일 활성 `AUTHORIZED` 결제 건의 `authorizedAmountUsd` (예약당 활성 가승인은 최대 1건).
 - `transferredFrom` / `transferredTo`: 지점 이동 연결 예약 요약 `{ "id", "reservationCode", "branchId", "branchNameKo" }` (새 예약은 `transferredFrom`, 이동된 원래 예약은 `transferredTo`, 해당 없으면 `null`). 콘솔은 "이전 예약 WBJ-… / 이동된 예약 WBJ-…" 링크로 표시한다.
 - `depositExpiresAt`: 단일 활성 `AUTHORIZED` 결제 건의 만료 시각 (`expires_at`, 활성 가승인이 없으면 `null`).
-- `payments[].provider`: 보증금을 받은 결제사(`paypal` \| `stripe` \| `legacy_squarespace`). **`ADMIN` 에게만 값을 내려 주고 `MANAGER`·`VIEWER` 에게는 `null`** 이다(직원은 결제사를 구분할 필요가 없고, 정산·결제사 문의는 `ADMIN` 업무). `payments[].status` 에는 `CARD_SAVED`(Stripe 카드 저장, 방문 3일 전 가승인 예정)가 추가됐다.
+- `payments[].provider`: 보증금을 받은 결제사(`paypal` \| `stripe` \| `legacy_squarespace`). **`ADMIN` 에게만 값을 내려 주고 `MANAGER`·`VIEWER` 에게는 `null`** 이다(직원은 결제사를 구분할 필요가 없고, 정산·결제사 문의는 `ADMIN` 업무). `payments[].status` 에는 `CARD_SAVED`(Stripe 카드 저장, 방문 3일 전 가승인 예정)가 추가됐다. `payments[].cardBrand`·`payments[].cardLast4`: 보증금을 낸 카드의 브랜드(대문자)와 끝 4자리. 모든 역할에 내려 주며, 결제사가 카드 정보를 주지 않은 건(PayPal 지갑 결제, 이 필드 이전의 결제 건)은 `null` 이다.
 - `emailLogs[].templateId` / `emailLogs[].systemTemplateCode`: 직원 수동 템플릿 발송은 `templateId`, 자동 발송 메일은 코드 템플릿 코드(`systemTemplateCode`)를 반환하며 나머지는 `null`이다.
 - `emailLogs[].providerMessageId`: Brevo 메시지 ID(바운스 Webhook 매칭 키, 발송 실패 건은 `null`). `emailLogs[].errorMessage` / `telegramLogs[].errorMessage`: 제공사 응답 본문을 포함한 전체 오류(8KB 초과 시 `…[truncated N chars]`로 절단).
 - `payments[].refundedAmountUsd`: 승인 완료(`CAPTURED`) 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액(USD, 미환불 시 `null`).

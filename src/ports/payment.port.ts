@@ -10,6 +10,8 @@ export interface AuthorizeOrderResult {
   /** Empty when the order only saved a card (`savedCard`): nothing is held yet. */
   authorizationId: string;
   savedCard?: { customerId: string; paymentMethodId: string };
+  /** Brand and last digits of the card, when the provider tells. */
+  card?: { brand: string; last4: string };
   amountUsd: number;
   currency: string;
   expiresAt: string | null;
@@ -58,6 +60,9 @@ export interface PaymentProviderPort {
     description: string;
     requestId: string;
   }): Promise<AuthorizeOrderResult>;
+
+  /** Removes a saved card (and its customer) at the provider. Already gone counts as done. */
+  deleteSavedCard(input: { customerId: string }): Promise<void>;
 
   voidAuthorization(input: { authorizationId: string; requestId: string }): Promise<void>;
 
