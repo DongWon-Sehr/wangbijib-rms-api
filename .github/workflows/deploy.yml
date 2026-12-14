@@ -11,10 +11,14 @@ concurrency:
 
 jobs:
   ci:
+    # main only receives what already passed CI on dev, so it is not run again there.
+    if: github.ref_name != 'main'
     uses: ./.github/workflows/ci.yml
 
   deploy:
     needs: ci
+    # After CI passed (dev) or was skipped (main); never after a failed or cancelled CI.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04-arm
     environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
     permissions:
@@ -137,7 +141,7 @@ jobs:
         run: |
           if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ]; then echo "telegram secrets not set: skip"; exit 0; fi
           if [ "$DEPLOY_RESULT" = success ]; then icon="✅"; summary="배포 성공"
-          elif [ "$CI_RESULT" != success ]; then icon="❌"; summary="테스트 실패 (배포 안 함)"
+          elif [ "$CI_RESULT" = failure ] || [ "$CI_RESULT" = cancelled ]; then icon="❌"; summary="테스트 실패 (배포 안 함)"
           else icon="❌"; summary="배포 실패 (롤백 확인 필요)"; fi
           # Title line: PR title + "(#N)" with only "#N" linked of the pushed (squash-merged) commit.
           # No PR (workflow_dispatch / direct push): commit subject, linked only if it ends with "(#N)".

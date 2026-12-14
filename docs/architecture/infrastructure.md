@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.52  
-**최근작성일:** 2026.12.14 10:53:42  
+**버전:** Draft 0.53
+**최근작성일:** 2026.12.14 14:23:59
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -389,10 +389,11 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 
 | 단계 / 이벤트 | `wangbijib-rms-api` (GitHub Actions · `ubuntu-24.04-arm`) | `wangbijib-rms-booking` / `wangbijib-rms-console` |
 |---|---|---|
-| **PR 생성 / 업데이트** | `shellcheck`(`ops/*.sh`) → `typecheck` → `Vitest(Unit + Testcontainers Integration)` → OpenAPI drift 검증(`pnpm openapi:check`) → Docker 빌드 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
+| **`dev` 대상 PR 생성 / 업데이트** | `shellcheck`(`ops/*.sh`) → `typecheck` → `Vitest(Unit + Testcontainers Integration)` → OpenAPI drift 검증(`pnpm openapi:check`) → Docker 빌드 검증 | GitHub Actions(`lint` → `typecheck` → `build`) + Cloudflare Pages PR Preview URL 자동 생성 |
 | **`dev` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:dev-<sha>`, `:dev`) → **Tailscale OAuth client** (`tag:ci-dev`)로 사설망 합류 → **`dev` VM** SSH 접속 → `docker compose pull api-dev` → DB 마이그레이션(`docker compose run --rm --no-deps api-dev node dist/scripts/migrate.js`) → `API_DEV_TAG=dev-<sha> docker compose up -d api-dev` → `https://dev-api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `dev` 브랜치 자동 빌드 및 `dev-booking.` / `dev-admin.` 배포 |
-| **`main` 브랜치 머지** | 테스트 통과 후 `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → **Tailscale OAuth client** (`tag:ci-prod`)로 사설망 합류 → **`prod` VM** SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm --no-deps api-prod node dist/scripts/migrate.js`) → `API_PROD_TAG=<sha> docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
+| **`main` 브랜치 머지** | 테스트는 다시 돌리지 않고(아래 **테스트 실행 시점** ) `linux/arm64` 이미지 빌드 → GHCR 푸시(`:<sha>`, `:latest`) → **Tailscale OAuth client** (`tag:ci-prod`)로 사설망 합류 → **`prod` VM** SSH 접속 → `docker compose pull api-prod` → DB 마이그레이션(`docker compose run --rm --no-deps api-prod node dist/scripts/migrate.js`) → `API_PROD_TAG=<sha> docker compose up -d api-prod` → `https://api.wangbijib-restaurant.com/health` 검증 | Cloudflare Pages `main` 브랜치 자동 빌드 및 `booking.` / `admin.` 배포 |
 
+- **테스트 실행 시점 (2026.12.14, 3개 Repository 공통):** 테스트(CI)는 `dev` 로 향하는 PR 과 `dev` 배포 직전에만 돈다. 릴리스 PR(`dev` → `main`)과 `main` 배포에서는 돌리지 않는다 — `main` 에는 `dev` 에서 통과한 코드만 들어가므로 같은 코드를 조건 변화 없이 다시 검사하는 것이기 때문이다. 따라서 `main` 에 직접 올린 변경은 검사 없이 운영에 배포되므로, `main` 에는 `dev` 를 거친 것만 합친다.
 - **구현 파일:** `.github/workflows/ci.yml`(PR 검증), `.github/workflows/deploy.yml`(배포·롤백), `Dockerfile`, `compose.dev.yml` / `compose.prod.yml`(VM `<배포 경로>/`로 복사), `deploy/caddy/Caddyfile.{dev,prod}`(VM `<배포 경로>/Caddyfile`로 복사). 서버 DB 접속 주소는 compose가 `DB_*` 값으로 조립하므로(`postgres-<env>` 호스트) 서버 `.env`의 `DB_PASSWORD`는 URL에 그대로 쓸 수 있는 문자(영숫자·hex)로 만든다. GitHub Environments `dev`/`prod`에 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`·`TELEGRAM_BOT_TOKEN`·`TELEGRAM_DEPLOY_CHAT_ID`, Variables `DEPLOY_HOST`·`PUBLIC_HOST`를 둔다.
 - **배포 결과 텔레그램 알림:** `deploy.yml`의 `notify` 작업이 테스트·배포 결과(성공 / 테스트 실패 / 배포 실패·롤백)를 `[Github]` 출처 태그로 발송한다(테스트 채널 공통 형식, [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절). 메시지(HTML)는 4줄이다: ① `[Github] ✅ API dev 배포 성공` ② PR 제목 뒤에 `(#번호)` — 괄호는 링크에서 빼고 `#번호`에만 PR 링크 ③ `실행자: <계정> · <짧은 SHA>` ④ `실행 로그 보기`(Actions 실행 링크). PR 번호·제목은 GitHub API(`commits/<sha>/pulls`) 한 번으로 찾고, PR이 없으면(수동 실행·직접 push) 커밋 제목을 대신 쓰며 그 제목이 `(#번호)`로 끝날 때만 링크를 붙인다. 제목은 잘라내지 않고, 끝의 `(#번호)`는 링크와 겹치지 않게 떼어 내며, HTML 이스케이프한다. 제목·커밋 메시지는 환경 변수로만 넘기고 셸 코드에 끼워 넣지 않는다. booking·console 레포의 `deploy.yml`도 같은 형식이다(대상명 `Booking`·`Console`). 수신 채널은 환경별 시크릿 `TELEGRAM_DEPLOY_CHAT_ID`로 정하며, 현재는 `dev`·`prod` 모두 테스트 채널(`TELEGRAM_CHAT_ID_TEST`)이다(추후 개발자 전용 개발 알림 채널로 교체 예정, 매장·본사 채널로는 보내지 않음). 시크릿이 없으면 발송을 건너뛴다.
 - **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `<배포 경로>/ops/`로 복사만 하고, systemd 유닛 설치·갱신은 운영자가 `ops/install-systemd.sh`로 수동 실행한다(5.3절). 서버 전용 `<배포 경로>/.env`는 덮어쓰지 않는다.
