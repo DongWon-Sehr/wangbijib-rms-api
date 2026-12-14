@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.71  
-**최근작성일:** 2026.12.14 10:36:46  
+**버전:** Draft 0.72  
+**최근작성일:** 2026.12.14 10:53:42  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -192,6 +192,7 @@
 - [x] 결제사 선택(2026.12.14): `payment_provider_settings`(마이그레이션 `0012`), `RoutingPaymentAdapter`(새 주문은 고른 결제사, 이후 호출은 ID 접두어), 콘솔 API `GET`/`PATCH /admin/payment-providers`(켤 때 연동 확인, 마지막 1곳 보호), `GET /public/payment-providers`, 예약 생성·재가승인 `paymentProvider` 와 `stripe` 응답, `POST /webhooks/stripe`(원문 서명 검증, 지연 가승인 해제·미확정 예약 확정·만료), 환경변수 `STRIPE_SECRET_KEY`·`STRIPE_WEBHOOK_SECRET` (`payment-providers.int.test.ts`)
 - [x] 메일 로고를 api 가 제공(2026.12.14): `assets/brand/`, `GET /api/v1/assets/brand/wangbijib-logo.png`, 환경변수 `API_BASE_URL`(`/api/v1` 포함)(없으면 예약 사이트 사본) (`app.test.ts`, `templates.unit.test.ts`)
 - [x] 환경변수 정리(2026.12.14): 코드 기본값 제거(필수 값 없으면 부팅 실패, `env.test.ts`), `API_PUBLIC_URL` → `API_BASE_URL`(`/api/v1` 포함) 복원, `.env.example` 그룹 제목·선택값 옵션 주석, 공개 문서·주석에서 서버 경로 제거
+- [x] 메일 로고 단일화(2026.12.14): 발송·미리보기 모두 api 로고만 사용, 예약 사이트 사본으로 넘어가는 대체 로직 제거, `API_BASE_URL` 필수화 (`templates.unit.test.ts`, `env.test.ts`)
 - [ ] Stripe 실제 연동 검증: 테스트 키로 가승인·해제·부분 승인·환불·웹훅 실호출, 대시보드에서 직접 한 승인·환불의 웹훅 반영 — 구현 예정
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
 - [x] 해외 카드 결제 통계 임시 연결 `GET /admin/analytics/card-payments`: 외부(Apps Script) 페이지 주소 + 삽입 가능 여부(`available`) 확인 — 직접 구현 시 삭제 (`external-report.unit.test.ts`)

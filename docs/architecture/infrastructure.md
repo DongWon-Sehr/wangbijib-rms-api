@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.51  
-**최근작성일:** 2026.12.14 10:36:46  
+**버전:** Draft 0.52  
+**최근작성일:** 2026.12.14 10:53:42  
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -261,7 +261,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 
 Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배포 경로>` 는 각 VM 의 배포 폴더를 뜻하며, 저장소가 공개이므로 실제 경로는 문서·주석에 적지 않는다.) 서버는 VM마다 `<배포 경로>/.env`(`chmod 600`) 파일 하나에 Compose 변수(`COMPOSE_FILE`·이미지 태그)·앱 시크릿·호스트 스크립트 값을 함께 둔다. `prod`/`dev`가 VM 단위로 분리되므로 파일명으로 환경을 구분하지 않으며, Compose가 `${...}` 치환과 `env_file: .env`에 같은 파일을 쓴다. 로컬도 저장소 루트의 `.env`를 쓴다(같은 템플릿).
 
-**코드에 기본값 없음 (2026.12.14):** api 는 설정값의 기본값을 코드에 두지 않는다. `.env.example` 의 항목 중 선택 항목(OAuth·PayPal·Stripe·메일·Turnstile·텔레그램 키, `BOOTSTRAP_ADMIN_EMAIL`, `PAYMENT_TEST_EMAILS`, `API_BASE_URL`)만 비워 둘 수 있고, 나머지(`NODE_ENV`·`PORT`·`TZ`·`LOG_LEVEL`·`TRUST_PROXY`·`PAYPAL_ENV`·`PAYMENT_TEST_DEPOSIT_USD`·`EMAIL_DRY_RUN`·`DEV_LOGIN_ENABLED` 포함)는 값이 없거나 비어 있으면 부팅하지 않는다. 배포는 마이그레이션 단계에서 먼저 검증하므로 값이 빠지면 기존 컨테이너를 둔 채 배포만 실패한다. 서버 `.env` 는 `.env.example` 과 같은 주석·항목·순서로 유지한다.
+**코드에 기본값 없음 (2026.12.14):** api 는 설정값의 기본값을 코드에 두지 않는다. `.env.example` 의 항목 중 선택 항목(OAuth·PayPal·Stripe·메일·Turnstile·텔레그램 키, `BOOTSTRAP_ADMIN_EMAIL`, `PAYMENT_TEST_EMAILS`)만 비워 둘 수 있고, 나머지(`NODE_ENV`·`PORT`·`TZ`·`LOG_LEVEL`·`TRUST_PROXY`·`PAYPAL_ENV`·`PAYMENT_TEST_DEPOSIT_USD`·`EMAIL_DRY_RUN`·`DEV_LOGIN_ENABLED` 포함)는 값이 없거나 비어 있으면 부팅하지 않는다. 배포는 마이그레이션 단계에서 먼저 검증하므로 값이 빠지면 기존 컨테이너를 둔 채 배포만 실패한다. 서버 `.env` 는 `.env.example` 과 같은 주석·항목·순서로 유지한다.
 
 #### `dev` / `local` 오발송 차단 가드레일
 

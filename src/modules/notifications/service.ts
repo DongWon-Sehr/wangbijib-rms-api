@@ -130,7 +130,7 @@ export async function enqueueReservationEventNotifications(
       ...(input.penaltyAmountUsd !== undefined ? { penaltyAmountUsd: input.penaltyAmountUsd } : {}),
       ...(input.releaseAmountUsd !== undefined ? { releaseAmountUsd: input.releaseAmountUsd } : {}),
       manageUrl,
-      logoUrl: brandLogoUrl(cfg.bookingOrigin),
+      logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,
       notes: reservation.notes,
     };
@@ -745,7 +745,7 @@ export async function correctEmailAndResend(
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
     manageUrl,
-    logoUrl: brandLogoUrl(cfg.bookingOrigin),
+    logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,
     notes: row.reservation.notes,
   }, template);
@@ -874,7 +874,7 @@ export async function sendManualTemplateEmail(
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
     manageUrl,
-    logoUrl: brandLogoUrl(cfg.bookingOrigin),
+    logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,
     notes: row.reservation.notes,
     altBranchNameEn: altBranch?.nameI18n.en ?? null,

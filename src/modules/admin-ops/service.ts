@@ -631,7 +631,7 @@ export async function previewMailTemplate(
     depositAmountUsd: 100,
     depositStatus: 'AUTHORIZED',
     manageUrl: `${origin}/manage/sample`,
-    logoUrl: brandLogoUrl(bookingOrigin),
+    logoUrl: brandLogoUrl(),
     bookingUrl: origin,
     notes: 'Window seat, please.',
     altBranchNameEn: alt?.nameI18n.en ?? null,
