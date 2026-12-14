@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.60
-**최근작성일:** 2026.12.14 13:09:00
+**버전:** Draft 0.61
+**최근작성일:** 2026.12.14 13:33:14
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -311,7 +311,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 }
 ```
 - `resumePendingToken` (선택, `string | null`): 직전 `201` 응답의 `pendingToken`. 재사용 규칙은 4.3.1절.
-- `paymentProvider` (선택, `"paypal" | "stripe"`, 2026.12.14): 9인 이상 보증금을 받을 결제사. 켜져 있지 않은 값은 `400 VALIDATION_ERROR`. 생략하면 켜진 결제사 중 첫 번째(PayPal 우선). 켜진 목록은 `GET /public/payment-providers` → `{ "data": { "providers": ["paypal", "stripe"] } }`.
+- `paymentProvider` (선택, `"paypal" | "stripe"`, 2026.12.14): 9인 이상 보증금을 받을 결제사. 켜져 있지 않은 값은 `400 VALIDATION_ERROR`. 생략하면 켜진 결제사를 쓴다. 결제사는 한 번에 한 곳만 켜지므로(7.6절) 예약 사이트는 이 값을 보내지 않는다. 켜진 목록은 `GET /public/payment-providers` → `{ "data": { "providers": ["paypal", "stripe"] } }`.
 - **결제사별 응답:** `PENDING_PAYMENT` 응답은 `paypal`(`{ orderId, currency, amount }`) 또는 `stripe`(`{ paymentIntentId, clientSecret, currency, amount }`) 중 하나만 채우고 다른 쪽은 `null` 이다(`CONFIRMED` 는 둘 다 `null`). Stripe 는 브라우저가 `clientSecret` 으로 Stripe.js 카드 확인을 마친 뒤, PayPal 과 같은 `POST /public/reservations/:code/paypal/authorize` 에 `orderId` = `paymentIntentId` 로 호출한다(경로 이름은 호환을 위해 그대로). Stripe 홀드는 `clientSecret` 을 저장하지 않으므로 4.3.1절의 재사용 대상이 아니며 재제출 시 새 PaymentIntent 를 만든다. `PATCH /public/manage/:token` 의 재가승인 응답도 같은 `paypal`/`stripe` 형태이고, 요청 `paymentProvider` 를 생략하면 현재 보증금을 잡고 있는 결제사를 쓴다.
 - **`locale` 없음:** 메일에는 언어 개념이 없어 예약에 언어를 저장하지 않는다(notification 정책 4.1절). 하위 호환을 위해 이전 클라이언트가 보내는 `locale` 등 정의되지 않은 필드는 무시(strip)하며 `400`을 반환하지 않는다. 관리자 수동 생성(`POST /admin/reservations`)도 같다.
 - `policyAgreed` (필수, 반드시 `true`) 및 `policyVersion` (필수, 고객이 동의한 약관·개인정보·보증금 정책 버전)이 누락되거나 `policyAgreed !== true`이면 `400 VALIDATION_ERROR`를 반환한다.
@@ -1636,7 +1636,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 **`PATCH /admin/payment-providers/:code`** Request `{ "enabled": true }` → Response `{ "data": { ...위 항목 1개 } }`
 - **켜기:** 서버가 결제사를 실제로 호출해 확인한다(PayPal 토큰 발급, Stripe `GET /v1/balance`). 키가 없으면 `409 PROVIDER_NOT_CONFIGURED`, 확인에 실패하면 `422 PROVIDER_CHECK_FAILED`(메시지에 결제사가 준 사유 앞 300자) 를 반환하고 켜지 않는다.
-- **끄기:** 켜진 결제사가 그 하나뿐이면 `409 LAST_PROVIDER`.
+- **한 번에 한 곳 (2026.12.14 변경):** 한 결제사를 켜면 켜져 있던 다른 결제사는 같은 트랜잭션에서 꺼지고, 그 변경도 감사 로그에 따로 남는다. 마이그레이션 `0014` 는 둘 다 켜져 있던 환경에서 Stripe 를 끈다.
+- **끄기:** 켜진 결제사가 그 하나뿐이면 `409 LAST_PROVIDER`. 한 곳만 켜지므로 끄기는 사실상 항상 거절되며, 결제사를 바꾸려면 다른 쪽을 켠다.
 - 변경은 감사 로그 `PAYMENT_PROVIDER_UPDATE`(`target_type = 'PAYMENT_PROVIDER'`)로 남는다. 끈 뒤에도 이미 받은 보증금은 결제한 결제사에서 그대로 처리된다.
 - 웹훅 비밀값(`PAYPAL_WEBHOOK_ID`, `STRIPE_WEBHOOK_SECRET`)이 맞는지는 이 확인으로 알 수 없다.
 

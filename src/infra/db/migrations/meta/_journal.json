@@ -99,6 +99,13 @@
       "when": 1797221058870,
       "tag": "0013_site_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797222502899,
+      "tag": "0014_single_payment_provider",
+      "breakpoints": true
     }
   ]
 }
