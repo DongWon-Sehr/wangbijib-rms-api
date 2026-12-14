@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.72  
-**최근작성일:** 2026.12.14 10:53:42  
+**버전:** Draft 0.73
+**최근작성일:** 2026.12.14 12:45:45
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -195,6 +195,7 @@
 - [x] 메일 로고 단일화(2026.12.14): 발송·미리보기 모두 api 로고만 사용, 예약 사이트 사본으로 넘어가는 대체 로직 제거, `API_BASE_URL` 필수화 (`templates.unit.test.ts`, `env.test.ts`)
 - [ ] Stripe 실제 연동 검증: 테스트 키로 가승인·해제·부분 승인·환불·웹훅 실호출, 대시보드에서 직접 한 승인·환불의 웹훅 반영 — 구현 예정
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
+- [x] 보증금 승인 거절을 500이 아닌 `422 PAYMENT_AUTHORIZATION_FAILED` 로 응답(2026.12.14): 결제사가 승인되지 않은 주문이라고 답한 경우(카드 미입력·거절) (`payments.int.test.ts`)
 - [x] 해외 카드 결제 통계 임시 연결 `GET /admin/analytics/card-payments`: 외부(Apps Script) 페이지 주소 + 삽입 가능 여부(`available`) 확인 — 직접 구현 시 삭제 (`external-report.unit.test.ts`)
 - [x] 활동 로그 필터(`actorId`·`targetType`·`targetId`·`status`·`search`·`dateFrom`·`dateTo`) 및 응답 `actorId`·`ip`·`changesJson` (8.4절), 감사 `action` 이름 정본(4.4절) 정렬, 모든 HTTP 요청 감사 로그에 `ip` 자동 기록
 - [x] `POST /admin/branches`, `GET /admin/slots/effective`, `GET /admin/emails/bounced` (7·8.2절)
