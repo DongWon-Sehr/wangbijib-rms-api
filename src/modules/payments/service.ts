@@ -99,17 +99,20 @@ export async function authorizePublicReservation(
   if (!payRow) throw new NotFoundError('Payment order not found for this reservation.');
 
   // Idempotent if already confirmed/authorized
-  if (row.reservation.status === 'CONFIRMED' && (payRow.status === 'AUTHORIZED' || payRow.status === 'CARD_SAVED')) {
-    const held = payRow.status === 'AUTHORIZED';
+  const confirmedWith = (resv: typeof row.reservation, pay: typeof payRow) => {
+    if (resv.status !== 'CONFIRMED' || (pay.status !== 'AUTHORIZED' && pay.status !== 'CARD_SAVED')) return null;
+    const held = pay.status === 'AUTHORIZED';
     return {
-      reservationCode: row.reservation.reservationCode,
+      reservationCode: resv.reservationCode,
       status: 'CONFIRMED' as const,
-      depositStatus: payRow.status,
-      totalAuthorizedAmountUsd: held ? Number(payRow.authorizedAmount) : 0,
-      depositExpiresAt: payRow.expiresAt ? payRow.expiresAt.toISOString() : null,
-      depositHoldAt: held ? null : savedCardHoldAt(row.reservation.reservedDate).toISOString(),
+      depositStatus: pay.status,
+      totalAuthorizedAmountUsd: held ? Number(pay.authorizedAmount) : 0,
+      depositExpiresAt: pay.expiresAt ? pay.expiresAt.toISOString() : null,
+      depositHoldAt: held ? null : savedCardHoldAt(resv.reservedDate).toISOString(),
     };
-  }
+  };
+  const already = confirmedWith(row.reservation, payRow);
+  if (already) return already;
 
   // Expiry guard runs BEFORE PayPal authorize: an approved-but-unauthorized AUTHORIZE order places no
   // card hold, so a late approval needs no void or mail. A late PAYMENT.AUTHORIZATION.CREATED webhook
@@ -266,6 +269,18 @@ export async function authorizePublicReservation(
     throw err;
   });
 
+  if (!updated) {
+    // The same order confirmed by a concurrent call (the browser and the provider's webhook arrive together): that
+    // is success, and its hold must not be released as if it were a late one.
+    const [raced] = await deps.db
+      .select({ reservation: reservations, payment: reservationPayments })
+      .from(reservationPayments)
+      .innerJoin(reservations, eq(reservations.id, reservationPayments.reservationId))
+      .where(eq(reservationPayments.id, payRow.id))
+      .limit(1);
+    const done = raced && confirmedWith(raced.reservation, raced.payment);
+    if (done) return done;
+  }
   if (!updated && saved) {
     // Nothing was held, so there is nothing to release.
     throw new ConflictError('PAYMENT_TTL_EXPIRED', 'The payment window closed before confirmation. Nothing was charged. Please book again.');

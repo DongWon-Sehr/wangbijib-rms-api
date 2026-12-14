@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.77
-**최근작성일:** 2026.12.14 17:41:31
+**버전:** Draft 0.78
+**최근작성일:** 2026.12.14 18:43:15
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -194,6 +194,8 @@
 - [x] 환경변수 정리(2026.12.14): 코드 기본값 제거(필수 값 없으면 부팅 실패, `env.test.ts`), `API_PUBLIC_URL` → `API_BASE_URL`(`/api/v1` 포함) 복원, `.env.example` 그룹 제목·선택값 옵션 주석, 공개 문서·주석에서 서버 경로 제거
 - [x] 메일 로고 단일화(2026.12.14): 발송·미리보기 모두 api 로고만 사용, 예약 사이트 사본으로 넘어가는 대체 로직 제거, `API_BASE_URL` 필수화 (`templates.unit.test.ts`, `env.test.ts`)
 - [x] Stripe 카드 저장 후 방문 3일 전 가승인(2026.12.14, 마이그레이션 `0015_saved_card_deposit`): 방문일이 3일보다 멀면 SetupIntent 로 카드만 저장(`CARD_SAVED`), `hold-saved-cards` 배치(5분)가 방문 3일 전 12:00 KST 부터 저장 카드로 가승인, 거절 시 `AUTH_FAILED` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램(예약 유지), 관리 화면 재결제(`DEPOSIT_RETRY`), 카드 저장 상태의 증원·날짜 변경은 결제 없이 반영, 지점 이동 시 저장 카드 이전, `setup_intent.succeeded` 웹훅 (`payment-providers.int.test.ts`, `stripe.adapter.unit.test.ts`)
+- [x] 결제 확인 경합 수정(2026.12.14, v0.8.2): 브라우저 `authorize` 와 결제사 웹훅이 겹쳐도 확정된 가승인을 해제하지 않음(`payment-providers.int.test.ts`). 아웃박스 오류 문구에 네트워크 원인(`fetch failed (ETIMEDOUT…)`) 포함
+- [x] 예약 변경 직후 저장 카드 즉시 가승인 + 카드 거절은 402 만 인정(2026.12.14, v0.8.2): 권한 부족(403)·중복 요청(409)으로 고객이 `AUTH_FAILED`·자동 취소되지 않음
 - [x] 카드 저장 예약 메일 안내(2026.12.14, 마이그레이션 `0017_mail_deposit_notice`): 확정·변경 메일 `[[deposit_notice]]`(가승인 일시·자동 취소 규칙, 카드 저장 예약만), 가승인 완료 메일 `DEPOSIT_HOLD_PLACED`, 자동 취소 메일의 취소 사유
 - [x] 가승인 실패 후 재결제 기한 자동 취소(2026.12.14, 마이그레이션 `0016_deposit_auth_failed_deadline` — 배포된 `DEPOSIT_AUTH_FAILED` 메일 본문에 기한 문구 반영): 방문 2일 전 00:00 KST 까지 가승인이 없으면 `hold-saved-cards` 가 예약 취소, 관리 상세 `depositRetryDeadline`
 - [x] 예약 상세 `payments[].provider` 는 `ADMIN` 에게만 반환(2026.12.14)

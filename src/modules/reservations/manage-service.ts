@@ -426,6 +426,7 @@ export async function patchManageReservation(
 
   if (deps.notifications && (outcome.emailChanged || outcome.nonEmailChanged)) {
     triggerOutboxImmediate(deps.notifications.outbox);
+    deps.notifications.holdSavedCardsNow?.();
     deps.notifications.outbox.eventBus.emit({
       type: 'RESERVATION_CHANGED',
       branchId: outcome.branch.id,

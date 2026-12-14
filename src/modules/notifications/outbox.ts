@@ -53,7 +53,10 @@ const ERROR_TEXT_MAX = 8192;
 
 // Full provider error for email/telegram logs and outbox last_error, capped with an explicit marker.
 export function providerErrorText(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
+  let msg = err instanceof Error ? err.message : String(err);
+  // Node's fetch says only "fetch failed"; the reason (ETIMEDOUT, ENOTFOUND, ECONNRESET...) is in the cause.
+  const cause = err instanceof Error ? (err.cause as { code?: string; message?: string } | undefined) : undefined;
+  if (cause) msg += ` (${[cause.code, cause.message].filter(Boolean).join(': ')})`;
   return msg.length > ERROR_TEXT_MAX
     ? `${msg.slice(0, ERROR_TEXT_MAX)}…[truncated ${msg.length - ERROR_TEXT_MAX} chars]`
     : msg;
