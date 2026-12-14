@@ -711,7 +711,7 @@ export async function resendManageLinks(
       depositStatus: first.depositStatus,
       notes: first.notes,
       manageUrl: `${base}/r/${issueManageToken(deps.manageTokenSecret, first.id, first.manageTokenVersion)}`,
-      logoUrl: brandLogoUrl(base),
+      logoUrl: brandLogoUrl(),
       bookingUrl: base,
     }, template);
     if (rendered) {

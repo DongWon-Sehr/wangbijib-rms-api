@@ -86,12 +86,10 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(html).toContain('Dear &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
   });
 
-  it('header shows the booking-hosted logo when logoUrl is set, text-only otherwise', () => {
-    const logoUrl = brandLogoUrl('https://booking.example.com/');
-    expect(logoUrl).toBe('https://booking.example.com/brand/wangbijib-logo.png');
+  it('header shows the API-hosted logo when logoUrl is set, text-only otherwise', () => {
     setMailAssetOrigin('https://api.example.com/api/v1/');
-    expect(brandLogoUrl('https://booking.example.com/')).toBe('https://api.example.com/api/v1/assets/brand/wangbijib-logo.png');
-    setMailAssetOrigin(undefined);
+    const logoUrl = brandLogoUrl();
+    expect(logoUrl).toBe('https://api.example.com/api/v1/assets/brand/wangbijib-logo.png');
     expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, logoUrl }).html).toContain(`<img src="${logoUrl}"`);
     expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).not.toContain('<img');
   });

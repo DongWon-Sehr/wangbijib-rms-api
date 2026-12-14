@@ -167,18 +167,16 @@ const LABELS = {
   footer: 'All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.',
 } as const;
 
-let mailAssetOrigin: string | undefined;
-/** Set once at startup (API_BASE_URL, incl. /api/v1): mails then load the logo from this API instead of the booking site. */
-export function setMailAssetOrigin(origin: string | undefined): void {
-  mailAssetOrigin = origin?.replace(/\/$/, '');
+let mailAssetOrigin = '';
+/** Set once at startup from API_BASE_URL (incl. /api/v1). */
+export function setMailAssetOrigin(origin: string): void {
+  mailAssetOrigin = origin.replace(/\/$/, '');
 }
 
-// Email clients fetch the logo remotely (alt text covers blocked images). The API serves it (assets/brand,
-// GET /api/v1/assets/brand/wangbijib-logo.png); without API_BASE_URL mails use the booking app's copy (public/brand).
-export function brandLogoUrl(bookingOrigin: string): string {
-  return mailAssetOrigin
-    ? `${mailAssetOrigin}/assets/brand/wangbijib-logo.png`
-    : `${bookingOrigin.replace(/\/$/, '')}/brand/wangbijib-logo.png`;
+// Email clients fetch the logo remotely (alt text covers blocked images). Sent mails and the console preview use the
+// same URL, served by this API from assets/brand (GET /api/v1/assets/brand/wangbijib-logo.png).
+export function brandLogoUrl(): string {
+  return `${mailAssetOrigin}/assets/brand/wangbijib-logo.png`;
 }
 
 export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, logoUrl?: string): string {
