@@ -2,17 +2,17 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.30  
-**최근작성일:** 2026.12.14 09:02:16  
+**버전:** Draft 0.31  
+**최근작성일:** 2026.12.14 09:55:47  
 **상위 문서:** [README.md](../../README.md)
 
-> 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
+> 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
 
 ---
 
 ## 1. 외부 심사 · 인증 연동
 
-- [ ] **메일 로고 주소 (2026.12.14 추가)** — api 서버 `.env` 에 `API_PUBLIC_URL`(dev `https://dev-api.…`, prod `https://api.…`) 설정 후 재시작. 설정 전에는 메일 로고를 예약 사이트 사본에서 불러온다.
+- [ ] **메일 로고 주소 (2026.12.14 추가)** — api 서버 `.env` 에 `API_BASE_URL`(`/api/v1` 포함 — dev `https://dev-api.…/api/v1`, prod `https://api.…/api/v1`, 콘솔·예약 사이트의 `VITE_API_BASE_URL` 과 같은 값) 설정 후 재시작. 설정 전에는 메일 로고를 예약 사이트 사본에서 불러온다.
 - [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 보증금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증
 - [x] **PayPal Business 계정 확인 및 앱 생성** *(2026.12.02 완료)*
   - 기존 실운영 비즈니스 계정 확인 (KYC 제한 없음, 기존 연동 앱 유지)
@@ -71,7 +71,7 @@
     - [x] *(CI 작업 시)* GitHub Actions용 Tailscale OAuth client 발급(태그 `tag:ci-prod` / `tag:ci-dev`, 일반 Auth Key는 최대 90일 만료라 비권장)
   - [x] **호스트 방화벽 (`ufw` 미사용, OCI 기본 iptables 사용)** — 웹 포트만 허용, 공인 IP SSH 차단 확인, 영구 규칙 반영 *(`netfilter-persistent save` 사용 금지 — Tailscale 규칙까지 저장됨)*
   - [x] Tailscale SSH 접속 확인 후 **OCI Security List에서 TCP `22` 인바운드 삭제** (80·443 규칙이 없던 것도 이때 추가)
-  - [x] `/opt/wangbijib/` 디렉터리 생성(`ubuntu`, `750`), `.env`(`600`)에 `COMPOSE_FILE` 지정 (`compose.prod.yml` / `compose.dev.yml`) *(2026.12.04 완료, prod·dev)*
+  - [x] `<배포 경로>/` 디렉터리 생성(`ubuntu`, `750`), `.env`(`600`)에 `COMPOSE_FILE` 지정 (`compose.prod.yml` / `compose.dev.yml`) *(2026.12.04 완료, prod·dev)*
   - [ ] **인수인계 대비:** 서버 `~/.ssh/authorized_keys`에 등록된 키 목록 관리 — 담당자 교체 시 새 담당자 공개키 추가 후 기존 개인 키 삭제 (Tailscale 멤버 교체와 함께 진행)
 - [x] **CI 배포 준비 (api 레포 `deploy.yml`)** *(2026.12.04 완료, dev 첫 배포 성공)* ([infrastructure.md](../architecture/infrastructure.md) 7.1절)
   - [x] Tailscale 콘솔 → Settings → Trust credentials(OAuth): `github-deploy-dev`(태그 `tag:ci-dev`)·`github-deploy-prod`(태그 `tag:ci-prod`) 2개, Custom scopes `Auth Keys: Write`만
@@ -79,12 +79,12 @@
   - [x] GitHub api 레포 → Settings → Environments `dev`·`prod` 생성. 각각 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`(개인키), Variables `DEPLOY_HOST`(Tailscale 호스트명 `wangbijib-rms-dev-api` / `wangbijib-rms-prod-api`)·`PUBLIC_HOST`(`dev-api.<도메인>` / `api.<도메인>`)
   - [x] 배포 결과 알림 시크릿: `dev`·`prod` 모두 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEPLOY_CHAT_ID`(`dev`·`prod` 모두 테스트 채널 ID — 추후 개발 알림 채널로 교체)
   - [x] GHCR 이미지 pull 확인 — dev 서버가 로그인 없이 pull 성공(별도 공개 설정 불필요)
-- [ ] **서버 시크릿 생성 (서버 `/opt/wangbijib/.env`)** *(dev 2026.12.04 완료 — 서버에서 `openssl rand`로 생성, 로컬 API 키 복사, Redirect URI는 dev 주소 / prod는 첫 운영 배포 전)*
+- [ ] **서버 시크릿 생성 (서버 `<배포 경로>/.env`)** *(dev 2026.12.04 완료 — 서버에서 `openssl rand`로 생성, 로컬 API 키 복사, Redirect URI는 dev 주소 / prod는 첫 운영 배포 전)*
   - `APP_SECRET`, `MANAGE_TOKEN_SECRET`(비회원 관리 링크 HMAC 전용, 32바이트 이상, `APP_SECRET`과 분리) 각각 별도 난수로 생성
   - `EMAIL_WEBHOOK_SECRET`: prod는 **필수** (없으면 부팅 실패) — Brevo Webhook 헤더(`X-Brevo-Webhook-Secret` 또는 `Authorization: Bearer`)와 같은 값. `DEV_LOGIN_ENABLED`는 서버에 넣지 않는다
 - [ ] **서버별 텔레그램 채널 시드 (`prod` / `dev` OCI VM)** ([infrastructure.md](../architecture/infrastructure.md) 4.6절)
   - [ ] `prod`: 운영자가 SSH로 접속해 `seed/telegram-channels.local.json`을 직접 작성(실제 `HQ`·`ALERT`·지점별 chat ID, `chmod 600`, Git·CI에 올리지 않음) → `api-prod` 컨테이너에서 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 값 확인
-  - [x] `dev`: 로컬 시드 파일을 `/opt/wangbijib/seed/`(`ubuntu` 소유 `700`, 파일 `600`)로 복사 → `docker compose run --rm --no-deps -T --user root api-dev node dist/scripts/seed.js` 실행 *(2026.12.04)* — `seed` 폴더가 없으면 첫 배포 때 Docker가 root 소유로 만들므로 미리 만들어 둘 것
+  - [x] `dev`: 로컬 시드 파일을 `<배포 경로>/seed/`(`ubuntu` 소유 `700`, 파일 `600`)로 복사 → `docker compose run --rm --no-deps -T --user root api-dev node dist/scripts/seed.js` 실행 *(2026.12.04)* — `seed` 폴더가 없으면 첫 배포 때 Docker가 root 소유로 만들므로 미리 만들어 둘 것
 - [ ] **Cloudflare 무료 계정 세팅 (Pages · R2 · Turnstile)** *(Turnstile · R2 2026.12.02 완료)*
   - [x] **Turnstile:** `wangbijib-rms-booking` 위젯 생성 (`booking.`, `dev-booking.`, `localhost`, `Managed`) → 로컬 `.env` `TURNSTILE_SECRET_KEY` 확보
     - 로컬 UI 검토용으로 허용 호스트에 `127.0.0.1` 추가(2026.12.06, 운영·dev 위젯 공용) — 운영 오픈 전 제거(3절 전환 준비)
@@ -95,7 +95,7 @@
   - [x] age 비밀키 2차 보관 *(2026.12.04 완료)* — 유실 시 기존 백업 복구 불가
 - [ ] **호스트 스크립트용 값 (서버 `.env`에 함께 입력)** ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
   - [ ] `prod` 서버 `.env`: `R2_ENDPOINT`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일). `dev` 서버 `.env`: `TELEGRAM_CHAT_ID_ALERT`만
-  - [ ] 첫 배포 후 `/opt/wangbijib/ops/`에 스크립트·systemd 유닛이 복사되었는지 확인 → 운영자가 SSH로 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`, 호스트 점검만) 실행 → 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머 활성화 확인(`systemctl list-timers 'wangbijib-*'`). 배포는 `ops/`를 복사만 하므로 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행
+  - [ ] 첫 배포 후 `<배포 경로>/ops/`에 스크립트·systemd 유닛이 복사되었는지 확인 → 운영자가 SSH로 `sudo <배포 경로>/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`, 호스트 점검만) 실행 → 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머 활성화 확인(`systemctl list-timers 'wangbijib-*'`). 배포는 `ops/`를 복사만 하므로 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행
   - [ ] `prod` 타이머 설치 직후 수동 1회 실행(`sudo systemctl start wangbijib-backup.service` → `journalctl -u wangbijib-backup -n 20`)으로 R2 `db/`·`dr-config/` 객체 생성 확인, 운영자 맥에서 `ops/restore-db.sh --identity <age 비밀키> <내려받은 .dump.age>`로 복구 검증(최초 오픈 전 필수, 이후 분기 1회 — [infrastructure.md](../architecture/infrastructure.md) 5.2절)
   - [ ] 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`도 함께 갱신
 - [x] **트랜잭션 이메일 서비스 가입 (Brevo 확정)** *(2026.12.02 완료)*
@@ -141,12 +141,12 @@
   - [ ] 마이그레이션 드라이런 대조 리포트 확인 — Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 이관되지 않은 행(`Group Reservation` 행, 지점명 불일치 행 등) 출력 → 추가 이관 여부 운영자 판단 ([data-model.md](../architecture/data-model.md) 8.3절)
   - [ ] 마이그레이션 드라이런 `deposit_amount` 분포 확인 — 원화 의심 값(예: `>= 1000`) 수동 검토 후 정제
   - [ ] 예약 시트: `reservation` 시트 CSV를 내려받아 콘솔 **마이그레이션** 메뉴(슈퍼 관리자로 로그인 — `BOOTSTRAP_ADMIN_EMAIL` 계정은 로그인·배포 마이그레이션 시 자동 부여, 그 외는 콘솔 사용자 관리에서 부여)에서 업로드 → **미리보기** 리포트(거부 행·시각 보정 `corrected`·원화 의심) 확인 → **적재** → 같은 파일 재업로드 시 `inserted 0` 확인 → 내려받은 CSV는 PC에서 삭제(서버에는 남지 않음) ([reservation-api.md](../api/reservation-api.md) 8.6절)
-  - [ ] 그 외 시트(`branch`·`user`·`user_branch_permission`·`mail_template`·`activity_log`·`Responses`)를 이관할 경우: 시트별 CSV 내보내기 → `prod` 서버 `/opt/wangbijib/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음)
+  - [ ] 그 외 시트(`branch`·`user`·`user_branch_permission`·`mail_template`·`activity_log`·`Responses`)를 이관할 경우: 시트별 CSV 내보내기 → `prod` 서버 `<배포 경로>/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음)
   - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
   - [ ] *(오픈 전)* Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용) — `localhost`는 로컬 개발용으로 유지 여부를 함께 판단
   - [ ] **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — `PAYMENT_TEST_EMAILS` 오버라이드로 보증금을 `$2`로 낮춰 본인 실제 카드로 진행한다(실제 청구 최대 `$2` + PayPal 수수료, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절). 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
-    1. 준비: 서버 `/opt/wangbijib/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `payment test deposit override active for 1 email(s)` WARN 확인
+    1. 준비: 서버 `<배포 경로>/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `payment test deposit override active for 1 email(s)` WARN 확인
     2. 노쇼 100% 승인 (청구 $2): 그 이메일로 9인 예약 생성 → 4단계 결제 금액 `$2` 확인 → PayPal 승인 → 예약 확정·카드 홀드 $2 확인 → 방문 시각 10분 후 콘솔에서 노쇼 확정 → `$2` 승인(`승인` 표시)·`DEPOSIT_CAPTURED` 메일·웹훅 `PAYMENT.CAPTURE.COMPLETED` 수신 확인
     3. D-2 취소 50% 부분 승인 → 환불 (청구 $1 후 환불): 같은 이메일로 방문 2일 전 날짜의 9인 예약 → 결제 → 콘솔 `[예약 취소 + 보증금 처리]` → `부분 승인 (50%)` → 카드에 $1 청구·`부분 승인 ($2.00 중 $1.00)` 표시·메일·웹훅 확인 → `[보증금 환불]` 100% → `전액 환불` 표시·환불 메일·카드 환불 확인
     4. 결제 시간 초과 (비용 $0, 선택): 4단계에서 10분 카운트다운이 끝날 때까지 기다린 뒤 만료 화면 확인 → 카드에 홀드가 생기지 않았는지 확인

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.70  
-**최근작성일:** 2026.12.14 09:09:19  
+**버전:** Draft 0.71  
+**최근작성일:** 2026.12.14 10:36:46  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -25,10 +25,10 @@
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
   - `console`: `https://dev-admin.wangbijib-restaurant.com` 배포(응답 확인 2026.12.05). DNS `dev-admin.` CNAME·Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
-- **prod 서버:** 첫 `main` 릴리스 완료(2026.12.07, api #76 — 이후 릴리스 #78 · #80 · #82 · #84 · #89 · #93 · #95 · #97). prod `/opt/wangbijib/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록의 현재 상태는 [setup-checklist.md](setup-checklist.md) 기준으로 확인한다.
+- **prod 서버:** 첫 `main` 릴리스 완료(2026.12.07, api #76 — 이후 릴리스 #78 · #80 · #82 · #84 · #89 · #93 · #95 · #97). prod `<배포 경로>/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록의 현재 상태는 [setup-checklist.md](setup-checklist.md) 기준으로 확인한다.
 - **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DATABASE_URL=postgresql://…@localhost:5432/…`.
 - **검증 명령:** `pnpm typecheck`, `pnpm test`(Testcontainers라 Docker 필요), `pnpm openapi:check`(API 스키마 변경 시 `pnpm openapi:export` 후 `openapi.json` 커밋), 스키마 변경 시 `pnpm db:generate --name <이름>`.
-- **배포:** `dev` 머지 시 `.github/workflows/deploy.yml`이 자동 배포, 결과는 텔레그램 테스트 채널로 알림. 서버 수동 작업은 Tailscale SSH(`ssh wangbijib-rms-dev-api`)로 `/opt/wangbijib`에서 `docker compose …`(`COMPOSE_FILE` 지정됨).
+- **배포:** `dev` 머지 시 `.github/workflows/deploy.yml`이 자동 배포, 결과는 텔레그램 테스트 채널로 알림. 서버 수동 작업은 Tailscale SSH(`ssh wangbijib-rms-dev-api`)로 `<배포 경로>`에서 `docker compose …`(`COMPOSE_FILE` 지정됨).
 - **열린 결정·후속 메모:**
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
@@ -49,7 +49,7 @@
     - ~~Rate limit 문서 불일치 (reservation-api.md 11.2)~~ — 해결(PayPal authorize 15회/10분·관리자 300회/1분은 #44/#45에서 적용됨, 테스트 payload가 스키마 검증 400에 걸려 실패했던 것 — 수정). 원 기록: ~~OAuth start가 문서 30회/5분이 아닌 20회/15분~~ — 해결: 전용 버킷 `oauthStartIp` 30회/5분(콜백은 `adminAuthIp` 유지), `POST /public/reservations/:code/paypal/authorize` 15회/10분 미적용(`src/modules/payments/routes.ts:68`), `/api/v1/admin/*` 세션당 300회/1분 미적용 — `rate-limit.int.test.ts`.
     - ~~문서 공백~~ — 결정·반영: 멱등 실패 키는 재실행 허용으로 확정(reservation-api.md 1.5 문서화), `TELEGRAM_SEND` `DEAD`도 `[시스템]` 경보(경보는 outbox 밖 직접 발송·실패 삼킴이라 루프 없음), 자동 메일 `ko` 템플릿 구현(`reservations.locale = 'ko'`, 그 외 `en` 폴백), 메일 허용 목록은 PR #24 결정대로 두지 않음(`EMAIL_ALLOWLIST`·`EMAIL_WHITELIST_DOMAINS` 문서·`.env.example`·env 스키마에서 제거, `EMAIL_DRY_RUN`만). 원 기록: 멱등 요청 실패 시 동작(현재 `FAILED` 후 같은 키 재실행 허용) 미정의(reservation-api.md 1.5), `TELEGRAM_SEND` 작업 `DEAD` 시 `[시스템]` 경보 생략(문서는 예외 없음), 자동 메일 `ko` 로케일 미구현(notification 정책 4.1 — 현재 전부 `en` 폴백, `it.todo`), DevGuard 메일 허용 목록(`EMAIL_ALLOWLIST`) 문서 vs `EMAIL_DRY_RUN`만 검사하는 구현.
     - ~~Postgres 헬스체크 init 경합~~ — 해결: compose 3종 헬스체크 `pg_isready -h 127.0.0.1`(TCP), `ops/restore-db.sh`는 대기(`RESTORE_WAIT_SECONDS`, 기본 60초) 초과 시 종료 코드 1. 원 기록: `compose.{local,dev,prod}.yml`의 `pg_isready -U … -d …`는 소켓으로 검사하는데, 빈 볼륨 첫 기동 때 이미지 init 단계의 임시 서버(소켓 전용)에서도 성공한다. 그래서 init 재시작 직전에 `healthy`가 되어 `depends_on: service_healthy`·`pnpm db:up --wait` 직후의 첫 접속(마이그레이션 등)이 실패할 수 있다(`ops-host-scripts.int.test.ts`가 전체 테스트 부하에서 간헐 실패한 원인 — 테스트는 `-h 127.0.0.1` TCP 검사로 고침). → compose 헬스체크에 `-h 127.0.0.1` 추가 검토. 같은 이유로 `ops/restore-db.sh`는 대기 60초를 넘겨도 오류 없이 진행한다(대기 실패 시 명확한 오류 종료 검토).
-  - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
+  - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
   - ~~사용자 승인 `PATCH` 호환 축소~~ — 해결(2026.12.05): `PATCH /admin/users/:id`의 `approvalStatus`는 비활성화·재활성화(`DISABLED`/`APPROVED`)만 허용(재활성화는 사유 필수, 역할·지점·`isSuperAdmin` 변경은 그대로 가능), 별칭 `GET /admin/analytics`와 레거시 응답 필드(`summary.depositAuthorizedUsd`, `byBranch[].count`·`pax`, `byCountry[].count`) 제거.
   - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 CSV를 아직 받지 못해 합성 CSV로만 검증했으므로, 수령 후 드라이런 리포트로 날짜 표시 형식(로캘)·`Responses` 컬럼 위치를 먼저 확인한다(data-model.md 8.4절).
   - **prod `.env` 필수값 추가:** `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않는다(Brevo 바운스 Webhook 시크릿 헤더 검증). dev 서버는 이미 설정되어 있다. `DEV_LOGIN_ENABLED`는 로컬 QA·E2E 전용이며 `dev`·`prod`에서 켜면 부팅 실패(README 7절).
@@ -101,7 +101,7 @@
 - [x] GitHub Actions 작성: `ci.yml`(PR: typecheck·test·openapi:check·docker build), `deploy.yml`(`dev`/`main` push: arm64 이미지 GHCR 푸시 → Tailscale OAuth client로 VM 접속 → compose·Caddyfile·`ops/` 동기화 → migrate → 롤아웃 → `/health` 실패 시 이전 태그로 롤백) ([infrastructure.md](../architecture/infrastructure.md) 7절)
 - [x] 배포 사전 준비(setup-checklist 2절): Tailscale OAuth client(dev·prod 분리), 배포용 SSH 키(dev·prod 분리), GitHub Environments `dev`/`prod` 시크릿·변수, 배포 결과 텔레그램 알림(dev·prod 모두 테스트 채널) *(2026.12.04)*
 - [x] 첫 dev 배포 수정: Postgres 헬스체크 대기(PR #5), `compose run`이 원격 스크립트 표준입력을 읽는 문제(PR #6)
-- [x] dev 서버 `/opt/wangbijib/.env` 작성(`.env.example` 순서), 시드 실행(지점 9·영업시간 63·슬롯 522·채널 ID), `https://dev-api.<도메인>/health` 200 확인 *(2026.12.04)*
+- [x] dev 서버 `<배포 경로>/.env` 작성(`.env.example` 순서), 시드 실행(지점 9·영업시간 63·슬롯 522·채널 ID), `https://dev-api.<도메인>/health` 200 확인 *(2026.12.04)*
 - [x] UptimeRobot dev `/health` Monitor 등록 (5분 간격, 이메일 알림, 웹 화면 오류로 API `newMonitor`로 등록) *(2026.12.04)* — prod는 첫 운영 배포 후
 
 ## 1. 고객 예약 (보증금 없는 8인 이하)
@@ -190,7 +190,8 @@
 - [x] 통계 `GET /admin/analytics/overview`(구 `/admin/analytics` 별칭은 2026.12.05 제거): 노쇼율·취소율(예약율은 이후 제거 — 아래 통계 예약율 제거 항목), `groupBy` 추이, 366일 상한, `403 FORBIDDEN_BRANCH`, 레거시 결제 제외·순정산액 (8.5절)
 - [x] `StripePaymentAdapter` 본체(`src/adapters/stripe/`, 2026.12.14): PaymentIntent 수동 승인 방식으로 주문·가승인 확인·해제·승인·환불·상태 조회, 웹훅 서명 검증 함수(`verifyStripeSignature`), 포트 `CreateOrderResult.clientSecret` 추가 (`stripe.adapter.unit.test.ts`)
 - [x] 결제사 선택(2026.12.14): `payment_provider_settings`(마이그레이션 `0012`), `RoutingPaymentAdapter`(새 주문은 고른 결제사, 이후 호출은 ID 접두어), 콘솔 API `GET`/`PATCH /admin/payment-providers`(켤 때 연동 확인, 마지막 1곳 보호), `GET /public/payment-providers`, 예약 생성·재가승인 `paymentProvider` 와 `stripe` 응답, `POST /webhooks/stripe`(원문 서명 검증, 지연 가승인 해제·미확정 예약 확정·만료), 환경변수 `STRIPE_SECRET_KEY`·`STRIPE_WEBHOOK_SECRET` (`payment-providers.int.test.ts`)
-- [x] 메일 로고를 api 가 제공(2026.12.14): `assets/brand/`, `GET /assets/brand/wangbijib-logo.png`, 환경변수 `API_PUBLIC_URL`(없으면 예약 사이트 사본) (`app.test.ts`, `templates.unit.test.ts`)
+- [x] 메일 로고를 api 가 제공(2026.12.14): `assets/brand/`, `GET /api/v1/assets/brand/wangbijib-logo.png`, 환경변수 `API_BASE_URL`(`/api/v1` 포함)(없으면 예약 사이트 사본) (`app.test.ts`, `templates.unit.test.ts`)
+- [x] 환경변수 정리(2026.12.14): 코드 기본값 제거(필수 값 없으면 부팅 실패, `env.test.ts`), `API_PUBLIC_URL` → `API_BASE_URL`(`/api/v1` 포함) 복원, `.env.example` 그룹 제목·선택값 옵션 주석, 공개 문서·주석에서 서버 경로 제거
 - [ ] Stripe 실제 연동 검증: 테스트 키로 가승인·해제·부분 승인·환불·웹훅 실호출, 대시보드에서 직접 한 승인·환불의 웹훅 반영 — 구현 예정
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
 - [x] 해외 카드 결제 통계 임시 연결 `GET /admin/analytics/card-payments`: 외부(Apps Script) 페이지 주소 + 삽입 가능 여부(`available`) 확인 — 직접 구현 시 삭제 (`external-report.unit.test.ts`)
@@ -201,7 +202,7 @@
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
 - [x] 호스트 스크립트: `ops/backup-db.sh`, `ops/restore-db.sh`, `ops/check-host.sh`, `ops/install-systemd.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절) — CI `shellcheck`, `src/scripts/ops-host-scripts.int.test.ts`(백업 → 임시 컨테이너 복원 행 수 비교, 실패 경보, 디스크·재시작 경보)
-  - [ ] *(블로커 — prod 서버)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo /opt/wangbijib/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
+  - [ ] *(블로커 — prod 서버)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
 - [x] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8.4절) — `pnpm migrate:legacy --dry-run|--apply`, `prod` compose `migration` 서비스, 합성 CSV 테스트
   - [ ] *(블로커 — 실제 CSV)* 레거시 시트 CSV 수령 후 로컬(또는 dev) 드라이런으로 날짜 로캘·컬럼·거부 행 확인 → 필요 시 파서 보완 → `prod`에서 `docker compose run --rm migration --dry-run` → `--apply`
   - [x] 콘솔 레거시 예약 CSV 업로드 API `POST /admin/migration/reservations`(`preview` 롤백 / `apply` 커밋, 슈퍼 관리자(`is_super_admin`) 전용, `GET /admin/auth/me` `isSuperAdmin`, 필수 컬럼 누락 `400 LEGACY_CSV_MISSING_COLUMNS`, CSV 메모리 전용·로그 미기록, DB 오류 `422 LEGACY_IMPORT_FAILED`, 감사 로그 `LEGACY_RESERVATION_IMPORT` 건수만) — CLI와 같은 `importReservations` 함수. 10분 단위가 아닌 시각은 정시로 보정해 `corrected`로 보고(CLI 공통, 기존 거부 규칙 대체) ([reservation-api.md](../api/reservation-api.md) 8.6절, [data-model.md](../architecture/data-model.md) 8.4절) — api #70 · console #43, dev·prod 배포
@@ -210,7 +211,7 @@
   - [x] 감사 로그 범위 보강: 이관 `apply` 실패 `FAILURE` 기록(오류 코드·세부값만)·성공 `target_summary`, `RESERVATION_PURGE`(미결제 홀드 삭제 배치, 건수만), `EMAIL_BOUNCE`(Brevo 반송 Webhook) + 통합 테스트
   - [x] 원화 보증금 USD 환산: `deposit_amount >= 1000` 건은 실행일 기준 환율 1개(`krwPerUsd`, CLI `--krw-per-usd`)로 `round(krw / rate, 2)` 변환해 `deposit_amount`·이관 결제 `authorized_amount`에 저장, `internal_notes`에 `[이관] 예약금 원화 … (YYYY-MM-DD 기준 환율 …)` 줄 추가(신규 적재 시만). 환율 없는 미리보기는 `krwRateRequired: true` + 원문 금액, 환율 없는 `apply`는 `400 LEGACY_KRW_RATE_REQUIRED`(`details.count`, CLI 오류 종료). 리포트 `krwSuspects[].usd`·`krwConverted`, `depositAmounts`는 변환 후 기준 ([data-model.md](../architecture/data-model.md) 8.3절) — api #70, dev·prod 배포
   - [x] `pax` 전화번호 형식 값(숫자 7자리 이상): 거부 대신 `paxNeedsInput` 보고 → `paxOverrides[id]`(정수 1~100)로 인원 입력 후 적재, 원본 값은 빈 `guest_phone`으로 이동(있으면 유지) + 메모 줄. 미입력 `apply`는 `400 LEGACY_PAX_INPUT_REQUIRED`(`details.ids`). 콘솔 전용 — CLI는 종전대로 거부 — api #70 · console #43, dev·prod 배포
-- [ ] prod 서버 `/opt/wangbijib/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
+- [ ] prod 서버 `<배포 경로>/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
 - [ ] 전환 절차는 [setup-checklist.md](setup-checklist.md) 3절
 

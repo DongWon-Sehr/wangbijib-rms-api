@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.14 08:33:50  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.14 09:55:47  
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -245,4 +245,4 @@
 | **개발용 로그인 (`DEV_LOGIN_ENABLED`)** | `POST /admin/auth/dev-login`(OAuth 없는 QA/E2E 로그인)은 `APP_ENV = local`이면서 `DEV_LOGIN_ENABLED = true`일 때만 라우트를 등록한다. `local` 외 환경에서 `true`면 부팅 실패. |
 | **CI/CD 배포 접속 (Tailscale 사설망)** | OCI VM의 SSH 포트(`22/tcp`)는 공용 인터넷(`0.0.0.0/0`)에 개방하지 않는다. GitHub Actions 배포 파이프라인은 **Tailscale OAuth client** (태그 `tag:ci-prod` / `tag:ci-dev`)로 사설망에 임시 합류한 뒤, VM의 Tailscale IP로 **일반 SSH(배포 전용 키)** 접속해 이미지를 풀·배포한다. ACL은 `ci-prod`→`prod-vm:22`, `ci-dev`→`dev-vm:22`만 허용한다. (`prod`/`dev` GitHub Environments 분리, 서버 `.env` 권한 `chmod 600`) |
 | **암호화 R2 백업 (RPO 24h) 및 복구 점검** | - **주기:** 매일 새벽 `04:00 KST` (`postgres-prod` `pg_dump --format=custom`, **RPO 24시간** ).<br>- **암호화 전송:** 덤프 직후 외부 업로드 전 로컬에서 **`age`로 암호화** 한 파일만 Cloudflare R2에 업로드한다(복호화 키는 VM 외부 오프라인 시크릿 저장소에 별도 보관).<br>- **보관:** R2 Lifecycle 규칙으로 최근 30일 보관 후 자동 삭제.<br>- **복구 리허설:** 서비스 전환 전 1회 필수 및 이후 **분기 1회** 격리된 임시 PostgreSQL 컨테이너에 암호화 백업을 복호화·복원하여 스키마·행 수·무결성을 점검하고 결과를 기록한다. |
-| **호스트 스크립트(`ops/`) 공개 저장소 관리** | - 백업·호스트 점검·복구 스크립트(`ops/backup-db.sh`, `ops/check-host.sh`, `ops/restore-db.sh`, `ops/restart-api.sh`, `ops/install-systemd.sh`, 공통 `ops/lib.sh`, 서버 초기 설정 `ops/setup-host.sh`)와 systemd 유닛(`ops/systemd/*`)은 `wangbijib-rms-api`의 `ops/`에 커밋되어 있으며, 저장소가 공개이므로 **시크릿을 절대 포함하지 않는다.** R2 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`는 VM의 `/opt/wangbijib/.env`(`chmod 600`, gitignore)에서만 읽는다(템플릿 `.env.example`).<br>- 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿 값을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 상세: [infrastructure.md](../architecture/infrastructure.md) 5.3절 |
+| **호스트 스크립트(`ops/`) 공개 저장소 관리** | - 백업·호스트 점검·복구 스크립트(`ops/backup-db.sh`, `ops/check-host.sh`, `ops/restore-db.sh`, `ops/restart-api.sh`, `ops/install-systemd.sh`, 공통 `ops/lib.sh`, 서버 초기 설정 `ops/setup-host.sh`)와 systemd 유닛(`ops/systemd/*`)은 `wangbijib-rms-api`의 `ops/`에 커밋되어 있으며, 저장소가 공개이므로 **시크릿을 절대 포함하지 않는다.** R2 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`는 VM의 `<배포 경로>/.env`(`chmod 600`, gitignore)에서만 읽는다(템플릿 `.env.example`).<br>- 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿 값을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 상세: [infrastructure.md](../architecture/infrastructure.md) 5.3절 |

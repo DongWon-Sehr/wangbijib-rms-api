@@ -1,6 +1,15 @@
 // Minimal valid env for tests and offline OpenAPI export (no real secrets).
 export const fixtureEnvSource: NodeJS.ProcessEnv = {
+  NODE_ENV: 'test',
   APP_ENV: 'local',
+  PORT: '3000',
+  TZ: 'Asia/Seoul',
+  LOG_LEVEL: 'info',
+  TRUST_PROXY: 'false',
+  PAYPAL_ENV: 'sandbox',
+  PAYMENT_TEST_DEPOSIT_USD: '2',
+  EMAIL_DRY_RUN: 'true',
+  DEV_LOGIN_ENABLED: 'false',
   APP_SECRET: 'x'.repeat(32),
   MANAGE_TOKEN_SECRET: 'y'.repeat(32),
   BOOKING_ORIGIN: 'http://localhost:5174',

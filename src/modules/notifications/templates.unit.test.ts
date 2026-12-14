@@ -89,8 +89,8 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
   it('header shows the booking-hosted logo when logoUrl is set, text-only otherwise', () => {
     const logoUrl = brandLogoUrl('https://booking.example.com/');
     expect(logoUrl).toBe('https://booking.example.com/brand/wangbijib-logo.png');
-    setMailAssetOrigin('https://api.example.com/');
-    expect(brandLogoUrl('https://booking.example.com/')).toBe('https://api.example.com/assets/brand/wangbijib-logo.png');
+    setMailAssetOrigin('https://api.example.com/api/v1/');
+    expect(brandLogoUrl('https://booking.example.com/')).toBe('https://api.example.com/api/v1/assets/brand/wangbijib-logo.png');
     setMailAssetOrigin(undefined);
     expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, logoUrl }).html).toContain(`<img src="${logoUrl}"`);
     expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).not.toContain('<img');

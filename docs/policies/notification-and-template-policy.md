@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.33  
-**최근작성일:** 2026.12.14 09:09:19  
+**버전:** Draft 0.34  
+**최근작성일:** 2026.12.14 09:55:47  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -36,7 +36,7 @@
 - **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, 배치 실패(`BATCH_JOB_FAILED` — 공휴일 동기화 실패도 이 경보로 나가며 작업별 1시간에 1건으로 제한, 사유 300자), PayPal 가승인 만료(`PAYPAL_AUTH_EXPIRED`, `PAYMENT.AUTHORIZATION.EXPIRED` Webhook — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 로그 없이 생략하며(outbox 작업·`telegram_logs` 미생성), 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
-- **인프라 스크립트 경보:** 백업 실패·디스크·컨테이너 재시작 등 호스트 스크립트 경보는 API를 거치지 않고 Bot API로 알림 채널에 직접 `[시스템]` 태그로 발송한다. 호스트 스크립트는 DB를 읽지 않으므로 서버 환경 파일(`/opt/wangbijib/.env`)의 `TELEGRAM_CHAT_ID_ALERT` 사본을 사용한다(콘솔에서 `ALERT`를 바꾸면 이 값도 수동 갱신 — [infrastructure.md](../architecture/infrastructure.md) 4.6·5.3절).
+- **인프라 스크립트 경보:** 백업 실패·디스크·컨테이너 재시작 등 호스트 스크립트 경보는 API를 거치지 않고 Bot API로 알림 채널에 직접 `[시스템]` 태그로 발송한다. 호스트 스크립트는 DB를 읽지 않으므로 서버 환경 파일(`<배포 경로>/.env`)의 `TELEGRAM_CHAT_ID_ALERT` 사본을 사용한다(콘솔에서 `ALERT`를 바꾸면 이 값도 수동 갱신 — [infrastructure.md](../architecture/infrastructure.md) 4.6·5.3절).
 - **`local` / `dev`:** 세 채널 모두 `DevGuardTelegramAdapter`가 `TELEGRAM_CHAT_ID_TEST`로 강제 리다이렉트한다(6절).
 
 ### 1.3 테스트 채널(개발 알림 채널) 메시지 포맷
@@ -209,7 +209,7 @@
    - **제거 대상:** 그 밖의 모든 태그(`<script>`·`<style>`·`<iframe>`·`<form>`·`<svg>` 등, `script`·`style` 은 내용까지)와 속성(모든 `on*` 이벤트 핸들러 포함), `javascript:`·`data:` 주소.
    - **미적용:** 태그·속성 화이트리스트, `href`/`src` 스킴 제한, `<style>` 제거는 적용하지 않는다(화이트리스트 기반 Sanitizer는 미구현).
 4. **이메일 인라인 CSS 변환:** Gmail·Apple Mail·Outlook은 외부/head `<style>`을 제거하는 경우가 많으므로, 이메일 발송 직전 표준 브랜드 레이아웃(헤더/푸터/KST 기준 안내)으로 래핑한다. 브랜드 외곽과 프리셋 블록은 처음부터 **인라인 `style="..."` 속성** 으로 작성되어 있으며, 저장된 본문에 대한 별도 CSS 인라인 변환(Inlining) 단계는 없으므로 템플릿 본문도 인라인 스타일로 작성한다.
-5. **브랜드 헤더 로고:** 모든 고객 메일(자동·수동 템플릿) 헤더는 흰 배경 가운데에 왕비집 공식 로고(126×48px 표시)와 `WANGBIJIB · 왕비집`·태그라인을 두고 하단에 브랜드색(`#8B2635`) 3px 선을 긋는다. 이미지를 차단하는 메일 앱에서는 `alt` 텍스트로 대체된다. **로고 위치 (2026.12.14):** 메일용 로고는 api 가 직접 제공한다 — 파일은 api 저장소 `assets/brand/wangbijib-logo.png`, 주소는 `{API_PUBLIC_URL}/assets/brand/wangbijib-logo.png`(`GET`, 인증 없음, 1일 캐시). 메일 앱은 이미지를 공개 주소로만 불러오므로 파일을 메일에 넣지 않는다. `API_PUBLIC_URL` 이 비어 있으면 이전처럼 예약 사이트의 사본(`{BOOKING_ORIGIN}/brand/wangbijib-logo.png`)을 쓴다. 예약 사이트의 사본은 화면과 이미 발송된 메일이 가리키므로 지우거나 경로를 바꾸지 않는다.
+5. **브랜드 헤더 로고:** 모든 고객 메일(자동·수동 템플릿) 헤더는 흰 배경 가운데에 왕비집 공식 로고(126×48px 표시)와 `WANGBIJIB · 왕비집`·태그라인을 두고 하단에 브랜드색(`#8B2635`) 3px 선을 긋는다. 이미지를 차단하는 메일 앱에서는 `alt` 텍스트로 대체된다. **로고 위치 (2026.12.14):** 메일용 로고는 api 가 직접 제공한다 — 파일은 api 저장소 `assets/brand/wangbijib-logo.png`, 주소는 `{API_BASE_URL}/assets/brand/wangbijib-logo.png`(`API_BASE_URL` 은 `/api/v1` 포함)(`GET`, 인증 없음, 1일 캐시). 메일 앱은 이미지를 공개 주소로만 불러오므로 파일을 메일에 넣지 않는다. `API_BASE_URL` 이 비어 있으면 이전처럼 예약 사이트의 사본(`{BOOKING_ORIGIN}/brand/wangbijib-logo.png`)을 쓴다. 예약 사이트의 사본은 화면과 이미 발송된 메일이 가리키므로 지우거나 경로를 바꾸지 않는다.
 6. **발신자 프로필 사진(받은편지함 아바타):** 메일 본문이 아니라 수신 측(Gmail·Apple Mail·Yahoo 등)이 표시하며 Brevo 설정으로는 지정할 수 없다. BIMI(DMARC 강제 정책 + SVG Tiny PS 로고 + DNS 레코드, Gmail·Apple Mail은 VMC/CMC 인증서 필요)로 설정한다. 절차는 setup-checklist 참고.
 
 ---

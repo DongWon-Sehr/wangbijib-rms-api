@@ -22,7 +22,7 @@ export interface SystemRoutesOptions {
 const logo = readFileSync(new URL('../../../assets/brand/wangbijib-logo.png', import.meta.url));
 
 export const systemRoutes: FastifyPluginAsyncZod<SystemRoutesOptions> = async (app, opts) => {
-  app.get('/assets/brand/wangbijib-logo.png', { schema: { hide: true } }, (_req, reply) =>
+  app.get('/api/v1/assets/brand/wangbijib-logo.png', { schema: { hide: true } }, (_req, reply) =>
     reply
       .header('content-type', 'image/png')
       .header('cache-control', 'public, max-age=86400')
