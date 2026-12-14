@@ -159,6 +159,11 @@ const ROUTES: Record<string, RouteSpec> = {
     params: () => ({ code: 'paypal' }),
     payload: () => ({ enabled: true }),
   },
+  'PATCH /api/v1/admin/site-settings': {
+    min: 'ADMIN',
+    doc: '예약 사이트 표시 옵션(전 지점 지도) 켜기·끄기',
+    payload: () => ({ allLocationsMap: true }),
+  },
   'GET /api/v1/admin/telegram-channels': { min: 'ADMIN', doc: '본사 텔레그램 채널 ID' },
   'PATCH /api/v1/admin/telegram-channels/{code}': {
     min: 'ADMIN',

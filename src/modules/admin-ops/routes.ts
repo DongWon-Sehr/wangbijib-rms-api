@@ -8,6 +8,7 @@ import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
 import { MAIL_TEMPLATE_PRESETS, SYSTEM_EMAIL_TEMPLATE_CODES } from '../notifications/templates.js';
 import { CARD_PAYMENT_REPORT_URL, isEmbeddable } from './external-report.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
+import { getSiteSettings, setAllLocationsMap } from './site-settings.js';
 
 // Editor HTML (inline styles, pasted mail markup) runs long; 100k chars stays far below the body limit.
 const TEMPLATE_BODY_MAX = 100_000;
@@ -145,6 +146,38 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       const data = await createAdminBranch(opts.db!, principal, req.body, opts.clock, opts.eventBus);
       return reply.status(201).send({ data });
+    },
+  );
+
+  // Booking-site display switches (the console's branch tab; the booking site reads the public one).
+  const siteSettingsSchema = z.object({ allLocationsMap: z.boolean() });
+  app.get(
+    '/api/v1/public/site-settings',
+    {
+      schema: {
+        tags: ['public'],
+        summary: 'Booking-site display switches (all-branches map on Step 1)',
+        response: { 200: z.object({ data: siteSettingsSchema }) },
+      },
+    },
+    async () => {
+      if (!opts.db) throw new Error('Database not configured');
+      return { data: await getSiteSettings(opts.db) };
+    },
+  );
+  app.patch(
+    '/api/v1/admin/site-settings',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Switch a booking-site display option on or off (ADMIN)',
+        body: siteSettingsSchema,
+        response: { 200: z.object({ data: siteSettingsSchema }) },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await setAllLocationsMap(opts.db!, principal, req.body.allLocationsMap, opts.clock) };
     },
   );
 

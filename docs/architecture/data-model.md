@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.40  
-**최근작성일:** 2026.12.14 08:33:50  
+**버전:** Draft 0.41
+**최근작성일:** 2026.12.14 13:09:00
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -299,6 +299,10 @@ erDiagram
 > - 승인 완료(`CAPTURED`) 건의 사후 수동 환불(`100%` 전액 또는 `50%` 부분 환불) 시 실제 환불액을 `refunded_amount`에 기록하고 상태를 `REFUNDED` 또는 `PARTIALLY_REFUNDED`로 전환하며, `/analytics` 순승인액 집계에서 `COALESCE(refunded_amount, 0)`를 차감해 전액·부분 환불을 모두 정확히 반영한다.
 
 ---
+
+#### `site_settings` (예약 사이트 표시 옵션, 2026.12.14)
+
+`key`(PK, 현재 `all_locations_map` 하나) · `enabled`(기본 `false`) · `updated_at`. 행이 없으면 꺼짐으로 본다. 마이그레이션 `0013`.
 
 #### `payment_provider_settings` (결제사 사용 설정, 2026.12.14)
 고객이 새 보증금을 낼 수 있는 결제사를 정한다. API 키는 넣지 않는다(서버 환경변수). 마이그레이션 `0012` 가 `paypal` = 켜짐, `stripe` = 꺼짐으로 두 행을 넣는다.
