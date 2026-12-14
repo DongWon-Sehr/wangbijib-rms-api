@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.32  
-**최근작성일:** 2026.12.14 09:02:16  
+**버전:** Draft 0.33  
+**최근작성일:** 2026.12.14 09:09:19  
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -73,13 +73,13 @@
 | **10분 TTL 만료 (`EXPIRED`)** | 미발송 *(단, 지연 승인 자동 `Void` 시 발송)* | 미발송 | 미발송 | 지연 승인 `Void` 시만 **발송** `[업무]` | 만료 후 `authorize` 요청은 PayPal authorize 없이 `409`(홀드·메일 없음). `PAYMENT_EXPIRED_VOIDED` 메일과 `[업무]` 경보는 ① `authorize` 처리 중(PayPal 가승인 성공 직후) 홀드가 만료·해제된 것을 확인해 새 가승인을 해제한 경우, ② `PAYMENT.AUTHORIZATION.CREATED` Webhook 안전망으로 최초 결제(`INITIAL`)의 지연 가승인을 해제한 경우에 발송한다(증원 재가승인 `INCREMENTAL` 의 지연 승인은 해제만 하고 알림 없음) |
 | **보증금 해제 (`Void` — 정상 방문)** | **발송** | **발송** | **발송** | 미발송 | `DEPOSIT_VOIDED` (청구 `$0`·전액 해제 안내, 카드사 반영 3~7영업일 소요 가능) |
 | **보증금 승인 (`Capture` — 노쇼 확정 / 늦은 취소 / 관리자 취소 승인)** | **발송** | **발송** | **발송** | 미발송 *(승인 거절 시 `[업무]` 발송)* | `DEPOSIT_CAPTURED` (위약금 승인 금액·사유 안내) |
-| **보증금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 태그 `[보증금]`, 예: `보증금 승인 $100.00 (50%)`). 취소와 함께 처리되는 `Void`는 `BOOKING_CANCELLED` 의 위약금 0% 안내로 갈음하고 `DEPOSIT_VOIDED` 를 별도 발송하지 않는다. 증원 교체로 해제되는 기존 가승인도 미발송 |
+| **보증금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 태그 `[보증금]`, 예: `보증금 승인 $100.00 (50%)`). 취소와 함께 처리되는 `Void`도 PayPal 해제 성공 후 `DEPOSIT_VOIDED` 를 발송한다 — 취소 메일(`BOOKING_CANCELLED`)은 PayPal 응답 전에 나가므로 보증금 결과를 적지 않는다(2026.12.08 개정, 구현 예정). 증원 교체로 해제되는 기존 가승인도 미발송 |
 | **보증금 환불 (`Refund` — `MANAGER` 이상 사후 환불: 오조작 복구·위약금 감면)** | **발송** | **발송** | 미발송 | **발송** `[업무]` | `DEPOSIT_REFUNDED` (환불 완료 안내) |
 | **예약 변경 (고객 셀프 / 관리자 수정)** | **발송** *(관리자 메모만 수정 시 미발송)* | **발송** *(일시·인원·요청 변경 시)* | **발송** | 미발송 | `BOOKING_MODIFIED` (증원 재가승인(교체) 시에도 같은 본문 — 기존 홀드 해제·일시적 홀드 2건 안내 문구는 시드 본문에 없음) |
 | **관리자 지점 이동** (`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성) | **1통만 발송** (`BOOKING_TRANSFERRED`, `email_logs.reservation_id`는 새 예약) — `BOOKING_CANCELLED`/`BOOKING_CONFIRMED` 별도 발송 안 함 | **원래 지점 + 대상 지점 모두 발송** — 원래 지점 `[취소]` (사유: {새 지점}으로 이동), 대상 지점 `[신규]` ({원래 지점}에서 이동, 전체 예약 정보) | **1건 발송** `[지점 이동] {원래} → {새}` (원래·새 예약번호, 변경 항목) | 미발송 | 고객 메일: "Your reservation has been moved to {branch}" + 새 예약번호 + 새 관리 링크. 지점 채널 미설정 지점은 생략 |
 | **관리자 노쇼 처리** (`PATCH .../status` → `NO_SHOW`) | 미발송 *(보증금 승인 시 `DEPOSIT_CAPTURED`만)* | **발송** `[노쇼]` | **발송** `[노쇼]` | 미발송 | 텔레그램 `event_type = BOOKING_NO_SHOW`. `ADMIN`의 노쇼 → `CONFIRMED` 복구는 알림 없음 |
 | **관리자 취소 복구** (`PATCH .../status` `CANCELLED` → `CONFIRMED`, `ADMIN` 전용) | **발송** | **발송** `[취소 복구]` | **발송** `[취소 복구]` | 미발송 | `BOOKING_CONFIRMED`, 텔레그램 `event_type = BOOKING_RESTORED`. 취소 시 정리된 보증금은 재가승인하지 않음 |
-| **예약 취소 (고객 셀프 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (9인+ 보증금 4단계 위약금 결과 포함: **0% 전액 해제(`Void`) / 50% 위약금 승인 + 잔여 50% 홀드 해제(`Partial Capture`) / 100% 위약금 전액 승인(`Full Capture`)** 금액 명시) |
+| **예약 취소 (고객 셀프 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (취소 확인만 — 보증금 결과는 PayPal 처리 성공 후 `DEPOSIT_VOIDED`(0%) / `DEPOSIT_CAPTURED`(50%·100%) 메일로 따로 안내) |
 | **방문 전날 리마인더** (`send-visit-reminders` 매시 잡) | **발송** | 미발송 | 미발송 | 미발송 | `VISIT_REMINDER` — 방문 전날 10:00 KST(`VISIT_REMINDER_KST_TIME`)부터 다음 날(KST) 방문하는 `CONFIRMED`·비익명화·이메일 보유 예약에 1통. `reservations.reminder_sent_date` 를 outbox 적재와 같은 트랜잭션에서 선점해 잡이 겹쳐도 1통만 보내며, 방문일이 바뀌면 새 방문일 전날 다시 발송. 10:00 이후 잡힌 내일 예약은 다음 매시 실행에서 발송 |
 | **비회원 관리 링크 재발송** (`resend-link`, 이메일만 입력) | **발송** | 미발송 | 미발송 | 미발송 | `MANAGE_LINK_RESEND` (요청 이메일의 예정된 활성 예약 중 방문 일시가 가장 이른 **1건** — 예약번호와 현재 유효한 관리 링크 — 을 그 주소로만 발송, 기존 링크 무효화 없음. 고객당 예정 예약은 1건이 원칙. 메일이 실제로 적재될 때만 감사 로그 `MANAGE_LINK_RESEND` 기록) |
 | **이메일 오타 교정 및 재발송** (`correct-and-resend`) | **발송** | 미발송 | 미발송 | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화). 교정 이력은 감사 로그(`EMAIL_CORRECT_RESEND`)에만 남는다 |
@@ -88,10 +88,10 @@
 | **업무 경보** (이메일 바운스, 가입 승인 대기(`USER_SIGNUP_PENDING`), 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 위약금 승인 거절 `CAPTURE_DECLINED`) | 미발송 | 미발송 | 미발송 | **발송** `[업무]` | 알림 채널(`telegram_channels.ALERT`, 미설정 시 예약 채널 폴백) 단독 발송 (알림 채널 로그는 예약 연결 여부와 무관하게 항상 `telegram_logs.reservation_id = NULL`, `target_type = 'ALERT'` 로 기록). 관리자 가입 거절·비활성화는 신청자에게 이메일을 발송하지 않는다(콘솔 `/denied` 안내만) |
 | **시스템 경보** (outbox `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, PayPal 가승인 만료(이상 상황), 공휴일 동기화(`sync-public-holidays`) 실패, 배치 실패, 백업 실패·헬스체크·디스크·컨테이너 재시작 경고) | 미발송 | 미발송 | 미발송 | **발송** `[시스템]` | 알림 채널 단독 발송 (인프라 스크립트 경보는 Bot API 직접 발송, 1.2절) |
 
-> **취소 확인 메일(`BOOKING_CANCELLED`) 9인+ 보증금 위약금 표기 규칙:**
-> - **위약금 0% (`Void`, D-3 이전 취소 또는 관리자 위약금 면제):** 위약금 비율(`0%`), 청구 금액(`$0 USD`), 전액 가승인 해제 금액(`[[release_amount]]`) 및 카드사 해제 반영 3~7영업일 안내를 표시한다.
-> - **위약금 50% (`Partial Capture`, D-2 취소):** 위약금 비율(`50%`), 위약금 청구 금액(`[[penalty_amount]]`), 잔여 50% 가승인 자동 해제 금액(`[[release_amount]]`) 및 카드사 해제 반영 3~7영업일 안내를 함께 표시한다.
-> - **위약금 100% (`Full Capture`, D-1·당일 취소):** 위약금 비율(`100%`), 전액 청구 금액(`[[penalty_amount]]`), 해제 금액 `$0 USD` (환불 불가)를 명확히 안내한다.
+> **취소 시 9인+ 보증금 안내 규칙 (2026.12.08 개정 — 구현 예정):** 취소 확인 메일(`BOOKING_CANCELLED`)에는 보증금 결과를 적지 않는다. 취소는 PayPal 호출 전에 확정되므로 "해제됐다"·"청구됐다"는 문구는 PayPal 성공 응답을 받은 뒤 보내는 아래 메일에만 쓴다(PayPal 실패 시 서버가 재시도하고, 끝내 실패하면 고객 메일 없이 직원 경보만 보낸다). PayPal 가승인이 없는 예약(보증금 없음, 레거시 이관 예약 — `deposit_status` `NA`/`VOIDED`)은 보증금 메일을 보내지 않는다.
+> - **위약금 0% (`Void`, D-3 이전 취소 또는 관리자 위약금 면제) → `DEPOSIT_VOIDED`:** 청구 `$0`, 전액 가승인 해제 금액(`[[release_amount]]`) 및 카드사 해제 반영 3~7영업일 안내를 표시한다.
+> - **위약금 50% (`Partial Capture`, D-2 취소) → `DEPOSIT_CAPTURED`:** 위약금 비율(`50%`), 위약금 청구 금액(`[[penalty_amount]]`), 잔여 50% 가승인 자동 해제 금액 및 카드사 해제 반영 3~7영업일 안내를 함께 표시한다.
+> - **위약금 100% (`Full Capture`, D-1·당일 취소) → `DEPOSIT_CAPTURED`:** 위약금 비율(`100%`), 전액 청구 금액(`[[penalty_amount]]`)을 명확히 안내한다(환불 불가).
 >
 > **변경 알림 본문 자동 생성 (수동 메모 대체):** 관리자 수정 `[변경]` 은 날짜·시간·인원의 변경 전·후 값을, 본사 `[지점 이동]` 은 지점·이전 예약번호·날짜·시간·인원을 `변경 내역:` 줄로 붙인다(예: `변경 내역: 인원 4 → 5`). 고객 셀프 수정(증원 재가승인 포함)의 `[변경]` 알림에는 변경 내역 줄이 없고 현재 값만 표시한다. 고객 요청사항·보증금 상태의 전·후 비교는 포함하지 않는다. 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다. 메시지 세부 포맷(태그 `[신규]`/`[변경]`/`[취소]`/`[노쇼]`/`[지점 이동]`, 변경 항목 `이전 → 이후` 나열 + 현재 상태 1줄 요약 + 콘솔 링크)은 초안이며 구현 단계에서 확정한다.
 >
@@ -193,7 +193,7 @@
 | `[[custom_note]]` | 수동 발송 시 관리자 추가 문구 | 요청 `variables.customNote` | **HTML 이스케이프 필수** |
 | `[[reservation_details]]` | 예약 상세 표 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[manage_button]]` | 예약 관리 버튼 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML (`manage_url`) | 본문 HTML 전용 (제목에서는 빈 값) |
-| `[[deposit_notice]]` | 보증금 안내 문단 (블록, 자동 메일 전용) — `BOOKING_CANCELLED` 는 보증금 > 0일 때 위약금 청구·가승인 해제 안내, `DEPOSIT_CAPTURED` 는 일부 청구 시 잔여 홀드 해제 문장, 그 외 빈 값 | 코드 계산 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
+| `[[deposit_notice]]` | 보증금 안내 문단 (블록, 자동 메일 전용) — `BOOKING_CANCELLED` 는 빈 값(보증금 결과는 PayPal 성공 후 `DEPOSIT_*` 메일로 안내, 구현 예정), `DEPOSIT_CAPTURED` 는 일부 청구 시 잔여 홀드 해제 문장, 그 외 빈 값 | 코드 계산 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
 
 > **프리셋 블록과 빈 값 숨김 (`data-if`):** 콘솔 편집기의 `블록` 메뉴는 `GET /admin/mail-template-presets` 의 **편집 가능한 HTML** 을 넣는다. 예약 상세 표(항목명은 일반 글자, 값은 `[[reservation_code]]` 등 인라인 변수)와 예약 관리 버튼(`<a href="[[manage_url]]">`, 글자 수정 가능)이며, 자동 메일 기본 본문도 같은 HTML을 쓴다. 요소에 `data-if="<변수>"` 가 있으면(`tr`·`p`·`div`·`span`·`a`) 발송 시 그 변수 값이 비면 요소째 뺀다 — 프리셋의 주소·보증금(`$0` 포함)·고객 요청사항 행, Google Maps 링크(`https` 아님), 관리 버튼(안전한 링크 없음)에 쓴다. 인라인 요소를 먼저 판단한 뒤 행 단위를 판단한다. 변수를 쉼표로 여러 개 적으면(`data-if="reservation_date,reservation_time"`) 모두 비었을 때만 뺀다. 콘솔은 표 셀 메뉴의 `값 없으면 숨김` 토글로 그 행에 든 변수를 자동으로 조건에 넣는다(변수를 고르지 않음, 변수 없는 행은 비활성).
 

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.69  
-**최근작성일:** 2026.12.14 09:02:16  
+**버전:** Draft 0.70  
+**최근작성일:** 2026.12.14 09:09:19  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -166,6 +166,7 @@
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`
 - [x] `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수, `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋
 - [x] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) — `PAX_INCREASE`·`DATE_EXPIRY`·`BOTH`, D-2 이후 날짜 변경 `MODIFY_RESTRICTED_PENALTY_WINDOW`, 인원 축소 원보증금 유지, 확정 시 슬롯·버전·마감 재검증 및 실패 시 새 홀드 Void (`manage-deposit.int.test.ts`)
+- [ ] 취소 메일 보증금 안내 시점 변경(2026.12.08 결정): `BOOKING_CANCELLED` 에서 보증금 문단(`[[deposit_notice]]`)을 빼고, 취소와 함께 처리되는 0% `Void` 도 PayPal 성공 후 `DEPOSIT_VOIDED` 발송(고객 셀프·관리자 취소 공통). 레거시 이관 예약(`NA`/`VOIDED`, 금액 > 0) 취소 메일에 "가승인 $0 해제" 문구가 나가는 문제도 함께 해소
 - [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, `BOOKING_CANCELLED` 메일에 위약금 결과 포함(승인 시 `DEPOSIT_CAPTURED` 추가)
 - [x] 고객 셀프 작업 활동 로그(`actorType = GUEST`): 8인 이하 온라인 생성 · 셀프 변경/이메일 수정 · 재가승인 확정 · 셀프 취소 → 콘솔 예약 알림 피드 노출
 - [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
