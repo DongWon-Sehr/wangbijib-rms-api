@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.27
-**최근작성일:** 2026.12.14 16:41:38
+**버전:** Draft 0.28
+**최근작성일:** 2026.12.15 08:34:30
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -177,7 +177,7 @@
 
 ### 4.1 수집 최소화 및 동의 증빙
 
-- **수집 항목 최소화:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone` 3종과 선택 입력 `notes`만 수집한다. 신용카드 번호·CVC 등 민감 결제정보는 PayPal JS SDK가 직접 처리하며 당사 서버·DB를 통과하거나 저장되지 않는다.
+- **수집 항목 최소화:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone` 3종과 선택 입력 `notes`만 수집한다. 신용카드 번호·CVC 등 민감 결제정보는 PayPal JS SDK(Stripe 는 Stripe.js)가 직접 처리하며 당사 서버·DB를 통과하거나 저장되지 않는다. 결제사가 알려 주는 카드 브랜드와 끝 4자리(`reservation_payments.card_brand`·`card_last4`)만 보관하고, Stripe 에 저장한 카드는 더 쓸 일이 없어지면 Stripe 에서 삭제한다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절).
 - **약관 및 개인정보 수집·이용 동의 증빙:** 예약 생성(`POST /public/reservations`) 시 이용약관·보증금 정책·개인정보처리방침 동의를 필수로 검증하고, DB `reservations` 테이블에 **`policy_version`** (API 필드 `policyVersion`, 형식 예: `"2026-12-v1"`)과 **`policy_agreed_at`** (`TIMESTAMPTZ`)을 영구 증빙으로 저장한다. 관리자 수동 생성 예약(`POST /admin/reservations`)은 고객 온라인 동의 절차가 없으므로 두 컬럼을 `NULL`로 둔다.
 
 ### 4.2 1년 자동 비식별화 배치 정책
@@ -204,7 +204,7 @@
 
 - 전자상거래 등에서의 소비자보호에 관한 법률 및 국세기본법 증빙 보관 요건에 따라 결제 이력(`reservation_payments`)은 **5년간 보관** 한다.
 - **`ON DELETE RESTRICT` 강제:** `reservation_payments.reservation_id` 외래키는 `ON DELETE RESTRICT`로 설정하여 결제 증빙이 연결된 예약의 물리 삭제(Hard Delete)를 DB 레벨에서 원천 차단한다. 유일한 예외는 4.2.1절 배치가 자금 이력 없는 미결제 주문 행(`CREATED`/`EXPIRED`, `authorization_id` 없음)을 명시 삭제하는 경우다.
-- 1년 경과 비식별화 시에도 거래 식별자(`order_id`, `authorization_id`, `capture_id`), `authorized_amount`, `captured_amount`, `refunded_amount`, `currency`, `status`, 결제 시각 컬럼은 5년간 보존하며, `raw_payload` JSONB에 포함된 불필요한 고객 PII(이메일·성명·청구주소 등)만 1년 시점에 마스킹(또는 초기 저장 시 최소 필드만 발췌)한다.
+- 1년 경과 비식별화 시에도 거래 식별자(`order_id`, `authorization_id`, `capture_id`), `authorized_amount`, `captured_amount`, `refunded_amount`, `currency`, `status`, 마스킹 카드(`card_brand`, `card_last4`), 결제 시각 컬럼은 5년간 보존하며, `raw_payload` JSONB에 포함된 불필요한 고객 PII(이메일·성명·청구주소 등)만 1년 시점에 마스킹(또는 초기 저장 시 최소 필드만 발췌)한다.
 
 ### 4.4 감사 로그(`activity_logs`) 표준 규약
 

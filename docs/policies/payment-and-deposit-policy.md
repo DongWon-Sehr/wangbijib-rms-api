@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.31
-**최근작성일:** 2026.12.14 18:43:15
+**버전:** Draft 0.32
+**최근작성일:** 2026.12.15 08:34:30
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -180,9 +180,11 @@ PayPal 가승인은 29일 유지되어 예약 가능 기간(21일)과 방문 다
 - **고객 안내 메일:** 확정 메일에 가승인 예정 일시와 실패 시 자동 취소 규칙을 적고, 가승인이 걸리면 `DEPOSIT_HOLD_PLACED` 메일을 보낸다. 예약할 때 바로 가승인되는 예약(PayPal 등)의 메일은 바뀌지 않는다([notification-and-template-policy.md](./notification-and-template-policy.md)).
 - **재결제 기한과 자동 취소:** 가승인을 방문 3일 전에 거는 이유는 무료 취소 기간이 방문 3일 전 23:59 KST 까지이기 때문이다(4.1절). 고객은 그때까지 관리 화면에서 카드를 다시 입력해(같은 카드·다른 카드 모두 가능) 가승인을 걸 수 있다. **방문 2일 전 00:00 KST(`depositRetryDeadline`)까지 가승인이 걸리지 않으면 `hold-saved-cards` 배치가 예약을 자동 취소한다** (`status = 'CANCELLED'`, `cancel_reason = 'DEPOSIT_AUTH_FAILED'`, 위약금 없음, `BOOKING_CANCELLED` 메일 + 지점 `[취소]` 알림). 그 시각부터는 위약금이 붙는 구간인데 잡힌 금액이 없어 받을 수 없으므로, 보증금 없는 단체 예약을 남겨 두지 않는다. 열어 두고 끝내지 않은 재결제 주문(`CREATED`)은 함께 `EXPIRED` 로 닫는다. **카드 거절은 Stripe 402 만** 으로 본다. 그 밖의 오류(5xx·429 일시 장애, API 키 권한 부족 403, 처리 중 중복 요청 409 등)는 우리 쪽 문제이므로 고객 상태를 바꾸지 않고 다음 배치에서 다시 시도하며 `[시스템] 배치 실패` 알림을 보낸다.
 - **고객 재결제:** `AUTH_FAILED` 예약의 관리 화면에서 고객이 카드를 다시 입력한다. `PATCH /public/manage/:token` 은 변경 내용과 관계없이 재가승인 주문(`reauthorizationReason = 'DEPOSIT_RETRY'`)을 만들고, 이후는 3.4절의 재가승인 흐름과 같다(`authorize-additional`).
+- **카드 정보 보관 (2026.12.15, v0.9.0):** 카드 번호는 우리 DB에 저장하지 않는다. `reservation_payments.card_brand`·`card_last4`(예: `VISA •••• 4206`)만 남겨 콘솔 보증금 패널에 보여 준다(모든 역할). Stripe 는 저장 시 결제수단 조회, 가승인 시 청구 정보에서 읽고, PayPal 은 카드로 결제한 경우에만 `payment_source.card` 에서 읽는다(PayPal 지갑 결제는 카드 정보가 오지 않아 비어 있다). 이 기능 이전의 결제 건은 비어 있다.
+- **저장 카드 삭제 (2026.12.15, v0.9.0):** Stripe 에 저장한 카드(고객 + 결제수단)는 더 쓸 일이 없어지면 `hold-saved-cards` 배치가 Stripe 고객을 삭제하고 `saved_customer_id`·`saved_payment_method_id` 를 비운다. 대상은 결제 건 상태가 `CARD_SAVED`·`AUTHORIZED`·`VOID_PENDING` 이 아닌 것: 가승인 전 취소(`VOIDED`), 가승인 거절(`FAILED`), 가승인 해제·청구·환불·만료 이후. **가승인이 걸려 있는 동안에는 지우지 않는다** — 고객을 지운 뒤에도 미청구 가승인을 청구·해제할 수 있는지 Stripe 문서에 명시가 없어서다(확인되면 가승인 직후 삭제로 당긴다). 삭제 실패는 다음 주기에 재시도하고 배치 알림을 낸다. 제한 키 권한: `Customers` Write(삭제), `Payment Methods` Read(마스킹 카드 조회. 없으면 예약은 진행되고 카드 표시는 가승인 때 채워진다).
 - **결제 확인이 겹칠 때 (2026.12.14):** 고객 브라우저의 `authorize` 호출과 결제사 웹훅(Stripe `payment_intent.amount_capturable_updated`·`setup_intent.succeeded`, PayPal `CHECKOUT.ORDER.APPROVED`)이 같은 주문을 동시에 확정하려 할 수 있다. 늦은 쪽은 예약을 다시 읽어, 같은 주문으로 이미 확정됐으면 성공으로 끝낸다(확정된 예약의 가승인을 "시간 초과" 로 보고 해제하지 않는다).
 - **변경 직후 즉시 가승인 (2026.12.14):** 고객·직원이 예약을 바꾼 직후 `hold-saved-cards` 를 바로 한 번 실행한다. 날짜를 가승인 시작 시각 안쪽으로 당긴 예약은 5분 주기를 기다리지 않고 그 자리에서 가승인된다(배치와 같은 잠금을 쓰므로 한 카드를 두 번 잡지 않는다. 배치가 실행 중이면 건너뛰고 다음 주기에 처리).
-- **Stripe 제한 키 권한:** 제한 키(Restricted key)를 쓰면 `Customers` Write, `SetupIntents` Write, `PaymentIntents` Write 가 필요하다. 없으면 주문 생성이 403 으로 거부된다.
+- **Stripe 제한 키 권한:** 제한 키(Restricted key)를 쓰면 `Customers` Write(카드 저장·삭제), `SetupIntents` Write, `PaymentIntents` Write, `Payment Methods` Read(마스킹 카드 조회)가 필요하다. 앞의 셋이 없으면 주문 생성이 403 으로 거부된다.
 - **카드 저장 상태에서의 변경:** 인원이 늘어 보증금이 오르면 새 결제 없이 저장된 결제 행의 `authorized_amount` 와 `reservations.deposit_amount` 만 올린다(가승인할 때 그 금액으로 잡는다). 감액하지 않는 원칙(4.2절)은 같다. 날짜 변경도 결제 없이 반영하며, 새 방문일 기준으로 가승인 시작 시각이 다시 계산된다. 잡힌 금액이 없으므로 취소는 위약금 없이 처리된다.
 - **재가승인 주문의 방식:** 재가승인(3.4절)이 Stripe 로 열릴 때도 새 방문일이 가승인 시작 시각보다 멀면 카드 저장으로 진행한다. 확정 시 기존 가승인은 해제하고 새 결제 행이 `CARD_SAVED` 가 된다.
 - **확정이 아닌 예약의 저장 카드:** 취소·노쇼 등으로 예약이 `CONFIRMED` 가 아니게 되면 같은 배치가 결제 행을 `VOIDED`, 예약을 `deposit_status = 'VOIDED'` 로 정리한다(결제사에 해제할 금액은 없음). 지점 이동(3.5절)에서는 가승인과 같이 저장 카드 결제 행을 새 예약으로 옮긴다.

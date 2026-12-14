@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.43
-**최근작성일:** 2026.12.14 17:41:31
+**버전:** Draft 0.44
+**최근작성일:** 2026.12.15 08:34:30
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -265,7 +265,9 @@ erDiagram
 | `order_id` | `TEXT` | `NULL UNIQUE` | PG 주문 ID (PayPal Order ID 등) |
 | `authorization_id` | `TEXT` | `NULL UNIQUE` | 가승인 ID (PayPal Authorization ID) |
 | `saved_customer_id` | `TEXT` | `NULL` | Stripe 고객 ID. 예약 때 카드만 저장한 결제 건(`CARD_SAVED`)에서 방문 3일 전 가승인에 사용 (마이그레이션 `0015_saved_card_deposit`) |
-| `saved_payment_method_id` | `TEXT` | `NULL` | Stripe 저장 카드 ID (위와 같은 용도) |
+| `saved_payment_method_id` | `TEXT` | `NULL` | Stripe 저장 카드 ID (위와 같은 용도). 두 컬럼은 저장 카드를 더 쓸 일이 없어져 Stripe 에서 삭제하면 `NULL` 로 비운다(결제 정책 3.6) |
+| `card_brand` | `TEXT` | `NULL` | 카드 브랜드(대문자, 예: `VISA`). 콘솔 표시용 마스킹 카드 (마이그레이션 `0018_masked_card`). PayPal 지갑 결제·이전 결제 건은 `NULL` |
+| `card_last4` | `TEXT` | `NULL` | 카드 끝 4자리(위와 같은 용도). 카드 번호 전체는 저장하지 않는다 |
 | `capture_id` | `TEXT` | `NULL UNIQUE` | 승인 ID (PayPal Capture ID) |
 | `refund_id` | `TEXT` | `NULL UNIQUE` | 환불 ID (PayPal Refund ID, API `payments[].refundId`로 노출) |
 | `authorized_amount` | `NUMERIC(10,2)` | `NOT NULL` | 해당 결제 건의 가승인(또는 레거시 결제) 금액 (`INCREMENTAL`은 차액이 아닌 `calcDeposit(newPax)` 전체 금액; 예약 보증금 = 단일 활성 `AUTHORIZED` 건의 금액) |
@@ -806,7 +808,7 @@ WHERE branch_id = $1
 
 ## 9. 개인정보 보관·마스킹 정책
 
-- **최소 수집 원칙:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone`만 수집한다. 카드번호·CVC 등 민감 결제정보는 PayPal JS SDK가 직접 처리하며 당사 DB에 저장하지 않는다.
+- **최소 수집 원칙:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone`만 수집한다. 카드번호·CVC 등 민감 결제정보는 PayPal JS SDK(Stripe 는 Stripe.js)가 직접 처리하며 당사 DB에 저장하지 않는다. 결제사가 알려 주는 카드 브랜드와 끝 4자리(`card_brand`·`card_last4`)만 보관한다.
 - **토큰 보안:** 비회원 예약 관리 링크 토큰은 DB에 저장하지 않고 `HMAC-SHA256(MANAGE_TOKEN_SECRET, reservation_id:manage_token_version)`으로 필요할 때마다 재계산한다. DB에는 무효화용 정수 `manage_token_version`만 둔다.
 - **1년 경과 PII 자동 마스킹 기준 (일일 배치):**
   - **대상 조건:** `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '1 year'` AND `anonymized_at IS NULL` *(DB 세션 타임존이 UTC이므로 `CURRENT_DATE`를 쓰면 KST 00:00~09:00 사이에 전날 날짜가 된다. KST 오늘 날짜는 항상 `(NOW() AT TIME ZONE 'Asia/Seoul')::date`로 계산한다.)*

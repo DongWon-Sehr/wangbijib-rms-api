@@ -14,9 +14,11 @@ type Charge = {
   status?: string;
   refunded?: boolean;
   amount_refunded?: number;
-  payment_method_details?: { card?: { capture_before?: number } };
+  payment_method_details?: { card?: { capture_before?: number; brand?: string; last4?: string } };
   balance_transaction?: { fee?: number; net?: number } | string | null;
 };
+const masked = (card?: { brand?: string; last4?: string }) =>
+  card?.brand && card.last4 ? { card: { brand: card.brand.toUpperCase(), last4: card.last4 } } : {};
 type Intent = {
   id: string;
   status: string;
@@ -46,7 +48,7 @@ export class StripePaymentAdapter implements PaymentProviderPort {
     private readonly baseUrl = 'https://api.stripe.com',
   ) {}
 
-  private async call<T>(method: 'GET' | 'POST', path: string, params: Params = {}, requestId?: string): Promise<T> {
+  private async call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, params: Params = {}, requestId?: string): Promise<T> {
     const form = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined) form.append(k, String(v));
     const query = method === 'GET' && form.size ? `?${form}` : '';
@@ -136,12 +138,19 @@ export class StripePaymentAdapter implements PaymentProviderPort {
       if (setup.status !== 'succeeded' || !setup.customer || !setup.payment_method) {
         throw new ExternalProviderError(`Stripe SetupIntent ${setup.id} is ${setup.status}, card not saved`, 422, true);
       }
+      // Only for the masked card shown to staff: a key that may not read payment methods must not fail the booking
+      // (the hold fills it in later from the charge).
+      const pm = await this.call<{ card?: { brand?: string; last4?: string } }>(
+        'GET',
+        `/v1/payment_methods/${encodeURIComponent(setup.payment_method)}`,
+      ).catch(() => null);
       return {
         authorizationId: '',
         amountUsd: 0,
         currency: 'USD',
         expiresAt: null,
         savedCard: { customerId: setup.customer, paymentMethodId: setup.payment_method },
+        ...masked(pm?.card),
         raw: setup,
       };
     }
@@ -190,8 +199,16 @@ export class StripePaymentAdapter implements PaymentProviderPort {
       amountUsd: usd(data.amount_capturable ?? data.amount),
       currency: data.currency.toUpperCase(),
       expiresAt: captureBefore ? new Date(captureBefore * 1000).toISOString() : null,
+      ...masked(charge?.payment_method_details?.card),
       raw: data,
     };
+  }
+
+  /** Deleting the customer removes its saved card with it. */
+  async deleteSavedCard(input: { customerId: string }): Promise<void> {
+    await this.call('DELETE', `/v1/customers/${encodeURIComponent(input.customerId)}`).catch((err: unknown) => {
+      if (!(err instanceof ExternalProviderError && err.httpStatus === 404)) throw err;
+    });
   }
 
   async voidAuthorization(input: { authorizationId: string; requestId: string }): Promise<void> {
