@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.29  
-**최근작성일:** 2026.12.14 08:34:28  
+**버전:** Draft 0.30  
+**최근작성일:** 2026.12.14 09:02:16  
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `/opt/wangbijib/.env`에만 보관한다.
@@ -12,6 +12,7 @@
 
 ## 1. 외부 심사 · 인증 연동
 
+- [ ] **메일 로고 주소 (2026.12.14 추가)** — api 서버 `.env` 에 `API_PUBLIC_URL`(dev `https://dev-api.…`, prod `https://api.…`) 설정 후 재시작. 설정 전에는 메일 로고를 예약 사이트 사본에서 불러온다.
 - [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 보증금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증
 - [x] **PayPal Business 계정 확인 및 앱 생성** *(2026.12.02 완료)*
   - 기존 실운영 비즈니스 계정 확인 (KYC 제한 없음, 기존 연동 앱 유지)
