@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.28
-**최근작성일:** 2026.12.14 13:33:14
+**버전:** Draft 0.29
+**최근작성일:** 2026.12.14 16:41:38
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -15,7 +15,7 @@
 
 - **결제 방식 원칙:** 실제 선결제(`CAPTURE`)가 아닌 **카드 가승인 홀드(`AUTHORIZE`)** 방식을 사용한다. 정상 방문(방문일 +2일 자동 `Void` 또는 현장 요청 시 수동 즉시 `Void`) 또는 방문 3일 전(D-3) 이전 취소 시 `Void`로 홀드를 해제하므로 **고객 청구액 0원, 매장 결제 수수료 0원** 을 보장하며, 방문 2일 전(D-2) 이후 취소 및 노쇼 시에는 4단계 위약금 정책에 따라 PayPal `Partial Capture` / `Full Capture`(`final_capture: true`)를 수행한다. 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며, 본사는 PayPal 결제 수수료를 제외한 순수령액(`net_amount`) 기준으로 각 지점에 정산한다.
 - **통화 및 응답 필드 단일화:** 전액 **USD** 기준이며, 해외(외국인) 고객 전용이다. *(국내 고객은 캐치테이블·네이버예약 별도 운영)* `reservations` 테이블에는 별도 통화 컬럼을 두지 않으며 통화(`currency = 'USD'`)는 `reservation_payments` 원장에서만 관리한다. API 응답의 총 가승인 보증금 필드는 **`totalAuthorizedAmountUsd`** 로 단일화한다.
-- **확장성:** 백엔드는 `PaymentProviderPort` 인터페이스를 통해 PayPal 어댑터를 격리하며, 향후 해외 간편결제(WeChat Pay·Alipay·Line Pay 등) 확장 시 도메인 로직을 유지한다. **결제사 선택 (2026.12.14):** 카드 보증금은 PayPal 과 Stripe 두 결제사로 받을 수 있다. 어느 결제사를 열지는 `ADMIN` 이 콘솔 `운영설정 > 결제 연동 관리` 에서 정한다(API 키는 서버 환경변수, 켤 때 실제 연동 확인 통과 필수, 기본값은 PayPal). **한 번에 한 곳만 켜진다(2026.12.14 변경):** 다른 결제사를 켜면 쓰던 결제사는 같은 처리 안에서 꺼지고, 켜진 한 곳은 끌 수 없다(다른 곳으로 바꿀 뿐). 고객은 결제사를 고르지 않고 켜진 결제사로 진행한다(결제사 로고·이름을 보여 주면 그 서비스 계정이 필요한 것처럼 보이기 때문). 셀프 증원·날짜 변경으로 다시 가승인할 때는 현재 보증금을 잡고 있는 결제사를 그대로 쓴다(꺼져 있으면 켜진 결제사). 이미 받은 보증금의 해제·승인·환불은 설정과 관계없이 그 건을 결제한 결제사(`reservation_payments.provider`)에서 처리한다. 금액·TTL·위약금·만료 규칙은 결제사와 무관하게 같다 — 이 문서에서 PayPal 로 적힌 흐름은 Stripe 에서 PaymentIntent(수동 승인) 로 같은 단계를 밟는다(가승인 유효기간은 카드사 기준으로 PayPal 29일보다 짧을 수 있으며 Stripe 가 알려 주는 시각을 `expires_at` 에 저장한다). Stripe 테스트 키 실호출은 아직 검증하지 못했다.
+- **확장성:** 백엔드는 `PaymentProviderPort` 인터페이스를 통해 PayPal 어댑터를 격리하며, 향후 해외 간편결제(WeChat Pay·Alipay·Line Pay 등) 확장 시 도메인 로직을 유지한다. **결제사 선택 (2026.12.14):** 카드 보증금은 PayPal 과 Stripe 두 결제사로 받을 수 있다. 어느 결제사를 열지는 `ADMIN` 이 콘솔 `운영설정 > 결제 연동 관리` 에서 정한다(API 키는 서버 환경변수, 켤 때 실제 연동 확인 통과 필수, 기본값은 PayPal). **한 번에 한 곳만 켜진다(2026.12.14 변경):** 다른 결제사를 켜면 쓰던 결제사는 같은 처리 안에서 꺼지고, 켜진 한 곳은 끌 수 없다(다른 곳으로 바꿀 뿐). 고객은 결제사를 고르지 않고 켜진 결제사로 진행한다(결제사 로고·이름을 보여 주면 그 서비스 계정이 필요한 것처럼 보이기 때문). 셀프 증원·날짜 변경으로 다시 가승인할 때는 현재 보증금을 잡고 있는 결제사를 그대로 쓴다(꺼져 있으면 켜진 결제사). 이미 받은 보증금의 해제·승인·환불은 설정과 관계없이 그 건을 결제한 결제사(`reservation_payments.provider`)에서 처리한다. 금액·TTL·위약금·만료 규칙은 결제사와 무관하게 같다 — 이 문서에서 PayPal 로 적힌 흐름은 Stripe 에서 PaymentIntent(수동 승인) 로 같은 단계를 밟는다다만 가승인을 거는 시점은 다르다. Stripe 가승인은 카드사 기준으로 며칠만 유지되어 PayPal(29일)처럼 예약 시점에 걸어 둘 수 없으므로, 방문일이 3일보다 멀면 예약 때는 카드만 저장하고 방문 3일 전에 서버가 가승인한다(3.6절). Stripe 테스트 키 실호출은 아직 검증하지 못했다.
 
 ---
 
@@ -167,6 +167,22 @@ sequenceDiagram
 - **정산·통계:** `TRANSFERRED`는 승인·정산·보증금 통계(`depositCapturedUsd`·`depositNetSettlementUsd`) 집계 대상이 아니다. 이후 위약금·노쇼 승인·자동 `Void`는 새 예약의 활성 결제 건 기준으로 처리된다.
 
 ---
+
+### 3.6 Stripe 카드 저장 후 방문 3일 전 가승인 (`CARD_SAVED`)
+
+PayPal 가승인은 29일 유지되어 예약 가능 기간(21일)과 방문 다음 날까지의 노쇼 처리 기간을 모두 덮는다. Stripe 가승인은 카드사 기준으로 며칠만 유지되므로(Visa 약 4일 18시간, 그 외 7일) 같은 방식으로는 방문 전에 만료된다. 그래서 Stripe 결제 건은 가승인 시점을 뒤로 미룬다. PayPal 결제 건에는 이 절이 적용되지 않는다.
+
+- **가승인 시작 시각:** 방문일 3일 전 12:00 KST(`savedCardHoldAt`). 이 시각에 건 가승인은 자동 해제 시각(방문일 +2일 00:00 KST, 4.5절)까지 4일 12시간이라 가장 짧은 유효기간 안에 들어온다.
+- **예약 시점이 그 시각 이후:** 기존과 같이 예약 때 바로 가승인한다(PaymentIntent 수동 승인).
+- **예약 시점이 그 시각 이전 (카드 저장):** 금액을 잡지 않고 카드만 저장한다(Stripe SetupIntent, 주문 ID `seti_…`). 고객이 카드 입력을 마치고 `authorize` 가 호출되면 예약은 `CONFIRMED`, `deposit_status = 'CARD_SAVED'`, 결제 행은 `status = 'CARD_SAVED'` 로 확정하고 Stripe 고객 ID 와 카드 ID 를 `saved_customer_id` / `saved_payment_method_id` 에 저장한다. `authorization_id` 와 `expires_at` 은 비워 둔다. 카드 확인(유효성·본인 인증)은 저장 단계에서 Stripe 가 처리하므로 별도의 소액 결제는 하지 않는다.
+- **자동 가승인 (`hold-saved-cards` 배치, 5분 간격):** 가승인 시작 시각이 지난 `CONFIRMED` + `CARD_SAVED` 건을 저장된 카드로 가승인한다(고객 조작 없음). 성공하면 결제 행을 `AUTHORIZED` 로 바꾸고 `authorization_id`·`expires_at` 을 기록하며 예약은 `deposit_status = 'AUTHORIZED'` 가 된다. 이후 해제·승인·환불·만료 처리는 PayPal 건과 같다. 요청 식별자는 결제 행마다 고정(`savedhold:{paymentId}`)이라 응답을 못 받아 다시 시도해도 가승인이 두 번 잡히지 않는다.
+- **가승인 실패 (`AUTH_FAILED`):** 카드사가 거절하거나 본인 인증을 요구하면(Stripe 402) 결제 행은 `FAILED`, 예약은 `deposit_status = 'AUTH_FAILED'` 가 된다. **예약은 취소하지 않고 `CONFIRMED` 로 둔다** (실제로 방문할 수 있는 예약을 시스템이 지우지 않는다). 고객에게 `DEPOSIT_AUTH_FAILED` 메일(관리 링크에서 카드 재입력 안내)을 보내고 지점·본사 텔레그램에 `[보증금]` 알림을 보낸다. 이 상태에서는 잡힌 금액이 없으므로 노쇼가 나도 위약금을 받을 수 없다. 일시 장애(5xx·429)는 실패로 보지 않고 다음 배치에서 다시 시도한다.
+- **고객 재결제:** `AUTH_FAILED` 예약의 관리 화면에서 고객이 카드를 다시 입력한다. `PATCH /public/manage/:token` 은 변경 내용과 관계없이 재가승인 주문(`reauthorizationReason = 'DEPOSIT_RETRY'`)을 만들고, 이후는 3.4절의 재가승인 흐름과 같다(`authorize-additional`).
+- **카드 저장 상태에서의 변경:** 인원이 늘어 보증금이 오르면 새 결제 없이 저장된 결제 행의 `authorized_amount` 와 `reservations.deposit_amount` 만 올린다(가승인할 때 그 금액으로 잡는다). 감액하지 않는 원칙(4.2절)은 같다. 날짜 변경도 결제 없이 반영하며, 새 방문일 기준으로 가승인 시작 시각이 다시 계산된다. 잡힌 금액이 없으므로 취소는 위약금 없이 처리된다.
+- **재가승인 주문의 방식:** 재가승인(3.4절)이 Stripe 로 열릴 때도 새 방문일이 가승인 시작 시각보다 멀면 카드 저장으로 진행한다. 확정 시 기존 가승인은 해제하고 새 결제 행이 `CARD_SAVED` 가 된다.
+- **확정이 아닌 예약의 저장 카드:** 취소·노쇼 등으로 예약이 `CONFIRMED` 가 아니게 되면 같은 배치가 결제 행을 `VOIDED`, 예약을 `deposit_status = 'VOIDED'` 로 정리한다(결제사에 해제할 금액은 없음). 지점 이동(3.5절)에서는 가승인과 같이 저장 카드 결제 행을 새 예약으로 옮긴다.
+- **웹훅:** `setup_intent.succeeded` 를 받으면 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정한다(6.3절).
+- **직원 화면:** 직원은 결제사를 구분할 필요 없이 보증금 상태(`카드 등록` / `가승인` / `가승인 실패`)만 본다. 결제사 이름은 `ADMIN` 에게만 표시한다([security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)).
 
 ## 4. 4단계 취소·노쇼 위약금 및 인원 변경·정상 방문·환불 처리 규칙
 

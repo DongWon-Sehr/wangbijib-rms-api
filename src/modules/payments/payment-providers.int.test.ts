@@ -3,6 +3,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
+import { ExternalProviderError } from '../../ports/email.port.js';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
 import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
 import { RoutingPaymentAdapter } from '../../adapters/payment-router.js';
@@ -14,10 +15,13 @@ import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
-import { activityLogs, adminUsers, branchOperatingHours, branches, reservationPayments, reservations, slotDefaults } from '../../infra/db/schema/index.js';
+import { activityLogs, adminUsers, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults, userBranchPermissions } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { createAdminSession } from '../auth/session.js';
+import type { NotificationRuntimeConfig } from '../notifications/service.js';
+import { issueManageToken } from '../../infra/http/manage-token.js';
+import { holdSavedCardsJob } from './jobs.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
 const COOKIE_NAME = 'wbj_admin_session';
@@ -32,6 +36,9 @@ describe('payment providers: console switch with connection check, guest choice,
   let adminCookie: string;
   let viewerCookie: string;
   let appSecret: string;
+  let manageSecret: string;
+  let branchId: string;
+  const pay = new FakePaymentAdapter();
   let stripeCheck: () => Promise<void> = async () => {};
 
   beforeAll(async () => {
@@ -52,6 +59,8 @@ describe('payment providers: console switch with connection check, guest choice,
     clock = new FixedClockAdapter(new Date('2026-12-05T01:00:00Z'));
     const env = loadEnv({ ...fixtureEnvSource, NODE_ENV: 'test', DATABASE_URL: uri, CONSOLE_ORIGIN, SESSION_COOKIE_NAME: COOKIE_NAME, STRIPE_WEBHOOK_SECRET: WHSEC, EMAIL_DRY_RUN: 'false' });
     appSecret = env.APP_SECRET;
+    manageSecret = env.MANAGE_TOKEN_SECRET;
+    branchId = b!.id;
     app = await buildApp({
       env,
       db,
@@ -64,13 +73,14 @@ describe('payment providers: console switch with connection check, guest choice,
         oauth: new FakeOAuthAdapter(),
         email: new FakeEmailAdapter(),
         telegram: new FakeTelegramAdapter(),
-        payment: new FakePaymentAdapter(),
+        payment: pay,
         paymentChecks: { paypal: async () => {}, stripe: () => stripeCheck() },
       },
       logger: false,
     });
     const session = async (email: string, role: 'ADMIN' | 'VIEWER') => {
       const [u] = await db.insert(adminUsers).values({ email, name: role, role, approvalStatus: 'APPROVED' }).returning();
+      await db.insert(userBranchPermissions).values({ userId: u!.id, branchId: b!.id });
       const { rawToken } = await createAdminSession(db, { userId: u!.id, ip: '127.0.0.1', userAgent: 'vitest', now: clock.now() });
       return `${COOKIE_NAME}=${rawToken}`;
     };
@@ -176,7 +186,7 @@ describe('payment providers: console switch with connection check, guest choice,
 
   it('Stripe webhook: bad signature 401; a confirmed hold the browser never reported confirms the reservation; replay is a duplicate', async () => {
     expect((await setEnabled('stripe', true)).statusCode).toBe(200);
-    const pending = (await book()).json().data;
+    const pending = (await book({ reservedDate: '2026-12-07' })).json().data;
     const body = JSON.stringify({ id: 'evt_1', type: 'payment_intent.amount_capturable_updated', data: { object: { id: pending.stripe.paymentIntentId } } });
     const t = Math.floor(clock.now().getTime() / 1000);
     const send = (signature: string) =>
@@ -189,6 +199,91 @@ describe('payment providers: console switch with connection check, guest choice,
     expect((await send(good)).json()).toMatchObject({ duplicate: true });
     // Other routes still parse JSON bodies normally.
     expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+  });
+
+  it('Stripe, visit more than 3 days away: the card is saved, the hold comes 3 days before; a refusal keeps the reservation and asks the guest to pay again', async () => {
+    expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+    const authorize = (code: string, orderId: string) =>
+      app.inject({ method: 'POST', url: `/api/v1/public/reservations/${code}/paypal/authorize`, headers: { 'idempotency-key': randomUUID() }, payload: { orderId } });
+    const cfg: NotificationRuntimeConfig = {
+      manageTokenSecret: manageSecret,
+      bookingOrigin: 'https://booking.example.com',
+      consoleOrigin: CONSOLE_ORIGIN,
+      outbox: { db, email: new FakeEmailAdapter(), telegram: new FakeTelegramAdapter(), eventBus: new AppEventBus(), clock },
+    };
+    const job = () => holdSavedCardsJob(db, clock, pay, cfg);
+    // Cards saved by the tests above are not part of this one.
+    await db.update(reservationPayments).set({ status: 'VOIDED' }).where(eq(reservationPayments.status, 'CARD_SAVED'));
+    const state = async (code: string) => {
+      const [r] = await db.select().from(reservations).where(eq(reservations.reservationCode, code));
+      const pays = await db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, r!.id));
+      return { r: r!, pays, token: issueManageToken(manageSecret, r!.id, r!.manageTokenVersion) };
+    };
+
+    // Inside the window (hold from 3 days before, 12:00 KST) nothing changes: the card is held at once.
+    const near = (await book({ reservedDate: '2026-12-07' })).json().data;
+    expect(near.stripe.holdAt).toBeNull();
+
+    const far = (await book({ reservedDate: '2026-12-20' })).json().data;
+    expect(far.stripe.holdAt).toBe('2026-12-17T03:00:00.000Z');
+    const saved = await authorize(far.reservationCode, far.stripe.paymentIntentId);
+    expect(saved.json().data).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CARD_SAVED', totalAuthorizedAmountUsd: 0, depositExpiresAt: null, depositHoldAt: '2026-12-17T03:00:00.000Z' });
+    let s = await state(far.reservationCode);
+    expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CARD_SAVED', depositAmount: '100.00' });
+    expect(s.pays[0]).toMatchObject({ status: 'CARD_SAVED', authorizationId: null, provider: 'stripe' });
+    expect(s.pays[0]!.savedCustomerId).toBeTruthy();
+
+    // The provider is shown to admins only.
+    const detail = async (cookie: string) =>
+      (await app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${s.r.id}`, headers: { cookie } })).json().data.payments[0].provider;
+    expect(await detail(adminCookie)).toBe('stripe');
+    expect(await detail(viewerCookie)).toBeNull();
+
+    // More guests: no new checkout, the saved card will simply be held for more.
+    const grown = await app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${s.token}`, payload: { version: s.r.version, pax: 22 } });
+    expect(grown.json().data).toMatchObject({ requiresAdditionalDeposit: false, depositStatus: 'CARD_SAVED', totalAuthorizedAmountUsd: 0, depositHoldAmountUsd: 200, depositHoldAt: '2026-12-17T03:00:00.000Z' });
+
+    // Too early: nothing is held.
+    expect(await job()).toEqual({ held: 0, failed: 0, dropped: 0 });
+    clock.set('2026-12-17T03:00:00Z');
+    expect(await job()).toEqual({ held: 1, failed: 0, dropped: 0 });
+    expect(pay.savedCardHolds.at(-1)).toMatchObject({ amountUsd: 200 });
+    s = await state(far.reservationCode);
+    expect(s.r.depositStatus).toBe('AUTHORIZED');
+    expect(s.pays[0]).toMatchObject({ status: 'AUTHORIZED' });
+    expect(s.pays[0]!.authorizationId).toBeTruthy();
+    expect(await job()).toEqual({ held: 0, failed: 0, dropped: 0 });
+
+    // A refused card: the reservation stays, staff and guest are told, and the manage page opens a new checkout.
+    clock.set('2026-12-05T01:00:00Z');
+    const second = (await book({ reservedDate: '2026-12-21' })).json().data;
+    await authorize(second.reservationCode, second.stripe.paymentIntentId);
+    const cancelledLater = (await book({ reservedDate: '2026-12-22' })).json().data;
+    await authorize(cancelledLater.reservationCode, cancelledLater.stripe.paymentIntentId);
+    await db.update(reservations).set({ status: 'CANCELLED' }).where(eq(reservations.reservationCode, cancelledLater.reservationCode));
+    clock.set('2026-12-18T03:00:00Z');
+    pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (402): card_declined', 402, true);
+    expect(await job()).toEqual({ held: 0, failed: 1, dropped: 1 });
+    expect((await state(cancelledLater.reservationCode)).pays[0]).toMatchObject({ status: 'VOIDED' });
+    s = await state(second.reservationCode);
+    expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'AUTH_FAILED' });
+    expect(s.pays[0]).toMatchObject({ status: 'FAILED' });
+    const mails = (await db.select().from(outboxJobs)).filter((j) => j.reservationId === s.r.id && (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_AUTH_FAILED');
+    expect(mails).toHaveLength(1);
+
+    const retry = (await app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${s.token}`, payload: { version: s.r.version } })).json().data;
+    expect(retry).toMatchObject({ requiresAdditionalDeposit: true, reauthorizationReason: 'DEPOSIT_RETRY', newDepositAmountUsd: 100 });
+    // 3 days before the visit the hold is placed right away, not saved again.
+    expect(retry.stripe.holdAt).toBeNull();
+    const paid = await app.inject({
+      method: 'POST',
+      url: `/api/v1/public/manage/${s.token}/paypal/authorize-additional`,
+      headers: { 'idempotency-key': randomUUID() },
+      payload: { orderId: retry.stripe.paymentIntentId },
+    });
+    expect(paid.json().data).toMatchObject({ depositStatus: 'AUTHORIZED', totalAuthorizedAmountUsd: 100 });
+    clock.set('2026-12-05T01:00:00Z');
+    void branchId;
   });
 });
 

@@ -62,9 +62,14 @@ export const manageReservationDetailSchema = z.object({
     'REFUNDED',
     'CAPTURE_DECLINED',
     'TRANSFERRED',
+    'CARD_SAVED',
+    'AUTH_FAILED',
   ]),
   totalAuthorizedAmountUsd: z.number(),
   depositExpiresAt: z.iso.datetime().nullable(),
+  // CARD_SAVED only: when the saved card will be held, and for how much.
+  depositHoldAt: z.iso.datetime().nullable(),
+  depositHoldAmountUsd: z.number().nullable(),
   payments: z.array(managePaymentItemSchema),
   cancellationPreview: cancellationPreviewSchema.nullable(),
   transferredTo: z.object({ branchNameI18n: i18nTextSchema }).nullable(),
@@ -93,7 +98,7 @@ export const patchManageBodySchema = z.object({
 
 export type PatchManageBody = z.infer<typeof patchManageBodySchema>;
 
-export const reauthorizationReasonSchema = z.enum(['PAX_INCREASE', 'DATE_EXPIRY', 'BOTH']);
+export const reauthorizationReasonSchema = z.enum(['PAX_INCREASE', 'DATE_EXPIRY', 'BOTH', 'DEPOSIT_RETRY']);
 export type ReauthorizationReason = z.infer<typeof reauthorizationReasonSchema>;
 
 // reservation-api.md 4.6: Case A (applied) | Case B (replacement deposit authorization required).
@@ -130,6 +135,8 @@ export const patchManageResponseSchema = z.object({
           clientSecret: z.string(),
           currency: z.literal('USD'),
           amount: z.string(),
+          // Set when the card is only saved now (Stripe, booked before the hold window): when the hold will be placed.
+          holdAt: z.iso.datetime().nullable(),
         })
         .nullable(),
     }),

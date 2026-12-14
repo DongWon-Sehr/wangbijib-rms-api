@@ -13,6 +13,7 @@ export class BatchScheduler {
   private readonly timers: NodeJS.Timeout[] = [];
   private readonly inFlight = new Set<Promise<unknown>>();
   private stopped = false;
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly db: Db,
@@ -23,7 +24,9 @@ export class BatchScheduler {
   register(job: ScheduledJob, runOnStart = false): void {
     const tick = () => {
       if (this.stopped) return;
-      const p = this.runWithLeaderLock(job).finally(() => {
+      // One job at a time: each holds a pooled connection for its lock and needs another to work, so as many
+      // jobs as the pool has connections starting together (all of them do at boot) would wait on each other forever.
+      const p = (this.queue = this.queue.then(() => this.runWithLeaderLock(job))).finally(() => {
         this.inFlight.delete(p);
       });
       this.inFlight.add(p);

@@ -54,6 +54,38 @@ describe('StripePaymentAdapter (mocked fetch)', () => {
     await expect(stripe.authorizeOrder({ orderId: 'pi_2', requestId: 'r' })).rejects.toMatchObject({ httpStatus: 422, permanent: true });
   });
 
+  it('save-only order: customer + off-session SetupIntent; authorizeOrder reports the saved card and no hold', async () => {
+    responses.push([200, { id: 'cus_1' }], [200, { id: 'seti_1', status: 'requires_payment_method', client_secret: 'seti_1_secret_x' }]);
+    const res = await stripe.createOrder({ amountUsd: 100, referenceId: 'WBJ-1', description: 'Deposit', requestId: 'req-1', saveCardOnly: true });
+    expect(res).toMatchObject({ orderId: 'seti_1', clientSecret: 'seti_1_secret_x' });
+    expect(JSON.stringify(res.raw)).not.toContain('secret');
+    expect(calls.map((c) => [c.url, c.headers['Idempotency-Key']])).toEqual([
+      ['https://api.stripe.com/v1/customers', 'req-1:cus'],
+      ['https://api.stripe.com/v1/setup_intents', 'req-1'],
+    ]);
+    expect(Object.fromEntries(calls[1]!.body)).toEqual({ customer: 'cus_1', usage: 'off_session', 'payment_method_types[]': 'card', 'metadata[reference_id]': 'WBJ-1' });
+
+    responses.push([200, { id: 'seti_1', status: 'succeeded', customer: 'cus_1', payment_method: 'pm_1', client_secret: 's' }]);
+    const saved = await stripe.authorizeOrder({ orderId: 'seti_1', requestId: 'r' });
+    expect(saved).toMatchObject({ authorizationId: '', amountUsd: 0, expiresAt: null, savedCard: { customerId: 'cus_1', paymentMethodId: 'pm_1' } });
+    expect(JSON.stringify(saved.raw)).not.toContain('client_secret');
+
+    responses.push([200, { id: 'seti_2', status: 'requires_payment_method', customer: 'cus_1', payment_method: null }]);
+    await expect(stripe.authorizeOrder({ orderId: 'seti_2', requestId: 'r' })).rejects.toMatchObject({ httpStatus: 422, permanent: true });
+  });
+
+  it('authorizeSavedCard: off-session manual-capture hold on the saved card; a refusal is permanent', async () => {
+    responses.push([200, { id: 'pi_9', status: 'requires_capture', amount: 20000, amount_capturable: 20000, currency: 'usd', client_secret: 's', latest_charge: { id: 'ch_9', payment_method_details: { card: { capture_before: 1_800_000_000 } } } }]);
+    const held = await stripe.authorizeSavedCard({ customerId: 'cus_1', paymentMethodId: 'pm_1', amountUsd: 200, referenceId: 'WBJ-1', description: 'Deposit', requestId: 'savedhold:1' });
+    expect(held).toMatchObject({ authorizationId: 'pi_9', amountUsd: 200, currency: 'USD', expiresAt: '2027-01-15T08:00:00.000Z' });
+    expect(calls[0]!.headers['Idempotency-Key']).toBe('savedhold:1');
+    expect(Object.fromEntries(calls[0]!.body)).toMatchObject({ amount: '20000', capture_method: 'manual', customer: 'cus_1', payment_method: 'pm_1', off_session: 'true', confirm: 'true' });
+
+    // Declined, or the bank wants the cardholder present (authentication_required): both come back as 402.
+    responses.push([402, { error: { type: 'card_error', code: 'authentication_required' } }]);
+    await expect(stripe.authorizeSavedCard({ customerId: 'cus_1', paymentMethodId: 'pm_1', amountUsd: 200, referenceId: 'WBJ-1', description: 'Deposit', requestId: 'savedhold:2' })).rejects.toMatchObject({ httpStatus: 402, permanent: true });
+  });
+
   it('void cancels the intent; capture returns charge id, fee and net; a card refusal is a decline', async () => {
     responses.push([200, { id: 'pi_1', status: 'canceled' }]);
     await stripe.voidAuthorization({ authorizationId: 'pi_1', requestId: 'v1' });

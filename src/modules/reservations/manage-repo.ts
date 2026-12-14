@@ -27,14 +27,15 @@ export async function findReservationWithBranchById(dbOrTx: Db | Tx, reservation
     transferredToBranchNameI18n = dest?.nameI18n ?? null;
   }
 
-  // Only rows that ever held an authorization are customer-visible history (pending/abandoned orders are hidden).
+  // Only rows that ever held an authorization are customer-visible history (pending/abandoned orders are hidden),
+  // plus a saved card still waiting for its hold.
   const payments = await dbOrTx
     .select()
     .from(reservationPayments)
     .where(
       and(
         eq(reservationPayments.reservationId, reservationId),
-        isNotNull(reservationPayments.authorizationId),
+        or(isNotNull(reservationPayments.authorizationId), eq(reservationPayments.status, 'CARD_SAVED')),
       ),
     )
     .orderBy(asc(reservationPayments.createdAt));

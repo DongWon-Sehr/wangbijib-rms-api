@@ -7,7 +7,9 @@ export interface CreateOrderResult {
 }
 
 export interface AuthorizeOrderResult {
+  /** Empty when the order only saved a card (`savedCard`): nothing is held yet. */
   authorizationId: string;
+  savedCard?: { customerId: string; paymentMethodId: string };
   amountUsd: number;
   currency: string;
   expiresAt: string | null;
@@ -41,9 +43,21 @@ export interface PaymentProviderPort {
     payerCountryCode?: string;
     /** Which provider opens the order; later calls find theirs by the id. Default: PayPal. */
     provider?: 'paypal' | 'stripe';
+    /** Stripe only: save the card without holding money; the hold comes later from `authorizeSavedCard`. */
+    saveCardOnly?: boolean;
   }): Promise<CreateOrderResult>;
 
   authorizeOrder(input: { orderId: string; requestId: string }): Promise<AuthorizeOrderResult>;
+
+  /** Places the hold on a card saved earlier, without the guest present. A refusal throws a permanent ExternalProviderError. */
+  authorizeSavedCard(input: {
+    customerId: string;
+    paymentMethodId: string;
+    amountUsd: number;
+    referenceId: string;
+    description: string;
+    requestId: string;
+  }): Promise<AuthorizeOrderResult>;
 
   voidAuthorization(input: { authorizationId: string; requestId: string }): Promise<void>;
 

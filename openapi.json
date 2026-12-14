@@ -826,13 +826,26 @@
                                 },
                                 "amount": {
                                   "type": "string"
+                                },
+                                "holdAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
                                 "paymentIntentId",
                                 "clientSecret",
                                 "currency",
-                                "amount"
+                                "amount",
+                                "holdAt"
                               ],
                               "additionalProperties": false
                             },
@@ -1223,7 +1236,9 @@
                             "PARTIALLY_REFUNDED",
                             "REFUNDED",
                             "CAPTURE_DECLINED",
-                            "TRANSFERRED"
+                            "TRANSFERRED",
+                            "CARD_SAVED",
+                            "AUTH_FAILED"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -1239,6 +1254,24 @@
                             {
                               "type": "null"
                             }
+                          ]
+                        },
+                        "depositHoldAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "depositHoldAmountUsd": {
+                          "type": [
+                            "number",
+                            "null"
                           ]
                         },
                         "payments": {
@@ -1424,6 +1457,8 @@
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt",
+                        "depositHoldAt",
+                        "depositHoldAmountUsd",
                         "payments",
                         "cancellationPreview",
                         "transferredTo",
@@ -1670,7 +1705,9 @@
                                 "PARTIALLY_REFUNDED",
                                 "REFUNDED",
                                 "CAPTURE_DECLINED",
-                                "TRANSFERRED"
+                                "TRANSFERRED",
+                                "CARD_SAVED",
+                                "AUTH_FAILED"
                               ]
                             },
                             "totalAuthorizedAmountUsd": {
@@ -1686,6 +1723,24 @@
                                 {
                                   "type": "null"
                                 }
+                              ]
+                            },
+                            "depositHoldAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "depositHoldAmountUsd": {
+                              "type": [
+                                "number",
+                                "null"
                               ]
                             },
                             "payments": {
@@ -1883,6 +1938,8 @@
                             "depositStatus",
                             "totalAuthorizedAmountUsd",
                             "depositExpiresAt",
+                            "depositHoldAt",
+                            "depositHoldAmountUsd",
                             "payments",
                             "cancellationPreview",
                             "transferredTo",
@@ -1909,7 +1966,8 @@
                               "enum": [
                                 "PAX_INCREASE",
                                 "DATE_EXPIRY",
-                                "BOTH"
+                                "BOTH",
+                                "DEPOSIT_RETRY"
                               ]
                             },
                             "reservationCode": {
@@ -2006,13 +2064,26 @@
                                     },
                                     "amount": {
                                       "type": "string"
+                                    },
+                                    "holdAt": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "date-time",
+                                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
                                     "paymentIntentId",
                                     "clientSecret",
                                     "currency",
-                                    "amount"
+                                    "amount",
+                                    "holdAt"
                                   ],
                                   "additionalProperties": false
                                 },
@@ -3123,7 +3194,9 @@
                               "PARTIALLY_REFUNDED",
                               "REFUNDED",
                               "CAPTURE_DECLINED",
-                              "TRANSFERRED"
+                              "TRANSFERRED",
+                              "CARD_SAVED",
+                              "AUTH_FAILED"
                             ]
                           },
                           "totalAuthorizedAmountUsd": {
@@ -3462,7 +3535,9 @@
                             "PARTIALLY_REFUNDED",
                             "REFUNDED",
                             "CAPTURE_DECLINED",
-                            "TRANSFERRED"
+                            "TRANSFERRED",
+                            "CARD_SAVED",
+                            "AUTH_FAILED"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -3736,7 +3811,10 @@
                                 "type": "string"
                               },
                               "provider": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "providerMessageId": {
                                 "type": [
@@ -4023,7 +4101,9 @@
                                     "PARTIALLY_REFUNDED",
                                     "REFUNDED",
                                     "CAPTURE_DECLINED",
-                                    "TRANSFERRED"
+                                    "TRANSFERRED",
+                                    "CARD_SAVED",
+                                    "AUTH_FAILED"
                                   ]
                                 },
                                 "totalAuthorizedAmountUsd": {
@@ -4249,7 +4329,9 @@
                             "PARTIALLY_REFUNDED",
                             "REFUNDED",
                             "CAPTURE_DECLINED",
-                            "TRANSFERRED"
+                            "TRANSFERRED",
+                            "CARD_SAVED",
+                            "AUTH_FAILED"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -4523,7 +4605,10 @@
                                 "type": "string"
                               },
                               "provider": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "providerMessageId": {
                                 "type": [
@@ -4861,7 +4946,9 @@
                             "PARTIALLY_REFUNDED",
                             "REFUNDED",
                             "CAPTURE_DECLINED",
-                            "TRANSFERRED"
+                            "TRANSFERRED",
+                            "CARD_SAVED",
+                            "AUTH_FAILED"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -5135,7 +5222,10 @@
                                 "type": "string"
                               },
                               "provider": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "providerMessageId": {
                                 "type": [
@@ -5503,7 +5593,9 @@
                             "PARTIALLY_REFUNDED",
                             "REFUNDED",
                             "CAPTURE_DECLINED",
-                            "TRANSFERRED"
+                            "TRANSFERRED",
+                            "CARD_SAVED",
+                            "AUTH_FAILED"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -5777,7 +5869,10 @@
                                 "type": "string"
                               },
                               "provider": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "providerMessageId": {
                                 "type": [
@@ -6090,7 +6185,9 @@
                             "PARTIALLY_REFUNDED",
                             "REFUNDED",
                             "CAPTURE_DECLINED",
-                            "TRANSFERRED"
+                            "TRANSFERRED",
+                            "CARD_SAVED",
+                            "AUTH_FAILED"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -6364,7 +6461,10 @@
                                 "type": "string"
                               },
                               "provider": {
-                                "type": "string"
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "providerMessageId": {
                                 "type": [
@@ -7325,13 +7425,20 @@
                         "depositStatus": {
                           "type": "string",
                           "enum": [
-                            "AUTHORIZED"
+                            "AUTHORIZED",
+                            "CARD_SAVED"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
                         },
                         "depositExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "depositHoldAt": {
                           "type": [
                             "string",
                             "null"
@@ -7343,7 +7450,8 @@
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
-                        "depositExpiresAt"
+                        "depositExpiresAt",
+                        "depositHoldAt"
                       ],
                       "additionalProperties": false
                     }
@@ -7436,6 +7544,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "depositHoldAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -7446,7 +7560,8 @@
                         "pax",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
-                        "depositExpiresAt"
+                        "depositExpiresAt",
+                        "depositHoldAt"
                       ],
                       "additionalProperties": false
                     }
@@ -8978,7 +9093,8 @@
                       "DEPOSIT_VOIDED",
                       "DEPOSIT_CAPTURED",
                       "DEPOSIT_REFUNDED",
-                      "PAYMENT_EXPIRED_VOIDED"
+                      "PAYMENT_EXPIRED_VOIDED",
+                      "DEPOSIT_AUTH_FAILED"
                     ]
                   }
                 },
@@ -9153,7 +9269,8 @@
                 "DEPOSIT_VOIDED",
                 "DEPOSIT_CAPTURED",
                 "DEPOSIT_REFUNDED",
-                "PAYMENT_EXPIRED_VOIDED"
+                "PAYMENT_EXPIRED_VOIDED",
+                "DEPOSIT_AUTH_FAILED"
               ]
             },
             "in": "path",

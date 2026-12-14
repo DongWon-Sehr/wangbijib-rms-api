@@ -46,6 +46,8 @@ export const DEPOSIT_STATUSES = [
   'REFUNDED',
   'CAPTURE_DECLINED',
   'TRANSFERRED',
+  'CARD_SAVED',
+  'AUTH_FAILED',
 ] as const;
 export type DepositStatus = (typeof DEPOSIT_STATUSES)[number];
 
@@ -99,7 +101,7 @@ export const reservations = pgTable(
     ),
     check(
       'chk_reservations_deposit_status',
-      sql`${t.depositStatus} IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED')`,
+      sql`${t.depositStatus} IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED')`,
     ),
     check('chk_reservations_deposit_amount', sql`${t.depositAmount} >= 0`),
     check(

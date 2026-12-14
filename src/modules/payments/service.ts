@@ -22,6 +22,7 @@ import { ExternalProviderError } from '../../ports/email.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import { assertSlotBookable } from '../reservations/policy.js';
+import { savedCardHoldAt } from './policy.js';
 import { loadSingleSlotBookabilityData } from '../reservations/repo.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { assertBranchAccess } from '../auth/guard.js';
@@ -98,13 +99,15 @@ export async function authorizePublicReservation(
   if (!payRow) throw new NotFoundError('Payment order not found for this reservation.');
 
   // Idempotent if already confirmed/authorized
-  if (row.reservation.status === 'CONFIRMED' && payRow.status === 'AUTHORIZED') {
+  if (row.reservation.status === 'CONFIRMED' && (payRow.status === 'AUTHORIZED' || payRow.status === 'CARD_SAVED')) {
+    const held = payRow.status === 'AUTHORIZED';
     return {
       reservationCode: row.reservation.reservationCode,
       status: 'CONFIRMED' as const,
-      depositStatus: 'AUTHORIZED' as const,
-      totalAuthorizedAmountUsd: Number(payRow.authorizedAmount),
+      depositStatus: payRow.status,
+      totalAuthorizedAmountUsd: held ? Number(payRow.authorizedAmount) : 0,
       depositExpiresAt: payRow.expiresAt ? payRow.expiresAt.toISOString() : null,
+      depositHoldAt: held ? null : savedCardHoldAt(row.reservation.reservedDate).toISOString(),
     };
   }
 
@@ -154,9 +157,13 @@ export async function authorizePublicReservation(
       throw err;
     });
 
+  // Stripe, booked before the hold window: the card is saved and nothing is held yet (policy 3.6).
+  const saved = authRes.authorizationId ? null : (authRes.savedCard ?? null);
+  const settled = saved ? ('CARD_SAVED' as const) : ('AUTHORIZED' as const);
+
   // Verify amount & currency match server-computed deposit
   const expectedAmount = Number(payRow.authorizedAmount);
-  if (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01) {
+  if (!saved && (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01)) {
     await enqueueOutboxJob(deps.db, {
       jobType: 'PAYPAL_VOID',
       reservationId: row.reservation.id,
@@ -173,18 +180,22 @@ export async function authorizePublicReservation(
     throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'Authorized amount/currency mismatch.');
   }
 
-  const expiresAt = authRes.expiresAt
-    ? new Date(authRes.expiresAt)
-    : new Date(now.getTime() + 29 * 86_400_000);
+  const expiresAt = saved
+    ? null
+    : authRes.expiresAt
+      ? new Date(authRes.expiresAt)
+      : new Date(now.getTime() + 29 * 86_400_000);
 
   // Conditional confirm: release, TTL expiry or an order replacement may have landed during the PayPal call.
   const updated = await deps.db.transaction(async (tx) => {
     const [confirmedPay] = await tx
       .update(reservationPayments)
       .set({
-        authorizationId: authRes.authorizationId,
-        status: 'AUTHORIZED',
-        authorizedAt: now,
+        authorizationId: saved ? null : authRes.authorizationId,
+        savedCustomerId: authRes.savedCard?.customerId ?? null,
+        savedPaymentMethodId: authRes.savedCard?.paymentMethodId ?? null,
+        status: settled,
+        authorizedAt: saved ? null : now,
         expiresAt,
         pendingExpiresAt: null,
         rawPayload: authRes.raw ?? null,
@@ -198,7 +209,7 @@ export async function authorizePublicReservation(
           .update(reservations)
           .set({
             status: 'CONFIRMED',
-            depositStatus: 'AUTHORIZED',
+            depositStatus: settled,
             depositAmount: expectedAmount.toFixed(2),
             pendingExpiresAt: null,
             version: sql`${reservations.version} + 1`,
@@ -226,17 +237,21 @@ export async function authorizePublicReservation(
       targetType: 'RESERVATION',
       targetId: row.reservation.id,
       targetSummary: `${row.reservation.reservationCode} / ${row.reservation.guestName} (${row.reservation.pax})`,
-      details: `PayPal authorized $${expectedAmount.toFixed(2)} USD`,
+      details: saved
+        ? `Card saved; $${expectedAmount.toFixed(2)} USD will be held 3 days before the visit`
+        : `PayPal authorized $${expectedAmount.toFixed(2)} USD`,
     });
-    await writeActivityLog(tx, {
-      actorType: 'GUEST',
-      actorEmail: row.reservation.guestEmail,
-      actorName: row.reservation.guestName,
-      action: 'PAYMENT_AUTHORIZE',
-      targetType: 'PAYMENT',
-      targetId: payRow.id,
-      targetSummary: `${row.reservation.reservationCode} / $${expectedAmount.toFixed(2)} USD`,
-    });
+    if (!saved) {
+      await writeActivityLog(tx, {
+        actorType: 'GUEST',
+        actorEmail: row.reservation.guestEmail,
+        actorName: row.reservation.guestName,
+        action: 'PAYMENT_AUTHORIZE',
+        targetType: 'PAYMENT',
+        targetId: payRow.id,
+        targetSummary: `${row.reservation.reservationCode} / $${expectedAmount.toFixed(2)} USD`,
+      });
+    }
 
     await enqueueReservationEventNotifications(tx, deps.notifications, {
       reservation: updatedRes!,
@@ -251,6 +266,10 @@ export async function authorizePublicReservation(
     throw err;
   });
 
+  if (!updated && saved) {
+    // Nothing was held, so there is nothing to release.
+    throw new ConflictError('PAYMENT_TTL_EXPIRED', 'The payment window closed before confirmation. Nothing was charged. Please book again.');
+  }
   if (!updated) {
     // The hold ended while PayPal authorized: release the new card hold like a late authorization (3.2).
     await deps.db.transaction(async (tx) => {
@@ -301,9 +320,10 @@ export async function authorizePublicReservation(
   return {
     reservationCode: updated.reservationCode,
     status: 'CONFIRMED' as const,
-    depositStatus: 'AUTHORIZED' as const,
-    totalAuthorizedAmountUsd: expectedAmount,
-    depositExpiresAt: expiresAt.toISOString(),
+    depositStatus: settled,
+    totalAuthorizedAmountUsd: saved ? 0 : expectedAmount,
+    depositExpiresAt: expiresAt ? expiresAt.toISOString() : null,
+    depositHoldAt: saved ? savedCardHoldAt(updated.reservedDate).toISOString() : null,
   };
 }
 
@@ -355,11 +375,12 @@ export async function authorizeAdditionalPublicReservation(
     slotTime: r.slotTime.slice(0, 5),
     pax: r.pax,
     depositStatus: r.depositStatus,
-    totalAuthorizedAmountUsd: Number(pay.authorizedAmount),
+    totalAuthorizedAmountUsd: r.depositStatus === 'CARD_SAVED' ? 0 : Number(pay.authorizedAmount),
     depositExpiresAt: pay.expiresAt ? pay.expiresAt.toISOString() : null,
+    depositHoldAt: r.depositStatus === 'CARD_SAVED' ? savedCardHoldAt(r.reservedDate).toISOString() : null,
   });
 
-  if (incPay.status === 'AUTHORIZED') return confirmedResult(row.reservation, incPay);
+  if (incPay.status === 'AUTHORIZED' || incPay.status === 'CARD_SAVED') return confirmedResult(row.reservation, incPay);
 
   const now = deps.clock.now();
   const r = row.reservation;
@@ -421,15 +442,21 @@ export async function authorizeAdditionalPublicReservation(
     triggerOutboxImmediate(deps.notifications.outbox);
   };
 
+  // Stripe, new date before the hold window: the replacement only saves the card (policy 3.6).
+  const saved = authRes.authorizationId ? null : (authRes.savedCard ?? null);
+  const settled = saved ? ('CARD_SAVED' as const) : ('AUTHORIZED' as const);
+
   const expectedAmount = Number(incPay.authorizedAmount);
-  if (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01) {
+  if (!saved && (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01)) {
     await voidNewAuthorization();
     throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'Authorized amount/currency mismatch.');
   }
 
-  const expiresAt = authRes.expiresAt
-    ? new Date(authRes.expiresAt)
-    : new Date(now.getTime() + 29 * 86_400_000);
+  const expiresAt = saved
+    ? null
+    : authRes.expiresAt
+      ? new Date(authRes.expiresAt)
+      : new Date(now.getTime() + 29 * 86_400_000);
   const changes = (incPay.pendingChangesJson ?? {}) as {
     pax?: number;
     reservedDate?: string;
@@ -474,7 +501,7 @@ export async function authorizeAdditionalPublicReservation(
           reservedDate: nextDate,
           slotTime: nextSlotSec,
           ...(changes.notes !== undefined ? { notes: changes.notes } : {}),
-          depositStatus: 'AUTHORIZED',
+          depositStatus: settled,
           depositAmount: expectedAmount.toFixed(2),
           version: r.version + 1,
           updatedAt: now,
@@ -518,13 +545,21 @@ export async function authorizeAdditionalPublicReservation(
         });
       }
 
+      // A saved card that was waiting for its hold is replaced too (nothing to release at the provider).
+      await tx
+        .update(reservationPayments)
+        .set({ status: 'VOIDED', voidedAt: now, updatedAt: now })
+        .where(and(eq(reservationPayments.reservationId, r.id), eq(reservationPayments.status, 'CARD_SAVED')));
+
       // The TTL job may have expired the replacement order during the PayPal call: roll back, void the new hold.
       const [confirmedInc] = await tx
         .update(reservationPayments)
         .set({
-          authorizationId: authRes.authorizationId,
-          status: 'AUTHORIZED',
-          authorizedAt: now,
+          authorizationId: saved ? null : authRes.authorizationId,
+          savedCustomerId: authRes.savedCard?.customerId ?? null,
+          savedPaymentMethodId: authRes.savedCard?.paymentMethodId ?? null,
+          status: settled,
+          authorizedAt: saved ? null : now,
           expiresAt,
           pendingExpiresAt: null,
           rawPayload: authRes.raw ?? null,
@@ -555,7 +590,9 @@ export async function authorizeAdditionalPublicReservation(
             after: expectedAmount,
           },
         },
-        details: `Guest self-service modification with PayPal re-authorization $${expectedAmount.toFixed(2)} USD`,
+        details: saved
+          ? `Guest self-service modification; card saved again, $${expectedAmount.toFixed(2)} USD will be held 3 days before the visit`
+          : `Guest self-service modification with PayPal re-authorization $${expectedAmount.toFixed(2)} USD`,
       });
 
       await enqueueReservationEventNotifications(tx, deps.notifications, {
@@ -568,7 +605,8 @@ export async function authorizeAdditionalPublicReservation(
       return updatedRes;
     });
   } catch (err) {
-    await voidNewAuthorization();
+    // A saved card holds nothing; its order row is left for the TTL job.
+    if (!saved) await voidNewAuthorization();
     throw err;
   }
   triggerOutboxImmediate(deps.notifications.outbox);
@@ -1033,7 +1071,10 @@ export async function handleStripeWebhook(
           ['PAYMENT.AUTHORIZATION.CREATED', { id, supplementary_data: { related_ids: { order_id: id } } }],
           ['CHECKOUT.ORDER.APPROVED', { id }],
         ]
-      : payload.type === 'payment_intent.canceled'
+      : payload.type === 'setup_intent.succeeded'
+        ? // The card was saved but the browser never reported it: confirm the reservation it left open.
+          [['CHECKOUT.ORDER.APPROVED', { id }]]
+        : payload.type === 'payment_intent.canceled'
         ? [[pi.cancellation_reason === 'automatic' ? 'PAYMENT.AUTHORIZATION.EXPIRED' : 'PAYMENT.AUTHORIZATION.VOIDED', { id }]]
         : [];
   return processPaymentWebhook(deps, { provider: 'stripe', id: payload.id, type: payload.type, payload: payload as Record<string, unknown>, steps });
@@ -1108,7 +1149,7 @@ async function processPaymentWebhook(
           .where(
             and(
               eq(reservations.id, updated[0].reservationId),
-              sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.status = 'AUTHORIZED')`,
+              sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.status IN ('AUTHORIZED','CARD_SAVED'))`,
             ),
           );
         processed = true;

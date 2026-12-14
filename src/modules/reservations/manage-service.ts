@@ -31,6 +31,8 @@ import {
   calcReauthorizationAmountUsd,
   diffCalendarDays,
   type PaymentTestDeposit,
+  savedCardHoldAt,
+  savesCardFirst,
 } from '../payments/policy.js';
 import {
   addDaysYmd,
@@ -75,6 +77,10 @@ type LoadedReservation = NonNullable<Awaited<ReturnType<typeof findReservationWi
 const activeAuthorization = (payments: LoadedReservation['payments']) =>
   payments.find((p) => p.status === 'AUTHORIZED') ?? null;
 
+// Stripe card saved at booking and still waiting for its hold (payment-and-deposit-policy.md 3.6).
+const savedCardPayment = (payments: LoadedReservation['payments']) =>
+  activeAuthorization(payments) ? null : (payments.find((p) => p.status === 'CARD_SAVED') ?? null);
+
 const reservationSummary = (r: { reservationCode: string; guestName: string; pax: number }) =>
   `${r.reservationCode} / ${r.guestName} (${r.pax})`;
 
@@ -84,6 +90,7 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
   const cancelCutoffAt = new Date(r.reservedAt.getTime() - b.cancelCutoffMinutes * 60_000);
   const isConfirmed = r.status === 'CONFIRMED';
   const active = activeAuthorization(payments);
+  const savedCard = isConfirmed ? savedCardPayment(payments) : null;
   const totalAuthorizedAmountUsd = active ? Number(active.authorizedAmount) : 0;
   const todayKst = formatKstDate(now);
   const daysUntilVisit = diffCalendarDays(r.reservedDate, todayKst);
@@ -116,6 +123,8 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     depositStatus: r.depositStatus,
     totalAuthorizedAmountUsd,
     depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
+    depositHoldAt: savedCard ? savedCardHoldAt(r.reservedDate).toISOString() : null,
+    depositHoldAmountUsd: savedCard ? Number(savedCard.authorizedAmount) : null,
     payments: payments.map((p) => ({
       id: p.id,
       paymentKind: p.paymentKind,
@@ -234,21 +243,33 @@ export async function patchManageReservation(
 
     // payment-and-deposit-policy.md 3.4 / 4.2 / 5: deposit reauthorization (replacement) decision.
     const active = activeAuthorization(loaded.payments);
-    const currentAuthorizedUsd = active ? Number(active.authorizedAmount) : 0;
+    // A saved card needs no new checkout: its hold is placed later for whatever the deposit is then.
+    const savedCard = savedCardPayment(loaded.payments);
+    const currentAuthorizedUsd = active ? Number(active.authorizedAmount) : savedCard ? Number(savedCard.authorizedAmount) : 0;
+    const nextDepositUsd = calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd, r.guestEmail, deps.paymentTestDeposit);
     if (dateChanged && active && diffCalendarDays(r.reservedDate, formatKstDate(now)) <= 2) {
       throw new ConflictError(
         'MODIFY_RESTRICTED_PENALTY_WINDOW',
         'Date changes are not available within 2 days of a visit with a deposit hold. Please contact the restaurant.',
       );
     }
-    const paxReauth = nextPax > r.pax && calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > currentAuthorizedUsd;
+    const paxReauth = !savedCard && nextPax > r.pax && calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > currentAuthorizedUsd;
     // The hold must outlive the no-show window: the (newDate + 2d) auto-void (04:00 KST margin) runs before expiry.
     const dateReauth =
       dateChanged &&
       active?.expiresAt != null &&
       kstDateTimeToUtc(addDaysYmd(nextDate, 2), '04:00') > active.expiresAt;
-    const reauthorizationReason: ReauthorizationReason | null =
-      paxReauth && dateReauth ? 'BOTH' : paxReauth ? 'PAX_INCREASE' : dateReauth ? 'DATE_EXPIRY' : null;
+    // The hold on the saved card was refused: any request from the manage page opens a new checkout (policy 3.6).
+    const retryDeposit = r.depositStatus === 'AUTH_FAILED' && !active && nextDepositUsd > 0;
+    const reauthorizationReason: ReauthorizationReason | null = retryDeposit
+      ? 'DEPOSIT_RETRY'
+      : paxReauth && dateReauth
+        ? 'BOTH'
+        : paxReauth
+          ? 'PAX_INCREASE'
+          : dateReauth
+            ? 'DATE_EXPIRY'
+            : null;
     if (reauthorizationReason && emailChanged) {
       throw new ValidationError(
         'Please change your email separately from changes that require a new deposit authorization.',
@@ -297,7 +318,7 @@ export async function patchManageReservation(
         branch: b,
         reauthorizationReason,
         currentAuthorizedUsd,
-        newDepositAmountUsd: calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd, r.guestEmail, deps.paymentTestDeposit),
+        newDepositAmountUsd: nextDepositUsd,
         pendingChanges: {
           reservedDate: nextDate,
           slotTime: toHHMM(nextSlotSec),
@@ -316,6 +337,7 @@ export async function patchManageReservation(
         pax: nextPax,
         notes: nextNotes,
         guestEmail: emailChanged ? normalizedNewEmail : r.guestEmail,
+        ...(savedCard ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
         manageTokenVersion: nextTokenVersion,
         version: r.version + 1,
         updatedAt: now,
@@ -328,6 +350,13 @@ export async function patchManageReservation(
         'VERSION_CONFLICT',
         'Reservation was modified by another request. Please reload and try again.',
       );
+    }
+
+    if (savedCard && nextDepositUsd !== Number(savedCard.authorizedAmount)) {
+      await tx
+        .update(reservationPayments)
+        .set({ authorizedAmount: nextDepositUsd.toFixed(2), updatedAt: now })
+        .where(and(eq(reservationPayments.id, savedCard.id), eq(reservationPayments.status, 'CARD_SAVED')));
     }
 
     if (emailChanged || nonEmailChanged) {
@@ -365,7 +394,14 @@ export async function patchManageReservation(
       });
     }
 
-    const detail = buildManageDetail({ ...loaded, reservation: updated }, now);
+    const detail = buildManageDetail(
+      {
+        ...loaded,
+        reservation: updated,
+        payments: loaded.payments.map((p) => (p.id === savedCard?.id ? { ...p, authorizedAmount: nextDepositUsd.toFixed(2) } : p)),
+      },
+      now,
+    );
     const newManageToken = emailChanged
       ? issueManageToken(deps.manageTokenSecret, updated.id, updated.manageTokenVersion)
       : null;
@@ -443,9 +479,11 @@ async function createReauthorizationOrder(
   if (!deps.payment) {
     throw new DomainError(502, 'PAYMENT_PROVIDER_ERROR', 'Payment provider is not configured.');
   }
+  const saveCardOnly = savesCardFirst(provider, plan.pendingChanges.reservedDate, now);
   let order: Awaited<ReturnType<PaymentProviderPort['createOrder']>>;
   try {
     order = await deps.payment.createOrder({
+      saveCardOnly,
       provider,
       amountUsd: newDepositAmountUsd,
       referenceId: r.reservationCode,
@@ -490,7 +528,7 @@ async function createReauthorizationOrder(
     newDepositAmountUsd,
     paymentExpiresAt: paymentExpiresAt.toISOString(),
     pendingChanges: plan.pendingChanges,
-    ...checkout(provider, order, newDepositAmountUsd.toFixed(2)),
+    ...checkout(provider, order, newDepositAmountUsd.toFixed(2), saveCardOnly ? savedCardHoldAt(plan.pendingChanges.reservedDate) : null),
   };
 }
 

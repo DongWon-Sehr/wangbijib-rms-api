@@ -644,7 +644,7 @@ export async function changeAdminReservationStatus(
     } else if (
       body.depositAction &&
       body.status !== 'CONFIRMED' &&
-      !['NA', 'PENDING', 'AUTHORIZED'].includes(existing.depositStatus)
+      !['NA', 'PENDING', 'AUTHORIZED', 'CARD_SAVED', 'AUTH_FAILED'].includes(existing.depositStatus)
     ) {
       throw new ConflictError('CONFLICT', `Deposit is already ${existing.depositStatus}.`, {
         reason: 'INVALID_DEPOSIT_STATE',
@@ -785,8 +785,9 @@ export async function transferAdminReservation(
     const nextSlotSql = body.slotTime ? `${body.slotTime}:00` : existing.slotTime;
     const nextPax = body.pax ?? existing.pax;
 
-    const activePayment =
-      existing.depositStatus === 'AUTHORIZED' ? await findActiveAuthorizedPayment(tx, existing.id) : null;
+    // A saved card waiting for its hold (CARD_SAVED) moves with the reservation like a hold does.
+    const carriesDeposit = existing.depositStatus === 'AUTHORIZED' || existing.depositStatus === 'CARD_SAVED';
+    const activePayment = carriesDeposit ? await findActiveAuthorizedPayment(tx, existing.id, existing.depositStatus as 'AUTHORIZED' | 'CARD_SAVED') : null;
     assertWithinAuthorizationValidity(activePayment, nextDate);
 
     await acquireAdvisoryLocks(tx, [
@@ -823,8 +824,8 @@ export async function transferAdminReservation(
           internalNotes: existing.internalNotes,
           privateNotes: existing.privateNotes,
           status: 'CONFIRMED',
-          depositStatus: existing.depositStatus === 'AUTHORIZED' ? 'AUTHORIZED' : 'NA',
-          depositAmount: existing.depositStatus === 'AUTHORIZED' ? existing.depositAmount : '0',
+          depositStatus: carriesDeposit ? existing.depositStatus : 'NA',
+          depositAmount: carriesDeposit ? existing.depositAmount : '0',
           createdByAdminId: principal.id,
           policyVersion: existing.policyVersion,
           policyAgreedAt: existing.policyAgreedAt,
@@ -846,7 +847,7 @@ export async function transferAdminReservation(
         cancelReason: 'BRANCH_TRANSFER',
         cancelledAt: now,
         depositStatus:
-          existing.depositStatus === 'AUTHORIZED' ? 'TRANSFERRED' : existing.depositStatus,
+          carriesDeposit ? 'TRANSFERRED' : existing.depositStatus,
         transferredToReservationId: created.id,
         version: existing.version + 1,
         updatedAt: now,
