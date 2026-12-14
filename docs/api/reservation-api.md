@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.62
-**최근작성일:** 2026.12.14 16:41:38
+**버전:** Draft 0.63
+**최근작성일:** 2026.12.14 17:41:31
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -486,7 +486,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
   - **재가승인 판정 범위:** 인원 재가승인은 **인원 증가** (`newPax > pax`)이면서 `calcDeposit(newPax) > 현재 활성 가승인액`일 때만 발생한다(활성 가승인이 없는 예약은 `0`으로 계산 — 보증금 없이 등록된 9인+ 예약의 증원도 첫 가승인 필요). 인원 축소·동일 인원 요청(`notes`·이메일만 변경 포함)은 기존 9인+ 예약도 즉시 반영한다.
   - **이메일 동시 변경 제한:** 재가승인이 필요한 요청에 `guestEmail` 변경을 함께 보내면 `400 VALIDATION_ERROR`(`details.field = "guestEmail"`)를 반환한다(이메일은 별도 요청으로 변경).
   - **재가승인 사유 (`reauthorizationReason`):** `requiresAdditionalDeposit: true` 응답에 `"PAX_INCREASE"`(보증금 구간 상승만) \| `"DATE_EXPIRY"`(만료 범위 초과만) \| `"BOTH"`(둘 다 — 재가승인 1회로 함께 처리) \| `"DEPOSIT_RETRY"`(`depositStatus === "AUTH_FAILED"` — 저장 카드 가승인이 거절되어 카드를 다시 받는 경우, 변경 내용이 없어도 반환)를 반환한다.
-  - **Stripe 카드 저장 방식 (2026.12.14, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절):** Stripe 주문의 방문일이 가승인 시작 시각(방문 3일 전 12:00 KST)보다 멀면 `stripe.holdAt`(ISO 시각)이 채워지고 `stripe.paymentIntentId`·`clientSecret` 은 SetupIntent(`seti_…`)의 값이다. 브라우저는 카드 저장으로 확인하고 같은 확정 API 를 호출한다. 확정 응답(`authorize`, `authorize-additional`)은 `depositStatus = "CARD_SAVED"`, `totalAuthorizedAmountUsd = 0`, `depositExpiresAt = null`, `depositHoldAt`(가승인 예정 시각)을 반환한다. 관리 조회(`GET /public/manage/:token`)는 `CARD_SAVED` 일 때 `depositHoldAt`·`depositHoldAmountUsd` 를 채우고 `cancellationPreview` 는 `null` 이다. `CARD_SAVED` 상태의 증원·날짜 변경은 재가승인 없이 반영된다(`requiresAdditionalDeposit: false`). `depositStatus` 에는 `CARD_SAVED`·`AUTH_FAILED` 값이 추가됐다.
+  - **Stripe 카드 저장 방식 (2026.12.14, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절):** Stripe 주문의 방문일이 가승인 시작 시각(방문 3일 전 12:00 KST)보다 멀면 `stripe.holdAt`(ISO 시각)이 채워지고 `stripe.paymentIntentId`·`clientSecret` 은 SetupIntent(`seti_…`)의 값이다. 브라우저는 카드 저장으로 확인하고 같은 확정 API 를 호출한다. 확정 응답(`authorize`, `authorize-additional`)은 `depositStatus = "CARD_SAVED"`, `totalAuthorizedAmountUsd = 0`, `depositExpiresAt = null`, `depositHoldAt`(가승인 예정 시각)을 반환한다. 관리 조회(`GET /public/manage/:token`)는 `CARD_SAVED` 일 때 `depositHoldAt`·`depositHoldAmountUsd` 를 채우고 `cancellationPreview` 는 `null` 이다. `CARD_SAVED` 상태의 증원·날짜 변경은 재가승인 없이 반영된다(`requiresAdditionalDeposit: false`). `depositStatus` 에는 `CARD_SAVED`·`AUTH_FAILED` 값이 추가됐다. 가승인 실패(`AUTH_FAILED`) 상태의 관리 상세에는 `depositRetryDeadline`(방문 2일 전 00:00 KST)이 채워지며, 그때까지 재결제가 없으면 예약이 자동 취소된다.
   - **동일 구간 / 기가승인 한도 내 증원 (`calcDeposit(newPax) <= 현재 활성 가승인 금액`, 날짜 만료 범위 내):** 재가승인 없이 즉시 변경 확정 (`requiresAdditionalDeposit: false`).
   - **인원 축소 (`9인+ 구간 내 축소` 및 `9인+ → 8인 이하 축소` 모두, D-3 이전·D-2 이후 공통):** **보증금 감액 없음, 자동 `Void` 없음.** 원래 가승인 금액과 `depositStatus = "AUTHORIZED"`를 그대로 유지한 채 `pax` 등 변경사항만 즉시 반영한다(`requiresAdditionalDeposit: false`). 정상 방문 시 원래 가승인 전체 `Void`, 늦은 취소·노쇼 시 원래 가승인액 기준 50%/100% 승인.
 
@@ -1681,7 +1681,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 8.1.1 자동 메일 템플릿 (`/api/v1/admin/system-mail-templates/...`)
 
-자동 발송 메일 11종(`DEPOSIT_AUTH_FAILED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고 `isActive` 로 켜고 끌 수 있으며(꺼진 자동 메일은 발송하지 않음), 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
+자동 발송 메일 12종(`DEPOSIT_AUTH_FAILED`·`DEPOSIT_HOLD_PLACED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고 `isActive` 로 켜고 끌 수 있으며(꺼진 자동 메일은 발송하지 않음), 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|

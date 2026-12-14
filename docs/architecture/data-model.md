@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.42
-**최근작성일:** 2026.12.14 16:41:38
+**버전:** Draft 0.43
+**최근작성일:** 2026.12.14 17:41:31
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -200,7 +200,7 @@ erDiagram
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 낙관적 락(Optimistic Locking) 버전 — 동시 수정/상태 변경 충돌 방지 |
 | `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·보증금 정책 버전 (예: `"2026-12-v1"`; 관리자 생성 예약은 `NULL`) |
 | `policy_agreed_at` | `TIMESTAMPTZ` | `NULL` | 고객 정책 동의 시각 |
-| `cancel_reason` | `TEXT` | `NULL` | 예약 취소 사유 (고객 셀프 취소 또는 관리자 취소 시 기록). 관리자 지점 이동의 원래 예약은 예약어 `'BRANCH_TRANSFER'`(취소율 분자·분모 제외) |
+| `cancel_reason` | `TEXT` | `NULL` | 예약 취소 사유 (고객 셀프 취소 또는 관리자 취소 시 기록). 관리자 지점 이동의 원래 예약은 예약어 `'BRANCH_TRANSFER'`(취소율 분자·분모 제외). 보증금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소한 예약은 `'DEPOSIT_AUTH_FAILED'` |
 | `transferred_from_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 생성된 새 예약에서 원래 예약을 가리킴 (그 외 `NULL`) |
 | `transferred_to_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 취소된 원래 예약에서 새 예약을 가리킴 (그 외 `NULL`) |
 | `cancelled_at` | `TIMESTAMPTZ` | `NULL` | 예약 취소 처리 시각 |
@@ -322,7 +322,7 @@ erDiagram
 
 #### `mail_templates` — 직원 수동 메일 템플릿
 
-자동 발송 메일 11종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제하지 않는다. `is_active = false` 면 그 자동 메일을 발송하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
+자동 발송 메일 12종(`DEPOSIT_HOLD_PLACED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제하지 않는다. `is_active = false` 면 그 자동 메일을 발송하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|

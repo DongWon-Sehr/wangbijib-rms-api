@@ -28,6 +28,7 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { normalizeGuestEmail } from '../reservations/policy.js';
 import { assertNoOtherActiveReservation, customerLockKeys } from '../reservations/repo.js';
+import { savedCardHoldAt } from '../payments/policy.js';
 import { toHHMM } from '../slots/policy.js';
 import {
   enqueueOutboxJob,
@@ -126,6 +127,8 @@ export async function enqueueReservationEventNotifications(
       branchGoogleLink: branch.googleMapLink,
       depositAmountUsd: Number(reservation.depositAmount),
       depositStatus: reservation.depositStatus,
+      depositHoldAt: savedCardHoldAt(reservation.reservedDate),
+      cancelReason: reservation.cancelReason,
       ...(input.penaltyRate !== undefined ? { penaltyRate: input.penaltyRate } : {}),
       ...(input.penaltyAmountUsd !== undefined ? { penaltyAmountUsd: input.penaltyAmountUsd } : {}),
       ...(input.releaseAmountUsd !== undefined ? { releaseAmountUsd: input.releaseAmountUsd } : {}),
@@ -744,6 +747,7 @@ export async function correctEmailAndResend(
     branchGoogleLink: row.branch.googleMapLink,
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
+    depositHoldAt: savedCardHoldAt(row.reservation.reservedDate),
     manageUrl,
     logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,
@@ -873,6 +877,7 @@ export async function sendManualTemplateEmail(
     branchGoogleLink: row.branch.googleMapLink,
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
+    depositHoldAt: savedCardHoldAt(row.reservation.reservedDate),
     manageUrl,
     logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,

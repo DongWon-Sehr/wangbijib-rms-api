@@ -113,6 +113,20 @@
       "when": 1797233758558,
       "tag": "0015_saved_card_deposit",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797236716721,
+      "tag": "0016_deposit_auth_failed_deadline",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797237610889,
+      "tag": "0017_mail_deposit_notice",
+      "breakpoints": true
     }
   ]
 }

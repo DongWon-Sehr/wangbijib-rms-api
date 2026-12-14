@@ -49,6 +49,12 @@ export function savedCardHoldAt(reservedDateKst: string): Date {
   return kstDateTimeToUtc(addDaysYmd(reservedDateKst, -3), '12:00:00');
 }
 
+// A refused saved-card hold can be paid again until free cancellation ends (D-3 23:59 KST); from D-2 00:00 KST the
+// reservation is cancelled, since no penalty could be charged from then on (payment-and-deposit-policy.md 3.6).
+export function depositRetryDeadline(reservedDateKst: string): Date {
+  return kstDateTimeToUtc(addDaysYmd(reservedDateKst, -2), '00:00:00');
+}
+
 export function savesCardFirst(provider: 'paypal' | 'stripe', reservedDateKst: string, now: Date): boolean {
   return provider === 'stripe' && now.getTime() < savedCardHoldAt(reservedDateKst).getTime();
 }

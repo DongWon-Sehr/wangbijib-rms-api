@@ -9,7 +9,7 @@ import { writeActivityLog } from '../audit/activity-log.js';
 import { processOutboxBatch, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
 import { enqueueReservationEventNotifications, type NotificationRuntimeConfig } from '../notifications/service.js';
 import { enqueueDepositVoid } from './deposit-actions.js';
-import { savedCardHoldAt } from './policy.js';
+import { depositRetryDeadline, savedCardHoldAt } from './policy.js';
 
 // Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past the payment TTL (PAYMENT_TTL_MS, set at creation).
 export async function expirePendingPaymentsJob(
@@ -155,7 +155,7 @@ export async function holdSavedCardsJob(
   clock: ClockPort,
   payment: PaymentProviderPort,
   notifications: NotificationRuntimeConfig,
-): Promise<{ held: number; failed: number; dropped: number }> {
+): Promise<{ held: number; failed: number; dropped: number; cancelled: number }> {
   const now = clock.now();
 
   // Cancelled, no-show, expired: nothing was ever held, so there is nothing to release at the provider.
@@ -229,7 +229,7 @@ export async function holdSavedCardsJob(
           targetType: 'PAYMENT',
           targetId: p.id,
           targetSummary: `${r.reservationCode} / $${amountUsd.toFixed(2)} USD`,
-          details: 'Hold on the saved card was refused; guest asked to pay again from the manage link',
+          details: 'Hold on the saved card was refused; guest asked to pay again before free cancellation ends',
         });
         if (res) {
           await enqueueReservationEventNotifications(tx, notifications, {
@@ -238,7 +238,7 @@ export async function holdSavedCardsJob(
             emailTemplate: 'DEPOSIT_AUTH_FAILED',
             telegramTag: '[보증금]',
             telegramTargets: ['BRANCH', 'HQ'],
-            extraTelegramLine: '저장된 카드로 가승인하지 못했습니다. 고객에게 다시 결제해 달라는 메일을 보냈습니다.',
+            extraTelegramLine: '저장된 카드로 가승인하지 못했습니다. 고객에게 다시 결제해 달라는 메일을 보냈습니다. 방문 3일 전 23:59까지 재결제가 없으면 자동 취소됩니다.',
           });
         }
         return res ?? null;
@@ -261,10 +261,12 @@ export async function holdSavedCardsJob(
         .where(and(eq(reservationPayments.id, p.id), eq(reservationPayments.status, 'CARD_SAVED')))
         .returning({ id: reservationPayments.id });
       if (!pay) return false;
-      await tx
+      const [res] = await tx
         .update(reservations)
         .set({ depositStatus: 'AUTHORIZED', updatedAt: now })
-        .where(eq(reservations.id, r.id));
+        .where(eq(reservations.id, r.id))
+        .returning();
+      if (res) await enqueueReservationEventNotifications(tx, notifications, { reservation: res, branch: row.branch, emailTemplate: 'DEPOSIT_HOLD_PLACED' });
       await writeActivityLog(tx, {
         actorType: 'SYSTEM',
         action: 'PAYMENT_AUTHORIZE',
@@ -289,7 +291,54 @@ export async function holdSavedCardsJob(
     });
   }
 
-  if (failed > 0) triggerOutboxImmediate(notifications.outbox);
+  // Hold refused and not paid again by the end of the free-cancellation period: cancel, free of charge.
+  const unpaid = await db
+    .select({ reservation: reservations, branch: branches })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(and(eq(reservations.status, 'CONFIRMED'), eq(reservations.depositStatus, 'AUTH_FAILED')));
+  let cancelled = 0;
+  for (const { reservation: r, branch } of unpaid) {
+    if (depositRetryDeadline(r.reservedDate).getTime() > now.getTime()) continue;
+    const done = await db.transaction(async (tx) => {
+      const [res] = await tx
+        .update(reservations)
+        .set({ status: 'CANCELLED', cancelReason: 'DEPOSIT_AUTH_FAILED', cancelledAt: now, version: r.version + 1, updatedAt: now })
+        .where(and(eq(reservations.id, r.id), eq(reservations.status, 'CONFIRMED'), eq(reservations.depositStatus, 'AUTH_FAILED')))
+        .returning();
+      if (!res) return false;
+      // A checkout the guest opened but never finished must not confirm a cancelled reservation.
+      await tx
+        .update(reservationPayments)
+        .set({ status: 'EXPIRED', updatedAt: now })
+        .where(and(eq(reservationPayments.reservationId, r.id), eq(reservationPayments.status, 'CREATED')));
+      await writeActivityLog(tx, {
+        actorType: 'SYSTEM',
+        action: 'RESERVATION_CANCEL',
+        targetType: 'RESERVATION',
+        targetId: r.id,
+        targetSummary: `${r.reservationCode} / ${r.guestName} (${r.pax})`,
+        changes: { status: { before: 'CONFIRMED', after: 'CANCELLED' } },
+        details: 'Deposit hold was refused and not paid again before free cancellation ended',
+      });
+      await enqueueReservationEventNotifications(tx, notifications, {
+        reservation: res,
+        branch,
+        emailTemplate: 'BOOKING_CANCELLED',
+        telegramTag: '[취소]',
+        extraTelegramLine: '보증금 가승인 실패 후 기한(방문 3일 전 23:59)까지 재결제가 없어 자동 취소했습니다.',
+        penaltyRate: 0,
+        penaltyAmountUsd: 0,
+        releaseAmountUsd: 0,
+      });
+      return true;
+    });
+    if (!done) continue;
+    cancelled += 1;
+    notifications.outbox.eventBus.emit({ type: 'PAYMENT_CHANGED', branchId: r.branchId, reservationId: r.id, occurredAt: now.toISOString() });
+  }
+
+  if (held > 0 || failed > 0 || cancelled > 0) triggerOutboxImmediate(notifications.outbox);
   if (outage) throw outage;
-  return { held, failed, dropped: droppedIds.length };
+  return { held, failed, dropped: droppedIds.length, cancelled };
 }
