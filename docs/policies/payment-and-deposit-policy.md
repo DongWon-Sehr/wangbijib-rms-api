@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.14 08:33:50  
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.14 09:09:19  
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -371,5 +371,6 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
   - `reservations.deposit_status`: 보증금이 있던 레거시 예약(레거시 `deposit_status` `confirm` 또는 `refund`)은 `'VOIDED'`, `n/a`·공란은 `'NA'`, 레거시 `pending`(결제 이력 없음)도 `'NA'`.
   - `reservation_payments`: `confirm`/`refund` 건에만 레거시 행 1건(`provider = 'legacy_squarespace'`)을 만든다 — `status = 'VOIDED'`, `authorized_amount` = 파싱한 레거시 `deposit_amount`, `captured_amount`·`refunded_amount`·`paypal_fee`·`net_amount`는 `NULL`, `penalty_rate = 0`.
   - 레거시 승인·환불 데이터는 이관하지 않는다(레거시 `deposit_paid_at`·`deposit_refund_at`은 채워진 적이 없음). 레거시 노쇼는 직원 메모(`notes`/`internal_notes`)에만 남아 있으므로 위약금 데이터도 이관하지 않는다.
+  - **신규 시스템에서의 동작:** 이관 예약은 `deposit_status` 가 `AUTHORIZED` 가 아니므로 PayPal 처리 대상이 아니다 — 고객·관리자 취소, 노쇼, 방문 2일 뒤 자동 해제(`PAYMENT_AUTO_VOID`) 모두 PayPal 호출·보증금 메일(`DEPOSIT_*`)·`[보증금]` 텔레그램·활동 로그를 만들지 않는다. Squarespace로 받은 보증금의 환불·위약금은 알림 없이 직원이 기존 화면에서 직접 처리한다(위 전환기 원칙). 취소 메일에도 보증금 문구를 넣지 않는다([notification-and-template-policy.md](notification-and-template-policy.md) 취소 시 보증금 안내 규칙 — 구현 예정. 현재 구현은 이관 금액이 0보다 크면 "가승인 $0 해제" 문구가 들어간다).
   - **통계 제외:** 레거시 행은 `CAPTURED`가 아니므로 보증금 승인·정산 합계(4.4절)에 자연히 포함되지 않으며, 통계는 `provider = 'legacy_squarespace'` 행을 제외한다.
   - **사전 검토:** 이관 dry-run 리포트는 `deposit_amount` 분포를 출력하고, 원화로 보이는 값(예: `>= 1000`)을 수동 검토 대상으로 표시한 뒤 이관한다.
