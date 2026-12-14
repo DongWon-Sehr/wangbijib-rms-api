@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.33
-**최근작성일:** 2026.12.14 16:41:38
+**버전:** Draft 0.34
+**최근작성일:** 2026.12.14 18:23:10
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -13,7 +13,7 @@
 ## 1. 외부 심사 · 인증 연동
 
 - [x] **메일 로고 주소 (2026.12.14)** — api 서버 `.env` 의 `API_BASE_URL`(필수, `/api/v1` 포함 — dev `https://dev-api.…/api/v1`, prod `https://api.…/api/v1`, 콘솔·예약 사이트의 `VITE_API_BASE_URL` 과 같은 값). dev·prod 설정 완료.
-- [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 보증금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`, `setup_intent.succeeded`) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증
+- [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 보증금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`, `setup_intent.succeeded` (Stripe 제한 키를 쓰면 `Customers`·`SetupIntents`·`PaymentIntents` Write 권한 필요)) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증
 - [x] **PayPal Business 계정 확인 및 앱 생성** *(2026.12.02 완료)*
   - 기존 실운영 비즈니스 계정 확인 (KYC 제한 없음, 기존 연동 앱 유지)
   - `웹사이트 기본 설정` → `PayPal 계정 선택사항(PayPal account optional)`: **켬(On)** 확인

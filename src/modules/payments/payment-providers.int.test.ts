@@ -244,7 +244,15 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(confirmMail[0]!.html).toContain('Nothing is held on your card today');
     expect(confirmMail[0]!.html).toContain('Dec 17, 2026, 12:00 PM (Korea time)');
     expect(confirmMail[0]!.html).toContain('cancelled automatically');
-    await authorize(near.reservationCode, near.stripe.paymentIntentId);
+    // The browser and the provider's webhook confirm the same order at once: both succeed, the hold stays, one mail.
+    const both = await Promise.all([
+      authorize(near.reservationCode, near.stripe.paymentIntentId),
+      authorize(near.reservationCode, near.stripe.paymentIntentId),
+    ]);
+    expect(both.map((r) => r.json().data?.depositStatus)).toEqual(['AUTHORIZED', 'AUTHORIZED']);
+    const raced = await state(near.reservationCode);
+    expect(raced.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'AUTHORIZED' });
+    expect(raced.pays[0]).toMatchObject({ status: 'AUTHORIZED' });
     const heldAtBooking = await mailsOf(near.reservationCode, 'BOOKING_CONFIRMED');
     expect(heldAtBooking).toHaveLength(1);
     expect(heldAtBooking[0]!.html).not.toContain('Nothing is held');
@@ -279,8 +287,12 @@ describe('payment providers: console switch with connection check, guest choice,
     await authorize(cancelledLater.reservationCode, cancelledLater.stripe.paymentIntentId);
     await db.update(reservations).set({ status: 'CANCELLED' }).where(eq(reservations.reservationCode, cancelledLater.reservationCode));
     clock.set('2026-12-18T03:00:00Z');
+    // A key without permission is not a refused card: nothing changes for the guest and the batch alert fires.
+    pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (403): more_permissions_required', 403, true);
+    await expect(job()).rejects.toThrow('403');
+    expect((await state(second.reservationCode)).r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CARD_SAVED' });
     pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (402): card_declined', 402, true);
-    expect(await job()).toEqual({ held: 0, failed: 1, dropped: 1, cancelled: 0 });
+    expect(await job()).toEqual({ held: 0, failed: 1, dropped: 0, cancelled: 0 });
     expect((await state(cancelledLater.reservationCode)).pays[0]).toMatchObject({ status: 'VOIDED' });
     s = await state(second.reservationCode);
     expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'AUTH_FAILED' });

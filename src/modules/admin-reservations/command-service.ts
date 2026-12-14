@@ -76,6 +76,7 @@ async function notifyReservation(
 
 function triggerOutbox(cfg: NotificationRuntimeConfig | undefined): void {
   if (cfg) triggerOutboxImmediate(cfg.outbox);
+  cfg?.holdSavedCardsNow?.();
 }
 
 function assertOverbookingReason(allowOverbooking: boolean, reason?: string | null): void {
