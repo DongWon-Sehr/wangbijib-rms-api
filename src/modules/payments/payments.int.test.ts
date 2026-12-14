@@ -25,6 +25,7 @@ import {
   slotDefaults,
 } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
+import { ExternalProviderError } from '../../ports/email.port.js';
 import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { createAdminSession } from '../auth/session.js';
 import { processOutboxBatch } from '../notifications/outbox.js';
@@ -237,6 +238,21 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(
       slotsRes.json().data[0].slots.find((sl: { slotTime: string }) => sl.slotTime === '18:00').bookedTeams,
     ).toBe(1);
+
+    // 1c. The provider refuses (e.g. no card on the order) -> 422, not 500; a later attempt still works.
+    const realAuthorize = paymentAdapter.authorizeOrder;
+    paymentAdapter.authorizeOrder = async () => {
+      throw new ExternalProviderError('not authorized', 422, true);
+    };
+    const refused = await app.inject({
+      method: 'POST',
+      url: `/api/v1/public/reservations/${created.reservationCode}/paypal/authorize`,
+      headers: { 'idempotency-key': randomUUID() },
+      payload: { orderId: created.paypal.orderId },
+    });
+    paymentAdapter.authorizeOrder = realAuthorize;
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json().error.code).toBe('PAYMENT_AUTHORIZATION_FAILED');
 
     // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED
     const authRes = await app.inject({
