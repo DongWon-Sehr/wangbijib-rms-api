@@ -1,4 +1,4 @@
-# prod VM (/opt/wangbijib). Selected by COMPOSE_FILE=compose.prod.yml in /opt/wangbijib/.env (infrastructure.md 4.4).
+# prod VM. Selected by COMPOSE_FILE=compose.prod.yml in the server .env (infrastructure.md 4.4).
 x-logging: &logging
   driver: json-file
   options:

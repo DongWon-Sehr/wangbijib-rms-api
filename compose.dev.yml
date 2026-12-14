@@ -1,4 +1,4 @@
-# dev VM (/opt/wangbijib). Selected by COMPOSE_FILE=compose.dev.yml in /opt/wangbijib/.env (infrastructure.md 4.4).
+# dev VM. Selected by COMPOSE_FILE=compose.dev.yml in the server .env (infrastructure.md 4.4).
 x-logging: &logging
   driver: json-file
   options:

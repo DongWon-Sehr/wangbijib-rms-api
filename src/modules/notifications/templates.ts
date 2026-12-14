@@ -168,13 +168,13 @@ const LABELS = {
 } as const;
 
 let mailAssetOrigin: string | undefined;
-/** Set once at startup (API_PUBLIC_URL): mails then load the logo from this API instead of the booking site. */
+/** Set once at startup (API_BASE_URL, incl. /api/v1): mails then load the logo from this API instead of the booking site. */
 export function setMailAssetOrigin(origin: string | undefined): void {
   mailAssetOrigin = origin?.replace(/\/$/, '');
 }
 
 // Email clients fetch the logo remotely (alt text covers blocked images). The API serves it (assets/brand,
-// GET /assets/brand/wangbijib-logo.png); without API_PUBLIC_URL mails use the booking app's copy (public/brand).
+// GET /api/v1/assets/brand/wangbijib-logo.png); without API_BASE_URL mails use the booking app's copy (public/brand).
 export function brandLogoUrl(bookingOrigin: string): string {
   return mailAssetOrigin
     ? `${mailAssetOrigin}/assets/brand/wangbijib-logo.png`

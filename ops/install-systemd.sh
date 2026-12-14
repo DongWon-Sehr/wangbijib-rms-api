@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: sudo /opt/wangbijib/ops/install-systemd.sh --env prod|dev
+# Usage: sudo <deploy dir>/ops/install-systemd.sh --env prod|dev
 # Installs/updates ops/systemd units and enables the timers: host check (prod·dev), backup (prod only).
 # Manual on purpose: the deploy job only copies ops/, it never installs or starts units. Re-run after unit changes.
 set -euo pipefail

@@ -6,19 +6,22 @@ const bool = z
 
 const optional = z.string().optional().transform((v) => (v ? v : undefined));
 
+// No defaults here: .env (or the container environment) is the only source of settings. .env.example lists every
+// key; the `optional` ones may be left empty (feature off).
 const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  NODE_ENV: z.enum(['development', 'production', 'test']),
   APP_ENV: z.enum(['local', 'dev', 'prod']),
-  PORT: z.coerce.number().int().positive().default(3000),
-  TZ: z.string().default('Asia/Seoul'),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  TRUST_PROXY: bool.default(false),
+  PORT: z.coerce.number().int().positive(),
+  TZ: z.string().min(1),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']),
+  TRUST_PROXY: bool,
   APP_SECRET: z.string().min(32),
   MANAGE_TOKEN_SECRET: z.string().min(32),
 
   BOOKING_ORIGIN: z.url(),
-  // Where mail clients fetch the brand logo from; unset = the booking site's copy.
-  API_PUBLIC_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
+  // This API's public base URL incl. /api/v1 (same value as the apps' VITE_API_BASE_URL). Mail clients fetch the
+  // brand logo from it; unset = the booking site's copy.
+  API_BASE_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
   CONSOLE_ORIGIN: z.url(),
   COOKIE_DOMAIN: z.string().min(1),
   SESSION_COOKIE_NAME: z.string().min(1),
@@ -33,7 +36,7 @@ const envSchema = z.object({
   KAKAO_CLIENT_SECRET: optional,
   KAKAO_REDIRECT_URI: optional,
 
-  PAYPAL_ENV: z.enum(['sandbox', 'live']).default('sandbox'),
+  PAYPAL_ENV: z.enum(['sandbox', 'live']),
   PAYPAL_CLIENT_ID: optional,
   PAYPAL_CLIENT_SECRET: optional,
   PAYPAL_WEBHOOK_ID: optional,
@@ -45,13 +48,13 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)),
-  PAYMENT_TEST_DEPOSIT_USD: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().positive().default(2)),
+  PAYMENT_TEST_DEPOSIT_USD: z.coerce.number().positive(),
 
   EMAIL_API_KEY: optional,
   EMAIL_FROM: z.string().min(1),
   EMAIL_REPLY_TO: z.email(),
   EMAIL_WEBHOOK_SECRET: optional,
-  EMAIL_DRY_RUN: bool.default(true),
+  EMAIL_DRY_RUN: bool,
 
   TURNSTILE_SECRET_KEY: optional,
   TELEGRAM_BOT_TOKEN: optional,
@@ -59,7 +62,7 @@ const envSchema = z.object({
   DATA_GO_KR_SERVICE_KEY: optional,
 
   // QA/E2E only: enables POST /api/v1/admin/auth/dev-login. Rejected unless APP_ENV=local.
-  DEV_LOGIN_ENABLED: bool.default(false),
+  DEV_LOGIN_ENABLED: bool,
 });
 
 export type Env = z.infer<typeof envSchema>;
