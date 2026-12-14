@@ -18,6 +18,7 @@ import {
 import { parseManageToken, verifyManageToken } from '../../infra/http/manage-token.js';
 import { PAYMENT_TTL_MINUTES } from '../../config/constants.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { ExternalProviderError } from '../../ports/email.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import { assertSlotBookable } from '../reservations/policy.js';
@@ -143,10 +144,15 @@ export async function authorizePublicReservation(
     );
   }
 
-  const authRes = await deps.payment.authorizeOrder({
-    orderId: input.orderId,
-    requestId: `auth:${payRow.id}`,
-  });
+  const authRes = await deps.payment
+    .authorizeOrder({ orderId: input.orderId, requestId: `auth:${payRow.id}` })
+    .catch((err: unknown) => {
+      // The provider refused (no card on the order, declined, ...): a guest-facing 422, not a 500.
+      if (err instanceof ExternalProviderError && err.permanent) {
+        throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'The payment provider did not authorize this order.');
+      }
+      throw err;
+    });
 
   // Verify amount & currency match server-computed deposit
   const expectedAmount = Number(payRow.authorizedAmount);
