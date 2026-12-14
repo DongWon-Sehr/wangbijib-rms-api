@@ -17,6 +17,8 @@ const envSchema = z.object({
   MANAGE_TOKEN_SECRET: z.string().min(32),
 
   BOOKING_ORIGIN: z.url(),
+  // Where mail clients fetch the brand logo from; unset = the booking site's copy.
+  API_PUBLIC_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
   CONSOLE_ORIGIN: z.url(),
   COOKIE_DOMAIN: z.string().min(1),
   SESSION_COOKIE_NAME: z.string().min(1),

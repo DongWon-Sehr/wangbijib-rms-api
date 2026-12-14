@@ -18,7 +18,19 @@ export interface SystemRoutesOptions {
   checkDb: () => Promise<boolean>;
 }
 
+// Brand logo for mails and the console mail preview (same relative path from src/ and dist/).
+const logo = readFileSync(new URL('../../../assets/brand/wangbijib-logo.png', import.meta.url));
+
 export const systemRoutes: FastifyPluginAsyncZod<SystemRoutesOptions> = async (app, opts) => {
+  app.get('/assets/brand/wangbijib-logo.png', { schema: { hide: true } }, (_req, reply) =>
+    reply
+      .header('content-type', 'image/png')
+      .header('cache-control', 'public, max-age=86400')
+      // Shown inside the console (another origin) and by mail image proxies.
+      .header('cross-origin-resource-policy', 'cross-origin')
+      .send(logo),
+  );
+
   app.get(
     '/health',
     {

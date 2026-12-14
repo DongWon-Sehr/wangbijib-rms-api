@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.68  
-**최근작성일:** 2026.12.14 08:33:50  
+**버전:** Draft 0.69  
+**최근작성일:** 2026.12.14 09:02:16  
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -189,6 +189,7 @@
 - [x] 통계 `GET /admin/analytics/overview`(구 `/admin/analytics` 별칭은 2026.12.05 제거): 노쇼율·취소율(예약율은 이후 제거 — 아래 통계 예약율 제거 항목), `groupBy` 추이, 366일 상한, `403 FORBIDDEN_BRANCH`, 레거시 결제 제외·순정산액 (8.5절)
 - [x] `StripePaymentAdapter` 본체(`src/adapters/stripe/`, 2026.12.14): PaymentIntent 수동 승인 방식으로 주문·가승인 확인·해제·승인·환불·상태 조회, 웹훅 서명 검증 함수(`verifyStripeSignature`), 포트 `CreateOrderResult.clientSecret` 추가 (`stripe.adapter.unit.test.ts`)
 - [x] 결제사 선택(2026.12.14): `payment_provider_settings`(마이그레이션 `0012`), `RoutingPaymentAdapter`(새 주문은 고른 결제사, 이후 호출은 ID 접두어), 콘솔 API `GET`/`PATCH /admin/payment-providers`(켤 때 연동 확인, 마지막 1곳 보호), `GET /public/payment-providers`, 예약 생성·재가승인 `paymentProvider` 와 `stripe` 응답, `POST /webhooks/stripe`(원문 서명 검증, 지연 가승인 해제·미확정 예약 확정·만료), 환경변수 `STRIPE_SECRET_KEY`·`STRIPE_WEBHOOK_SECRET` (`payment-providers.int.test.ts`)
+- [x] 메일 로고를 api 가 제공(2026.12.14): `assets/brand/`, `GET /assets/brand/wangbijib-logo.png`, 환경변수 `API_PUBLIC_URL`(없으면 예약 사이트 사본) (`app.test.ts`, `templates.unit.test.ts`)
 - [ ] Stripe 실제 연동 검증: 테스트 키로 가승인·해제·부분 승인·환불·웹훅 실호출, 대시보드에서 직접 한 승인·환불의 웹훅 반영 — 구현 예정
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
 - [x] 해외 카드 결제 통계 임시 연결 `GET /admin/analytics/card-payments`: 외부(Apps Script) 페이지 주소 + 삽입 가능 여부(`available`) 확인 — 직접 구현 시 삭제 (`external-report.unit.test.ts`)
