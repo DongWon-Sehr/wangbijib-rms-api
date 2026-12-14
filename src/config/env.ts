@@ -20,8 +20,8 @@ const envSchema = z.object({
 
   BOOKING_ORIGIN: z.url(),
   // This API's public base URL incl. /api/v1 (same value as the apps' VITE_API_BASE_URL). Mail clients fetch the
-  // brand logo from it; unset = the booking site's copy.
-  API_BASE_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
+  // brand logo from it.
+  API_BASE_URL: z.url(),
   CONSOLE_ORIGIN: z.url(),
   COOKIE_DOMAIN: z.string().min(1),
   SESSION_COOKIE_NAME: z.string().min(1),
