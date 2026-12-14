@@ -8091,6 +8091,100 @@
         }
       }
     },
+    "/api/v1/public/site-settings": {
+      "get": {
+        "summary": "Booking-site display switches (all-branches map on Step 1)",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "allLocationsMap": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "allLocationsMap"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/site-settings": {
+      "patch": {
+        "summary": "Switch a booking-site display option on or off (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allLocationsMap": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "allLocationsMap"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "allLocationsMap": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "allLocationsMap"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/branches/{id}": {
       "patch": {
         "summary": "Update branch settings/policies (MANAGER+, telegramChatId ADMIN only)",

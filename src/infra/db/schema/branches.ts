@@ -131,3 +131,11 @@ export const slotOverrides = pgTable(
     check('chk_slot_overrides_capacity', sql`${t.capacity} >= 0`),
   ],
 );
+
+// Booking-site display switches set in the console; a missing row means off.
+export const SITE_SETTING_KEYS = ['all_locations_map'] as const;
+export const siteSettings = pgTable('site_settings', {
+  key: text('key').$type<(typeof SITE_SETTING_KEYS)[number]>().primaryKey(),
+  enabled: boolean('enabled').notNull().default(false),
+  updatedAt: updatedAt(),
+});
