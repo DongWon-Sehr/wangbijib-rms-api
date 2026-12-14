@@ -47,6 +47,8 @@ export const createPublicReservationResponseSchema = z.object({
         clientSecret: z.string(),
         currency: z.literal('USD'),
         amount: z.string(),
+        // Set when the card is only saved now (Stripe, booked before the hold window): when the hold will be placed.
+        holdAt: z.iso.datetime().nullable(),
       })
       .nullable(),
     // Secret for resume/release of this PENDING_PAYMENT hold; null for CONFIRMED (1-8 pax).

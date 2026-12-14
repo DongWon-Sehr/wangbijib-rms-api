@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.61
-**최근작성일:** 2026.12.14 13:33:14
+**버전:** Draft 0.62
+**최근작성일:** 2026.12.14 16:41:38
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -312,7 +312,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 ```
 - `resumePendingToken` (선택, `string | null`): 직전 `201` 응답의 `pendingToken`. 재사용 규칙은 4.3.1절.
 - `paymentProvider` (선택, `"paypal" | "stripe"`, 2026.12.14): 9인 이상 보증금을 받을 결제사. 켜져 있지 않은 값은 `400 VALIDATION_ERROR`. 생략하면 켜진 결제사를 쓴다. 결제사는 한 번에 한 곳만 켜지므로(7.6절) 예약 사이트는 이 값을 보내지 않는다. 켜진 목록은 `GET /public/payment-providers` → `{ "data": { "providers": ["paypal", "stripe"] } }`.
-- **결제사별 응답:** `PENDING_PAYMENT` 응답은 `paypal`(`{ orderId, currency, amount }`) 또는 `stripe`(`{ paymentIntentId, clientSecret, currency, amount }`) 중 하나만 채우고 다른 쪽은 `null` 이다(`CONFIRMED` 는 둘 다 `null`). Stripe 는 브라우저가 `clientSecret` 으로 Stripe.js 카드 확인을 마친 뒤, PayPal 과 같은 `POST /public/reservations/:code/paypal/authorize` 에 `orderId` = `paymentIntentId` 로 호출한다(경로 이름은 호환을 위해 그대로). Stripe 홀드는 `clientSecret` 을 저장하지 않으므로 4.3.1절의 재사용 대상이 아니며 재제출 시 새 PaymentIntent 를 만든다. `PATCH /public/manage/:token` 의 재가승인 응답도 같은 `paypal`/`stripe` 형태이고, 요청 `paymentProvider` 를 생략하면 현재 보증금을 잡고 있는 결제사를 쓴다.
+- **결제사별 응답:** `PENDING_PAYMENT` 응답은 `paypal`(`{ orderId, currency, amount }`) 또는 `stripe`(`{ paymentIntentId, clientSecret, currency, amount, holdAt }`) 중 하나만 채우고 다른 쪽은 `null` 이다(`CONFIRMED` 는 둘 다 `null`). Stripe 는 브라우저가 `clientSecret` 으로 Stripe.js 카드 확인을 마친 뒤, PayPal 과 같은 `POST /public/reservations/:code/paypal/authorize` 에 `orderId` = `paymentIntentId` 로 호출한다(경로 이름은 호환을 위해 그대로). Stripe 홀드는 `clientSecret` 을 저장하지 않으므로 4.3.1절의 재사용 대상이 아니며 재제출 시 새 PaymentIntent 를 만든다. `PATCH /public/manage/:token` 의 재가승인 응답도 같은 `paypal`/`stripe` 형태이고, 요청 `paymentProvider` 를 생략하면 현재 보증금을 잡고 있는 결제사를 쓴다.
 - **`locale` 없음:** 메일에는 언어 개념이 없어 예약에 언어를 저장하지 않는다(notification 정책 4.1절). 하위 호환을 위해 이전 클라이언트가 보내는 `locale` 등 정의되지 않은 필드는 무시(strip)하며 `400`을 반환하지 않는다. 관리자 수동 생성(`POST /admin/reservations`)도 같다.
 - `policyAgreed` (필수, 반드시 `true`) 및 `policyVersion` (필수, 고객이 동의한 약관·개인정보·보증금 정책 버전)이 누락되거나 `policyAgreed !== true`이면 `400 VALIDATION_ERROR`를 반환한다.
 
@@ -485,7 +485,8 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
   - **날짜 연기로 활성 가승인 만료 범위 초과 (`newReservedDate + 2일 > depositExpiresAt`):** 인원 증가가 없어도 위와 동일한 재가승인(교체) 흐름을 사용한다. 주문 금액은 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`(인원 축소 시 감액 없음 원칙 유지 — 증원 동반(`"BOTH"`) 시에는 `calcDeposit(newPax)`가 더 크므로 같은 식으로 통일)이며, 확정 시 단일 트랜잭션에서 새 결제 건 `AUTHORIZED` + 일시(·인원) 반영 + 기존 건 `VOID_PENDING`·`PAYPAL_VOID` outbox를 기록한다. 이탈·TTL 초과·실패 시 기존 예약·기존 가승인 유지.
   - **재가승인 판정 범위:** 인원 재가승인은 **인원 증가** (`newPax > pax`)이면서 `calcDeposit(newPax) > 현재 활성 가승인액`일 때만 발생한다(활성 가승인이 없는 예약은 `0`으로 계산 — 보증금 없이 등록된 9인+ 예약의 증원도 첫 가승인 필요). 인원 축소·동일 인원 요청(`notes`·이메일만 변경 포함)은 기존 9인+ 예약도 즉시 반영한다.
   - **이메일 동시 변경 제한:** 재가승인이 필요한 요청에 `guestEmail` 변경을 함께 보내면 `400 VALIDATION_ERROR`(`details.field = "guestEmail"`)를 반환한다(이메일은 별도 요청으로 변경).
-  - **재가승인 사유 (`reauthorizationReason`):** `requiresAdditionalDeposit: true` 응답에 `"PAX_INCREASE"`(보증금 구간 상승만) \| `"DATE_EXPIRY"`(만료 범위 초과만) \| `"BOTH"`(둘 다 — 재가승인 1회로 함께 처리)를 반환한다.
+  - **재가승인 사유 (`reauthorizationReason`):** `requiresAdditionalDeposit: true` 응답에 `"PAX_INCREASE"`(보증금 구간 상승만) \| `"DATE_EXPIRY"`(만료 범위 초과만) \| `"BOTH"`(둘 다 — 재가승인 1회로 함께 처리) \| `"DEPOSIT_RETRY"`(`depositStatus === "AUTH_FAILED"` — 저장 카드 가승인이 거절되어 카드를 다시 받는 경우, 변경 내용이 없어도 반환)를 반환한다.
+  - **Stripe 카드 저장 방식 (2026.12.14, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절):** Stripe 주문의 방문일이 가승인 시작 시각(방문 3일 전 12:00 KST)보다 멀면 `stripe.holdAt`(ISO 시각)이 채워지고 `stripe.paymentIntentId`·`clientSecret` 은 SetupIntent(`seti_…`)의 값이다. 브라우저는 카드 저장으로 확인하고 같은 확정 API 를 호출한다. 확정 응답(`authorize`, `authorize-additional`)은 `depositStatus = "CARD_SAVED"`, `totalAuthorizedAmountUsd = 0`, `depositExpiresAt = null`, `depositHoldAt`(가승인 예정 시각)을 반환한다. 관리 조회(`GET /public/manage/:token`)는 `CARD_SAVED` 일 때 `depositHoldAt`·`depositHoldAmountUsd` 를 채우고 `cancellationPreview` 는 `null` 이다. `CARD_SAVED` 상태의 증원·날짜 변경은 재가승인 없이 반영된다(`requiresAdditionalDeposit: false`). `depositStatus` 에는 `CARD_SAVED`·`AUTH_FAILED` 값이 추가됐다.
   - **동일 구간 / 기가승인 한도 내 증원 (`calcDeposit(newPax) <= 현재 활성 가승인 금액`, 날짜 만료 범위 내):** 재가승인 없이 즉시 변경 확정 (`requiresAdditionalDeposit: false`).
   - **인원 축소 (`9인+ 구간 내 축소` 및 `9인+ → 8인 이하 축소` 모두, D-3 이전·D-2 이후 공통):** **보증금 감액 없음, 자동 `Void` 없음.** 원래 가승인 금액과 `depositStatus = "AUTHORIZED"`를 그대로 유지한 채 `pax` 등 변경사항만 즉시 반영한다(`requiresAdditionalDeposit: false`). 정상 방문 시 원래 가승인 전체 `Void`, 늦은 취소·노쇼 시 원래 가승인액 기준 50%/100% 승인.
 
@@ -1176,6 +1177,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - `totalAuthorizedAmountUsd`: 단일 활성 `AUTHORIZED` 결제 건의 `authorizedAmountUsd` (예약당 활성 가승인은 최대 1건).
 - `transferredFrom` / `transferredTo`: 지점 이동 연결 예약 요약 `{ "id", "reservationCode", "branchId", "branchNameKo" }` (새 예약은 `transferredFrom`, 이동된 원래 예약은 `transferredTo`, 해당 없으면 `null`). 콘솔은 "이전 예약 WBJ-… / 이동된 예약 WBJ-…" 링크로 표시한다.
 - `depositExpiresAt`: 단일 활성 `AUTHORIZED` 결제 건의 만료 시각 (`expires_at`, 활성 가승인이 없으면 `null`).
+- `payments[].provider`: 보증금을 받은 결제사(`paypal` \| `stripe` \| `legacy_squarespace`). **`ADMIN` 에게만 값을 내려 주고 `MANAGER`·`VIEWER` 에게는 `null`** 이다(직원은 결제사를 구분할 필요가 없고, 정산·결제사 문의는 `ADMIN` 업무). `payments[].status` 에는 `CARD_SAVED`(Stripe 카드 저장, 방문 3일 전 가승인 예정)가 추가됐다.
 - `emailLogs[].templateId` / `emailLogs[].systemTemplateCode`: 직원 수동 템플릿 발송은 `templateId`, 자동 발송 메일은 코드 템플릿 코드(`systemTemplateCode`)를 반환하며 나머지는 `null`이다.
 - `emailLogs[].providerMessageId`: Brevo 메시지 ID(바운스 Webhook 매칭 키, 발송 실패 건은 `null`). `emailLogs[].errorMessage` / `telegramLogs[].errorMessage`: 제공사 응답 본문을 포함한 전체 오류(8KB 초과 시 `…[truncated N chars]`로 절단).
 - `payments[].refundedAmountUsd`: 승인 완료(`CAPTURED`) 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액(USD, 미환불 시 `null`).
@@ -1679,7 +1681,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
 ### 8.1.1 자동 메일 템플릿 (`/api/v1/admin/system-mail-templates/...`)
 
-자동 발송 메일 10종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고 `isActive` 로 켜고 끌 수 있으며(꺼진 자동 메일은 발송하지 않음), 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
+자동 발송 메일 11종(`DEPOSIT_AUTH_FAILED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고 `isActive` 로 켜고 끌 수 있으며(꺼진 자동 메일은 발송하지 않음), 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
@@ -1977,6 +1979,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | Stripe 이벤트 | 처리 |
 |---|---|
 | `payment_intent.amount_capturable_updated` | 카드 가승인이 잡힘: TTL 이 지났거나 죽은 예약이면 즉시 해제 대기열(PayPal `AUTHORIZATION.CREATED` 지연 승인 처리와 동일), 아니면 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정(PayPal `ORDER.APPROVED` 와 동일) |
+| `setup_intent.succeeded` | 카드 저장이 끝남(방문 3일 전 가승인 방식): 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정(`deposit_status = 'CARD_SAVED'`) |
 | `payment_intent.canceled` | `cancellation_reason = automatic` 이면 가승인 만료(`AUTHORIZATION.EXPIRED` 와 동일, `[시스템]` 경보), 그 외는 해제(`AUTHORIZATION.VOIDED` 와 동일) |
 | 그 외 | 저장만 하고 `IGNORED` — 승인·환불은 API 호출 결과로 바로 기록하므로 Stripe 대시보드에서 직접 한 승인·환불은 반영되지 않는다(구현 예정) |
 

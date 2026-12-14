@@ -152,6 +152,11 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     };
   }
 
+  // PayPal holds for 29 days from booking, so it never saves a card for later.
+  async authorizeSavedCard(): Promise<AuthorizeOrderResult> {
+    throw new ExternalProviderError('PayPal does not hold saved cards', 501, true);
+  }
+
   async voidAuthorization(input: { authorizationId: string; requestId: string }): Promise<void> {
     await this.call(
       'POST',
@@ -274,6 +279,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   public orders = new Map<string, { amountUsd: number; referenceId: string }>();
   public voidedIds: string[] = [];
   public authorizedOrderIds: string[] = [];
+  public savedCardHolds: Array<{ customerId: string; amountUsd: number }> = [];
   public capturedIds: Array<{ authorizationId: string; amountUsd: number }> = [];
   public refundedIds: Array<{ captureId: string; amountUsd: number }> = [];
   public failNext: Error | null = null;
@@ -300,6 +306,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     requestId: string;
     payerCountryCode?: string;
     provider?: 'paypal' | 'stripe';
+    saveCardOnly?: boolean;
   }): Promise<CreateOrderResult> {
     if (this.failNext) {
       const err = this.failNext;
@@ -307,7 +314,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
       throw err;
     }
     this.seq += 1;
-    const orderId = `FAKE-ORDER-${this.run}-${this.seq}`;
+    const orderId = `${input.saveCardOnly ? 'FAKE-SETUP' : 'FAKE-ORDER'}-${this.run}-${this.seq}`;
     this.orders.set(orderId, { amountUsd: input.amountUsd, referenceId: input.referenceId });
     return {
       orderId,
@@ -325,11 +332,33 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     this.authorizedOrderIds.push(input.orderId);
     const ord = this.orders.get(input.orderId);
     this.seq += 1;
+    if (input.orderId.startsWith('FAKE-SETUP')) {
+      return {
+        authorizationId: '',
+        amountUsd: 0,
+        currency: 'USD',
+        expiresAt: null,
+        savedCard: { customerId: `FAKE-CUS-${this.run}-${this.seq}`, paymentMethodId: `FAKE-PM-${this.run}-${this.seq}` },
+      };
+    }
     return {
       authorizationId: `FAKE-AUTH-${this.run}-${this.seq}`,
       amountUsd: ord?.amountUsd ?? 100,
       currency: 'USD',
       expiresAt: new Date(Date.now() + 29 * 86_400_000).toISOString(),
+    };
+  }
+
+  async authorizeSavedCard(input: { customerId: string; amountUsd: number }): Promise<AuthorizeOrderResult> {
+    this.throwIfFailNext();
+    this.savedCardHolds.push({ customerId: input.customerId, amountUsd: input.amountUsd });
+    this.seq += 1;
+    return {
+      authorizationId: `FAKE-AUTH-${this.run}-${this.seq}`,
+      amountUsd: input.amountUsd,
+      currency: 'USD',
+      // Like a Stripe card hold: days, not PayPal's 29.
+      expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
     };
   }
 

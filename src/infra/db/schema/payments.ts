@@ -44,6 +44,8 @@ export const PAYMENT_STATUSES = [
   'FAILED',
   'CAPTURE_DECLINED',
   'VOID_PENDING',
+  // Stripe: the card is saved at booking, nothing is held yet (payment-and-deposit-policy.md 3.6).
+  'CARD_SAVED',
 ] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
@@ -66,6 +68,9 @@ export const reservationPayments = pgTable(
     paymentKind: text('payment_kind').$type<PaymentKind>().notNull().default('INITIAL'),
     orderId: text('order_id').unique(),
     authorizationId: text('authorization_id').unique(),
+    // Stripe customer + card saved at booking; the hold is placed with them 3 days before the visit.
+    savedCustomerId: text('saved_customer_id'),
+    savedPaymentMethodId: text('saved_payment_method_id'),
     captureId: text('capture_id').unique(),
     refundId: text('refund_id').unique(),
     authorizedAmount: numeric('authorized_amount', { precision: 10, scale: 2 }).notNull(),

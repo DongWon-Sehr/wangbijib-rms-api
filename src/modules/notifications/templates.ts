@@ -13,6 +13,7 @@ export const SYSTEM_EMAIL_TEMPLATE_CODES = [
   'DEPOSIT_CAPTURED',
   'DEPOSIT_REFUNDED',
   'PAYMENT_EXPIRED_VOIDED',
+  'DEPOSIT_AUTH_FAILED',
 ] as const;
 export type SystemEmailTemplateCode = (typeof SYSTEM_EMAIL_TEMPLATE_CODES)[number];
 
@@ -346,6 +347,11 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
     description: `결제 제한 시간(${PAYMENT_TTL_MINUTES}분)이 지나 예약이 만들어지지 않았는데 고객이 PayPal 승인을 늦게 완료해 카드 가승인이 잡힌 경우, 시스템이 가승인을 자동 해제하고 발송합니다(결제를 하지 않은 고객에게는 발송하지 않음). 확정 메일로 착각하지 않도록 예약 상세 표 대신 경고 상자와 다시 예약하기 버튼을 둡니다.`,
     variables: BASE_VARS,
   },
+  DEPOSIT_AUTH_FAILED: {
+    name: '보증금 가승인 실패',
+    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인을 걸었는데 카드사가 거절했을 때 발송합니다(Stripe 결제 건만 해당). 예약은 유지되며, 고객이 예약 관리 화면에서 카드를 다시 입력하도록 안내합니다.',
+    variables: BASE_VARS,
+  },
 };
 
 /** Code-computed [[deposit_notice]] (empty unless the case applies) and per-code variable defaults. */
@@ -423,12 +429,15 @@ export const DEPOSIT_STATUS_KO: Record<string, string> = {
   PARTIALLY_REFUNDED: '부분 환불',
   REFUNDED: '전액 환불',
   CAPTURE_DECLINED: '승인 거절',
+  CARD_SAVED: '카드 등록 (방문 3일 전 가승인 예정)',
+  AUTH_FAILED: '가승인 실패',
 };
 
 // "가승인 $100.00" / "부분 승인 ($100.00 중 $50.00)" / "승인 $100.00" / "가승인 취소" / "승인 거절".
 export function depositStatusKo(status: string, depositUsd?: number, capturedUsd?: number | null): string {
   const usd = (n: number) => `$${n.toFixed(2)}`;
   if (status === 'AUTHORIZED' && depositUsd) return `가승인 ${usd(depositUsd)}`;
+  if (status === 'CARD_SAVED' && depositUsd) return `카드 등록 (방문 3일 전 ${usd(depositUsd)} 가승인 예정)`;
   if (status === 'CAPTURED' && capturedUsd != null) {
     return depositUsd && capturedUsd < depositUsd
       ? `부분 승인 (${usd(depositUsd)} 중 ${usd(capturedUsd)})`

@@ -107,10 +107,22 @@ export async function setProviderEnabled(
 }
 
 /** The provider-specific half of a deposit checkout response. */
-export const checkout = (provider: 'paypal' | 'stripe', order: { orderId: string; clientSecret?: string }, amount: string) => ({
+export const checkout = (
+  provider: 'paypal' | 'stripe',
+  order: { orderId: string; clientSecret?: string },
+  amount: string,
+  /** Set when the order only saves the card: when the hold will be placed (the id is then a SetupIntent). */
+  holdAt: Date | null = null,
+) => ({
   paypal: provider === 'paypal' ? { orderId: order.orderId, currency: 'USD' as const, amount } : null,
   stripe:
     provider === 'stripe'
-      ? { paymentIntentId: order.orderId, clientSecret: order.clientSecret ?? '', currency: 'USD' as const, amount }
+      ? {
+          paymentIntentId: order.orderId,
+          clientSecret: order.clientSecret ?? '',
+          currency: 'USD' as const,
+          amount,
+          holdAt: holdAt ? holdAt.toISOString() : null,
+        }
       : null,
 });

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.14 08:33:50  
+**버전:** Draft 0.25
+**최근작성일:** 2026.12.14 16:50:19
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -350,11 +350,12 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 - 각 배치 잡은 고유 64-bit 락 키(`hashtextextended('job:' || jobName, 0)`)로 **트랜잭션 범위** `pg_try_advisory_xact_lock`을 시도한다. 잡 실행 동안 트랜잭션이 커넥션 1개를 점유하므로 락 획득·해제가 항상 같은 세션에서 일어난다(세션 락 `pg_try_advisory_lock` + 별도 `pg_advisory_unlock` 호출은 풀에서 다른 커넥션에 배정되면 해제에 실패해 락이 누수되므로 사용하지 않는다).
 - 배포 전환 중 일시적으로 컨테이너가 2대 떠 있거나 향후 수평 확장되더라도 락을 획득한 **단 하나의 인스턴스만** 잡을 실행하고, 나머지는 즉시 스킵한다.
 - 잡 종료 시 트랜잭션 커밋·롤백과 함께 락이 자동 해제되며, `SIGTERM` Graceful Shutdown 시 진행 중인 잡의 안전한 종료를 대기한다.
-- **실패 경보:** 잡이 예외로 끝나면 알림 채널 `[시스템] 배치 실패`(`telegram_logs.event_type = 'BATCH_JOB_FAILED'`)를 보낸다. 매분 잡의 반복 실패로 인한 폭주를 막기 위해 잡별 1시간에 1회로 제한한다.
+- **한 번에 하나씩 실행 (2026.12.14):** 스케줄러는 잡을 대기열에 넣어 순서대로 하나씩 실행한다. 잡마다 락용 커넥션 1개를 잡은 채 실제 작업에 커넥션을 더 쓰기 때문에, 커넥션 풀 크기(10)만큼의 잡이 기동 직후 동시에 시작하면 모든 커넥션이 락에 묶여 서로 영원히 기다린다(잡이 10종이 되면서 실제로 발생). 직렬 실행으로 락용 커넥션은 항상 1개다. 긴 잡이 도는 동안 매분 잡은 그만큼 늦게 시작한다.
+- **실패 경보:** 잡이 예외로 끝나면 알림 채널 `[시스템] 배치 실패`(`telegram_logs.event_type = 'BATCH_JOB_FAILED'`)를 보낸다. 매분 잡의 반복 실패로 인한 폭주를 막기 위해 잡별 1시간에 1회로 제한한다. 사유는 300자까지 싣되, DB 쿼리 실패는 메시지가 SQL 본문이고 실제 원인은 `cause` 에 있으므로 원인을 앞에 둔다.
 
 - **놓친 실행 보정:** 일 단위 잡은 "실행 시각"이 아니라 "조건을 만족하는 미처리 대상"을 조회하는 멱등 쿼리로 작성한다. 배포·재시작으로 정해진 시각을 놓쳐도 서버 기동 직후 1회 즉시 실행하고 다음 주기에 남은 대상을 처리한다.
 
-### 6.2 정기 배치 잡 9종
+### 6.2 정기 배치 잡 10종
 
 > **실행 주기 구현:** 스케줄러는 고정 간격만 지원하므로 아래 "매일 HH:mm KST" 잡(`cleanup-expired-sessions`, `purge-rejected-users`, `anonymize-old-pii`, `purge-abandoned-holds`)과 `sync-public-holidays`는 **기동 직후 1회 + 1시간 간격** 으로 실행하고, 모든 쿼리를 "조건을 만족하는 미처리 대상"만 고르는 멱등 쿼리로 작성한다(같은 날 여러 번 실행돼도 결과 동일). `auto-void-visited-deposits`도 기동 직후 1회 실행한다. `sync-public-holidays`는 당월 1일 `05:00 KST` 이후 `SYSTEM` 행위자의 성공한 `HOLIDAY_SYNC` 기록이 없을 때만 당해·다음 해를 동기화하며 `DATA_GO_KR_SERVICE_KEY`가 없으면 건너뛴다. `purge-rejected-users`의 7일 리마인더는 직전 리마인더 발송 시각 기준으로 "그 뒤 7일을 넘긴 계정"만 모아 1건으로 보내므로 계정당 1회가 보장된다. `anonymize-old-pii`는 `reservation_payments.raw_payload`의 `payer`·`shipping`·`payee`·`name`·`address`·`phone`·`email_address` 키 값을 `"[MASKED]"`로 치환한다(거래 ID·금액 보존).
 
@@ -366,6 +367,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 | `anonymize-old-pii` | 매일 `03:30 KST` | `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '1 year' AND anonymized_at IS NULL`인 예약(이관 과거 데이터 포함) 마스킹(`guest_name='MASKED'`, `guest_email='masked@deleted.local'`, `guest_phone=''`, `notes=NULL`, `manage_token_version=manage_token_version+1`, `anonymized_at=NOW()`) + 연관 `email_logs`·`activity_logs`(`changes_json`) JSONB PII 키 비식별화 | `reservation_payments`는 5년 증빙 보관 보호(`raw_payload` 내 불필요 PII만 제거) |
 | `purge-abandoned-holds` | 매일 (기동 직후 1회 + 1시간 간격) | `status = 'EXPIRED' AND updated_at < NOW() - 30일`(`ABANDONED_HOLD_RETENTION_DAYS`, `src/config/constants.ts`)이고 결제 행에 `authorization_id`가 없고 상태가 모두 `CREATED`/`EXPIRED`이며 지점 이동 연결이 없는 예약을 500건 단위 트랜잭션으로 삭제: `outbox_jobs`·`email_logs`·`reservation_payments` 명시 삭제 후 `reservations` 삭제(`telegram_logs`·`reservation_reads` CASCADE). 실행마다 Pino 구조화 로그 1줄(`{ job: 'purge-abandoned-holds', purged, cutoff }`) | 가승인 이력이 있으면 5년 결제 증빙 보관으로 제외. `activity_logs`·`webhook_events` 보관. 정본: [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 2.4절 |
 | `auto-void-visited-deposits` | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `reservations`에서 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '2 days'` 조회 → 방문일 +2일 내 노쇼 미처리 건을 정상 방문으로 판단해 해당 예약의 단일 활성 `AUTHORIZED` 결제 건에 대한 `PAYPAL_VOID` `outbox_jobs`를 기록(`request_key = void:{paymentId}` 유니크로 중복 생성 방지) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록 → 실제 PayPal `Void`(수수료 `$0`)와 `reservation_payments`(`VOIDED`, `penalty_rate = 0`, `voided_at`)·`deposit_status = 'VOIDED'` 반영은 `process-outbox`가 수행 | 현장 요청 시 콘솔 수동 즉시 `Void` 병행 가능. 실패 건은 `process-outbox` 백오프 재시도, `DEAD` 전환 시 알림 채널 `[시스템]` 경보 |
+| `hold-saved-cards` | 매 5분 (기동 직후 1회 포함) | Stripe 카드 저장 결제 건(`reservation_payments.status = 'CARD_SAVED'`): ① 예약이 `CONFIRMED` 가 아니면 결제 행 `VOIDED`, 예약 `deposit_status = 'VOIDED'` 로 정리 ② `CONFIRMED` 이고 가승인 시작 시각(방문 3일 전 `12:00 KST`)이 지난 건을 저장된 카드로 가승인 → 성공 시 `AUTHORIZED`, 카드 거절 시 결제 행 `FAILED` + 예약 `deposit_status = 'AUTH_FAILED'` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램 `[보증금]` | 일시 장애는 다음 주기에 재시도. [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절 |
 | `process-outbox` | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`에서 `status IN ('PENDING','RUNNING') AND next_attempt_at <= NOW()`이고 점유가 만료된 작업을 `FOR UPDATE SKIP LOCKED`로 점유해 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송 실행. 성공 시 결과를 도메인 테이블·`email_logs`·`telegram_logs`에 반영하고 `DONE`, 일시 오류는 지수 백오프 재시도, 4xx 영구 오류·8회 초과는 `DEAD` + 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`) | 점유 만료된 PayPal 작업은 재호출 전 `GET` 조회로 실제 상태를 확인해 DB를 수렴(Split-brain 보정). `DEAD` 결제 작업은 `POST /admin/reservations/:id/deposit/retry`로 재큐잉. [data-model.md](./data-model.md) 3.5절 |
 | `send-visit-reminders` | 매 1시간 (기동 직후 1회 포함) | 방문 전날 `10:00 KST`(`VISIT_REMINDER_KST_TIME`) 이후, 다음 날(KST) 방문하는 `status = 'CONFIRMED'`·`anonymized_at IS NULL`·`guest_email <> ''` 이고 `reminder_sent_date` 가 `NULL` 이거나 `reserved_date` 와 다른 예약을 조회 → 예약별 트랜잭션에서 `reminder_sent_date = reserved_date` 를 조건부 선점한 뒤 `VISIT_REMINDER` 메일을 outbox에 적재(텔레그램 없음). `VISIT_REMINDER` 템플릿이 꺼져 있으면(`is_active = false`) 선점 없이 종료 | 잡이 겹쳐도 1통, 방문일 변경 시 새 방문일 기준 재발송, 10:00 이후 잡힌 내일 예약은 다음 실행에서 발송 (`src/modules/notifications/visit-reminder.ts`) |
 | `sync-public-holidays` | 매년 12월 1일 `05:00 KST`(다음 해 적재) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화 — 임시공휴일·대체공휴일 반영; 12월 1일은 1회 실행으로 겸함) | 공공데이터포털 한국천문연구원 특일정보 `SpcdeInfoService/getRestDeInfo`(`DATA_GO_KR_SERVICE_KEY`)에서 `isHoliday = Y` 항목 조회 → `public_holidays`에 `source = 'API'` 행 UPSERT(`MANUAL` 행은 덮어쓰기·삭제 금지), 원본에서 사라진 `API` 행은 `is_active = false` 전환 → 변경 시 `activity_logs`(`HOLIDAY_SYNC`) 기록 + `SLOT_CHANGED` SSE 발행 | 실패 시 기존 행 유지 + 알림 채널 `[시스템]` 경보, 다음 실행에서 재시도. 콘솔 "지금 동기화"(`POST /admin/holidays/sync`)도 같은 로직 사용 |

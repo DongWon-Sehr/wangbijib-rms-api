@@ -1,4 +1,5 @@
 import { DEPOSIT_MIN_PAX } from '../../config/constants.js';
+import { addDaysYmd, kstDateTimeToUtc } from '../slots/policy.js';
 
 // Real-card test override (PAYMENT_TEST_EMAILS / PAYMENT_TEST_DEPOSIT_USD, payment-and-deposit-policy.md 2.1.1).
 export interface PaymentTestDeposit {
@@ -39,4 +40,15 @@ export function calcReauthorizationAmountUsd(
   test?: PaymentTestDeposit,
 ): number {
   return Math.max(calcDepositUsd(newPax, guestEmail, test), currentAuthorizedUsd);
+}
+
+// A Stripe card hold lasts days (Visa: 4 days 18 hours), PayPal's 29 days. A Stripe booking made earlier than this
+// saves the card and the hold is placed from here: it then outlives the D+2 00:00 KST auto-void with hours to spare
+// (payment-and-deposit-policy.md 3.6).
+export function savedCardHoldAt(reservedDateKst: string): Date {
+  return kstDateTimeToUtc(addDaysYmd(reservedDateKst, -3), '12:00:00');
+}
+
+export function savesCardFirst(provider: 'paypal' | 'stripe', reservedDateKst: string, now: Date): boolean {
+  return provider === 'stripe' && now.getTime() < savedCardHoldAt(reservedDateKst).getTime();
 }

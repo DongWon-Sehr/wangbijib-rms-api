@@ -1,11 +1,15 @@
-import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
-import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
+import { branches, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { ExternalProviderError } from '../../ports/email.port.js';
+import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { processOutboxBatch, type OutboxDeps } from '../notifications/outbox.js';
+import { processOutboxBatch, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
+import { enqueueReservationEventNotifications, type NotificationRuntimeConfig } from '../notifications/service.js';
 import { enqueueDepositVoid } from './deposit-actions.js';
+import { savedCardHoldAt } from './policy.js';
 
 // Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past the payment TTL (PAYMENT_TTL_MS, set at creation).
 export async function expirePendingPaymentsJob(
@@ -142,4 +146,150 @@ export async function autoVoidVisitedDepositsJob(
     await processOutboxBatch(outboxDeps, 20);
   }
   return enqueued;
+}
+
+// Stripe cards saved at booking (CARD_SAVED): places the hold once the visit is 3 days away, and drops the saved
+// card of a reservation that is no longer confirmed (payment-and-deposit-policy.md 3.6).
+export async function holdSavedCardsJob(
+  db: Db,
+  clock: ClockPort,
+  payment: PaymentProviderPort,
+  notifications: NotificationRuntimeConfig,
+): Promise<{ held: number; failed: number; dropped: number }> {
+  const now = clock.now();
+
+  // Cancelled, no-show, expired: nothing was ever held, so there is nothing to release at the provider.
+  const droppedIds = await db
+    .select({ id: reservationPayments.id, reservationId: reservations.id })
+    .from(reservationPayments)
+    .innerJoin(reservations, eq(reservations.id, reservationPayments.reservationId))
+    .where(and(eq(reservationPayments.status, 'CARD_SAVED'), ne(reservations.status, 'CONFIRMED')));
+  for (const d of droppedIds) {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(reservationPayments)
+        .set({ status: 'VOIDED', voidedAt: now, updatedAt: now })
+        .where(and(eq(reservationPayments.id, d.id), eq(reservationPayments.status, 'CARD_SAVED')));
+      await tx
+        .update(reservations)
+        .set({ depositStatus: 'VOIDED', updatedAt: now })
+        .where(and(eq(reservations.id, d.reservationId), eq(reservations.depositStatus, 'CARD_SAVED')));
+    });
+  }
+
+  const waiting = await db
+    .select({ reservation: reservations, payment: reservationPayments, branch: branches })
+    .from(reservationPayments)
+    .innerJoin(reservations, eq(reservations.id, reservationPayments.reservationId))
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(and(eq(reservationPayments.status, 'CARD_SAVED'), eq(reservations.status, 'CONFIRMED')));
+
+  let held = 0;
+  let failed = 0;
+  let outage: unknown;
+  for (const row of waiting) {
+    const { reservation: r, payment: p } = row;
+    if (savedCardHoldAt(r.reservedDate).getTime() > now.getTime()) continue;
+    if (!p.savedCustomerId || !p.savedPaymentMethodId) continue;
+    const amountUsd = Number(p.authorizedAmount);
+
+    let auth: Awaited<ReturnType<PaymentProviderPort['authorizeSavedCard']>>;
+    try {
+      auth = await payment.authorizeSavedCard({
+        customerId: p.savedCustomerId,
+        paymentMethodId: p.savedPaymentMethodId,
+        amountUsd,
+        referenceId: r.reservationCode,
+        description: `Wangbijib ${row.branch.nameI18n.en} Deposit (${r.pax} guests)`,
+        // Stable per saved card: a retry after a lost response replays the same hold instead of adding a second one.
+        requestId: `savedhold:${p.id}`,
+      });
+    } catch (err) {
+      // Outage or rate limit: the next run tries again; the others still get their turn, then the batch alert fires.
+      if (!(err instanceof ExternalProviderError && err.permanent)) {
+        outage ??= err;
+        continue;
+      }
+      // The card refused, or wants the guest present: the reservation stays, the guest is asked to pay again.
+      const updated = await db.transaction(async (tx) => {
+        const [pay] = await tx
+          .update(reservationPayments)
+          .set({ status: 'FAILED', rawPayload: { error: err.message }, updatedAt: now })
+          .where(and(eq(reservationPayments.id, p.id), eq(reservationPayments.status, 'CARD_SAVED')))
+          .returning({ id: reservationPayments.id });
+        if (!pay) return null;
+        const [res] = await tx
+          .update(reservations)
+          .set({ depositStatus: 'AUTH_FAILED', updatedAt: now })
+          .where(eq(reservations.id, r.id))
+          .returning();
+        await writeActivityLog(tx, {
+          actorType: 'SYSTEM',
+          action: 'PAYMENT_AUTHORIZE_FAILED',
+          targetType: 'PAYMENT',
+          targetId: p.id,
+          targetSummary: `${r.reservationCode} / $${amountUsd.toFixed(2)} USD`,
+          details: 'Hold on the saved card was refused; guest asked to pay again from the manage link',
+        });
+        if (res) {
+          await enqueueReservationEventNotifications(tx, notifications, {
+            reservation: res,
+            branch: row.branch,
+            emailTemplate: 'DEPOSIT_AUTH_FAILED',
+            telegramTag: '[보증금]',
+            telegramTargets: ['BRANCH', 'HQ'],
+            extraTelegramLine: '저장된 카드로 가승인하지 못했습니다. 고객에게 다시 결제해 달라는 메일을 보냈습니다.',
+          });
+        }
+        return res ?? null;
+      });
+      if (updated) failed += 1;
+      continue;
+    }
+
+    const confirmed = await db.transaction(async (tx) => {
+      const [pay] = await tx
+        .update(reservationPayments)
+        .set({
+          authorizationId: auth.authorizationId,
+          status: 'AUTHORIZED',
+          authorizedAt: now,
+          expiresAt: auth.expiresAt ? new Date(auth.expiresAt) : null,
+          rawPayload: auth.raw ?? null,
+          updatedAt: now,
+        })
+        .where(and(eq(reservationPayments.id, p.id), eq(reservationPayments.status, 'CARD_SAVED')))
+        .returning({ id: reservationPayments.id });
+      if (!pay) return false;
+      await tx
+        .update(reservations)
+        .set({ depositStatus: 'AUTHORIZED', updatedAt: now })
+        .where(eq(reservations.id, r.id));
+      await writeActivityLog(tx, {
+        actorType: 'SYSTEM',
+        action: 'PAYMENT_AUTHORIZE',
+        targetType: 'PAYMENT',
+        targetId: p.id,
+        targetSummary: `${r.reservationCode} / $${amountUsd.toFixed(2)} USD`,
+        details: 'Hold placed on the saved card (3 days before the visit)',
+      });
+      return true;
+    });
+    if (confirmed) {
+      held += 1;
+    } else {
+      // The saved card was dropped or replaced during the provider call: release the hold just made.
+      await payment.voidAuthorization({ authorizationId: auth.authorizationId, requestId: `void:savedhold:${p.id}` });
+    }
+    notifications.outbox.eventBus.emit({
+      type: 'PAYMENT_CHANGED',
+      branchId: r.branchId,
+      reservationId: r.id,
+      occurredAt: now.toISOString(),
+    });
+  }
+
+  if (failed > 0) triggerOutboxImmediate(notifications.outbox);
+  if (outage) throw outage;
+  return { held, failed, dropped: droppedIds.length };
 }

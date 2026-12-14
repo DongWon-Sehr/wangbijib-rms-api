@@ -30,6 +30,7 @@ export function defaultDepositAction(penaltyRate: 0 | 50 | 100): DepositAction {
 export async function findActiveAuthorizedPayment(
   db: Pick<Db, 'select'>,
   reservationId: string,
+  status: 'AUTHORIZED' | 'CARD_SAVED' = 'AUTHORIZED',
 ): Promise<ActivePayment | null> {
   const [row] = await db
     .select()
@@ -37,7 +38,7 @@ export async function findActiveAuthorizedPayment(
     .where(
       and(
         eq(reservationPayments.reservationId, reservationId),
-        eq(reservationPayments.status, 'AUTHORIZED'),
+        eq(reservationPayments.status, status),
       ),
     )
     .limit(1);

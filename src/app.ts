@@ -33,7 +33,7 @@ import {
   syncPublicHolidaysJob,
 } from './modules/system/jobs.js';
 import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
-import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './modules/payments/jobs.js';
+import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob, holdSavedCardsJob } from './modules/payments/jobs.js';
 import { sendVisitRemindersJob } from './modules/notifications/visit-reminder.js';
 import { createPayPalOutboxHandler } from './modules/payments/outbox-handler.js';
 import { paymentRoutes } from './modules/payments/routes.js';
@@ -135,7 +135,9 @@ export async function buildApp(deps: AppDeps) {
       const nowMs = adapters.clock.now().getTime();
       if (nowMs - (lastAlertAt.get(jobName) ?? 0) < 3_600_000) return;
       lastAlertAt.set(jobName, nowMs);
-      const reason = err instanceof Error ? err.message : String(err);
+      // A failed query's message is the whole SQL text; what went wrong is in its cause, so that goes first.
+      const cause = err instanceof Error && err.cause instanceof Error ? `${err.cause.message} — ` : '';
+      const reason = cause + (err instanceof Error ? err.message : String(err));
       await sendSystemAlertTelegram(
         notificationConfig.outbox,
         'BATCH_JOB_FAILED',
@@ -168,6 +170,16 @@ export async function buildApp(deps: AppDeps) {
         intervalMs: 3_600_000,
         run: async () => {
           await autoVoidVisitedDepositsJob(deps.db!, adapters.clock, notificationConfig.outbox);
+        },
+      },
+      true,
+    );
+    scheduler.register(
+      {
+        name: 'hold-saved-cards',
+        intervalMs: 300_000,
+        run: async () => {
+          await holdSavedCardsJob(deps.db!, adapters.clock, adapters.payment, notificationConfig);
         },
       },
       true,
