@@ -232,6 +232,22 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CARD_SAVED', depositAmount: '100.00' });
     expect(s.pays[0]).toMatchObject({ status: 'CARD_SAVED', authorizationId: null, provider: 'stripe' });
     expect(s.pays[0]!.savedCustomerId).toBeTruthy();
+    // Mails: only the saved-card booking is told about the later hold; a hold placed at booking reads as before.
+    const mailsOf = async (code: string, template: string) => {
+      const [r] = await db.select().from(reservations).where(eq(reservations.reservationCode, code));
+      return (await db.select().from(outboxJobs))
+        .map((j) => ({ reservationId: j.reservationId, ...(j.payloadJson as { systemTemplateCode?: string; html?: string }) }))
+        .filter((j) => j.reservationId === r!.id && j.systemTemplateCode === template);
+    };
+    const confirmMail = await mailsOf(far.reservationCode, 'BOOKING_CONFIRMED');
+    expect(confirmMail).toHaveLength(1);
+    expect(confirmMail[0]!.html).toContain('Nothing is held on your card today');
+    expect(confirmMail[0]!.html).toContain('Dec 17, 2026, 12:00 PM (Korea time)');
+    expect(confirmMail[0]!.html).toContain('cancelled automatically');
+    await authorize(near.reservationCode, near.stripe.paymentIntentId);
+    const heldAtBooking = await mailsOf(near.reservationCode, 'BOOKING_CONFIRMED');
+    expect(heldAtBooking).toHaveLength(1);
+    expect(heldAtBooking[0]!.html).not.toContain('Nothing is held');
 
     // The provider is shown to admins only.
     const detail = async (cookie: string) =>
@@ -244,15 +260,16 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(grown.json().data).toMatchObject({ requiresAdditionalDeposit: false, depositStatus: 'CARD_SAVED', totalAuthorizedAmountUsd: 0, depositHoldAmountUsd: 200, depositHoldAt: '2026-12-17T03:00:00.000Z' });
 
     // Too early: nothing is held.
-    expect(await job()).toEqual({ held: 0, failed: 0, dropped: 0 });
+    expect(await job()).toEqual({ held: 0, failed: 0, dropped: 0, cancelled: 0 });
     clock.set('2026-12-17T03:00:00Z');
-    expect(await job()).toEqual({ held: 1, failed: 0, dropped: 0 });
+    expect(await job()).toEqual({ held: 1, failed: 0, dropped: 0, cancelled: 0 });
     expect(pay.savedCardHolds.at(-1)).toMatchObject({ amountUsd: 200 });
+    expect(await mailsOf(far.reservationCode, 'DEPOSIT_HOLD_PLACED')).toHaveLength(1);
     s = await state(far.reservationCode);
     expect(s.r.depositStatus).toBe('AUTHORIZED');
     expect(s.pays[0]).toMatchObject({ status: 'AUTHORIZED' });
     expect(s.pays[0]!.authorizationId).toBeTruthy();
-    expect(await job()).toEqual({ held: 0, failed: 0, dropped: 0 });
+    expect(await job()).toEqual({ held: 0, failed: 0, dropped: 0, cancelled: 0 });
 
     // A refused card: the reservation stays, staff and guest are told, and the manage page opens a new checkout.
     clock.set('2026-12-05T01:00:00Z');
@@ -263,7 +280,7 @@ describe('payment providers: console switch with connection check, guest choice,
     await db.update(reservations).set({ status: 'CANCELLED' }).where(eq(reservations.reservationCode, cancelledLater.reservationCode));
     clock.set('2026-12-18T03:00:00Z');
     pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (402): card_declined', 402, true);
-    expect(await job()).toEqual({ held: 0, failed: 1, dropped: 1 });
+    expect(await job()).toEqual({ held: 0, failed: 1, dropped: 1, cancelled: 0 });
     expect((await state(cancelledLater.reservationCode)).pays[0]).toMatchObject({ status: 'VOIDED' });
     s = await state(second.reservationCode);
     expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'AUTH_FAILED' });
@@ -282,6 +299,29 @@ describe('payment providers: console switch with connection check, guest choice,
       payload: { orderId: retry.stripe.paymentIntentId },
     });
     expect(paid.json().data).toMatchObject({ depositStatus: 'AUTHORIZED', totalAuthorizedAmountUsd: 100 });
+
+    // Refused and not paid again: cancelled when free cancellation ends (2 days before, 00:00 KST), not before.
+    clock.set('2026-12-05T01:00:00Z');
+    const third = (await book({ reservedDate: '2026-12-22' })).json().data;
+    await authorize(third.reservationCode, third.stripe.paymentIntentId);
+    clock.set('2026-12-19T03:00:00Z');
+    pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (402): card_declined', 402, true);
+    expect(await job()).toEqual({ held: 0, failed: 1, dropped: 0, cancelled: 0 });
+    s = await state(third.reservationCode);
+    const failedDetail = (await app.inject({ method: 'GET', url: `/api/v1/public/manage/${s.token}` })).json().data;
+    expect(failedDetail).toMatchObject({ depositStatus: 'AUTH_FAILED', depositRetryDeadline: '2026-12-19T15:00:00.000Z' });
+    clock.set('2026-12-19T14:59:00Z');
+    expect(await job()).toMatchObject({ cancelled: 0 });
+    clock.set('2026-12-19T15:00:00Z');
+    expect(await job()).toMatchObject({ cancelled: 1 });
+    s = await state(third.reservationCode);
+    expect(s.r).toMatchObject({ status: 'CANCELLED', cancelReason: 'DEPOSIT_AUTH_FAILED' });
+    // The one that paid again keeps its reservation.
+    expect((await state(second.reservationCode)).r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'AUTHORIZED' });
+    const cancelMails = (await db.select().from(outboxJobs)).filter((j) => j.reservationId === s.r.id && (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'BOOKING_CANCELLED');
+    expect(cancelMails).toHaveLength(1);
+    expect((cancelMails[0]!.payloadJson as { html: string }).html).toContain('cancelled automatically because the deposit hold could not be placed');
+    expect(await job()).toMatchObject({ cancelled: 0 });
     clock.set('2026-12-05T01:00:00Z');
     void branchId;
   });

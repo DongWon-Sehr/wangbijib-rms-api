@@ -1,0 +1,4 @@
+-- Seeded templates are insert-only: bring the deployed DEPOSIT_AUTH_FAILED mail in line with the cancel deadline.
+UPDATE "mail_templates" SET "body_html" = replace("body_html", 'Your reservation is still confirmed.</p>
+<p style="margin:0 0 12px;">Please enter your card details again from the link below so the deposit hold can be placed before your visit. Nothing is charged unless the cancellation policy applies.</p>', '</p>
+<p style="margin:0 0 12px;"><b>Please enter your card details again from the link below by 11:59 PM Korea time (KST), 3 days before your visit.</b> If the deposit hold is not placed by then, your reservation will be cancelled automatically, free of charge. Nothing is charged unless the cancellation policy applies.</p>'), "updated_at" = now() WHERE "system_code" = 'DEPOSIT_AUTH_FAILED';

@@ -69,6 +69,8 @@ export const manageReservationDetailSchema = z.object({
   depositExpiresAt: z.iso.datetime().nullable(),
   // CARD_SAVED only: when the saved card will be held, and for how much.
   depositHoldAt: z.iso.datetime().nullable(),
+  // AUTH_FAILED only: the reservation is cancelled unless the deposit is paid again before this time.
+  depositRetryDeadline: z.iso.datetime().nullable(),
   depositHoldAmountUsd: z.number().nullable(),
   payments: z.array(managePaymentItemSchema),
   cancellationPreview: cancellationPreviewSchema.nullable(),

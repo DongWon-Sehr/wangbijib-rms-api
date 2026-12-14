@@ -14,6 +14,7 @@ export const SYSTEM_EMAIL_TEMPLATE_CODES = [
   'DEPOSIT_REFUNDED',
   'PAYMENT_EXPIRED_VOIDED',
   'DEPOSIT_AUTH_FAILED',
+  'DEPOSIT_HOLD_PLACED',
 ] as const;
 export type SystemEmailTemplateCode = (typeof SYSTEM_EMAIL_TEMPLATE_CODES)[number];
 
@@ -30,6 +31,9 @@ export interface TemplateContext {
   branchGoogleLink?: string | null;
   depositAmountUsd?: number;
   depositStatus?: string;
+  /** When the saved card will be held (shown only while depositStatus is CARD_SAVED). */
+  depositHoldAt?: Date;
+  cancelReason?: string | null;
   penaltyRate?: number;
   penaltyAmountUsd?: number;
   releaseAmountUsd?: number;
@@ -299,17 +303,17 @@ export interface SystemMailTemplateDef {
 export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTemplateDef> = {
   BOOKING_CONFIRMED: {
     name: '예약 확정',
-    description: '고객이 예약을 마쳤을 때, 직원이 예약을 등록했을 때, 예약 상세에서 확정 메일을 재발송하거나 이메일을 정정했을 때 발송합니다.',
-    variables: BASE_VARS,
+    description: '고객이 예약을 마쳤을 때, 직원이 예약을 등록했을 때, 예약 상세에서 확정 메일을 재발송하거나 이메일을 정정했을 때 발송합니다. [[deposit_notice]]는 카드만 저장된 예약(방문 3일 전 가승인 예정)일 때만 가승인 일시·실패 시 자동 취소 안내 문단으로 채워집니다.',
+    variables: [...BASE_VARS, 'deposit_notice'],
   },
   BOOKING_MODIFIED: {
     name: '예약 변경',
-    description: '고객이 관리 링크에서 예약을 바꾸거나 직원이 날짜·시간·인원 등을 수정했을 때 발송합니다.',
-    variables: BASE_VARS,
+    description: '고객이 관리 링크에서 예약을 바꾸거나 직원이 날짜·시간·인원 등을 수정했을 때 발송합니다. [[deposit_notice]]는 카드만 저장된 예약일 때만 (바뀐 방문일 기준) 가승인 일시 안내로 채워집니다.',
+    variables: [...BASE_VARS, 'deposit_notice'],
   },
   BOOKING_CANCELLED: {
     name: '예약 취소',
-    description: '고객 또는 직원이 예약을 취소했을 때 발송합니다. [[deposit_notice]]는 보증금이 있을 때만 위약금 청구·가승인 해제 안내 문단으로 채워집니다.',
+    description: '고객 또는 직원이 예약을 취소했을 때, 보증금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소했을 때 발송합니다. [[deposit_notice]]는 보증금이 있을 때만 위약금 청구·가승인 해제 안내(자동 취소는 취소 사유) 문단으로 채워집니다.',
     variables: [...BASE_VARS, 'deposit_notice'],
   },
   BOOKING_TRANSFERRED: {
@@ -349,7 +353,12 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   DEPOSIT_AUTH_FAILED: {
     name: '보증금 가승인 실패',
-    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인을 걸었는데 카드사가 거절했을 때 발송합니다(Stripe 결제 건만 해당). 예약은 유지되며, 고객이 예약 관리 화면에서 카드를 다시 입력하도록 안내합니다.',
+    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인을 걸었는데 카드사가 거절했을 때 발송합니다(Stripe 결제 건만 해당). 예약은 유지되며, 방문 3일 전 23:59 KST 까지 예약 관리 화면에서 카드를 다시 입력하지 않으면 예약이 자동 취소된다고 안내합니다.',
+    variables: BASE_VARS,
+  },
+  DEPOSIT_HOLD_PLACED: {
+    name: '보증금 가승인 완료',
+    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인이 걸렸을 때 발송합니다(Stripe 카드 저장 건만 해당). 예약할 때 바로 가승인된 건에는 보내지 않습니다.',
     variables: BASE_VARS,
   },
 };
@@ -357,6 +366,21 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
 /** Code-computed [[deposit_notice]] (empty unless the case applies) and per-code variable defaults. */
 function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { ctx: TemplateContext; depositNotice: string } {
   const deposit = ctx.depositAmountUsd ?? 0;
+  // Card saved, hold placed later (Stripe, payment-and-deposit-policy.md 3.6). A hold placed at booking (PayPal, or
+  // Stripe within 3 days of the visit) gets none of these: its mails stay as they were.
+  if ((code === 'BOOKING_CONFIRMED' || code === 'BOOKING_MODIFIED') && ctx.depositStatus === 'CARD_SAVED' && ctx.depositHoldAt && deposit > 0) {
+    const when = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ctx.depositHoldAt);
+    return {
+      ctx,
+      depositNotice: `<strong>Deposit:</strong> Nothing is held on your card today. A temporary hold of ${formatUsd(deposit)} will be placed on your saved card on <strong>${when} (Korea time)</strong>, 3 days before your visit. It is released after a normal visit and only charged if the cancellation policy applies.<br><br>If the hold cannot be placed, we will email you. You then have until 11:59 PM Korea time that day to enter your card details again; otherwise the reservation is cancelled automatically, free of charge.`,
+    };
+  }
+  if (code === 'BOOKING_CANCELLED' && ctx.cancelReason === 'DEPOSIT_AUTH_FAILED') {
+    return { ctx, depositNotice: '<strong>Reason:</strong> This reservation was cancelled automatically because the deposit hold could not be placed on your card by the deadline (11:59 PM Korea time, 3 days before the visit). Nothing was charged. You are welcome to book again.' };
+  }
+  if (code === 'BOOKING_CANCELLED' && (ctx.depositStatus === 'CARD_SAVED' || ctx.depositStatus === 'AUTH_FAILED')) {
+    return { ctx, depositNotice: '<strong>Deposit:</strong> No hold was placed on your card. You have not been charged.' };
+  }
   if (code === 'BOOKING_CANCELLED' && deposit > 0) {
     const notice =
       (ctx.penaltyAmountUsd ?? 0) > 0
