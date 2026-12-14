@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.14 09:09:19  
+**버전:** Draft 0.28
+**최근작성일:** 2026.12.14 13:33:14
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -15,7 +15,7 @@
 
 - **결제 방식 원칙:** 실제 선결제(`CAPTURE`)가 아닌 **카드 가승인 홀드(`AUTHORIZE`)** 방식을 사용한다. 정상 방문(방문일 +2일 자동 `Void` 또는 현장 요청 시 수동 즉시 `Void`) 또는 방문 3일 전(D-3) 이전 취소 시 `Void`로 홀드를 해제하므로 **고객 청구액 0원, 매장 결제 수수료 0원** 을 보장하며, 방문 2일 전(D-2) 이후 취소 및 노쇼 시에는 4단계 위약금 정책에 따라 PayPal `Partial Capture` / `Full Capture`(`final_capture: true`)를 수행한다. 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며, 본사는 PayPal 결제 수수료를 제외한 순수령액(`net_amount`) 기준으로 각 지점에 정산한다.
 - **통화 및 응답 필드 단일화:** 전액 **USD** 기준이며, 해외(외국인) 고객 전용이다. *(국내 고객은 캐치테이블·네이버예약 별도 운영)* `reservations` 테이블에는 별도 통화 컬럼을 두지 않으며 통화(`currency = 'USD'`)는 `reservation_payments` 원장에서만 관리한다. API 응답의 총 가승인 보증금 필드는 **`totalAuthorizedAmountUsd`** 로 단일화한다.
-- **확장성:** 백엔드는 `PaymentProviderPort` 인터페이스를 통해 PayPal 어댑터를 격리하며, 향후 해외 간편결제(WeChat Pay·Alipay·Line Pay 등) 확장 시 도메인 로직을 유지한다. **결제사 선택 (2026.12.14):** 카드 보증금은 PayPal 과 Stripe 두 결제사로 받을 수 있다. 어느 결제사를 열지는 `ADMIN` 이 콘솔 `운영설정 > 결제 연동 관리` 에서 정한다(API 키는 서버 환경변수, 켤 때 실제 연동 확인 통과 필수, 최소 1곳은 켜져 있어야 함, 기본값은 PayPal 만 켜짐). 둘 다 켜져 있으면 고객이 예약 3단계에서 하나를 고르고, 하나면 선택 없이 그 결제사로 진행한다. 셀프 증원·날짜 변경으로 다시 가승인할 때는 현재 보증금을 잡고 있는 결제사를 그대로 쓴다(꺼져 있으면 켜진 결제사). 이미 받은 보증금의 해제·승인·환불은 설정과 관계없이 그 건을 결제한 결제사(`reservation_payments.provider`)에서 처리한다. 금액·TTL·위약금·만료 규칙은 결제사와 무관하게 같다 — 이 문서에서 PayPal 로 적힌 흐름은 Stripe 에서 PaymentIntent(수동 승인) 로 같은 단계를 밟는다(가승인 유효기간은 카드사 기준으로 PayPal 29일보다 짧을 수 있으며 Stripe 가 알려 주는 시각을 `expires_at` 에 저장한다). Stripe 테스트 키 실호출은 아직 검증하지 못했다.
+- **확장성:** 백엔드는 `PaymentProviderPort` 인터페이스를 통해 PayPal 어댑터를 격리하며, 향후 해외 간편결제(WeChat Pay·Alipay·Line Pay 등) 확장 시 도메인 로직을 유지한다. **결제사 선택 (2026.12.14):** 카드 보증금은 PayPal 과 Stripe 두 결제사로 받을 수 있다. 어느 결제사를 열지는 `ADMIN` 이 콘솔 `운영설정 > 결제 연동 관리` 에서 정한다(API 키는 서버 환경변수, 켤 때 실제 연동 확인 통과 필수, 기본값은 PayPal). **한 번에 한 곳만 켜진다(2026.12.14 변경):** 다른 결제사를 켜면 쓰던 결제사는 같은 처리 안에서 꺼지고, 켜진 한 곳은 끌 수 없다(다른 곳으로 바꿀 뿐). 고객은 결제사를 고르지 않고 켜진 결제사로 진행한다(결제사 로고·이름을 보여 주면 그 서비스 계정이 필요한 것처럼 보이기 때문). 셀프 증원·날짜 변경으로 다시 가승인할 때는 현재 보증금을 잡고 있는 결제사를 그대로 쓴다(꺼져 있으면 켜진 결제사). 이미 받은 보증금의 해제·승인·환불은 설정과 관계없이 그 건을 결제한 결제사(`reservation_payments.provider`)에서 처리한다. 금액·TTL·위약금·만료 규칙은 결제사와 무관하게 같다 — 이 문서에서 PayPal 로 적힌 흐름은 Stripe 에서 PaymentIntent(수동 승인) 로 같은 단계를 밟는다(가승인 유효기간은 카드사 기준으로 PayPal 29일보다 짧을 수 있으며 Stripe 가 알려 주는 시각을 `expires_at` 에 저장한다). Stripe 테스트 키 실호출은 아직 검증하지 못했다.
 
 ---
 
