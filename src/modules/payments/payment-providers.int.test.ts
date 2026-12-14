@@ -136,6 +136,19 @@ describe('payment providers: console switch with connection check, guest choice,
     expect((await setEnabled('paypal', true)).statusCode).toBe(200);
   });
 
+  it('site settings: the all-branches map is off by default and an admin switches it on and off', async () => {
+    const read = async () => (await app.inject({ method: 'GET', url: '/api/v1/public/site-settings' })).json().data;
+    const set = (allLocationsMap: boolean, headers: Record<string, string> = { cookie: adminCookie, origin: CONSOLE_ORIGIN }) =>
+      app.inject({ method: 'PATCH', url: '/api/v1/admin/site-settings', headers, payload: { allLocationsMap } });
+    expect(await read()).toEqual({ allLocationsMap: false });
+    expect((await set(true, { origin: CONSOLE_ORIGIN })).statusCode).toBe(401);
+    expect((await set(true)).json().data).toEqual({ allLocationsMap: true });
+    expect(await read()).toEqual({ allLocationsMap: true });
+    expect((await set(false)).statusCode).toBe(200);
+    expect(await read()).toEqual({ allLocationsMap: false });
+    expect(await db.select().from(activityLogs).where(eq(activityLogs.action, 'SITE_SETTING_UPDATE'))).toHaveLength(2);
+  });
+
   it('the guest choice opens the order at that provider; default is PayPal', async () => {
     const viaStripe = (await book({ paymentProvider: 'stripe' })).json().data;
     expect(viaStripe.paypal).toBeNull();

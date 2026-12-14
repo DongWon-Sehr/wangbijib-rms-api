@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.25  
-**최근작성일:** 2026.12.14 09:55:47  
+**버전:** Draft 0.26
+**최근작성일:** 2026.12.14 13:09:00
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -95,6 +95,7 @@
 | **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고. 공휴일 일요일 영업시간 적용 여부(`holidayUsesSundayHours`, `branches.holiday_uses_sunday_hours`)도 지점 정책 수정에 포함 |
 | **지점 텔레그램 채널 ID** | `branches.telegram_chat_id` 조회·수정 (`GET /admin/branches`의 `telegramChatId`, `PATCH /admin/branches/:id`의 `telegramChatId`) | **전용** | **불가** | **불가** | DB가 단일 기준(지점별 환경변수 없음). `MANAGER`/`VIEWER` 응답에서는 `telegramChatId` 필드 생략, 비 `ADMIN`이 `telegramChatId`를 보내면 `403 FORBIDDEN`. 초기값은 gitignore 대상 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재하며, 이후 변경은 `ADMIN`이 콘솔(지점 설정 또는 설정 "텔레그램" 탭)에서 수행(미설정 지점은 본사 예약 채널 단독 발송) |
 | **결제 연동 (PG 선택)** | 결제사(PayPal·Stripe) 켜기·끄기 (`GET /admin/payment-providers`, `PATCH /admin/payment-providers/:code`) — API 키는 서버 환경변수에만 두고 화면·DB 에 저장하지 않음 | 조회·수정 | **불가** | **불가** | 켤 때 실제 연동 확인 통과 필수, 마지막 1곳은 끌 수 없음, 감사 로그 `PAYMENT_PROVIDER_UPDATE` |
+| **예약 사이트 표시 옵션** | 전 지점 지도 켜기·끄기 (`PATCH /admin/site-settings`) | 수정 | **불가** | **불가** | 조회는 인증 없는 `GET /public/site-settings` |
 | **본사 텔레그램 채널 ID** | `telegram_channels`(`HQ` 예약 채널·`ALERT` 알림 채널) 조회·수정 (`GET /admin/telegram-channels`, `PATCH /admin/telegram-channels/:code`) | **전용** | **불가** | **불가** | 환경변수 없이 DB가 단일 기준. 초기값은 시드 파일에서 `NULL`일 때만 적재. 수정 시 감사 로그 `TELEGRAM_CHANNEL_UPDATE`(`target_type = 'TELEGRAM'`) |
 | **슬롯 목록 / 정원 / 오버라이드** | `slot_defaults`(지점 슬롯 목록, `PUT /admin/slots/defaults?branchId=` 전체 교체), `slot_overrides` 조회·저장 | 전 지점 | 할당 지점 | 조회만 | 전역 시간대 마스터 없음. 콘솔 "선택 지점에 일괄 적용"은 지점별 `PUT` 호출(지점마다 권한 검사) |
 | **유효 슬롯 조회** | `GET /admin/slots/effective` (지점·날짜별 유효 정원·예약 팀 수) | 전 지점 | 할당 지점 | 할당 지점 | 조회 전용, 최대 조회 42일 |

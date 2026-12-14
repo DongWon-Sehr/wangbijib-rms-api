@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.59  
-**최근작성일:** 2026.12.14 09:09:19  
+**버전:** Draft 0.60
+**최근작성일:** 2026.12.14 13:09:00
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1471,6 +1471,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `POST` | `/admin/holidays/sync` | `ADMIN` | 공공데이터포털 특일정보 즉시 동기화 ("지금 동기화", 본문 `{ "year": YYYY }`, 생략 시 올해) |
 | `GET` | `/admin/payment-providers` | `ADMIN` | 결제사(PayPal·Stripe) 설정 조회 (7.6절) |
 | `PATCH` | `/admin/payment-providers/:code` | `ADMIN` | 결제사 켜기(연동 확인 통과 시)·끄기 (`code`: `paypal` \| `stripe`, 7.6절) |
+| `PATCH` | `/admin/site-settings` | `ADMIN` | 예약 사이트 표시 옵션 켜기·끄기. 본문·응답 `{ "allLocationsMap": boolean }` (전 지점 지도, 2026.12.14). 조회는 인증 없는 `GET /public/site-settings` → `{ "data": { "allLocationsMap": false } }` 를 예약 사이트와 콘솔이 함께 쓴다. 변경은 활동 로그 `SITE_SETTING_UPDATE` 로 남는다. |
 | `GET` | `/admin/telegram-channels` | `ADMIN` | 본사 텔레그램 채널(`HQ` 예약·`ALERT` 알림) Chat ID 조회 (7.5절) |
 | `PATCH` | `/admin/telegram-channels/:code` | `ADMIN` | 본사 텔레그램 채널 Chat ID 수정 (`code`: `HQ` \| `ALERT`, 7.5절) |
 
