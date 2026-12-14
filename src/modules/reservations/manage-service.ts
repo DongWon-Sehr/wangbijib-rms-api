@@ -31,7 +31,7 @@ import {
   calcReauthorizationAmountUsd,
   diffCalendarDays,
   type PaymentTestDeposit,
-  savedCardHoldAt,
+  depositRetryDeadline, savedCardHoldAt,
   savesCardFirst,
 } from '../payments/policy.js';
 import {
@@ -124,6 +124,8 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     totalAuthorizedAmountUsd,
     depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
     depositHoldAt: savedCard ? savedCardHoldAt(r.reservedDate).toISOString() : null,
+    depositRetryDeadline:
+      isConfirmed && r.depositStatus === 'AUTH_FAILED' ? depositRetryDeadline(r.reservedDate).toISOString() : null,
     depositHoldAmountUsd: savedCard ? Number(savedCard.authorizedAmount) : null,
     payments: payments.map((p) => ({
       id: p.id,
