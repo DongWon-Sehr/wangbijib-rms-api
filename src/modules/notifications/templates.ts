@@ -167,9 +167,18 @@ const LABELS = {
   footer: 'All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.',
 } as const;
 
-// Logo is hosted by the booking app (public/brand); email clients fetch it remotely, alt text covers blocked images.
+let mailAssetOrigin: string | undefined;
+/** Set once at startup (API_PUBLIC_URL): mails then load the logo from this API instead of the booking site. */
+export function setMailAssetOrigin(origin: string | undefined): void {
+  mailAssetOrigin = origin?.replace(/\/$/, '');
+}
+
+// Email clients fetch the logo remotely (alt text covers blocked images). The API serves it (assets/brand,
+// GET /assets/brand/wangbijib-logo.png); without API_PUBLIC_URL mails use the booking app's copy (public/brand).
 export function brandLogoUrl(bookingOrigin: string): string {
-  return `${bookingOrigin.replace(/\/$/, '')}/brand/wangbijib-logo.png`;
+  return mailAssetOrigin
+    ? `${mailAssetOrigin}/assets/brand/wangbijib-logo.png`
+    : `${bookingOrigin.replace(/\/$/, '')}/brand/wangbijib-logo.png`;
 }
 
 export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, logoUrl?: string): string {

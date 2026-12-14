@@ -41,6 +41,7 @@ import { publicManageRoutes } from './modules/reservations/manage-routes.js';
 import { publicReservationRoutes } from './modules/reservations/routes.js';
 import { publicSlotRoutes } from './modules/slots/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
+import { setMailAssetOrigin } from './modules/notifications/templates.js';
 
 export interface AppDeps {
   env: Env;
@@ -55,6 +56,7 @@ export interface AppDeps {
 // App factory + composition root (backend-architecture.md 3.1). Tests build it with fakes.
 export async function buildApp(deps: AppDeps) {
   const { env } = deps;
+  setMailAssetOrigin(env.API_PUBLIC_URL);
   const base = Fastify({
     logger: deps.logger ?? loggerOptions(env) ?? false,
     trustProxy: env.TRUST_PROXY,

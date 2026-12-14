@@ -18,6 +18,14 @@ async function make(checkDb = async () => true, envOverrides: NodeJS.ProcessEnv 
 }
 
 describe('GET /health', () => {
+  it('serves the mail logo to other origins', async () => {
+    const res = await (await make()).inject({ method: 'GET', url: '/assets/brand/wangbijib-logo.png' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/png');
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(res.rawPayload.subarray(1, 4).toString()).toBe('PNG');
+  });
+
   it('returns 200 when the DB is reachable', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
