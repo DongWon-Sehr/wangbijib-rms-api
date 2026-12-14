@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # Only PRs into dev: a release PR (dev -> main) carries code that already passed here.
   pull_request:
+    branches: [dev]
   workflow_call:
 
 permissions:
