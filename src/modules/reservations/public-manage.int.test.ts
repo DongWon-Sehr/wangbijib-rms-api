@@ -8,6 +8,7 @@ import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
+import { branches, outboxJobs, reservations } from '../../infra/db/schema/index.js';
 import { seedDatabase } from '../branches/seed.js';
 
 describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)', () => {
@@ -366,7 +367,7 @@ describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)',
     expect(cancelBlocked.json().error.code).toBe('CUTOFF_EXCEEDED');
   });
 
-  it('returns neutral 200 on resend-link and enforces 5 req / 15m rate limit on resend-link and lookup', async () => {
+  it('returns 404 on resend-link for unknown emails and enforces 5 req / 15m rate limit on resend-link and lookup', async () => {
     const ipResend = '10.3.0.1';
     for (let i = 0; i < 5; i++) {
       const res = await app.inject({
@@ -375,8 +376,8 @@ describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)',
         remoteAddress: ipResend,
         payload: { guestEmail: `nobody${i}@example.com`, turnstileToken: 'ok' },
       });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().data.message).toContain('If there are upcoming reservations');
+      expect(res.statusCode).toBe(404);
+      expect(res.json().error.code).toBe('RESERVATION_LOOKUP_FAILED');
     }
     const limited = await app.inject({
       method: 'POST',
@@ -415,5 +416,86 @@ describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)',
     });
     expect(lookupLimited.statusCode).toBe(429);
     expect(lookupLimited.json().error.code).toBe('RATE_LIMITED');
+  });
+  it('guest lookup & resend: only CONFIRMED/CANCELLED before visit + 10 min; PENDING_PAYMENT has its own error', async () => {
+    const saved = clock.now();
+    const T = new Date('2027-01-10T03:00:00.000Z'); // 12:00 KST
+    clock.set(T.toISOString());
+    const [branch] = await db.select().from(branches).limit(1);
+    const min = 60_000;
+    let n = 0;
+    const mk = async (status: 'CONFIRMED' | 'CANCELLED' | 'NO_SHOW' | 'EXPIRED' | 'PENDING_PAYMENT', offsetMin: number) => {
+      n += 1;
+      const reservedAt = new Date(T.getTime() + offsetMin * min);
+      const code = `WBJ-GL${String(n).padStart(4, '0')}`;
+      const email = `guest-lookup-${n}@example.com`;
+      const [r] = await db
+        .insert(reservations)
+        .values({
+          reservationCode: code,
+          branchId: branch!.id,
+          reservedDate: new Date(reservedAt.getTime() + 9 * 60 * min).toISOString().slice(0, 10),
+          slotTime: new Date(reservedAt.getTime() + 9 * 60 * min).toISOString().slice(11, 19),
+          reservedAt,
+          pax: 2,
+          guestName: 'Lookup Probe',
+          guestEmail: email,
+          guestPhone: `+1415555${String(1000 + n)}`,
+          status,
+          ...(status === 'PENDING_PAYMENT' ? { pendingExpiresAt: new Date(T.getTime() + 5 * min) } : {}),
+        })
+        .returning();
+      return { id: r!.id, code, email };
+    };
+    const lookup = (code: string, email: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/public/manage/lookup',
+        remoteAddress: `10.9.${n}.${Math.floor(Math.random() * 250)}`,
+        payload: { reservationCode: code, guestEmail: email, turnstileToken: 'ok' },
+      });
+    const resend = (email: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/public/manage/resend-link',
+        remoteAddress: `10.8.${n}.${Math.floor(Math.random() * 250)}`,
+        payload: { guestEmail: email, turnstileToken: 'ok' },
+      });
+    const resendJobs = async (reservationId: string) =>
+      (await db.select().from(outboxJobs)).filter(
+        (j) =>
+          j.reservationId === reservationId &&
+          (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'MANAGE_LINK_RESEND',
+      ).length;
+
+    const wrong = await lookup('WBJ-NOPE77', 'nobody@example.com');
+    expect(wrong.statusCode).toBe(404);
+    const { requestId: _rid, ...notFoundBody } = wrong.json().error;
+
+    const cases = [
+      { status: 'CONFIRMED', offset: -9, lookup: 200, resend: 200 }, // visit + 10 min still ahead
+      { status: 'CONFIRMED', offset: -10, lookup: 404, resend: 404 }, // exactly visit + 10 min = 방문완료
+      { status: 'NO_SHOW', offset: -60, lookup: 404, resend: 404 },
+      { status: 'CANCELLED', offset: 24 * 60, lookup: 200, resend: 404 },
+      { status: 'CANCELLED', offset: -10, lookup: 404, resend: 404 },
+      { status: 'EXPIRED', offset: 24 * 60, lookup: 404, resend: 404 },
+      { status: 'PENDING_PAYMENT', offset: 24 * 60, lookup: 409, resend: 404 },
+    ] as const;
+    for (const c of cases) {
+      const r = await mk(c.status, c.offset);
+      const lk = await lookup(r.code, r.email);
+      expect([c.status, c.offset, lk.statusCode]).toEqual([c.status, c.offset, c.lookup]);
+      if (c.lookup === 200) expect(lk.json().data.manageToken).toBeTruthy();
+      if (c.lookup === 404) expect(lk.json().error).toMatchObject(notFoundBody); // same as a wrong code: no existence hint
+      if (c.lookup === 409) {
+        expect(lk.json().error.code).toBe('RESERVATION_PAYMENT_INCOMPLETE');
+        expect(lk.json().data).toBeUndefined();
+      }
+      const rs = await resend(r.email);
+      expect([c.status, c.offset, rs.statusCode]).toEqual([c.status, c.offset, c.resend]);
+      if (c.resend === 404) expect(rs.json().error.code).toBe('RESERVATION_LOOKUP_FAILED');
+      expect(await resendJobs(r.id)).toBe(c.resend === 200 ? 1 : 0);
+    }
+    clock.set(saved.toISOString());
   });
 });

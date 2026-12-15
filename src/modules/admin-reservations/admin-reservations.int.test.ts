@@ -575,6 +575,75 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(groups.flatMap((gr) => gr.reservations.map((r) => r.id))).not.toEqual(expect.arrayContaining([c]));
   });
 
+  it('VISITED (방문완료): CONFIRMED from visit time + 10 min, filterable apart from CONFIRMED (before visit + 10 min)', async () => {
+    const mk = async (code: string, reservedAt: Date, status: 'CONFIRMED' | 'NO_SHOW' = 'CONFIRMED') => {
+      const date = formatKstDate(reservedAt);
+      const [r] = await db
+        .insert(reservations)
+        .values({
+          reservationCode: code,
+          branchId: jongnoId,
+          reservedDate: date,
+          slotTime: new Date(reservedAt.getTime() + 9 * 3_600_000).toISOString().slice(11, 19),
+          reservedAt,
+          pax: 2,
+          guestName: `VisitProbe ${code}`,
+          guestEmail: `${code.toLowerCase()}@example.com`,
+          guestPhone: '',
+          status,
+        })
+        .returning();
+      return r!.id;
+    };
+    // The list uses wall-clock now; 1 min margins keep the boundary stable during the request.
+    const now = Date.now();
+    const before = await mk('WBJ-VISBEF', new Date(now - 9 * 60_000)); // visit + 10 min still ahead
+    const after = await mk('WBJ-VISAFT', new Date(now - 11 * 60_000)); // visit + 10 min passed
+    const noShow = await mk('WBJ-VISNOS', new Date(now - 11 * 60_000), 'NO_SHOW');
+
+    const list = async (status?: string) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/reservations?search=VisitProbe&pageSize=50${status ? `&status=${status}` : ''}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      const rows = (res.json() as { data: Array<{ id: string; status: string; displayStatus: string }> }).data;
+      return Object.fromEntries(rows.map((r) => [r.id, `${r.status}/${r.displayStatus}`]));
+    };
+    expect(await list()).toEqual({
+      [before]: 'CONFIRMED/CONFIRMED',
+      [after]: 'CONFIRMED/VISITED',
+      [noShow]: 'NO_SHOW/NO_SHOW',
+    });
+    expect(Object.keys(await list('CONFIRMED'))).toEqual([before]);
+    expect(Object.keys(await list('VISITED'))).toEqual([after]);
+    expect(Object.keys(await list('CONFIRMED,VISITED')).sort()).toEqual([before, after].sort());
+    expect(Object.keys(await list('VISITED,NO_SHOW')).sort()).toEqual([after, noShow].sort());
+
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${after}`, headers: { cookie: adminCookie } });
+    expect(detail.json().data).toMatchObject({ status: 'CONFIRMED', displayStatus: 'VISITED' });
+
+    // Calendar uses the injected clock (2026-12-24 09:00 KST): 08:50 visit is exactly at the boundary -> VISITED.
+    clock.set('2026-12-24T00:00:00.000Z');
+    const atBoundary = await mk('WBJ-VISCB1', new Date('2026-12-24T08:50:00+09:00'));
+    const justBefore = await mk('WBJ-VISCB2', new Date('2026-12-24T08:51:00+09:00'));
+    const cal = async (status?: string) => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/calendar?view=day&dateFrom=2026-12-24&dateTo=2026-12-24${status ? `&status=${status}` : ''}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      const days = (res.json() as { data: { days: Array<{ slots: Array<{ reservations: Array<{ id: string; displayStatus: string }> }> }> } }).data.days;
+      const chips = days.flatMap((d) => d.slots.flatMap((sl) => sl.reservations));
+      return Object.fromEntries(chips.filter((c) => [atBoundary, justBefore].includes(c.id)).map((c) => [c.id, c.displayStatus]));
+    };
+    expect(await cal()).toEqual({ [atBoundary]: 'VISITED', [justBefore]: 'CONFIRMED' });
+    expect(await cal('CONFIRMED')).toEqual({ [justBefore]: 'CONFIRMED' });
+    expect(await cal('VISITED')).toEqual({ [atBoundary]: 'VISITED' });
+  });
+
   it('restores CANCELLED -> CONFIRMED (ADMIN + reason, slot re-check) and notifies customer + staff', async () => {
     clock.set('2026-12-20T00:00:00.000Z');
     await db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, jongnoId));
