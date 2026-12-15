@@ -13,6 +13,7 @@ import {
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ExternalProviderError, type EmailProviderPort } from '../../ports/email.port.js';
+import { safeErrorLog, safeErrorText } from '../../infra/logger/safe-error.js';
 import { consoleLinkLine, escapeHtml } from './templates.js';
 import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 
@@ -49,14 +50,14 @@ export interface OutboxDeps {
 }
 
 const MAX_ATTEMPTS = 8;
+// One job makes at most a few provider calls of PROVIDER_TIMEOUT_MS (15 s) each, so 120 s covers one job. A batch runs
+// its jobs one by one, so each job's lock is renewed right before it runs (see processOutboxBatch).
+const JOB_LOCK_MS = 120_000;
 const ERROR_TEXT_MAX = 8192;
 
 // Full provider error for email/telegram logs and outbox last_error, capped with an explicit marker.
 export function providerErrorText(err: unknown): string {
-  let msg = err instanceof Error ? err.message : String(err);
-  // Node's fetch says only "fetch failed"; the reason (ETIMEDOUT, ENOTFOUND, ECONNRESET...) is in the cause.
-  const cause = err instanceof Error ? (err.cause as { code?: string; message?: string } | undefined) : undefined;
-  if (cause) msg += ` (${[cause.code, cause.message].filter(Boolean).join(': ')})`;
+  const msg = safeErrorText(err);
   return msg.length > ERROR_TEXT_MAX
     ? `${msg.slice(0, ERROR_TEXT_MAX)}…[truncated ${msg.length - ERROR_TEXT_MAX} chars]`
     : msg;
@@ -268,7 +269,7 @@ export async function processOutboxBatch(
 ): Promise<number> {
   const now = deps.clock.now();
   const nowIso = now.toISOString();
-  const lockUntil = new Date(now.getTime() + 120_000);
+  const lockUntil = new Date(now.getTime() + JOB_LOCK_MS);
 
   // Claim due jobs atomically with SKIP LOCKED
   const claimed = await deps.db.transaction(async (tx) => {
@@ -306,6 +307,15 @@ export async function processOutboxBatch(
   });
 
   for (const job of claimed) {
+    // Renew the claim for this job only if it is still ours: a slow batch's later jobs may have been reclaimed by
+    // another batch after the first lock ran out, and must not run twice.
+    const startAt = deps.clock.now();
+    const [own] = await deps.db
+      .update(outboxJobs)
+      .set({ lockedUntil: new Date(startAt.getTime() + JOB_LOCK_MS), updatedAt: startAt })
+      .where(and(eq(outboxJobs.id, job.id), eq(outboxJobs.status, 'RUNNING'), eq(outboxJobs.lockedUntil, lockUntil)))
+      .returning({ id: outboxJobs.id });
+    if (!own) continue;
     try {
       await runSingleJob(job, deps);
       await deps.db
@@ -348,7 +358,7 @@ export async function processOutboxBatch(
 
 export function triggerOutboxImmediate(deps: OutboxDeps): void {
   void processOutboxBatch(deps, 10).catch((err) => {
-    deps.logger?.error({ err }, 'immediate outbox processing failed');
+    deps.logger?.error({ err: safeErrorLog(err) }, 'immediate outbox processing failed');
   });
 }
 

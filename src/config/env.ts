@@ -48,7 +48,8 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)),
-  PAYMENT_TEST_DEPOSIT_USD: z.coerce.number().positive(),
+  // Whole dollars: the deposit amount is an integer in the API responses.
+  PAYMENT_TEST_DEPOSIT_USD: z.coerce.number().int().positive(),
 
   EMAIL_API_KEY: optional,
   EMAIL_FROM: z.string().min(1),
@@ -88,6 +89,13 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const required = ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET', 'PAYPAL_WEBHOOK_ID', 'EMAIL_API_KEY', 'EMAIL_WEBHOOK_SECRET', 'TELEGRAM_BOT_TOKEN'] as const;
     const missing = required.filter((k) => !env[k]);
     if (missing.length) throw new EnvError(`Missing required prod secrets: ${missing.join(', ')}`);
+    if (env.PAYPAL_ENV !== 'live') throw new EnvError('APP_ENV=prod requires PAYPAL_ENV=live');
+    if (!env.TURNSTILE_SECRET_KEY) throw new EnvError('APP_ENV=prod requires TURNSTILE_SECRET_KEY');
+    if (env.STRIPE_SECRET_KEY) {
+      // Restricted keys (rk_live_) are allowed; a test key (sk_test_/rk_test_) is not.
+      if (!/^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY)) throw new EnvError('APP_ENV=prod requires a live STRIPE_SECRET_KEY (sk_live_ or rk_live_)');
+      if (!env.STRIPE_WEBHOOK_SECRET) throw new EnvError('APP_ENV=prod requires STRIPE_WEBHOOK_SECRET when STRIPE_SECRET_KEY is set');
+    }
   }
   return env;
 }

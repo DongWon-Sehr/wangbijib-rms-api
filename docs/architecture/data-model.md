@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.47
-**최근작성일:** 2026.12.16 00:01:31
+**버전:** Draft 0.48
+**최근작성일:** 2026.12.16 01:41:43
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -40,6 +40,7 @@ erDiagram
     mail_templates |o--o{ email_logs : "수동 발송 템플릿"
     admin_users ||--o{ user_branch_permissions : "접근 지점"
     admin_users ||--o{ reservation_reads : "예약 열람 기록"
+    admin_users ||--o{ notification_dismissals : "헤더 알림 숨김"
     admin_users ||--o{ user_oauth_accounts : "Google·Kakao 연동"
     admin_users ||--o{ admin_sessions : "HttpOnly 세션"
     admin_users |o--o{ telegram_channels : "본사 채널 ID 수정자"
@@ -254,6 +255,17 @@ erDiagram
 
 - **기본키:** `PRIMARY KEY (user_id, reservation_id)` — 전역 단일 플래그 대신 관리자 개인별 미열람 카운트·배지 추적을 지원한다.
 
+#### `notification_dismissals` — 관리자별 헤더 알림 숨김 (마이그레이션 `0023_notification_dismissals`)
+
+| 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
+|---|---|---|---|
+| `user_id` | `UUID` | `NOT NULL FK -> admin_users(id) ON DELETE CASCADE` | 숨긴 관리자 ID (`VIEWER` 이상 전원) |
+| `item_key` | `TEXT` | `NOT NULL` | 숨긴 항목: 이슈 알림은 API 항목 `id`(`bounce:<예약 ID>`·`tg:<예약 ID>`·`user:<사용자 ID>`), 예약 알림은 `activity:<activity_logs.id>` |
+| `dismissed_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 숨긴 시각 (DB 시각 — 항목 시각도 DB `created_at` 기준) |
+
+- **기본키:** `PRIMARY KEY (user_id, item_key)` — 다시 숨기면 `dismissed_at` 만 갱신한다.
+- **규칙:** 항목 발생 시각(`occurredAt`)이 `dismissed_at` 이후면 다시 보인다(같은 예약의 새 반송·새 발송 실패). 전체 비우기는 `admin_users.notification_items_cleared_at`·`activity_feed_cleared_at` 한 값으로 처리하고, 그 피드의 개별 숨김 행은 지운다(테이블이 커지지 않음). 숨김은 그 관리자 본인에게만 적용되고 원본 데이터(`email_logs`·`telegram_logs`·`activity_logs`·`admin_users`·예약)는 지우지 않는다.
+
 #### `reservation_payments` — 단체 예약 보증금 결제 이력 (활성 가승인은 예약당 최대 1건)
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
@@ -357,6 +369,8 @@ erDiagram
 | `rejected_reason` | `TEXT` | `NULL` | 거절 사유 (5자 이상, 내부 전용 — `ADMIN` 사용자 탭에만 노출, 신청자 비노출; 30일 미승인 자동 거절은 `'가입 승인 기한 만료(30일)'`; `REJECTED` 해제 시 `NULL`) |
 | `rejected_at` | `TIMESTAMPTZ` | `NULL` | 거절 시각 (`REJECTED` 해제 시 `NULL`; 90일 경과 시 `purge-rejected-users` 배치가 행 물리 삭제) |
 | `activity_feed_seen_at` | `TIMESTAMPTZ` | `NULL` | 콘솔 헤더 "예약 알림" 활동 피드를 마지막으로 확인한 시각 (이후 `activity_logs` 예약 생성·변경·취소 항목 수가 읽지 않음 배지, `NULL`이면 전체 미확인; `POST /admin/notifications/activity/seen`이 `NOW()`로 갱신) |
+| `activity_feed_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "예약 알림" 전체 비우기를 한 시각 — 이 시각 이전 피드 항목은 본인에게 숨김(`POST /admin/notifications/activity/clear`) |
+| `notification_items_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "이슈 알림" 전체 비우기를 한 시각 — 발생 시각이 이 시각 이전인 항목은 본인 목록·배지에서 숨김(`POST /admin/notifications/items/clear`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 가입 신청(생성) 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 
@@ -752,7 +766,7 @@ WHERE branch_id = $1
 | 5 | `user` | `admin_users` | `id`→`id`, `LOWER(user_email)`→`email`, `user_name`→`name`, `UPPER(role)`→`role`, `enabled=true`→`approval_status='APPROVED'` / `enabled=false`→`'DISABLED'` | - |
 | 6 | `user_branch_permission` | `user_branch_permissions` | `enabled=true` 행만 `(user_id, branch_id)`로 이관 (삭제된 `user_id`/`branch_id` 고아 행은 로그 기록 후 스킵) | `id`, `enabled` |
 | 7 | `mail_template` | `mail_templates` | 롤아웃에서는 시트를 가져오지 않는다. `지점 변경 문의` (`4e643f4a-fd39-4d02-84a6-c9b5b7f58ab5`, `requires_alt_branch = true`) 1개만 시드 스크립트(`node dist/scripts/seed.js`)가 시드 파일에서 같은 id로 넣고(`ON CONFLICT DO NOTHING`, 삭제 가능, 배포 마이그레이션은 넣지 않음), 나머지 8개는 이관하지 않는다(확정·변경·취소·환불은 자동 메일, 보증금 요청·확인·미납 리마인더는 예약 시 결제로 불필요, 당일 리마인더는 자동 메일 `VISIT_REMINDER` 로 대체). CLI 시트 가져오기(`id`→`id`, `template_name`, `body_html`, `enabled`, `[[alt_` 포함 시 `requires_alt_branch = true`)는 남아 있으나 쓰지 않는다 | - |
-| 8 | `reservation` | `reservations` (+ `reservation_payments`) | `id`→`id`, `booking_request_date`→`created_at`, `reservation_date`→`reserved_date` + `slot_time`(1899 LMT 32분 드리프트 방어, `reserved_at`은 DB 트리거 자동 계산), `customer_name`→`guest_name`, `phone_number`→`guest_phone`(선행 `'` 제거 후 `libphonenumber-js`로 E.164 정규화, 파싱 불가 시 숫자만 남긴 원문 보존 — 1건 제한 전화번호 비교 대상) + `guest_country_code`(`libphonenumber-js` 파생, 식별 불가 시 `'UNKNOWN'`), `email`→`LOWER(guest_email)`, `notes`(선행 `'` 제거), `internal_notes`, `private_notes`, `deposit_amount`(통화 기호/콤마 제거 후 수치 파싱). `reservation_code`는 신규 예약과 동일한 `WBJ-` + 6자 랜덤 형식(3.2절 `reservations.reservation_code`, CSPRNG·`UNIQUE` 충돌 시 재시도)으로 새로 발급하며 `id`에서 파생하지 않는다(재실행 시 기존 행의 코드 유지) | `response_id`, `is_read`, `email_thread_id`, `calendar_id`, `event_id`, `message_sent_at`(카카오톡 공유 시각 — 텔레그램 발송 이력과 무관하므로 미이관) |
+| 8 | `reservation` | `reservations` (+ `reservation_payments`) | `id`→`id`, `booking_request_date`→`created_at`, `reservation_date`→`reserved_date` + `slot_time`(1899 LMT 32분 드리프트 방어, `reserved_at`은 DB 트리거 자동 계산), `customer_name`→`guest_name`, `phone_number`→`guest_phone`(선행 `'` 제거 후 `libphonenumber-js`로 E.164 정규화, 파싱 불가 시 숫자만 남긴 원문 보존 — 1건 제한 전화번호 비교 대상) + `guest_country_code`(`libphonenumber-js` 파생, 식별 불가 시 `'UNKNOWN'`), `email`→`LOWER(guest_email)`, `notes`(선행 `'` 제거), `internal_notes`, `private_notes`(첫 줄에 이관 표시 `[이관] 레거시 예약`, 원문이 있으면 다음 줄 — 8.2절), `deposit_amount`(통화 기호/콤마 제거 후 수치 파싱). `reservation_code`는 신규 예약과 동일한 `WBJ-` + 6자 랜덤 형식(3.2절 `reservations.reservation_code`, CSPRNG·`UNIQUE` 충돌 시 재시도)으로 새로 발급하며 `id`에서 파생하지 않는다(재실행 시 기존 행의 코드 유지) | `response_id`, `is_read`, `email_thread_id`, `calendar_id`, `event_id`, `message_sent_at`(카카오톡 공유 시각 — 텔레그램 발송 이력과 무관하므로 미이관) |
 | 9 | `duplicate_group` | *(이관 제외)* | 신규 시스템은 백오피스 중복 관리 기능을 두지 않고 고객당 방문 예정 활성 예약 1건 제한(`409 ACTIVE_RESERVATION_EXISTS`)으로 예약 단계에서만 중복을 막으므로 이관하지 않는다 | 전체 |
 | 10 | `activity_log` | `activity_logs` | `id`→`id`, `timestamp`→`created_at`, `actor_type = 'ADMIN'`(이메일 부재 시 `'SYSTEM'`), `actor_email`, `actor_name`, `ip`, `action`, `target_type`, `target_id`, `target`→`target_summary`, `changes_json = '{}'`, `details`, `status`는 `'완료'`/`'SUCCESS'`→`'SUCCESS'`, `'실패'`/`'FAILURE'`→`'FAILURE'`로 매핑 (텍스트 컬럼 선행 `'` 제거). 이관된 `activity_logs`는 원본 `action`·`target_type` 이름을 변환 없이 그대로 유지하므로, 신규 서비스 오픈일 이전 행은 레거시 기록이며 표준 목록에 없는 이름을 사용할 수 있다 | - |
 
@@ -781,6 +795,7 @@ WHERE branch_id = $1
 | `refund` | - | `VOIDED` | 실행일 이전 `confirm` 과 동일 레코드 1건 생성 |
 
 - **이미 이관된 예약의 보증금 정정 (재업로드):** 이 규칙 이전의 이관은 `confirm` 을 모두 `VOIDED` 로 적재했다. 같은 CSV 를 다시 올리면(`preview` 후 `apply`) 다음을 **모두** 만족하는 행만 고친다: ① 예약이 이미 있음(레거시 `id` = `reservations.id`), ② DB 의 방문일(`reserved_date`)이 실행일(KST) 당일 또는 이후, ③ CSV `deposit_status = confirm`, ④ 예약 `deposit_status = 'VOIDED'` 이고 `legacy_squarespace` 결제 건이 `VOIDED`. 결제 건은 `status = 'CAPTURED'`, `captured_amount = authorized_amount`, `captured_at` = 예약 접수 시각, 예약은 `deposit_status = 'CAPTURED'`(`updated_at` 갱신)만 바꾸고 이관 뒤 콘솔에서 고친 이름·인원·메모·상태·`version` 은 건드리지 않는다. 결과는 `depositCorrections`(예약 ID·예약번호·지점·방문일·금액)와 정보용 `pastVisitDepositConfirm`(방문일이 지난 `confirm` 건수, 변경 없음)으로 보고한다(API 8.6절).
+- **이관 표시 (`private_notes`):** 이관된 모든 예약은 비공개 메모 첫 줄이 `[이관] 레거시 예약` 이다(문자열은 `migrate-legacy-lib.ts` `LEGACY_PRIVATE_NOTE_MARKER` 한 곳). 신규 적재는 원문 `private_notes` 가 비어 있으면 표시 줄만, 있으면 표시 줄 + 줄바꿈 + 원문을 쓴다. 같은 CSV 재업로드 시 이미 있는 예약(레거시 `id` = `reservations.id`) 중 현재 `private_notes` 에 표시 줄과 똑같은 줄이 없는 행만 표시 줄을 맨 앞에 붙이고(이관 뒤 콘솔에서 고친 메모 포함, 기존 내용 유지), `private_notes`·`updated_at` 외 컬럼과 `version` 은 건드리지 않는다. 이미 표시된 행은 그대로라 다시 올려도 추가되지 않는다. 결과는 `privateNoteMarkers`(예약 ID·예약번호)로 보고한다(API 8.6절).
 - **PG·배치·알림 제외:** 이관 결제 건은 PG 식별자(`order_id`·`authorization_id`·`capture_id`·`refund_id`)가 없고 `AUTHORIZED`·`CARD_SAVED`·`AUTH_FAILED`·`CREATED` 가 되지 않으므로 자동 해제·저장 카드 가승인·결제 대기 만료 배치와 PayPal·Stripe 웹훅 대상이 아니다. PG 환불(`deposit/refund`)은 `409 LEGACY_REFUND_MANUAL` 로 거부하고, `legacy-refunded` 는 PG 호출·고객 메일·텔레그램 없이 기록만 한다(환불 안내 메일은 직원이 `send-template` 으로 직접 발송).
 
 > 통계(`/analytics`) 보증금 승인·정산 집계(`captured_amount`·`net_amount` 기준)는 `provider = 'legacy_squarespace'` 건을 명시적으로 제외한다([reservation-api.md](../api/reservation-api.md) 8.5절). 이관 `CAPTURED` 건은 PG 를 거치지 않은 돈이므로 집계에 넣지 않는다.
@@ -800,8 +815,8 @@ WHERE branch_id = $1
 
 - **입력:** 레거시 스프레드시트의 시트별 CSV(파일 → 다운로드 → CSV) `branch.csv`·`user.csv`·`user_branch_permission.csv`·`mail_template.csv`·`reservation.csv`·`activity_log.csv`·`Responses.csv`를 한 디렉터리(`LEGACY_CSV_DIR`, 기본 `seed/legacy/`, gitignore 대상)에 둔다. 헤더는 `MigrationService.SCHEMA` 컬럼명 그대로이며 없는 파일은 `"file": "missing"`으로 보고하고 건너뛴다. `Responses.csv`는 `ReservationBatch.js`와 같은 **위치 기반** 컬럼(A 지점명, B 시작 시각, L Response ID)으로 읽는다.
 - **실행:** 로컬 `pnpm migrate:legacy --dry-run|--apply [--krw-per-usd <n>]`, `prod`는 `docker compose run --rm migration --dry-run|--apply [--krw-per-usd <n>]`(인프라 4.4절 `migration` 서비스, `seed/`를 읽기 전용 마운트). 두 모드는 같은 코드로 하나의 트랜잭션 안에서 모든 INSERT를 수행하며 `--dry-run`은 끝에서 롤백한다(DB 제약 위반까지 드라이런에서 드러남). 시작 시 6장 시드(`seedDatabase`, 누락 행만 추가)를 같은 트랜잭션에서 실행해 레거시 지점 ID를 보장한다.
-- **리포트(JSON, 표준 출력):** 시트별 `rows`·`inserted`(이번 실행에 새로 적재)·`existing`(이미 있어 건너뜀)·`rejected`(시트 행 번호·ID·사유), 예약의 지점(slug)별·신규 상태별 건수, 레거시 `status`·`deposit_status` 분포, `deposit_amount` 분포(건수·최소·최대·합계·값별 건수)(환산 후 USD 기준)와 `>= 1000` 원화 의심 건(`krwSuspects`, 환율을 주면 변환값 `usd`)·`krwRateRequired`·`krwConverted`, 인원 입력 필요 건(`paxNeedsInput`, 콘솔 전용 — CLI는 항상 빈 배열), 전화번호 파싱 실패 건수, 시각 보정 건(`corrected`), 생성된 과거 결제 레코드 수, 보증금 정정 건(`depositCorrections`)·지난 방문 `confirm` 건수(`pastVisitDepositConfirm`)(8.2절), `Responses` 미적재 행(`GROUP_RESERVATION`·`BRANCH_NOT_MATCHED`·`NOT_PROCESSED`(Response ID 없음)·`MISSING_IN_RESERVATION`). 고객 이름·연락처는 리포트에 넣지 않는다.
-- **콘솔 업로드(예약 시트 전용):** 슈퍼 관리자(`ADMIN` + `is_super_admin = true`)는 콘솔 **마이그레이션** 메뉴에서 `reservation` 시트 CSV를 올려 `POST /api/v1/admin/migration/reservations`(`mode: preview|apply`, 원화 환율 `krwPerUsd`, 인원 입력 `paxOverrides`, API 명세 8.6절)로 같은 예약 적재 함수(`importReservations`, `src/scripts/migrate-legacy-lib.ts`)를 실행한다. CLI와 달리 ① 시드를 실행하지 않아 `branches`에 없는 `branch_id` 행은 거부하고, ② 필수 헤더(`id`·`branch_id`·`reservation_date`·`customer_name`·`pax`·`status` + `booking_request_date`/`created_at` 중 1개) 누락 시 파일 전체를 `400 LEGACY_CSV_MISSING_COLUMNS`로 거부하며, ③ `preview`는 같은 INSERT 후 롤백, `apply`는 커밋 + `activity_logs`(`LEGACY_RESERVATION_IMPORT`, 건수와 보증금 정정 예약 ID만)를 남긴다. 이미 이관된 예약의 보증금 정정(8.2절)도 같은 업로드에서 처리한다. 업로드 CSV는 요청 처리 중 메모리에서만 다루고 디스크·DB·로그에 남기지 않는다(보안 정책 4.5절). 나머지 시트(사용자·템플릿·활동 로그 등)는 CLI로만 이관한다.
+- **리포트(JSON, 표준 출력):** 시트별 `rows`·`inserted`(이번 실행에 새로 적재)·`existing`(이미 있어 건너뜀)·`rejected`(시트 행 번호·ID·사유), 예약의 지점(slug)별·신규 상태별 건수, 레거시 `status`·`deposit_status` 분포, `deposit_amount` 분포(건수·최소·최대·합계·값별 건수)(환산 후 USD 기준)와 `>= 1000` 원화 의심 건(`krwSuspects`, 환율을 주면 변환값 `usd`)·`krwRateRequired`·`krwConverted`, 인원 입력 필요 건(`paxNeedsInput`, 콘솔 전용 — CLI는 항상 빈 배열), 전화번호 파싱 실패 건수, 시각 보정 건(`corrected`), 생성된 과거 결제 레코드 수, 보증금 정정 건(`depositCorrections`)·지난 방문 `confirm` 건수(`pastVisitDepositConfirm`)·이관 표시를 붙인 기존 예약(`privateNoteMarkers`)(8.2절), `Responses` 미적재 행(`GROUP_RESERVATION`·`BRANCH_NOT_MATCHED`·`NOT_PROCESSED`(Response ID 없음)·`MISSING_IN_RESERVATION`). 고객 이름·연락처는 리포트에 넣지 않는다.
+- **콘솔 업로드(예약 시트 전용):** 슈퍼 관리자(`ADMIN` + `is_super_admin = true`)는 콘솔 **마이그레이션** 메뉴에서 `reservation` 시트 CSV를 올려 `POST /api/v1/admin/migration/reservations`(`mode: preview|apply`, 원화 환율 `krwPerUsd`, 인원 입력 `paxOverrides`, API 명세 8.6절)로 같은 예약 적재 함수(`importReservations`, `src/scripts/migrate-legacy-lib.ts`)를 실행한다. CLI와 달리 ① 시드를 실행하지 않아 `branches`에 없는 `branch_id` 행은 거부하고, ② 필수 헤더(`id`·`branch_id`·`reservation_date`·`customer_name`·`pax`·`status` + `booking_request_date`/`created_at` 중 1개) 누락 시 파일 전체를 `400 LEGACY_CSV_MISSING_COLUMNS`로 거부하며, ③ `preview`는 같은 INSERT 후 롤백, `apply`는 커밋 + `activity_logs`(`LEGACY_RESERVATION_IMPORT`, 건수와 보증금 정정·이관 표시 예약 ID만)를 남긴다. 이미 이관된 예약의 보증금 정정과 이관 표시(8.2절)도 같은 업로드에서 처리한다. 업로드 CSV는 요청 처리 중 메모리에서만 다루고 디스크·DB·로그에 남기지 않는다(보안 정책 4.5절). 나머지 시트(사용자·템플릿·활동 로그 등)는 CLI로만 이관한다.
 - **시각 보정 규칙:** `reservation_date` 시각이 10분 단위가 아니면 거부하지 않고 **해당 시각의 정시** 로 맞춘다(분 → `:00`, 초 버림. 예: `18:08` → `18:00`, `18:15` → `18:00`, `19:58` → `19:00`). 이미 10분 단위인 시각(`18:10`, `18:30` 등)은 초만 버리고 그대로 둔다. 보정 건은 리포트 `corrected`(`row`·`id`·`from`·`to`, `HH:mm`)로 보고한다(CLI·콘솔 공통).
 - **거부(이관 제외) 규칙:** UUID가 아닌 `id`, CSV 내 중복 `id`, 시드에 없는 `branch_id`(`branch` 시트의 해당 행도 거부로 표시), 날짜·시각 파싱 불가 또는 시각 없음, `pax` 정수 1~100 밖(전화번호 형식 값은 8.3절 — 콘솔은 인원 입력 대기), 알 수 없는 `status`·`deposit_status`·`role`, 음수·비숫자 `deposit_amount`, `booking_request_date`·`created_at` 모두 파싱 불가, 고객 이름 없음. `user_branch_permission`은 이관되지 않은 사용자·지점을 가리키면 거부한다.
 - **정규화 세부:** 날짜·시각은 CSV 표시 문자열을 KST 벽시계로 해석한다(`2025-03-01 18:30:00`, 한국어 로캘 `2025. 3. 1 오후 6:30:00`, 미국 로캘 `3/1/2025 6:30:00 PM` 지원 — 실제 CSV 로캘은 수령 후 드라이런으로 확인). `created_at`은 `booking_request_date`(없으면 `created_at`), `updated_at`은 원본 `updated_at`(없으면 `created_at`). 전화번호는 원문 또는 `+숫자`가 `libphonenumber-js` 유효 번호일 때 E.164·국가 코드, 아니면 숫자만(빈 값 허용)·`UNKNOWN`. 이메일은 소문자, 빈 메모는 `NULL`. `mail_templates.subject`는 레거시에 없으므로 `''`. `admin_users`는 `id` 또는 `email`이 이미 있으면(예: OAuth로 먼저 가입) 기존 행을 유지한다. `activity_log.status` 빈 값은 `SUCCESS`.

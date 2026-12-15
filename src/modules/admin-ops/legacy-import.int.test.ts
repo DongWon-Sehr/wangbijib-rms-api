@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { activityLogs, outboxJobs, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import { loggerOptions } from '../../infra/logger/pino.js';
-import { normalizePhone } from '../../scripts/migrate-legacy-lib.js';
+import { LEGACY_PRIVATE_NOTE_MARKER, normalizePhone } from '../../scripts/migrate-legacy-lib.js';
 import { formatKstDate } from '../slots/policy.js';
 import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness } from '../../test-support/harness.js';
 
@@ -123,12 +123,12 @@ describe('POST /api/v1/admin/migration/reservations', () => {
       .select()
       .from(activityLogs)
       .where(and(eq(activityLogs.action, 'LEGACY_RESERVATION_IMPORT'), eq(activityLogs.status, 'SUCCESS')));
-    expect(log!.changesJson).toEqual({ rows: 9, inserted: 5, existing: 0, rejected: 4, paymentsInserted: 2, krwConverted: 1, depositCorrected: 0, krwPerUsd: 1400 });
+    expect(log!.changesJson).toEqual({ rows: 9, inserted: 5, existing: 0, rejected: 4, paymentsInserted: 2, krwConverted: 1, depositCorrected: 0, privateNoteMarked: 0, krwPerUsd: 1400 });
     expect(log).toMatchObject({ status: 'SUCCESS', targetSummary: '레거시 예약 가져오기 · 신규 5건 · 기존 0건 · 거부 4건' });
     expect(await h.db.select().from(outboxJobs)).toHaveLength(0); // no guest email/telegram queued
 
     const again = (await upload(superCookie, 'apply', FIXTURE, 1400)).json().data;
-    expect(again).toMatchObject({ inserted: 0, existing: 5, paymentsInserted: 0 });
+    expect(again).toMatchObject({ inserted: 0, existing: 5, paymentsInserted: 0, privateNoteMarkers: [] });
     expect(await count()).toBe(5);
     expect((await krwRow()).internalNotes).toBe(krwNotes); // memo not duplicated
   });
@@ -221,6 +221,43 @@ describe('POST /api/v1/admin/migration/reservations', () => {
     ]);
     // Re-applying keeps the same rows: an already imported reservation does not block itself.
     expect((await upload(superCookie, 'apply', csv)).json().data).toMatchObject({ inserted: 0, existing: 3 });
+  });
+
+  it('marks every legacy reservation in private_notes: new imports, and existing rows once on re-upload', async () => {
+    const mid = (n: number) => `eeeeeeee-0000-4000-8000-00000000000${n}`;
+    const csv = [
+      'id,branch_id,reservation_date,customer_name,pax,status,private_notes,created_at',
+      `${mid(1)},${BRANCH},2025-04-05 18:00:00,Guest,2,confirm,,2025-03-01 10:00:00`,
+      `${mid(2)},${BRANCH},2025-04-05 19:00:00,Guest,2,confirm,original,2025-03-01 10:00:00`,
+      `${mid(3)},${BRANCH},2025-04-05 20:00:00,Guest,2,confirm,,2025-03-01 10:00:00`,
+    ].join('\n');
+    const rows = async () =>
+      Object.fromEntries((await h.db.select().from(reservations).where(inArray(reservations.id, [1, 2, 3].map(mid)))).map((r) => [r.id, r]));
+    expect((await upload(superCookie, 'apply', csv)).json().data).toMatchObject({ inserted: 3, privateNoteMarkers: [] });
+    let r = await rows();
+    expect([r[mid(1)]!.privateNotes, r[mid(2)]!.privateNotes]).toEqual([LEGACY_PRIVATE_NOTE_MARKER, `${LEGACY_PRIVATE_NOTE_MARKER}\noriginal`]);
+
+    // Imported before the marker rule; row 2 edited in the console since; row 3 already marked.
+    await h.db.update(reservations).set({ privateNotes: null }).where(eq(reservations.id, mid(1)));
+    await h.db.update(reservations).set({ privateNotes: 'console edit\nline 2' }).where(eq(reservations.id, mid(2)));
+    const before = await rows();
+    const preview = (await upload(superCookie, 'preview', csv)).json().data;
+    expect(preview).toMatchObject({ inserted: 0, existing: 3 });
+    expect(preview.privateNoteMarkers).toEqual([1, 2].map((n) => ({ id: mid(n), reservationCode: before[mid(n)]!.reservationCode })));
+    expect(await rows()).toEqual(before); // preview wrote nothing
+
+    const apply = (await upload(superCookie, 'apply', csv)).json().data;
+    expect(apply.privateNoteMarkers.map((m: { id: string }) => m.id)).toEqual([mid(1), mid(2)]);
+    r = await rows();
+    expect(r[mid(1)]).toMatchObject({ privateNotes: LEGACY_PRIVATE_NOTE_MARKER, version: before[mid(1)]!.version });
+    expect(r[mid(2)]).toMatchObject({ privateNotes: `${LEGACY_PRIVATE_NOTE_MARKER}\nconsole edit\nline 2`, version: before[mid(2)]!.version });
+    expect(r[mid(3)]).toEqual(before[mid(3)]);
+    const logs = await h.db.select().from(activityLogs).where(eq(activityLogs.action, 'LEGACY_RESERVATION_IMPORT'));
+    expect(logs.at(-1)!.changesJson).toMatchObject({ privateNoteMarked: 2, privateNoteMarkedIds: [mid(1), mid(2)] });
+
+    const marked = await rows();
+    expect((await upload(superCookie, 'apply', csv)).json().data.privateNoteMarkers).toEqual([]);
+    expect(await rows()).toEqual(marked); // idempotent
   });
 
   it('turns a DB failure into a rolled-back 422 without echoing CSV content', async () => {

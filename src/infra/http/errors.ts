@@ -1,5 +1,6 @@
 import type { FastifyError, FastifyInstance } from 'fastify';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
+import { safeErrorLog } from '../logger/safe-error.js';
 
 export type Details = Record<string, unknown>;
 
@@ -77,7 +78,7 @@ export function registerErrorHandlers(app: FastifyInstance): void {
     if (status < 500) {
       return send(status, codeByStatus[status] ?? 'VALIDATION_ERROR', err.message);
     }
-    req.log.error({ err }, 'unhandled error');
+    req.log.error({ err: safeErrorLog(err) }, 'unhandled error');
     return send(500, 'INTERNAL_ERROR', 'Internal server error.');
   });
 

@@ -177,8 +177,6 @@ describe('Route rate limits (reservation-api.md 11.2, PostgreSQL integration)', 
     expect429(last);
   });
 
-  // BUG (doc mismatch): reservation-api.md 11.2 says `GET /admin/auth/oauth/:provider/start` = 30 req / 5 min,
-  // but RATE_LIMITS.adminAuthIp is 20 req / 15 min (src/infra/http/rate-limit.ts:70). Flip to `it` when fixed.
   it('admin OAuth start allows 30 req / 5 min per IP, then 429 (reservation-api.md 11.2)', async () => {
     const ip = freshIp();
     const { codes, last } = await burst(h, 31, () => ({

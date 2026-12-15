@@ -56,6 +56,8 @@ export interface MigrationReport {
     depositCorrections: { id: string; reservationCode: string; branch: string; visitDate: string; amount: number }[];
     /** Rows with deposit_status confirm whose visit date is before today (KST): left VOIDED, count only. */
     pastVisitDepositConfirm: number;
+    /** Already-imported rows whose private_notes lacked LEGACY_PRIVATE_NOTE_MARKER: the marker line is prepended (8.2). */
+    privateNoteMarkers: { id: string; reservationCode: string }[];
   };
   unprocessedResponses: { row: number; reason: string; branchName: string; start: string; responseId: string }[] | 'missing';
 }
@@ -65,6 +67,9 @@ const STATUS: Record<string, 'CONFIRMED' | 'CANCELLED'> = { confirm: 'CONFIRMED'
 // confirm = taken via Squarespace, not yet refunded; refund = refunded. A confirm with a visit today+ (KST) is still held
 // (CAPTURED, refunded by staff via legacy-refunded); a past visit's confirm is treated as released (data-model.md 8.2).
 const DEPOSIT: Record<string, 'NA' | 'VOIDED'> = { '': 'NA', 'n/a': 'NA', pending: 'NA', confirm: 'VOIDED', refund: 'VOIDED' };
+// First line of every legacy reservation's private_notes (비공개 메모), so staff can tell imported rows apart.
+export const LEGACY_PRIVATE_NOTE_MARKER = '[이관] 레거시 예약';
+const withMarker = (notes: string | null) => (notes ? `${LEGACY_PRIVATE_NOTE_MARKER}\n${notes}` : LEGACY_PRIVATE_NOTE_MARKER);
 const ROLES = new Set(['ADMIN', 'MANAGER', 'VIEWER']);
 // Legacy deposits were sometimes taken in KRW: any deposit_amount >= this is treated as KRW (data-model.md 8.3).
 const KRW_SUSPECT_MIN = 1000;
@@ -433,6 +438,7 @@ export async function importReservations(
     paymentsInserted: 0,
     depositCorrections: [],
     pastVisitDepositConfirm: 0,
+    privateNoteMarkers: [],
   };
   const inc = (o: Record<string, number>, k: string) => (o[k] = (o[k] ?? 0) + 1);
   const resRows: (typeof reservations.$inferInsert & { id: string })[] = [];
@@ -560,7 +566,7 @@ export async function importReservations(
       guestCountryCode: phone.country,
       notes: orNull(clean(v.notes)),
       internalNotes: orNull(internalNotes),
-      privateNotes: orNull(clean(v.private_notes)),
+      privateNotes: withMarker(orNull(clean(v.private_notes))),
       status,
       depositStatus,
       depositAmount: String(amount),
@@ -649,6 +655,22 @@ export async function importReservations(
     }
   }
   stats.depositCorrections.sort((a, b) => a.visitDate.localeCompare(b.visitDate) || a.id.localeCompare(b.id));
+
+  // Rows imported before the marker rule: prepend the marker line, keeping the current note (console edits included).
+  // Only private_notes (+ updated_at, as above) changes; a line already equal to the marker means it is done.
+  const existingIds = resRows.map((r) => r.id).filter((id) => !newRes.has(id));
+  for (let i = 0; i < existingIds.length; i += 500) {
+    const rows = await tx
+      .select({ id: reservations.id, reservationCode: reservations.reservationCode, privateNotes: reservations.privateNotes })
+      .from(reservations)
+      .where(inArray(reservations.id, existingIds.slice(i, i + 500)));
+    for (const r of rows) {
+      if (r.privateNotes?.split('\n').includes(LEGACY_PRIVATE_NOTE_MARKER)) continue;
+      await tx.update(reservations).set({ privateNotes: withMarker(r.privateNotes), updatedAt: now }).where(eq(reservations.id, r.id));
+      stats.privateNoteMarkers.push({ id: r.id, reservationCode: r.reservationCode });
+    }
+  }
+  stats.privateNoteMarkers.sort((a, b) => a.id.localeCompare(b.id));
 
   return { sheet, stats, responseIds };
 }

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -6,12 +6,14 @@ import {
   branches,
   emailLogs,
   mailTemplates,
+  notificationDismissals,
   reservationPayments,
   reservations,
   telegramChannels,
   telegramLogs,
   webhookEvents,
   type TelegramTargetType,
+  type WebhookProvider,
 } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import {
@@ -251,82 +253,12 @@ export async function enqueueReservationEventNotifications(
 }
 
 export async function getNotificationCounts(db: Db, principal: AdminPrincipal, clock: ClockPort) {
-  const allowedBranches = principal.branchIds;
-  const now = clock.now();
-  const kstDate = new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
-
-  let bouncedEmails = 0;
-  let failedTelegram = 0;
-
-  if (allowedBranches.length) {
-    const recentRes = await db
-      .select({
-        id: reservations.id,
-        guestEmail: reservations.guestEmail,
-        createdAt: reservations.createdAt,
-      })
-      .from(reservations)
-      .where(
-        and(
-          inArray(reservations.branchId, allowedBranches),
-          gte(reservations.reservedDate, kstDate),
-          eq(reservations.status, 'CONFIRMED'),
-        ),
-      );
-
-    if (recentRes.length) {
-      const ids = recentRes.map((r) => r.id);
-      const [eLogs, tLogs, tgJobAt] = await Promise.all([
-        db.select().from(emailLogs).where(inArray(emailLogs.reservationId, ids)),
-        db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, ids)),
-        loadFirstTelegramJobAt(db, ids),
-      ]);
-
-      const eByRes = new Map<string, typeof eLogs>();
-      for (const l of eLogs) {
-        if (!l.reservationId) continue;
-        const arr = eByRes.get(l.reservationId) ?? [];
-        arr.push(l);
-        eByRes.set(l.reservationId, arr);
-      }
-
-      const tByRes = new Map<string, typeof tLogs>();
-      for (const l of tLogs) {
-        if (!l.reservationId) continue;
-        const arr = tByRes.get(l.reservationId) ?? [];
-        arr.push(l);
-        tByRes.set(l.reservationId, arr);
-      }
-
-      for (const r of recentRes) {
-        if (deriveEmailBounceStatus(r.guestEmail, eByRes.get(r.id) ?? []) === 'BOUNCED') {
-          bouncedEmails += 1;
-        }
-        const tg = deriveTelegramStatus(tByRes.get(r.id) ?? [], tgJobAt.get(r.id) ?? null, now);
-        if (tg.status === 'FAILED' || tg.status === 'PARTIAL_FAILED') {
-          failedTelegram += 1;
-        }
-      }
-    }
-
-  }
-
-  let pendingApprovalUsers = 0;
-  if (principal.role === 'ADMIN') {
-    const [{ cnt }] = (await db
-      .select({ cnt: sql<number>`count(*)::int` })
-      .from(adminUsers)
-      .where(eq(adminUsers.approvalStatus, 'PENDING'))) as [{ cnt: number }];
-    pendingApprovalUsers = cnt;
-  }
-
+  const items = await collectNotificationItems(db, principal, clock, {});
+  const counts = { bouncedEmails: 0, failedTelegram: 0, pendingApprovalUsers: 0 };
+  for (const it of items) counts[it.category] += 1;
   return {
-    totalBadgeCount: bouncedEmails + failedTelegram + pendingApprovalUsers,
-    counts: {
-      bouncedEmails,
-      failedTelegram,
-      pendingApprovalUsers,
-    },
+    totalBadgeCount: counts.bouncedEmails + counts.failedTelegram + counts.pendingApprovalUsers,
+    counts,
   };
 }
 
@@ -350,6 +282,17 @@ export async function listNotificationItems(
     limit: number;
   },
 ): Promise<NotificationItem[]> {
+  const items = await collectNotificationItems(db, principal, clock, { ...opts, reservationLimit: 100 });
+  return items.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, opts.limit);
+}
+
+// Bell items for this admin, minus the ones they dismissed or cleared (counts and items share this, so they agree).
+async function collectNotificationItems(
+  db: Db,
+  principal: AdminPrincipal,
+  clock: ClockPort,
+  opts: { category?: NotificationItem['category']; reservationLimit?: number },
+): Promise<NotificationItem[]> {
   const items: NotificationItem[] = [];
   const allowedBranches = principal.branchIds;
   const now = clock.now();
@@ -372,7 +315,7 @@ export async function listNotificationItems(
           ),
         )
         .orderBy(desc(reservations.updatedAt))
-        .limit(100);
+        .limit(opts.reservationLimit ?? Number.MAX_SAFE_INTEGER);
 
       const ids = resRows.map((r) => r.reservation.id);
       if (ids.length) {
@@ -431,8 +374,7 @@ export async function listNotificationItems(
       .select()
       .from(adminUsers)
       .where(eq(adminUsers.approvalStatus, 'PENDING'))
-      .orderBy(desc(adminUsers.createdAt))
-      .limit(opts.limit);
+      .orderBy(desc(adminUsers.createdAt));
     for (const u of pending) {
       items.push({
         id: `user:${u.id}`,
@@ -447,9 +389,30 @@ export async function listNotificationItems(
     }
   }
 
-  return items
-    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
-    .slice(0, opts.limit);
+  if (!items.length) return items;
+  const [me] = await db
+    .select({ clearedAt: adminUsers.notificationItemsClearedAt })
+    .from(adminUsers)
+    .where(eq(adminUsers.id, principal.id));
+  const dismissed = new Map(
+    (
+      await db
+        .select({ key: notificationDismissals.itemKey, at: notificationDismissals.dismissedAt })
+        .from(notificationDismissals)
+        .where(
+          and(
+            eq(notificationDismissals.userId, principal.id),
+            inArray(notificationDismissals.itemKey, items.map((i) => i.id)),
+          ),
+        )
+    ).map((d) => [d.key, d.at.getTime()]),
+  );
+  const clearedAt = me?.clearedAt?.getTime() ?? -Infinity;
+  // An item that occurs again after the dismissal (a new bounce, a new failed send) shows again.
+  return items.filter((i) => {
+    const at = new Date(i.occurredAt).getTime();
+    return at > clearedAt && at > (dismissed.get(i.id) ?? -Infinity);
+  });
 }
 
 const FEED_ACTIONS = [
@@ -466,12 +429,17 @@ export async function listActivityFeed(
   opts: { limit: number; before?: string },
 ) {
   const [userRow] = await db
-    .select({ activityFeedSeenAt: adminUsers.activityFeedSeenAt })
+    .select({ activityFeedSeenAt: adminUsers.activityFeedSeenAt, clearedAt: adminUsers.activityFeedClearedAt })
     .from(adminUsers)
     .where(eq(adminUsers.id, principal.id))
     .limit(1);
 
-  const conds = [inArray(activityLogs.action, [...FEED_ACTIONS])];
+  const conds = [
+    inArray(activityLogs.action, [...FEED_ACTIONS]),
+    // Dismissed or cleared by this admin (activity logs never change, so the id alone is enough).
+    sql`NOT EXISTS (SELECT 1 FROM ${notificationDismissals} d WHERE d.user_id = ${principal.id} AND d.item_key = 'activity:' || ${activityLogs.id})`,
+  ];
+  if (userRow?.clearedAt) conds.push(gt(activityLogs.createdAt, userRow.clearedAt));
   if (opts.before) {
     conds.push(lt(activityLogs.createdAt, new Date(opts.before)));
   }
@@ -552,6 +520,39 @@ export async function markActivityFeedSeen(
     .update(adminUsers)
     .set({ activityFeedSeenAt: clock.now(), updatedAt: clock.now() })
     .where(eq(adminUsers.id, principal.id));
+}
+
+// Dismiss one header item for this admin only (the underlying logs, users and reservations stay).
+// itemId is the API item id: `bounce:` / `tg:` / `user:` + uuid (bell) or an activity_logs id (feed).
+// DB now(), not the app clock: item times (log created_at) come from the DB.
+export async function dismissNotification(db: Db, principal: AdminPrincipal, itemKey: string): Promise<void> {
+  await db
+    .insert(notificationDismissals)
+    .values({ userId: principal.id, itemKey })
+    .onConflictDoUpdate({
+      target: [notificationDismissals.userId, notificationDismissals.itemKey],
+      set: { dismissedAt: sql`now()` },
+    });
+}
+
+// Clear all: one per-admin timestamp; single dismissals it supersedes are dropped so the table stays small.
+export async function clearNotifications(db: Db, principal: AdminPrincipal, feed: 'items' | 'activity'): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .update(adminUsers)
+      .set(feed === 'items' ? { notificationItemsClearedAt: sql`now()` } : { activityFeedClearedAt: sql`now()` })
+      .where(eq(adminUsers.id, principal.id));
+    await tx
+      .delete(notificationDismissals)
+      .where(
+        and(
+          eq(notificationDismissals.userId, principal.id),
+          feed === 'activity'
+            ? sql`${notificationDismissals.itemKey} LIKE 'activity:%'`
+            : sql`${notificationDismissals.itemKey} NOT LIKE 'activity:%'`,
+        ),
+      );
+  });
 }
 
 export async function correctEmailAndResend(
@@ -821,6 +822,42 @@ export async function sendManualTemplateEmail(
   };
 }
 
+// Every provider webhook (PayPal, Stripe, Brevo) runs through here: the event row is stored, then processed under its
+// row lock. An event whose earlier attempt threw is still RECEIVED, so the provider's retry processes it again (the
+// handler returned 500); a concurrent delivery of the same event waits for the lock and then sees it finished.
+export async function processWebhookEventOnce(
+  db: Db,
+  event: { provider: WebhookProvider; externalEventId: string; eventType: string; payload: Record<string, unknown> },
+  now: () => Date,
+  process: () => Promise<boolean>,
+): Promise<{ duplicate: boolean; processed: boolean }> {
+  await db
+    .insert(webhookEvents)
+    .values({
+      provider: event.provider,
+      externalEventId: event.externalEventId,
+      eventType: event.eventType,
+      payloadJson: event.payload,
+      status: 'RECEIVED',
+    })
+    .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.externalEventId] });
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: webhookEvents.id, status: webhookEvents.status })
+      .from(webhookEvents)
+      .where(and(eq(webhookEvents.provider, event.provider), eq(webhookEvents.externalEventId, event.externalEventId)))
+      .for('update');
+    if (!row || row.status !== 'RECEIVED') return { duplicate: true, processed: false };
+    // The work itself runs on other pooled connections (it has its own transactions); only the lock lives in tx.
+    const processed = await process();
+    await tx
+      .update(webhookEvents)
+      .set({ status: processed ? 'PROCESSED' : 'IGNORED', processedAt: now() })
+      .where(eq(webhookEvents.id, row.id));
+    return { duplicate: false, processed };
+  });
+}
+
 export async function handleBrevoWebhook(
   db: Db,
   secretHeader: string | undefined,
@@ -839,24 +876,22 @@ export async function handleBrevoWebhook(
     payload.id ?? `${eventType}:${messageId ?? email ?? 'unknown'}:${payload.ts_event ?? payload.date ?? ''}`,
   );
 
-  // Idempotent insert into webhook_events
-  const inserted = await db
-    .insert(webhookEvents)
-    .values({
-      provider: 'brevo',
-      externalEventId,
-      eventType,
-      payloadJson: payload,
-      status: 'RECEIVED',
-    })
-    .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.externalEventId] })
-    .returning({ id: webhookEvents.id });
+  return processWebhookEventOnce(
+    db,
+    { provider: 'brevo', externalEventId, eventType, payload },
+    () => outboxDeps.clock.now(),
+    () => applyBrevoEvent(db, eventType, messageId, email, payload, outboxDeps),
+  );
+}
 
-  if (!inserted.length) {
-    return { duplicate: true, processed: false };
-  }
-
-  const webhookId = inserted[0]!.id;
+async function applyBrevoEvent(
+  db: Db,
+  eventType: string,
+  messageId: string | null,
+  email: string | null,
+  payload: Record<string, unknown>,
+  outboxDeps: OutboxDeps,
+): Promise<boolean> {
   const now = outboxDeps.clock.now();
 
   const bounceEvents = new Set(['hard_bounce', 'soft_bounce', 'blocked', 'invalid_email']);
@@ -932,12 +967,7 @@ export async function handleBrevoWebhook(
     }
   }
 
-  await db
-    .update(webhookEvents)
-    .set({ status: matchedLog ? 'PROCESSED' : 'IGNORED', processedAt: now })
-    .where(eq(webhookEvents.id, webhookId));
-
-  return { duplicate: false, processed: Boolean(matchedLog) };
+  return Boolean(matchedLog);
 }
 
 // Captured total for the "부분 승인 ($X 중 $Y)" telegram label; only looked up once a capture happened.

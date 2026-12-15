@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, sql, TransactionRollbackError } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, sql, TransactionRollbackError } from 'drizzle-orm';
 import { verifyStripeSignature } from '../../adapters/stripe/stripe.adapter.js';
 import type { Db } from '../../infra/db/client.js';
 import {
@@ -6,7 +6,6 @@ import {
   isStaffVisibleStatus,
   reservationPayments,
   reservations,
-  webhookEvents,
 } from '../../infra/db/schema/index.js';
 import {
   ConflictError,
@@ -19,7 +18,7 @@ import { issueManageToken, parseManageToken, verifyManageToken } from '../../inf
 import { PAYMENT_TTL_MINUTES } from '../../config/constants.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ExternalProviderError } from '../../ports/email.port.js';
-import type { PaymentProviderPort } from '../../ports/payment.port.js';
+import { AuthorizationNotHeldError, type PaymentProviderPort } from '../../ports/payment.port.js';
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import { assertSlotBookable } from '../reservations/policy.js';
 import { savedCardHoldAt } from './policy.js';
@@ -35,6 +34,7 @@ import {
 } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
+  processWebhookEventOnce,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import {
@@ -116,9 +116,10 @@ export async function authorizePublicReservation(
   const already = confirmedWith(row.reservation, payRow);
   if (already) return already;
 
-  // Expiry guard runs BEFORE PayPal authorize: an approved-but-unauthorized AUTHORIZE order places no
-  // card hold, so a late approval needs no void or mail. A late PAYMENT.AUTHORIZATION.CREATED webhook
-  // still voids (handleLateAuthorizationWebhook) as the safety net.
+  // Expiry guard runs BEFORE the provider authorize. PayPal: an approved-but-unauthorized AUTHORIZE order places no
+  // card hold, so a late approval needs no void or mail. Stripe: the browser confirms the card with Stripe.js, so the
+  // hold may already exist and is released here (releaseLateStripeHold). A late PAYMENT.AUTHORIZATION.CREATED
+  // webhook still voids (handleLateAuthorizationWebhook) as the safety net.
   const isExpired =
     row.reservation.status === 'EXPIRED' ||
     row.reservation.status === 'CANCELLED' ||
@@ -138,6 +139,7 @@ export async function authorizePublicReservation(
       targetSummary: row.reservation.reservationCode,
       details: `Approval arrived after the ${PAYMENT_TTL_MINUTES}-minute payment window; PayPal authorize skipped (no hold)`,
     });
+    await releaseLateStripeHold(deps, row.reservation, payRow, now);
     throw new ConflictError(
       'PAYMENT_TTL_EXPIRED',
       `Payment time (${PAYMENT_TTL_MINUTES} minutes) ran out. Nothing was charged. Please book again.`,
@@ -154,7 +156,8 @@ export async function authorizePublicReservation(
 
   const authRes = await deps.payment
     .authorizeOrder({ orderId: input.orderId, requestId: `auth:${payRow.id}` })
-    .catch((err: unknown) => {
+    .catch(async (err: unknown) => {
+      if (err instanceof AuthorizationNotHeldError) await alertAuthorizationNotHeld(deps, row.reservation, err);
       // The provider refused (no card on the order, declined, ...): a guest-facing 422, not a 500.
       if (err instanceof ExternalProviderError && err.permanent) {
         throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'The payment provider did not authorize this order.');
@@ -409,12 +412,13 @@ export async function authorizeAdditionalPublicReservation(
     throw new ConflictError('VERSION_CONFLICT', 'Reservation was modified while payment was pending.');
   }
 
-  // Same as the initial path: no PayPal authorize after the window, so no replacement hold exists.
+  // Same as the initial path: no PayPal authorize after the window, so no replacement hold exists (a Stripe one is released).
   if (incPay.pendingExpiresAt != null && incPay.pendingExpiresAt <= now) {
     await deps.db
       .update(reservationPayments)
       .set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: now })
       .where(and(eq(reservationPayments.id, incPay.id), eq(reservationPayments.status, 'CREATED')));
+    await releaseLateStripeHold(deps, r, incPay, now);
     throw new ConflictError('PAYMENT_TTL_EXPIRED', 'Re-authorization checkout window expired.');
   }
   let authRes: Awaited<ReturnType<PaymentProviderPort['authorizeOrder']>>;
@@ -424,12 +428,16 @@ export async function authorizeAdditionalPublicReservation(
       requestId: `auth:${incPay.id}`,
     });
   } catch (err) {
+    // A transient error (timeout, 5xx, 429) may have authorized at the provider anyway: the order stays CREATED, so the
+    // guest's retry replays it (same request id) and, if nobody retries, the TTL job expires it and a late
+    // PAYMENT.AUTHORIZATION.CREATED webhook voids the hold. Marking it FAILED here would hide such a hold.
+    if (!(err instanceof ExternalProviderError && err.permanent)) throw err;
+    if (err instanceof AuthorizationNotHeldError) await alertAuthorizationNotHeld(deps, r, err);
     // policy 3.4: only the replacement order fails; the existing reservation and hold are untouched.
     await deps.db
       .update(reservationPayments)
       .set({ status: 'FAILED', updatedAt: now })
       .where(eq(reservationPayments.id, incPay.id));
-    if (err instanceof DomainError) throw err;
     throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'PayPal authorization failed.');
   }
 
@@ -643,6 +651,72 @@ export async function authorizeAdditionalPublicReservation(
   });
 
   return confirmedResult(updated, { authorizedAmount: incPay.authorizedAmount, expiresAt });
+}
+
+// Stripe only: the hold is placed by the browser (Stripe.js) before this call, so an approval after the payment
+// window may already hold the card. Release it now instead of waiting for the webhook (which still does it if this
+// lookup fails). The conditional update keeps this and the webhook from both enqueueing a void.
+async function releaseLateStripeHold(
+  deps: PaymentServiceDeps,
+  reservation: typeof reservations.$inferSelect,
+  payRow: typeof reservationPayments.$inferSelect,
+  now: Date,
+): Promise<void> {
+  const orderId = payRow.orderId;
+  if (payRow.provider !== 'stripe' || !orderId || orderId.startsWith('seti_') || payRow.authorizationId) return;
+  const held = await deps.payment
+    .getAuthorization({ authorizationId: orderId })
+    .then((a) => a.status === 'CREATED')
+    .catch(() => false);
+  if (!held) return;
+  const voided = await deps.db.transaction(async (tx) => {
+    const [claimed] = await tx
+      .update(reservationPayments)
+      .set({ authorizationId: orderId, status: 'VOID_PENDING', pendingExpiresAt: null, updatedAt: now })
+      .where(
+        and(
+          eq(reservationPayments.id, payRow.id),
+          inArray(reservationPayments.status, ['CREATED', 'EXPIRED']),
+          isNull(reservationPayments.authorizationId),
+        ),
+      )
+      .returning({ id: reservationPayments.id });
+    if (!claimed) return false;
+    await enqueueDepositVoid(tx, {
+      reservationId: reservation.id,
+      branchId: reservation.branchId,
+      payment: { id: payRow.id, authorizationId: orderId },
+      keepReservationStatus: true,
+      ...(payRow.paymentKind === 'INITIAL' ? { notify: 'PAYMENT_EXPIRED_VOIDED' as const } : {}),
+      now,
+    });
+    await writeActivityLog(tx, {
+      actorType: 'SYSTEM',
+      action: 'PAYMENT_LATE_AUTH_VOIDED',
+      targetType: 'PAYMENT',
+      targetId: payRow.id,
+      targetSummary: reservation.reservationCode,
+      details: 'Stripe hold confirmed after the payment window; released',
+    });
+    return true;
+  });
+  if (voided) triggerOutboxImmediate(deps.notifications.outbox);
+}
+
+// PayPal answered the authorize with a status other than CREATED (e.g. PENDING review): the reservation is not
+// confirmed and staff should know, since a PENDING one may still turn into a hold (then voided as a late one).
+async function alertAuthorizationNotHeld(
+  deps: PaymentServiceDeps,
+  reservation: typeof reservations.$inferSelect,
+  err: AuthorizationNotHeldError,
+): Promise<void> {
+  await sendSystemAlertTelegram(
+    deps.notifications.outbox,
+    'PAYMENT_AUTH_NOT_HELD',
+    `[시스템] 보증금 가승인 상태 이상 (${err.status})\n예약번호: ${reservation.reservationCode}\nAuthorization ID: ${err.authorizationId}\n예약은 확정되지 않았습니다. 나중에 승인되면 자동으로 취소(void)됩니다.`,
+    undefined,
+    reservation.id,
+  );
 }
 
 // 6.7 POST /admin/reservations/:id/deposit/void: any staff-visible status (CONFIRMED visit, or CANCELLED / NO_SHOW
@@ -913,8 +987,10 @@ async function handleLateAuthorizationWebhook(
   if (!payRow || payRow.payment.authorizationId) return false;
   const { payment, reservation } = payRow;
   const ttlPassed = payment.pendingExpiresAt != null && payment.pendingExpiresAt <= now;
+  // FAILED too: an order whose authorize call failed holds nothing we know of, so any hold that shows up is released.
   const late =
     payment.status === 'EXPIRED' ||
+    payment.status === 'FAILED' ||
     (payment.status === 'CREATED' &&
       (ttlPassed || reservation.status === 'EXPIRED' || reservation.status === 'CANCELLED'));
   if (!late) return false;
@@ -1176,23 +1252,18 @@ async function processPaymentWebhook(
     steps: Array<[string, WebhookResource]>;
   },
 ) {
-  const inserted = await deps.db
-    .insert(webhookEvents)
-    .values({
-      provider: event.provider,
-      externalEventId: event.id,
-      eventType: event.type,
-      payloadJson: event.payload,
-      status: 'RECEIVED',
-    })
-    .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.externalEventId] })
-    .returning({ id: webhookEvents.id });
+  return processWebhookEventOnce(
+    deps.db,
+    { provider: event.provider, externalEventId: event.id, eventType: event.type, payload: event.payload },
+    () => deps.clock.now(),
+    () => applyPaymentWebhookSteps(deps, event),
+  );
+}
 
-  if (!inserted.length) {
-    return { duplicate: true, processed: false };
-  }
-
-  const webhookId = inserted[0]!.id;
+async function applyPaymentWebhookSteps(
+  deps: PaymentServiceDeps,
+  event: { provider: 'paypal' | 'stripe'; steps: Array<[string, WebhookResource]> },
+): Promise<boolean> {
   const now = deps.clock.now();
   let processed = false;
   // First step that applies wins (a Stripe event can mean one of two PayPal-shaped steps).
@@ -1285,10 +1356,5 @@ async function processPaymentWebhook(
     }
   }
 
-  await deps.db
-    .update(webhookEvents)
-    .set({ status: processed ? 'PROCESSED' : 'IGNORED', processedAt: now })
-    .where(eq(webhookEvents.id, webhookId));
-
-  return { duplicate: false, processed };
+  return processed;
 }

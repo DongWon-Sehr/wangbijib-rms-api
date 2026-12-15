@@ -6,7 +6,13 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import { ExternalProviderError } from '../../ports/email.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { processOutboxBatch, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
+import {
+  processOutboxBatch,
+  providerErrorText,
+  sendSystemAlertTelegram,
+  triggerOutboxImmediate,
+  type OutboxDeps,
+} from '../notifications/outbox.js';
 import { enqueueReservationEventNotifications, type NotificationRuntimeConfig } from '../notifications/service.js';
 import { enqueueDepositVoid } from './deposit-actions.js';
 import { depositRetryDeadline, savedCardHoldAt } from './policy.js';
@@ -209,6 +215,12 @@ export async function holdSavedCardsJob(
       // limit, a key without permission, a request still in flight) is ours to fix: the next run tries again and the
       // batch alert fires, and no guest is told to pay again or cancelled for it.
       if (!(err instanceof ExternalProviderError && err.httpStatus === 402)) {
+        // Still failing when free cancellation ends (D-2 00:00 KST): stop retrying and hand it to staff. The guest is
+        // not mailed or cancelled for our error; the AUTH_FAILED reservation is kept out of the auto-cancel below.
+        if (now.getTime() >= depositRetryDeadline(r.reservedDate).getTime()) {
+          if (await stopSavedCardHold(db, notifications, r, p.id, amountUsd, err, now)) failed += 1;
+          continue;
+        }
         outage ??= err;
         continue;
       }
@@ -299,7 +311,14 @@ export async function holdSavedCardsJob(
     .select({ reservation: reservations, branch: branches })
     .from(reservations)
     .innerJoin(branches, eq(branches.id, reservations.branchId))
-    .where(and(eq(reservations.status, 'CONFIRMED'), eq(reservations.depositStatus, 'AUTH_FAILED')));
+    .where(
+      and(
+        eq(reservations.status, 'CONFIRMED'),
+        eq(reservations.depositStatus, 'AUTH_FAILED'),
+        // A hold stopped for a provider error (stopSavedCardHold) is staff's to handle, not the guest's fault.
+        sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.raw_payload->>'holdRetryStopped' = 'true')`,
+      ),
+    );
   let cancelled = 0;
   for (const { reservation: r, branch } of unpaid) {
     if (depositRetryDeadline(r.reservedDate).getTime() > now.getTime()) continue;
@@ -364,4 +383,44 @@ export async function holdSavedCardsJob(
   if (held > 0 || failed > 0 || cancelled > 0) triggerOutboxImmediate(notifications.outbox);
   if (outage) throw outage;
   return { held, failed, dropped: droppedIds.length, cancelled };
+}
+
+async function stopSavedCardHold(
+  db: Db,
+  notifications: NotificationRuntimeConfig,
+  r: typeof reservations.$inferSelect,
+  paymentId: string,
+  amountUsd: number,
+  err: unknown,
+  now: Date,
+): Promise<boolean> {
+  const reason = providerErrorText(err);
+  const stopped = await db.transaction(async (tx) => {
+    const [pay] = await tx
+      .update(reservationPayments)
+      .set({ status: 'FAILED', rawPayload: { error: reason, holdRetryStopped: true }, updatedAt: now })
+      .where(and(eq(reservationPayments.id, paymentId), eq(reservationPayments.status, 'CARD_SAVED')))
+      .returning({ id: reservationPayments.id });
+    if (!pay) return false;
+    await tx.update(reservations).set({ depositStatus: 'AUTH_FAILED', updatedAt: now }).where(eq(reservations.id, r.id));
+    await writeActivityLog(tx, {
+      actorType: 'SYSTEM',
+      action: 'PAYMENT_AUTHORIZE_FAILED',
+      targetType: 'PAYMENT',
+      targetId: paymentId,
+      targetSummary: `${r.reservationCode} / $${amountUsd.toFixed(2)} USD`,
+      details: 'Hold on the saved card kept failing with a provider error until free cancellation ended; retries stopped, staff to contact the guest',
+    });
+    return true;
+  });
+  if (!stopped) return false;
+  await sendSystemAlertTelegram(
+    notifications.outbox,
+    'SAVED_CARD_HOLD_STOPPED',
+    `[업무] 저장 카드 보증금 가승인 재시도 중단\n예약번호: ${r.reservationCode}\n금액: $${amountUsd.toFixed(2)} USD\n사유: ${reason.slice(0, 300)}\n무료 취소 기한까지 결제사 오류로 가승인하지 못했습니다. 예약은 보증금 없이 유지되며 자동 취소되지 않습니다. 고객에게 연락해 주세요.`,
+    undefined,
+    r.id,
+  );
+  notifications.outbox.eventBus.emit({ type: 'PAYMENT_CHANGED', branchId: r.branchId, reservationId: r.id, occurredAt: now.toISOString() });
+  return true;
 }

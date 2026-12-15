@@ -111,7 +111,7 @@ describe('migrate-legacy (PostgreSQL 16, synthetic CSV)', () => {
       guestCountryCode: 'KR',
       notes: 'Window seat, please\n(birthday "cake")',
       internalNotes: 'staff note',
-      privateNotes: null,
+      privateNotes: '[이관] 레거시 예약',
       status: 'CONFIRMED',
       depositStatus: 'NA',
       depositAmount: '0.00',
@@ -121,7 +121,7 @@ describe('migrate-legacy (PostgreSQL 16, synthetic CSV)', () => {
     expect(a.reservedAt.toISOString()).toBe('2025-03-01T09:30:00.000Z'); // trigger: KST wall clock
     expect(a.createdAt.toISOString()).toBe('2025-02-20T01:00:00.000Z');
     expect(a.searchText).toContain(a.reservationCode);
-    expect(b).toMatchObject({ slotTime: '18:30:00', guestPhone: '+14155550199', guestCountryCode: 'US', notes: null, status: 'CONFIRMED', depositStatus: 'NA', depositAmount: '100.00', privateNotes: 'private note' });
+    expect(b).toMatchObject({ slotTime: '18:30:00', guestPhone: '+14155550199', guestCountryCode: 'US', notes: null, status: 'CONFIRMED', depositStatus: 'NA', depositAmount: '100.00', privateNotes: '[이관] 레거시 예약\nprivate note' });
     expect(b.createdAt.toISOString()).toBe('2025-02-21T06:05:00.000Z');
     expect(c).toMatchObject({ reservedDate: '2025-03-02', slotTime: '12:00:00', status: 'CANCELLED', depositStatus: 'VOIDED', depositAmount: '120.00' });
     expect(d).toMatchObject({ guestPhone: '', guestCountryCode: 'UNKNOWN', depositStatus: 'VOIDED', depositAmount: '107.14' });

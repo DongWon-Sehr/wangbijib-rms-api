@@ -136,6 +136,20 @@ describe('security: CORS, SSE, admin rate limit, Brevo webhook secret, dev login
     expect(await ended).toContain(': connected');
   });
 
+  it('app.close() ends open SSE streams instead of waiting on them (graceful shutdown)', async () => {
+    const own = await build();
+    await own.listen({ port: 0, host: '127.0.0.1' });
+    const url = `http://127.0.0.1:${(own.server.address() as AddressInfo).port}/api/v1/admin/events`;
+    const admin = await makeUser('ADMIN');
+    const res = await fetch(url, { headers: { cookie: admin.cookie, origin: CONSOLE_ORIGIN } });
+    expect(res.status).toBe(200);
+    const ended = readUntilEnd(res);
+    const started = Date.now();
+    await own.close();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(await ended).toContain(': connected');
+  });
+
   it('SSE closes when an ADMIN disables the account', async () => {
     const admin = await makeUser('ADMIN');
     const viewer = await makeUser('VIEWER');

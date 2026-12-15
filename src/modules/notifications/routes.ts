@@ -14,6 +14,8 @@ import {
   handleBrevoWebhook,
   listActivityFeed,
   listNotificationItems,
+  clearNotifications,
+  dismissNotification,
   markActivityFeedSeen,
   sendManualTemplateEmail,
 } from './service.js';
@@ -52,6 +54,13 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
     };
   };
 
+  // app.close() waits for open sockets, and a stream never ends on its own: end them so shutdown
+  // reaches scheduler.stop() and the DB close instead of being SIGKILLed (infrastructure.md).
+  const openStreams = new Set<() => void>();
+  app.addHook('preClose', async () => {
+    for (const end of [...openStreams]) end();
+  });
+
   // 6.1 GET /api/v1/admin/events (SSE)
   app.get(
     '/api/v1/admin/events',
@@ -89,6 +98,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       const close = () => {
         if (closed) return;
         closed = true;
+        openStreams.delete(close);
         clearInterval(keepAlive);
         unsubscribe();
         const n = (sseConnections.get(principal.sessionId) ?? 1) - 1;
@@ -129,6 +139,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       }, SSE_KEEPALIVE_MS);
       keepAlive.unref();
 
+      openStreams.add(close);
       req.raw.on('close', close);
     },
   );
@@ -268,6 +279,38 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       return reply.status(204).send(null);
     },
   );
+
+  // 6.2 Per-admin dismissal of header items (the underlying data stays; other admins are unaffected).
+  const dismissRoute = (url: string, summary: string, params: z.ZodType<{ id: string }>, key: (id: string) => string) =>
+    app.delete(
+      url,
+      { schema: { tags: ['Admin Notifications'], summary, params, response: { 204: z.null() } } },
+      async (req, reply) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+        await dismissNotification(opts.db!, principal, key((req.params as { id: string }).id.toLowerCase()));
+        return reply.status(204).send(null);
+      },
+    );
+  const clearRoute = (url: string, summary: string, feed: 'items' | 'activity') =>
+    app.post(url, { schema: { tags: ['Admin Notifications'], summary, response: { 204: z.null() } } }, async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      await clearNotifications(opts.db!, principal, feed);
+      return reply.status(204).send(null);
+    });
+  dismissRoute(
+    '/api/v1/admin/notifications/items/:id',
+    'Dismiss one bell item for the current admin (id as returned by GET items)',
+    z.object({ id: z.string().regex(/^(bounce|tg|user):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i) }),
+    (id) => id,
+  );
+  clearRoute('/api/v1/admin/notifications/items/clear', 'Clear all current bell items for the current admin', 'items');
+  dismissRoute(
+    '/api/v1/admin/notifications/activity/:id',
+    'Dismiss one reservation activity feed item for the current admin',
+    z.object({ id: uuidSchema }),
+    (id) => `activity:${id}`,
+  );
+  clearRoute('/api/v1/admin/notifications/activity/clear', 'Clear the reservation activity feed for the current admin', 'activity');
 
   // 6.11 POST /api/v1/admin/reservations/:id/email/correct-and-resend
   app.post(

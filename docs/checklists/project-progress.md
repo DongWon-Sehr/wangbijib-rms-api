@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.56  
-**최근작성일:** 2026.12.16 00:01:31
+**버전:** Draft 0.58  
+**최근작성일:** 2026.12.16 01:44:15
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -48,7 +48,11 @@
 | 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | 코드 완료. Fake 실스택 QA 통과, dev Sandbox 실카드 가승인·콘솔 50% 부분 승인(`WBJ-ETNSQ4`)·Webhook 수신 확인(2026.12.05). 직원용 보증금 표기: 가승인 / 부분 승인 / 승인 / 가승인 취소 / 승인 거절, 수동 환불 후 부분 환불 / 전액 환불. 남음: Sandbox [해제] Void·수동 환불 확인(5절) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | 🔄 | 🔄 | 3개 레포 첫 운영 배포 완료(2026.12.07, api #76 · booking #37 · console #48), 두 번째 릴리스 api #78 · console #50. api 호스트 스크립트·레거시 이관(CLI·콘솔 업로드) 작성 완료 — 남음: prod 서버 타이머 설치·R2 실업로드, 실제 CSV 이관, 운영 도메인 전환(Elfsight 교체) |
-| 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-22, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
+| 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-24, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
+
+**최근 작업 (2026.12.16)**
+
+- 🔄 오픈 전 점검 수정 (api 0.14.0, 로컬 작업 — PR 전): 레거시(Squarespace) 보증금 예약의 재가승인 필요 변경 차단(`409 LEGACY_CHANGE_CONTACT_STORE`), 처리 중 실패한 웹훅의 재전송 재처리(PayPal·Stripe·Brevo), 만료 후 도착한 Stripe 홀드 즉시 해제, 재가승인 일시 오류 시 `FAILED` 대신 `CREATED` 유지 + 지연 승인 안전망에 `FAILED` 포함, PayPal·Stripe·Brevo 호출 15초 제한·outbox 작업별 점유 갱신, DB 오류의 고객 정보가 로그·경보·`last_error` 로 나가지 않게 함(S-23), 운영 부팅 가드(`PAYPAL_ENV=live`·Turnstile·Stripe 라이브 키·웹훅 비밀값, `PAYMENT_TEST_EMAILS` 는 경보만), PayPal 가승인 `PENDING` 은 확정하지 않음, `PAYMENT_TEST_DEPOSIT_USD` 정수만, 저장 카드 가승인이 제공사 오류로 무료 취소 기한까지 실패하면 재시도 중단·직원 경보, 관리자 라우트 지점 범위 재점검(S-24, 누락 없음)
 
 **최근 작업 (2026.12.08)**
 
@@ -60,8 +64,10 @@
 - ✅ 첫 운영 배포: 3개 레포 `dev` → `main` 릴리스(api #76 · booking #37 · console #48) — prod `/health` 정상
 - ✅ 자동 메일 편집·전날 리마인더 (api #77 · console #49 → `dev`, api #78 · console #50 → prod): 자동 메일 10종 콘솔 편집(`ADMIN`, DB 단일 소스 `mail_templates.system_code` — 초기 문구는 시드 JSON, 배포 시 없는 행만 자동 삽입), 방문 전날 10:00 KST 리마인더 `VISIT_REMINDER`(매시 잡 `send-visit-reminders`), 직원 템플릿 `지점 변경 문의`는 `seed.js` 로 dev·prod 각 1회 추가 완료(환경별 메일 템플릿 11개) — console 편집기(Jodit, 프리셋 블록·표 행/열·제목 배지, 표 행 `값 없으면 숨김` 토글 + `숨김` 표시, placeholder 겹침 수정)
 - ✅ 레거시 보증금 정정 (api #139 · console 0.13.0, 운영 릴리스 api #140, 2026.12.15): 이관 `confirm` 중 방문 예정 건은 `CAPTURED`(Squarespace 미환불), 재업로드로 기존 이관 건 정정, 직원이 Squarespace 환불 후 `deposit/legacy-refunded`(`ADMIN`)로 `REFUNDED` 기록. 보증금 `[재시도]` 버튼·`deposit/retry` 삭제 — 실패(`DEAD`) 작업은 원래 버튼(`보증금 환불`·새 `노쇼 위약금 승인`(`deposit/capture`)·`환불`)으로 다시 처리(PayPal·Stripe 공통, 취소·노쇼 예약 포함). 남음: 운영 CSV 재업로드
-- 🔄 콘솔 `방문완료` 표시 (api 0.12.0 · console 0.14.0, 로컬, `feat/visited-display-status`): 방문 시각 + 10분(노쇼 처리 시작과 같은 시각)이 지난 `CONFIRMED` 예약을 콘솔에 `방문완료` 로 표시 — DB 상태·배치·보증금 흐름은 그대로. 관리자 API `displayStatus`(`VISITED`) 와 `status` 필터 `VISITED`(필터 `CONFIRMED` 는 방문 전 확정만). 남음: PR·dev·prod 배포
-- 🔄 고객 조회·재발송 상태 제한 (api 0.12.0 · booking 0.8.1, 로컬, api `feat/visited-display-status` · booking `fix/guest-lookup-status-filter`): 같은 "방문 시각 + 10분" 규칙으로 재발송은 방문 전 확정만(없으면 `예약 정보가 없습니다`), 조회는 방문 전 확정·취소만, 결제 대기는 "약 10분 뒤 새 예약" 안내(`409 RESERVATION_PAYMENT_INCOMPLETE`). 남음: PR·dev·prod 배포
+- ✅ 콘솔 `방문완료` 표시 (api #141 · console #98, 운영 릴리스 api #142 · console #99, api 0.12.0 · console 0.14.0): 방문 시각 + 10분(노쇼 처리 시작과 같은 시각)이 지난 `CONFIRMED` 예약을 콘솔에 `방문완료` 로 표시 — DB 상태·배치·보증금 흐름은 그대로. 관리자 API `displayStatus`(`VISITED`) 와 `status` 필터 `VISITED`(필터 `CONFIRMED` 는 방문 전 확정만).
+- ✅ 고객 조회·재발송 상태 제한 (api #141 · booking #94, 운영 릴리스 api #142 · booking #95, api 0.12.0 · booking 0.8.1): 같은 "방문 시각 + 10분" 규칙으로 재발송은 방문 전 확정만(없으면 `예약 정보가 없습니다`), 조회는 방문 전 확정·취소만, 결제 대기는 "약 10분 뒤 새 예약" 안내(`409 RESERVATION_PAYMENT_INCOMPLETE`).
+- 🔄 레거시 예약 이관 표시 (api 0.13.0, 로컬, `feat/legacy-private-note-marker`): 모든 이관 예약의 비공개 메모 첫 줄 `[이관] 레거시 예약` — 신규 적재는 표시 줄 + 원문, 같은 CSV 재업로드는 표시가 없는 기존 예약에만 한 번 추가(콘솔 수정 메모 유지), 미리보기 `privateNoteMarkers`. 남음: 콘솔 미리보기 건수 표시, PR·dev·prod 배포, 운영 CSV 재업로드
+- 🔄 헤더 알림 숨김·전체 비우기 (api 0.13.0 · console 0.15.0, 로컬, api `feat/legacy-private-note-marker` · console `feat/notification-dismiss`): `예약 알림`·`이슈 알림` 팝오버의 항목별 숨김과 `전체 비우기` — 관리자 본인에게만 적용(원본 데이터 유지), 배지 수도 함께 줄고 새 알림은 다시 표시. 남음: PR·dev·prod 배포
 - ✅ 고객당 방문 예정 예약 1건 제한 확대 (api #77 · console #49, dev·prod 배포): 관리자 생성·전화번호 수정·취소 복구·이메일 교정, 고객 이메일 변경 `409 ACTIVE_RESERVATION_EXISTS`, 레거시 CSV 이관 행 거부. 링크 재발송 메일은 예약 1건 기준(상세 표 + 관리 버튼), `[[reservation_list]]` 삭제, `data-if` 다중 변수(`a,b`)
 
 **최근 작업 (2026.12.06)**

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { ExternalProviderError } from '../../ports/email.port.js';
+import { ExternalProviderError, PROVIDER_TIMEOUT_MS } from '../../ports/email.port.js';
 import type {
   AuthorizeOrderResult,
   CaptureAuthorizationResult,
@@ -60,6 +60,8 @@ export class StripePaymentAdapter implements PaymentProviderPort {
         ...(requestId ? { 'Idempotency-Key': requestId } : {}),
       },
       ...(method === 'POST' ? { body: form.toString() } : {}),
+      // Transient on timeout (retried); the Idempotency-Key keeps a retried POST from running twice.
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
     const text = await res.text();
     // Status first, like the PayPal adapter: non-JSON gateway errors keep the HTTP status and 4xx permanence.

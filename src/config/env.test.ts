@@ -35,6 +35,7 @@ describe('loadEnv', () => {
       EMAIL_API_KEY: 'k',
       EMAIL_WEBHOOK_SECRET: 's',
       TELEGRAM_BOT_TOKEN: 't',
+      TURNSTILE_SECRET_KEY: 'ts',
     });
     expect(env.PAYPAL_ENV).toBe('live');
     expect(env.DEV_LOGIN_ENABLED).toBe(false);
@@ -56,6 +57,28 @@ describe('loadEnv', () => {
     ).toThrow(/DEV_LOGIN_ENABLED/);
   });
 
+  it('prod refuses sandbox PayPal, missing Turnstile and test or webhook-less Stripe keys', () => {
+    const prod = {
+      ...fixtureEnvSource,
+      APP_ENV: 'prod',
+      PAYPAL_ENV: 'live',
+      PAYPAL_CLIENT_ID: 'c', PAYPAL_CLIENT_SECRET: 'cs', PAYPAL_WEBHOOK_ID: 'w',
+      EMAIL_API_KEY: 'k', EMAIL_WEBHOOK_SECRET: 's', TELEGRAM_BOT_TOKEN: 't', TURNSTILE_SECRET_KEY: 'ts',
+    };
+    expect(() => loadEnv({ ...prod, PAYPAL_ENV: 'sandbox' })).toThrow(/PAYPAL_ENV=live/);
+    expect(() => loadEnv({ ...prod, TURNSTILE_SECRET_KEY: '' })).toThrow(/TURNSTILE_SECRET_KEY/);
+    expect(() => loadEnv({ ...prod, STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec' })).toThrow(/live STRIPE_SECRET_KEY/);
+    expect(() => loadEnv({ ...prod, STRIPE_SECRET_KEY: 'sk_live_x' })).toThrow(/STRIPE_WEBHOOK_SECRET/);
+    expect(loadEnv({ ...prod, STRIPE_SECRET_KEY: 'rk_live_x', STRIPE_WEBHOOK_SECRET: 'whsec' }).STRIPE_SECRET_KEY).toBe('rk_live_x');
+    // The pre-opening $2 live test stays allowed in prod (warned at boot, not refused).
+    expect(loadEnv({ ...prod, PAYMENT_TEST_EMAILS: 'a@x.com' }).PAYMENT_TEST_EMAILS).toEqual(['a@x.com']);
+  });
+
+  it('requires a whole-dollar PAYMENT_TEST_DEPOSIT_USD', () => {
+    expect(() => loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '2.5' })).toThrow(/PAYMENT_TEST_DEPOSIT_USD/);
+    expect(() => loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '0' })).toThrow(/PAYMENT_TEST_DEPOSIT_USD/);
+  });
+
   it('has no defaults: every non-optional key must be set', () => {
     for (const key of ['NODE_ENV', 'PORT', 'TZ', 'LOG_LEVEL', 'TRUST_PROXY', 'PAYPAL_ENV', 'PAYMENT_TEST_DEPOSIT_USD', 'EMAIL_DRY_RUN', 'DEV_LOGIN_ENABLED']) {
       const { [key]: _omit, ...rest } = fixtureEnvSource;
@@ -70,7 +93,7 @@ describe('loadEnv', () => {
     expect(empty.PAYMENT_TEST_DEPOSIT_USD).toBe(2);
     const env = loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_EMAILS: ' A@X.com, ,b@y.com ' });
     expect(env.PAYMENT_TEST_EMAILS).toEqual(['a@x.com', 'b@y.com']);
-    expect(loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '1.5' }).PAYMENT_TEST_DEPOSIT_USD).toBe(1.5);
+    expect(() => loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '1.5' })).toThrow(EnvError);
     expect(() => loadEnv({ ...fixtureEnvSource, PAYMENT_TEST_DEPOSIT_USD: '0' })).toThrow(EnvError);
   });
 });

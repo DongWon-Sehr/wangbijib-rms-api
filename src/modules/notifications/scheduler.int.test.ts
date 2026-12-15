@@ -78,4 +78,28 @@ describe('BatchScheduler leader lock (PostgreSQL)', () => {
     expect(errors).toEqual(['boom']);
     expect(await advisoryLocks()).toBe(0);
   });
+
+  it('stop() waits for the running job and skips the ones still queued (graceful shutdown)', async () => {
+    const scheduler = new BatchScheduler(a.db);
+    const ran: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const job = (name: string, wait: boolean) => ({
+      name,
+      intervalMs: 60_000,
+      run: async () => {
+        if (wait) await gate;
+        ran.push(name);
+      },
+    });
+    scheduler.register(job('slow', true), true);
+    scheduler.register(job('queued', false), true);
+    scheduler.runNow(job('now', true));
+    await new Promise((r) => setTimeout(r, 100));
+    const stopped = scheduler.stop();
+    release();
+    await stopped;
+    expect(ran.sort()).toEqual(['now', 'slow']);
+    expect(await advisoryLocks()).toBe(0);
+  });
 });
