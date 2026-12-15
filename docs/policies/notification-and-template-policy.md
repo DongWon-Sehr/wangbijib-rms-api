@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.39
-**최근작성일:** 2026.12.15 10:28:58
+**버전:** Draft 0.40
+**최근작성일:** 2026.12.15 13:36:03
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -41,7 +41,7 @@
 
 ### 1.3 테스트 채널(개발 알림 채널) 메시지 포맷
 
-`TELEGRAM_CHAT_ID_TEST` 채널은 여러 출처의 알림을 함께 받는 개발자용 채널이다(추후 개발 알림 채널로 교체 예정, 매장·본사 직원 채널과 분리). 출처를 첫 글자에서 바로 구분하도록 외부 출처(`[Github]` 등) 메시지는 아래 형식을 따르고, API 앱 알림은 원본 메시지에 `[DEV]` 접두어만 붙인다.
+`TELEGRAM_CHAT_ID_TEST` 채널은 여러 출처의 알림을 함께 받는 개발자용 채널이다(추후 개발 알림 채널로 교체 예정, 매장·본사 직원 채널과 분리). 출처를 첫 글자에서 바로 구분하도록 외부 출처(`[Github]` 등) 메시지는 아래 형식을 따르고, API 앱 알림은 원본 메시지에 `[DEV]`(`dev` 서버)·`[LOCAL]`(로컬 실행) 접두어만 붙인다.
 
 ```text
 [출처] 상태이모지 대상 요약
@@ -54,10 +54,10 @@
 |---|---|---|
 | `[Github]` | GitHub Actions `deploy.yml`의 `notify` 작업 (dev·prod 배포 결과) | `[Github] ✅ API dev 배포 성공` / `[Github] ❌ API prod 배포 실패 (롤백 확인 필요)` + PR 제목 `(#번호)`(`#번호`에만 PR 링크, 괄호 제외) · `실행자: <계정> · <SHA>` · `실행 로그 보기` 링크 ([infrastructure.md](../architecture/infrastructure.md) 7.1절) |
 | `[UptimeRobot]` | UptimeRobot 텔레그램 연동 (`/health` 다운·복구) | 메시지 본문은 UptimeRobot이 정한 형식이라 바꿀 수 없다. 대신 UptimeRobot 봇 이름으로 구분한다(선택 연동, 세팅 체크리스트) |
-| `[DEV]` | API 앱의 `DevGuardTelegramAdapter`가 `local`·`dev`에서 가로챈 앱 알림 (예약·보증금·`[업무]`·`[시스템]` 경보) | 운영과 같은 원본 메시지 앞에 `[DEV] ` 접두어만 붙인다(이미 `[DEV]`로 시작하면 그대로). 원래 대상 채널(`BRANCH`/`HQ`/`ALERT`)·환경 줄은 붙이지 않으므로 원래 대상은 `telegram_logs.target_type`으로 확인한다. 위 공통 형식(상태 이모지 줄)으로 감싸지 않는다 |
+| `[DEV]` / `[LOCAL]` | API 앱의 `DevGuardTelegramAdapter`가 `dev` 서버(`[DEV]`)·로컬 실행(`APP_ENV=local`, `[LOCAL]`)에서 가로챈 앱 알림 (예약·보증금·`[업무]`·`[시스템]` 경보) | 운영과 같은 원본 메시지 앞에 환경 접두어(`[DEV] ` 또는 `[LOCAL] `)만 붙인다(이미 그 접두어로 시작하면 그대로). 로컬 경보를 dev 서버 경보로 오인하지 않도록 둘을 구분한다. 원래 대상 채널(`BRANCH`/`HQ`/`ALERT`)·환경 줄은 붙이지 않으므로 원래 대상은 `telegram_logs.target_type`으로 확인한다. 위 공통 형식(상태 이모지 줄)으로 감싸지 않는다 |
 
 - **상태 이모지:** `✅` 성공·복구, `❌` 실패·다운, `⚠️` 경고(조치 필요), `ℹ️` 정보(흐름 알림).
-- **운영 채널과의 관계:** 운영 알림 채널(`ALERT`)의 `[업무]`·`[시스템]` 태그는 그대로 둔다. 테스트 채널에서는 `[DEV] [업무] …`처럼 접두어 뒤에 그대로 보인다.
+- **운영 채널과의 관계:** 운영 알림 채널(`ALERT`)의 `[업무]`·`[시스템]` 태그는 그대로 둔다. 테스트 채널에서는 `[DEV] [업무] …`(로컬은 `[LOCAL] [업무] …`)처럼 접두어 뒤에 그대로 보인다.
 - **배포 알림:** 운영 채널로 보내지 않고 `dev`·`prod` 모두 테스트 채널로 보낸다(GitHub Environments `TELEGRAM_DEPLOY_CHAT_ID`, [infrastructure.md](../architecture/infrastructure.md) 7.1절).
 
 ---
@@ -99,7 +99,7 @@
 
 > **직원 알림 용어 (확정):** 텔레그램 등 직원 알림에는 DB·PayPal 용어(`CAPTURED`, `CAPTURE_DECLINED` 등)와 "매입"을 쓰지 않는다. `- 보증금:` 줄은 다음 다섯 가지만 쓴다(`depositStatusKo`): 예약(가승인) `가승인 $100.00` / 50% 위약금 `부분 승인 ($100.00 중 $50.00)` / 노쇼·100% 위약금 `승인 $100.00` / 청구 없이 끝남(무료 취소·방문 후 해제·기한 만료·지점 이동으로 이전) `가승인 취소` / 카드사 거절 `승인 거절`. 관리자 수동 환불만 `부분 환불`·`전액 환불` 과 `- 환불 $X` 줄을 쓴다. `[업무]` 승인 거절·환불 완료 알림은 예약 UUID 대신 `예약: WBJ-XXXXXX (지점명)` 을 표시한다.
 >
-> **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 `변경 내역: 인원 4 → 5` 줄과 함께 보낸다. 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `local`/`dev`의 `[DEV]` 접두어는 그대로 유지된다. 상태 변경 알림(취소 `BOOKING_CANCELLED` 메일 + `[취소]`, 노쇼 `[노쇼]`, 취소 복구 `BOOKING_CONFIRMED` 메일 + `[취소 복구]`, 노쇼 복구는 없음)은 상태 변경과 같은 트랜잭션에서 outbox 에 적재하고 즉시 발송한다.
+> **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 `변경 내역: 인원 4 → 5` 줄과 함께 보낸다. 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `dev`의 `[DEV]`·`local`의 `[LOCAL]` 접두어는 그대로 유지된다. 상태 변경 알림(취소 `BOOKING_CANCELLED` 메일 + `[취소]`, 노쇼 `[노쇼]`, 취소 복구 `BOOKING_CONFIRMED` 메일 + `[취소 복구]`, 노쇼 복구는 없음)은 상태 변경과 같은 트랜잭션에서 outbox 에 적재하고 즉시 발송한다.
 >
 > **텔레그램 메시지 본문 보안 원칙:** 텔레그램 알림에는 예약번호, 지점명, 일시, 인원, 고객명, 연락처, 보증금 상태, `notes`(고객 요청사항), `internal_notes`(직원 공유 메모)를 포함할 수 있으나, **`private_notes`(내부 전용 비공개 메모)와 비회원 관리 링크 원본 토큰(`manage_url`)은 절대 포함하지 않는다.**
 
@@ -257,6 +257,6 @@
 | 환경 (`APP_ENV`) | 이메일 (`EmailProviderPort`) | 텔레그램 (`TelegramNotifierPort`) |
 |---|---|---|
 | **`prod`** | `BrevoEmailAdapter`로 실제 수신자 발송 | `branches.telegram_chat_id` + `telegram_channels`의 `HQ` + `ALERT`(미설정 시 `HQ` 폴백) 실제 발송 |
-| **`local` / `dev`** | **`DevGuardEmailAdapter` 강제 검사:** <br>- `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 **발송 차단(Dry-Run)** 후 로그·`email_logs` 기록만 남김<br>- `EMAIL_DRY_RUN=false`이면 제목에 `[DEV]` 접두어를 붙여 실제 발송(수신자 허용 목록 없음 — PR #24 결정, 실발송 점검 시에만 잠시 `false`) | **`DevGuardTelegramAdapter` 강제 테스트 채널 리다이렉트:** <br>- `branches.telegram_chat_id`, `telegram_channels`(`HQ`·`ALERT`) 값을 **무조건 무시** <br>- 모든 메시지를 **`TELEGRAM_CHAT_ID_TEST`** 로 강제 리다이렉트하고 원본 메시지 앞에 `[DEV]` 접두어만 붙여 발송(1.3절, 원래 대상·환경 줄 없음)<br>- `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵(`telegram_logs.status = 'SKIPPED'`) — 원래 대상 chat으로 폴백하지 않음 |
+| **`local` / `dev`** | **`DevGuardEmailAdapter` 강제 검사:** <br>- `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 **발송 차단(Dry-Run)** 후 로그·`email_logs` 기록만 남김<br>- `EMAIL_DRY_RUN=false`이면 제목에 `[DEV]` 접두어를 붙여 실제 발송(수신자 허용 목록 없음 — PR #24 결정, 실발송 점검 시에만 잠시 `false`) | **`DevGuardTelegramAdapter` 강제 테스트 채널 리다이렉트:** <br>- `branches.telegram_chat_id`, `telegram_channels`(`HQ`·`ALERT`) 값을 **무조건 무시** <br>- 모든 메시지를 **`TELEGRAM_CHAT_ID_TEST`** 로 강제 리다이렉트하고 원본 메시지 앞에 `[DEV]`(`dev`)·`[LOCAL]`(`local`) 접두어만 붙여 발송(1.3절, 원래 대상·환경 줄 없음)<br>- `TELEGRAM_CHAT_ID_TEST` 미설정 시 발송 스킵(`telegram_logs.status = 'SKIPPED'`) — 원래 대상 chat으로 폴백하지 않음 |
 
 > **환경 기동 검증:** `APP_ENV === 'prod'`에서 `EMAIL_API_KEY`, `EMAIL_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID` 중 하나라도 누락되면 서버 부팅 단계에서 fail-fast로 기동을 중단한다. 채널 chat ID는 DB 값이므로 기동 검증 대상이 아니다(`HQ` 미설정 시 로그 없이 발송 생략 + `ADMIN` 콘솔 배너, `ALERT` 미설정 시 `HQ` 폴백). 반대로 `APP_ENV !== 'prod'`에서는 DB(`telegram_channels`·`branches.telegram_chat_id`)에 운영 chat ID가 들어 있더라도 가드레일이 이를 무시하고 `TELEGRAM_CHAT_ID_TEST`로만 보내므로 운영 채널 오발송이 구조적으로 불가능하다.
