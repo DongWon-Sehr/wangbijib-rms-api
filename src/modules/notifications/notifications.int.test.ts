@@ -33,7 +33,7 @@ function makeEnv(dbUrl: string): Env {
   });
 }
 
-describe('Stage 3 notifications, Brevo webhook, Telegram resend & activity feed (PostgreSQL)', () => {
+describe('Stage 3 notifications, Brevo webhook, activity feed, no Telegram resend (PostgreSQL)', () => {
   let container: StartedPostgreSqlContainer;
   let database: ReturnType<typeof createDb>;
   let db: Db;
@@ -119,7 +119,7 @@ describe('Stage 3 notifications, Brevo webhook, Telegram resend & activity feed 
     await container?.stop();
   });
 
-  it('handles Brevo bounce webhook idempotently, corrects email + rotates token, and enforces Telegram 60s cooldown', async () => {
+  it('handles Brevo bounce webhook idempotently, corrects email + rotates token, and has no manual Telegram resend', async () => {
     const [resRow] = await db
       .insert(reservations)
       .values({
@@ -223,23 +223,14 @@ describe('Stage 3 notifications, Brevo webhook, Telegram resend & activity feed 
     });
     expect(afterDetail.json().data.emailBounceStatus).toBe('CORRECTED');
 
-    // 4. Telegram manual resend succeeds then enforces 60s cooldown
-    const tg1 = await app.inject({
+    // 4. Telegram is automatic only: the manual resend endpoint is gone (v0.10.1)
+    const tg = await app.inject({
       method: 'POST',
       url: `/api/v1/admin/reservations/${resId}/notify/telegram`,
       headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
       payload: { targets: ['BRANCH', 'HQ'] },
     });
-    expect(tg1.statusCode).toBe(200);
-    expect(tg1.json().data.telegramStatus).toBe('SENT');
-
-    const tg2 = await app.inject({
-      method: 'POST',
-      url: `/api/v1/admin/reservations/${resId}/notify/telegram`,
-      headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
-      payload: { targets: ['BRANCH', 'HQ'] },
-    });
-    expect(tg2.statusCode).toBe(429);
+    expect(tg.statusCode).toBe(404);
 
     // 5. Outbox batch processes cleanly
     const processed = await processOutboxBatch({

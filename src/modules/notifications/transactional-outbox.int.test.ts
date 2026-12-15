@@ -26,6 +26,7 @@ describe('transactional outbox for reservation notifications', () => {
   let deps: OutboxDeps;
   let cookie: string;
   let plainAdminCookie: string;
+  let viewerCookie: string;
   const branchId = 'f6a0f993-6641-4753-b5f9-25af364ce1ed'; // seeded jongno
   const origin = fixtureEnvSource.CONSOLE_ORIGIN!;
 
@@ -39,6 +40,7 @@ describe('transactional outbox for reservation notifications', () => {
       .onConflictDoUpdate({ target: telegramChannels.code, set: { chatId: '-100hq' } });
     cookie = await sessionCookie(h, await createAdmin(h, 'ADMIN', [], 'owner@wangbijib.test', true)); // super admin sees raw logs
     plainAdminCookie = await sessionCookie(h, await createAdmin(h, 'ADMIN'));
+    viewerCookie = await sessionCookie(h, await createAdmin(h, 'VIEWER', [branchId]));
   }, 120_000);
 
   afterAll(async () => {
@@ -226,8 +228,21 @@ describe('transactional outbox for reservation notifications', () => {
     expect(failedLog!.errorMessage).toBe(failed!.errorMessage);
     expect(detail.json().data.lastEmailSentAt).toEqual(expect.any(String));
 
-    // Other admins: no raw mail/Telegram logs, only the last-sent timestamps.
-    const plain = (await h.app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${id}`, headers: { cookie: plainAdminCookie, origin } })).json().data;
-    expect(plain).toMatchObject({ emailLogs: [], telegramLogs: [], lastEmailSentAt: detail.json().data.lastEmailSentAt });
+    expect(detail.json().data.telegramLogs.length).toBeGreaterThan(0);
+    expect(sent!.recipientEmail).toBe('logs@example.com');
+
+    // Other roles (non-super ADMIN, VIEWER): mail log summary only, no detail fields, no Telegram logs.
+    const summaryKeys = ['bouncedAt', 'createdAt', 'id', 'sentAt', 'status', 'systemTemplateCode', 'templateId'];
+    for (const c of [plainAdminCookie, viewerCookie]) {
+      const res = await h.app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${id}`, headers: { cookie: c, origin } });
+      expect(res.statusCode).toBe(200);
+      const d = res.json().data;
+      expect(d).toMatchObject({ telegramLogs: [], lastEmailSentAt: detail.json().data.lastEmailSentAt });
+      expect(d.emailLogs).toHaveLength(logs.length);
+      for (const l of d.emailLogs as Array<Record<string, unknown>>) expect(Object.keys(l).sort()).toEqual(summaryKeys);
+      expect(d.emailLogs.find((l: { status: string }) => l.status === 'FAILED')).toMatchObject({ systemTemplateCode: 'BOOKING_MODIFIED' });
+      expect(JSON.stringify(d.emailLogs)).not.toContain('logs@example.com');
+      expect(res.body).not.toContain('Brevo error 400');
+    }
   });
 });

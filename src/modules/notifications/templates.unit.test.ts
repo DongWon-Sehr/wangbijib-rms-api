@@ -70,7 +70,8 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(subject.startsWith('[Wangbijib] ')).toBe(true);
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<html>'); // policy 4.1: no language concept, single English copy
-    expect(html).toContain('KST');
+    expect(html).toContain('All reservation times are in Korea time.');
+    expect(html).not.toContain('KST'); // owner: no KST in guest mail
     // No reservation code where no reservation exists (expired checkout).
     if (code !== 'PAYMENT_EXPIRED_VOIDED') expect(subject).toContain(base.reservationCode);
     expect(html).toContain('Dear Alice Kim');
@@ -328,22 +329,28 @@ describe('change diff ([변경] Telegram strike-through, mail [[change_summary]]
 
   it('mail [[change_summary]]: escaped table, old value struck through, empty when nothing changed', () => {
     const changes = changedRows([
-      { label: 'Date & Time (KST)', before: 'Dec 20 · 6:30 PM', after: 'Dec 21 · 6:30 PM' },
+      { label: 'Date & Time', before: 'Dec 20 · 6:30 PM', after: 'Dec 21 · 6:30 PM' },
       { label: 'Guests', before: '4', after: '6' },
       { label: 'Name', before: 'Alice', after: 'Alice' },
       { label: 'Special Request', before: '', after: XSS },
     ]);
-    expect(changes.map((c) => c.label)).toEqual(['Date & Time (KST)', 'Guests', 'Special Request']);
+    expect(changes.map((c) => c.label)).toEqual(['Date & Time', 'Guests', 'Special Request']);
     const html = renderSystemEmail('BOOKING_MODIFIED', { ...base, changes }).html;
     expect(html).toContain('What changed');
-    expect(html).toContain('Date &amp; Time (KST)</td>');
+    expect(html).toContain('Date &amp; Time</td>');
     expect(html).toMatch(/<s style="[^"]*line-through[^"]*">Dec 20 · 6:30 PM<\/s> → <strong>Dec 21 · 6:30 PM<\/strong>/);
     expect(html).toContain('>—</s> → <strong>&lt;script&gt;');
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('>Name<');
     // Summary sits above the details table in the shipped template.
     expect(html.indexOf('What changed')).toBeLessThan(html.indexOf('Reservation Code'));
-    expect(renderSystemEmail('BOOKING_MODIFIED', base).html).not.toContain('What changed');
+    // The details card has its own header, once, between the change table and the details rows.
+    expect(html.split('Updated reservation')).toHaveLength(2);
+    expect(html.indexOf('What changed')).toBeLessThan(html.indexOf('Updated reservation'));
+    expect(html.indexOf('Updated reservation')).toBeLessThan(html.indexOf('Reservation Code'));
+    const unchanged = renderSystemEmail('BOOKING_MODIFIED', base).html;
+    expect(unchanged).not.toContain('What changed');
+    expect(unchanged).toContain('Updated reservation');
     expect(renderVariables('[[change_summary]]', { ...base, changes }, false)).toBe('');
   });
 });

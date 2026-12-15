@@ -3891,12 +3891,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
-                              "recipientEmail",
-                              "subject",
-                              "provider",
-                              "providerMessageId",
                               "status",
-                              "errorMessage",
                               "sentAt",
                               "bouncedAt",
                               "createdAt"
@@ -4685,12 +4680,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
-                              "recipientEmail",
-                              "subject",
-                              "provider",
-                              "providerMessageId",
                               "status",
-                              "errorMessage",
                               "sentAt",
                               "bouncedAt",
                               "createdAt"
@@ -5302,12 +5292,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
-                              "recipientEmail",
-                              "subject",
-                              "provider",
-                              "providerMessageId",
                               "status",
-                              "errorMessage",
                               "sentAt",
                               "bouncedAt",
                               "createdAt"
@@ -5949,12 +5934,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
-                              "recipientEmail",
-                              "subject",
-                              "provider",
-                              "providerMessageId",
                               "status",
-                              "errorMessage",
                               "sentAt",
                               "bouncedAt",
                               "createdAt"
@@ -6541,12 +6521,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
-                              "recipientEmail",
-                              "subject",
-                              "provider",
-                              "providerMessageId",
                               "status",
-                              "errorMessage",
                               "sentAt",
                               "bouncedAt",
                               "createdAt"
@@ -7004,145 +6979,6 @@
         "responses": {
           "204": {
             "description": "Default Response"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/reservations/{id}/notify/telegram": {
-      "post": {
-        "summary": "Manually resend Telegram alert for reservation (60s cooldown)",
-        "tags": [
-          "Admin Notifications"
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "targets": {
-                    "default": [
-                      "BRANCH",
-                      "HQ"
-                    ],
-                    "minItems": 1,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "enum": [
-                        "BRANCH",
-                        "HQ"
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "reservationId": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "telegramStatus": {
-                          "type": "string",
-                          "enum": [
-                            "PENDING",
-                            "SENT",
-                            "PARTIAL_FAILED",
-                            "FAILED",
-                            "SKIPPED"
-                          ]
-                        },
-                        "telegramLastSentAt": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "results": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "logId": {
-                                "type": "string",
-                                "format": "uuid",
-                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                              },
-                              "target": {
-                                "type": "string",
-                                "enum": [
-                                  "BRANCH",
-                                  "HQ"
-                                ]
-                              },
-                              "status": {
-                                "type": "string",
-                                "enum": [
-                                  "SENT",
-                                  "FAILED",
-                                  "SKIPPED"
-                                ]
-                              },
-                              "errorMessage": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "logId",
-                              "target",
-                              "status",
-                              "errorMessage"
-                            ],
-                            "additionalProperties": false
-                          }
-                        }
-                      },
-                      "required": [
-                        "reservationId",
-                        "telegramStatus",
-                        "telegramLastSentAt",
-                        "results"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
           }
         }
       }

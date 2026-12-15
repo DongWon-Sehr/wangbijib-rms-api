@@ -180,14 +180,14 @@ export function renderVariables(
 const LABELS = {
   code: 'Reservation Code',
   branch: 'Branch',
-  when: 'Date & Time (KST)',
+  when: 'Date & Time',
   guests: 'Guests',
   address: 'Address',
   deposit: 'Deposit',
   notes: 'Special Request',
   manage: 'Manage / Modify Reservation',
   tagline: 'Premium Korean BBQ Reservation',
-  footer: 'All reservation times are in Korea Standard Time (KST, UTC+9). Reply to wangbijib@gmail.com for assistance.',
+  footer: 'All reservation times are in Korea time. Reply to wangbijib@gmail.com for assistance.',
 } as const;
 
 let mailAssetOrigin = '';
@@ -303,7 +303,7 @@ export const MAIL_TEMPLATE_PRESETS = {
     html: `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;border:1px solid #e7e2da;border-radius:10px;border-collapse:separate;"><tbody>${[
       presetRow('Reservation Code', '<strong>[[reservation_code]]</strong>'),
       presetRow('Branch', '[[branch_name_en]]'),
-      presetRow('Date &amp; Time (KST)', '[[reservation_date]] · [[reservation_time]]'),
+      presetRow('Date &amp; Time', '[[reservation_date]] · [[reservation_time]]'),
       presetRow('Guests', '[[pax]]'),
       presetRow('Address', '[[branch_address]]<span data-if="branch_google_link"> (<a href="[[branch_google_link]]" style="color:#8b2635;">Google Maps</a>)</span>', 'branch_address'),
       presetRow('Deposit', '[[deposit_amount]]', 'deposit_amount'),
@@ -353,7 +353,7 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   VISIT_REMINDER: {
     name: '방문 전날 리마인더',
-    description: `방문 전날 ${VISIT_REMINDER_KST_TIME} KST부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. 방문일이 바뀌면 새 방문일 전날 다시 발송합니다.`,
+    description: `방문 전날 ${VISIT_REMINDER_KST_TIME}부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. 방문일이 바뀌면 새 방문일 전날 다시 발송합니다.`,
     variables: BASE_VARS,
   },
   MANAGE_LINK_RESEND: {
@@ -383,7 +383,7 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   DEPOSIT_AUTH_FAILED: {
     name: '보증금 가승인 실패',
-    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인을 걸었는데 카드사가 거절했을 때 발송합니다(Stripe 결제 건만 해당). 예약은 유지되며, 방문 3일 전 23:59 KST 까지 예약 관리 화면에서 카드를 다시 입력하지 않으면 예약이 자동 취소된다고 안내합니다.',
+    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인을 걸었는데 카드사가 거절했을 때 발송합니다(Stripe 결제 건만 해당). 예약은 유지되며, 방문 3일 전 23:59까지 예약 관리 화면에서 카드를 다시 입력하지 않으면 예약이 자동 취소된다고 안내합니다.',
     variables: BASE_VARS,
   },
   DEPOSIT_HOLD_PLACED: {
@@ -431,7 +431,7 @@ export function renderSystemEmail(
 }
 
 export interface TelegramReservationMessageInput {
-  tag: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[재발송]' | '[취소 복구]';
+  tag: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[취소 복구]';
   branchNameKo: string;
   reservationCode: string;
   reservedDate: string;
@@ -462,7 +462,6 @@ const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
   '[노쇼]': '⚫',
   '[지점 이동]': '🔵',
   '[보증금]': '💳',
-  '[재발송]': '🔁',
   '[취소 복구]': '🟢',
 };
 

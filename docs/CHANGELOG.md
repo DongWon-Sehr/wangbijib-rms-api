@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.3  
-**최근작성일:** 2026.12.15 14:00:39  
+**버전:** Draft 0.4  
+**최근작성일:** 2026.12.15 15:28:35
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v0.10.1 (2026.12.15): 변경 메일 `BOOKING_MODIFIED` 의 예약 상세 표(변경 후 최종 정보)에 `What changed` 표와 같은 스타일의 `Updated reservation` 헤더 행 추가 — 시드 본문 수정, 마이그레이션 `0021_change_mail_details_header` 가 배포된 변경 메일의 상세 표(첫 행이 `Reservation Code` 인 표)에 삽입. 콘솔 메일 편집기의 템플릿 설명(방문 전날 리마인더·가승인 실패)에서 `KST` 표기 제거(관리자 화면은 한국 시각만 씀). 고객 메일에서도 `KST` 표기 제거 — 예약 상세·변경 표 항목명 `Date & Time (KST)` → `Date & Time`, 푸터 `All reservation times are in Korea Standard Time (KST, UTC+9).` → `All reservation times are in Korea time.`, 가승인 실패 메일 기한 `11:59 PM Korea time (KST)` → `11:59 PM Korea time`(시드 본문 수정, 마이그레이션 `0022_mail_drop_kst` 가 배포된 본문 치환). 텔레그램 수동 재발송 API `POST /api/v1/admin/reservations/:id/notify/telegram` 삭제(텔레그램은 자동 발송만, 콘솔 0.12.0 의 재발송 버튼 제거와 함께 배포 — 콘솔 0.11.1 의 버튼은 404). 예약 상세 메일 발송 로그를 모든 콘솔 역할(`VIEWER` 포함)에 요약으로 공개 — 슈퍼 관리자가 아니면 `emailLogs[]` 가 `id`·`templateId`·`systemTemplateCode`·`status`·`sentAt`·`bouncedAt`·`createdAt` 만 담고(이전엔 `[]`) 상세 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 는 서버에서 제거, `telegramLogs[]` 는 계속 슈퍼 관리자 전용
 - v0.10.0 (2026.12.15): 예약 변경 알림에 전·후 비교 표시 — 텔레그램 `[변경]`(지점방·본사방)은 바뀐 줄만 `<s>이전</s> → 새 값` 과 `변경 항목` 줄, 변경 메일은 새 변수 `[[change_summary]]`(바뀐 항목만 취소선 표, 마이그레이션 `0020_change_mail_summary` 가 배포된 변경 메일에 삽입). 예약 완료 응답(`POST /public/reservations` 201, `.../paypal/authorize` 200)에 메일 링크와 같은 `manageToken` 추가
 - v0.9.3 (2026.12.15): 로컬에서 실행한 API 가 보내는 텔레그램은 `[DEV]` 대신 `[LOCAL]` 로 표시 — 로컬 배치 경보를 dev 서버 경보로 오인하지 않게.
 - v0.9.2 (2026.12.15): 텔레그램 알림이 가끔 늦거나 오지 않던 문제(2026.12.14부터 운영에서 `fetch failed (ETIMEDOUT)`) 수정 — 텔레그램 서버까지의 연결 시간이 Node 기본 연결 대기(250ms)와 겹친 것이 원인. 연결 대기 2.5초, 텔레그램 요청당 5초 제한, 연결 단계 실패는 1초 뒤 1회 즉시 재전송. 서버 Node 버전 고정(22.24.0).

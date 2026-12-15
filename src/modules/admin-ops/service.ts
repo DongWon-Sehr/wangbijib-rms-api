@@ -649,7 +649,7 @@ export async function previewMailTemplate(
       {
         ...ctx,
         changes: [
-          { label: 'Date & Time (KST)', before: `${formatDateEn(addDaysYmd(visit, -1))} · 6:30 PM`, after: `${ctx.reservationDate} · 6:30 PM` },
+          { label: 'Date & Time', before: `${formatDateEn(addDaysYmd(visit, -1))} · 6:30 PM`, after: `${ctx.reservationDate} · 6:30 PM` },
           { label: 'Guests', before: '2', after: String(ctx.pax) },
         ],
         cancelReason: 'DEPOSIT_AUTH_FAILED',

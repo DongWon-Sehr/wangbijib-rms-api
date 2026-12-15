@@ -148,6 +148,20 @@
       "when": 1797310198956,
       "tag": "0020_change_mail_summary",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797312160783,
+      "tag": "0021_change_mail_details_header",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797314616412,
+      "tag": "0022_mail_drop_kst",
+      "breakpoints": true
     }
   ]
 }

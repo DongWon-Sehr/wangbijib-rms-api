@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.41
-**최근작성일:** 2026.12.15 13:53:58
+**버전:** Draft 0.42
+**최근작성일:** 2026.12.15 15:17:24
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -120,25 +120,17 @@
 
 ### 3.2 실패 가시성 (`telegram_logs` 전용 테이블 및 `MANAGER` 노출 보장)
 
-- **이메일 실패:** `email_logs` 테이블에 `status = 'FAILED'` 또는 `'BOUNCED'`와 `error_message`를 기록하고, `GET /admin/reservations/:id`의 `emailLogs` 배열(`providerMessageId` 포함)로 반환한다. `error_message`(`telegram_logs`·`outbox_jobs.last_error` 동일)는 제공사 응답 본문을 포함한 전체 오류를 저장하되 8KB(8,192자)를 넘으면 잘라 끝에 `…[truncated N chars]`를 붙인다. `[시스템]` 경보 본문에는 앞 500자만 싣는다(텔레그램 4,096자 제한).
+- **이메일 실패:** `email_logs` 테이블에 `status = 'FAILED'` 또는 `'BOUNCED'`와 `error_message`를 기록하고, `GET /admin/reservations/:id`의 `emailLogs` 배열로 반환한다 — 모든 콘솔 역할(`VIEWER` 포함)은 요약 `id`·`templateId`·`systemTemplateCode`·`status`·`sentAt`·`bouncedAt`·`createdAt` 을, 슈퍼 관리자만 상세 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 와 `telegramLogs` 를 받는다(v0.10.1, 상세 필드는 서버가 뺌). `error_message`(`telegram_logs`·`outbox_jobs.last_error` 동일)는 제공사 응답 본문을 포함한 전체 오류를 저장하되 8KB(8,192자)를 넘으면 잘라 끝에 `…[truncated N chars]`를 붙인다. `[시스템]` 경보 본문에는 앞 500자만 싣는다(텔레그램 4,096자 제한).
 - **텔레그램 이력 (`telegram_logs`) 및 요약 상태:** 텔레그램 발송 이력은 전용 테이블 **`telegram_logs`** (`target_type`: `'BRANCH' | 'HQ' | 'ALERT'`, `status`: `'SENT' | 'FAILED' | 'SKIPPED'`, `error_message`, `sent_at`)에 채널별 건 단위로 기록한다. `reservations`에는 요약 컬럼을 두지 않으며, API 응답의 요약 상태는 조회 시 `telegram_logs`에서 산출한다.
-  - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 최신 이벤트 발송 묶음 기준(`ALERT` 로그는 `reservation_id` 가 `NULL`이라 예약 상세 `telegramLogs[]`·요약 상태·수동 재발송 대상 어디에도 포함되지 않는다) — 전부 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전부 `FAILED` → `FAILED`, 최신 로그가 모두 `SKIPPED` → `SKIPPED`(`SKIPPED` 타깃은 다른 타깃 판정에 영향 없음). 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주).
+  - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 최신 이벤트 발송 묶음 기준(`ALERT` 로그는 `reservation_id` 가 `NULL`이라 예약 상세 `telegramLogs[]`·요약 상태어디에도 포함되지 않는다) — 전부 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전부 `FAILED` → `FAILED`, 최신 로그가 모두 `SKIPPED` → `SKIPPED`(`SKIPPED` 타깃은 다른 타깃 판정에 영향 없음). 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주).
   - **`SKIPPED`는 정상 상태:** 비운영 환경에서 `TELEGRAM_CHAT_ID_TEST`가 비어 있거나(`telegram_logs.status = 'SKIPPED'`) 지점·본사 채널을 의도적으로 두지 않은 경우(작업 미생성)이며, 실패 알림(`failedTelegram`)·`텔레그램 실패` 필터 대상이 아니다. 발송 대상이 있었는데 처리되지 않은 경우만 1분 뒤 `FAILED`로 드러난다(outbox는 도메인 트랜잭션에서 기록되므로 작업 유무가 곧 발송 대상 유무다).
   - **`telegramLastSentAt`:** `MAX(telegram_logs.sent_at)`.
   - `GET /admin/reservations`의 `telegramStatus` 필터는 `EXISTS`/`LATERAL` 서브쿼리로 처리한다.
-- **권한 가시성 보장:** `GET /admin/reservations/:id` 응답에 `telegramLogs` 배열과 요약 상태(`telegramStatus`, `telegramLastSentAt`)를 포함하므로, `ADMIN` 전용 감사 로그에 접근할 수 없는 **할당 지점의 `MANAGER`와 `VIEWER`도 예약 상세 화면에서 실패 여부를 즉시 인지할 수 있으며, 재발송은 `MANAGER` 이상만 실행한다.**
+- **권한 가시성 보장:** `GET /admin/reservations/:id` 응답에 `telegramLogs` 배열과 요약 상태(`telegramStatus`, `telegramLastSentAt`)를 포함하므로, `ADMIN` 전용 감사 로그에 접근할 수 없는 **할당 지점의 `MANAGER`와 `VIEWER`도 예약 상세 화면에서 실패 여부를 즉시 인지할 수 있다(수동 재발송은 없음, 3.3).**
 
-### 3.3 텔레그램 수동 재발송 쿨다운 및 대상 선택
+### 3.3 텔레그램 수동 재발송 없음 (v0.10.1)
 
-`POST /admin/reservations/:id/notify/telegram` 호출 시 아래 규칙을 적용한다.
-
-- **쿨다운:** 동일 예약에 대한 수동 재발송은 **그 예약의 가장 최근 `telegram_logs` 행(자동 발송·실패·`SKIPPED` 포함) 생성 시각(`created_at`) 기준 60초 쿨다운** 을 적용한다. 60초 이내 호출 시 `429 RATE_LIMITED` 를 반환하고 남은 초는 응답 본문 `error.details.retryAfter` 로 내려준다(`Retry-After` 헤더 없음). 재발송 메시지는 태그 `[재발송]` 을 쓰고 `telegram_logs.event_type = TELEGRAM_RESEND` 로 기록한다.
-- **대상 채널 선택 (`targets` 배열):**
-  - `targets: ["BRANCH", "HQ"]` (기본값): 지점 채널 + 본사 예약 채널 모두 발송 (`ALERT`는 수동 재발송 대상 아님). 지점 채널 미설정 시 `BRANCH`는 `SKIPPED`로 기록하고 `HQ`만 발송
-  - `targets: ["BRANCH"]`: 해당 지점 채널(`branches.telegram_chat_id`)만 선택 재발송 (지점 채널 미설정 시 보낼 대상이 없으므로 `400 VALIDATION_ERROR`)
-  - 지점 채널 미설정 상태에서 `BRANCH`가 다른 대상과 함께 포함되면 `BRANCH`는 `SKIPPED`, 나머지 대상만 발송한다(`400`은 `["BRANCH"]` 단독 지정일 때만)
-  - `targets: ["HQ"]`: 본사 예약 채널(`telegram_channels.HQ`)만 선택 재발송
-- 발송 결과는 대상 채널별로 `telegram_logs`에 기록하고(요약 상태는 3.2절대로 조회 시 산출) `activity_logs`(`TELEGRAM_RESEND`)에 남긴다.
+텔레그램은 자동 발송만 한다(owner 결정, v0.10.1). 콘솔의 재발송 버튼과 `POST /admin/reservations/:id/notify/telegram`(60초 쿨다운, `[재발송]` 태그)을 삭제했다. 실패한 발송은 outbox 재시도(3.1)로 처리하고, 결과는 예약 상세 `telegramLogs[]`·`telegramStatus`(3.2)로 확인한다. 이전에 남은 `telegram_logs.event_type = TELEGRAM_RESEND`·`activity_logs.action = TELEGRAM_RESEND` 행은 과거 기록으로만 남는다.
 
 ---
 
@@ -200,7 +192,7 @@
 | `[[reservation_details]]` | 예약 상세 표 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[manage_button]]` | 예약 관리 버튼 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML (`manage_url`) | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[deposit_notice]]` | 보증금 안내 문단 (블록, 자동 메일 전용) — `BOOKING_CONFIRMED`·`BOOKING_MODIFIED` 는 카드만 저장된 예약의 가승인 일시·자동 취소 안내, `DEPOSIT_CAPTURED` 는 일부 청구 시 잔여 홀드 해제 문장, 그 외 빈 값. `BOOKING_CANCELLED` 에서는 뺐다(보증금 결과는 결제사 성공 후 `DEPOSIT_*` 메일로 안내, 2026.12.08 결정) | 코드 계산 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
-| `[[change_summary]]` | 바뀐 항목 표 (블록, `BOOKING_MODIFIED` 전용, v0.10.0) — 변경 전 예약과 비교해 바뀐 고객 노출 항목만 `What changed` 표로 보여 준다. 항목: Date &amp; Time (KST), Guests, Name, Phone, Special Request, Deposit(관리자메모 등 내부 값은 넣지 않음). 이전 값은 취소선(`<s style="text-decoration:line-through">`, 메일 클라이언트용 인라인 스타일), 새 값은 굵게, 빈 값은 `—`. 바뀐 항목이 없으면 빈 값(표째 없음). 메일은 영어 1벌이라(4.1) 라벨도 영어. 배포된 변경 메일 본문에는 마이그레이션 `0020_change_mail_summary` 가 첫 표(예약 상세) 앞에, 표가 없으면 맨 끝에 넣는다(이미 있으면 건너뜀) | 코드 계산 HTML (값은 이스케이프) | 본문 HTML 전용 (제목에서는 빈 값) |
+| `[[change_summary]]` | 바뀐 항목 표 (블록, `BOOKING_MODIFIED` 전용, v0.10.0) — 변경 전 예약과 비교해 바뀐 고객 노출 항목만 `What changed` 표로 보여 준다. 항목: Date &amp; Time, Guests, Name, Phone, Special Request, Deposit(관리자메모 등 내부 값은 넣지 않음). 이전 값은 취소선(`<s style="text-decoration:line-through">`, 메일 클라이언트용 인라인 스타일), 새 값은 굵게, 빈 값은 `—`. 바뀐 항목이 없으면 빈 값(표째 없음). 메일은 영어 1벌이라(4.1) 라벨도 영어. 배포된 변경 메일 본문에는 마이그레이션 `0020_change_mail_summary` 가 첫 표(예약 상세) 앞에, 표가 없으면 맨 끝에 넣는다(이미 있으면 건너뜀). 그 아래 예약 상세 표(변경 후 최종 정보)는 본문에 직접 쓴 HTML 이며 v0.10.1 부터 같은 스타일의 `Updated reservation` 헤더 행을 첫 행으로 가진다(바뀐 항목이 없어도 표시). 배포된 본문에는 마이그레이션 `0021_change_mail_details_header` 가 첫 행이 `Reservation Code` 인 표에만 넣는다(이미 있거나 그런 표가 없으면 건너뜀). 다른 메일의 상세 표와 콘솔 "블록" 메뉴의 예약 상세 표에는 헤더가 없다 | 코드 계산 HTML (값은 이스케이프) | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[cancel_reason]]` | 고객에게 보이는 취소 사유 (`BOOKING_CANCELLED` 전용) — 시스템 자동 취소(`cancel_reason = 'DEPOSIT_AUTH_FAILED'`)일 때만 "기한까지 가승인이 걸리지 않아 자동 취소, 청구 없음" 문장, 고객·직원이 적은 취소 사유는 내부용이라 빈 값 | 코드 계산 문장 (`reservations.cancel_reason`) | HTML 이스케이프 (기본 본문은 `<p data-if="cancel_reason">` 로 빈 값이면 문단째 숨김) |
 
 > **프리셋 블록과 빈 값 숨김 (`data-if`):** 콘솔 편집기의 `블록` 메뉴는 `GET /admin/mail-template-presets` 의 **편집 가능한 HTML** 을 넣는다. 예약 상세 표(항목명은 일반 글자, 값은 `[[reservation_code]]` 등 인라인 변수)와 예약 관리 버튼(`<a href="[[manage_url]]">`, 글자 수정 가능)이며, 자동 메일 기본 본문도 같은 HTML을 쓴다. 요소에 `data-if="<변수>"` 가 있으면(`tr`·`p`·`div`·`span`·`a`) 발송 시 그 변수 값이 비면 요소째 뺀다 — 프리셋의 주소·보증금(`$0` 포함)·고객 요청사항 행, Google Maps 링크(`https` 아님), 관리 버튼(안전한 링크 없음)에 쓴다. 인라인 요소를 먼저 판단한 뒤 행 단위를 판단한다. 변수를 쉼표로 여러 개 적으면(`data-if="reservation_date,reservation_time"`) 모두 비었을 때만 뺀다. 콘솔은 표 셀 메뉴의 `값 없으면 숨김` 토글로 그 행에 든 변수를 자동으로 조건에 넣는다(변수를 고르지 않음, 변수 없는 행은 비활성).
@@ -216,7 +208,7 @@
    - **허용 대상:** 본문·표·목록·링크·이미지 태그(`p`, `br`, `hr`, `div`, `span`, `h1`~`h6`, `blockquote`, `pre`, `strong`, `b`, `em`, `i`, `u`, `s`, `sub`, `sup`, `font`, `ul`, `ol`, `li`, `a`, `img`, `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`)와 속성(`style`, `data-if`, `role`, `title`, 표 배치 속성, `a` 의 `href`·`target`·`rel`, `img` 의 `src`·`alt`, `font` 의 `color`·`size`·`face`), 주소 스킴 `http`·`https`·`mailto`(`[[manage_url]]` 같은 변수는 그대로 통과).
    - **제거 대상:** 그 밖의 모든 태그(`<script>`·`<style>`·`<iframe>`·`<form>`·`<svg>` 등, `script`·`style` 은 내용까지)와 속성(모든 `on*` 이벤트 핸들러 포함), `javascript:`·`data:` 주소.
    - **미적용:** 태그·속성 화이트리스트, `href`/`src` 스킴 제한, `<style>` 제거는 적용하지 않는다(화이트리스트 기반 Sanitizer는 미구현).
-4. **이메일 인라인 CSS 변환:** Gmail·Apple Mail·Outlook은 외부/head `<style>`을 제거하는 경우가 많으므로, 이메일 발송 직전 표준 브랜드 레이아웃(헤더/푸터/KST 기준 안내)으로 래핑한다. 브랜드 외곽과 프리셋 블록은 처음부터 **인라인 `style="..."` 속성** 으로 작성되어 있으며, 저장된 본문에 대한 별도 CSS 인라인 변환(Inlining) 단계는 없으므로 템플릿 본문도 인라인 스타일로 작성한다.
+4. **이메일 인라인 CSS 변환:** Gmail·Apple Mail·Outlook은 외부/head `<style>`을 제거하는 경우가 많으므로, 이메일 발송 직전 표준 브랜드 레이아웃(헤더/푸터 — 푸터 첫 문장 `All reservation times are in Korea time.` 이 시간대 안내)으로 래핑한다. 고객 메일 문구(항목명 `Date & Time`, 푸터, 가승인 기한 문장 등)에는 `KST` 표기를 쓰지 않고 `Korea time` 으로만 적는다(v0.10.1, 마이그레이션 `0022_mail_drop_kst` 가 배포된 본문의 `Date &amp; Time (KST)`·`Korea time (KST)` 를 치환). 값 계산은 그대로 KST 기준이다. 브랜드 외곽과 프리셋 블록은 처음부터 **인라인 `style="..."` 속성** 으로 작성되어 있으며, 저장된 본문에 대한 별도 CSS 인라인 변환(Inlining) 단계는 없으므로 템플릿 본문도 인라인 스타일로 작성한다.
 5. **브랜드 헤더 로고:** 모든 고객 메일(자동·수동 템플릿) 헤더는 흰 배경 가운데에 왕비집 공식 로고(126×48px 표시)와 `WANGBIJIB · 왕비집`·태그라인을 두고 하단에 브랜드색(`#8B2635`) 3px 선을 긋는다. 이미지를 차단하는 메일 앱에서는 `alt` 텍스트로 대체된다. **로고 위치 (2026.12.14):** 메일용 로고는 api 가 직접 제공한다 — 파일은 api 저장소 `assets/brand/wangbijib-logo.png`, 주소는 `{API_BASE_URL}/assets/brand/wangbijib-logo.png`(`API_BASE_URL` 은 `/api/v1` 포함, 필수 환경변수; `GET`, 인증 없음, 1일 캐시). 실제 발송과 콘솔 미리보기는 같은 주소를 쓴다(미리보기가 실제 메일과 다르면 깨진 로고를 발견할 수 없으므로 예약 사이트 사본으로 대체하지 않는다). 메일 앱은 이미지를 공개 주소로만 불러오므로 파일을 메일에 넣지 않는다. **로고 교체 시** 세 저장소의 `wangbijib-logo.png`(api `assets/brand/` — 메일, booking `public/brand/` — 예약 사이트 화면과 이미 발송된 옛 메일, console `public/brand/` — 콘솔 화면)를 함께 바꾼다. 화면용 로고는 각 앱이 자기 정적 파일로 가진다(api 장애 때도 화면이 온전히 뜨도록 api 로 합치지 않는다). booking 의 파일은 옛 메일이 가리키므로 지우거나 경로를 바꾸지 않는다.
 6. **발신자 프로필 사진(받은편지함 아바타):** 메일 본문이 아니라 수신 측(Gmail·Apple Mail·Yahoo 등)이 표시하며 Brevo 설정으로는 지정할 수 없다. BIMI(DMARC 강제 정책 + SVG Tiny PS 로고 + DNS 레코드, Gmail·Apple Mail은 VMC/CMC 인증서 필요)로 설정한다. 절차는 setup-checklist 참고.
 

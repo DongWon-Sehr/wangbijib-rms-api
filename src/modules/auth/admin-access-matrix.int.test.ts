@@ -70,7 +70,6 @@ const ROUTES: Record<string, RouteSpec> = {
   'GET /api/v1/admin/notifications/items': { min: 'VIEWER', doc: '예약 조회 (알림 요약)' },
   'GET /api/v1/admin/notifications/activity': { min: 'VIEWER', doc: '예약 알림 피드' },
   'POST /api/v1/admin/notifications/activity/seen': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)' },
-  'POST /api/v1/admin/reservations/{id}/notify/telegram': { min: 'MANAGER', doc: '알림 / 메일 발송', params: rid, payload: () => ({}) },
   'POST /api/v1/admin/reservations/{id}/email/correct-and-resend': {
     min: 'MANAGER',
     doc: '알림 / 메일 발송',
@@ -384,7 +383,6 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
       ['PATCH', '', { version: 1, pax: 3 }],
       ['PATCH', '/status', { version: 1, status: 'CANCELLED', reason: 'scope test' }],
       ['POST', '/read'],
-      ['POST', '/notify/telegram', {}],
       ['POST', '/email/correct-and-resend', { newEmail: 'scope-fixed@example.com' }],
       ['POST', '/email/send-template', { systemTemplate: 'BOOKING_CONFIRMED' }],
       ['POST', '/deposit/void', {}],
