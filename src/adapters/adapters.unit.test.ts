@@ -326,6 +326,17 @@ describe('DevGuard adapters and createAdapters wiring', () => {
     ]);
   });
 
+  it('DevGuardTelegramAdapter uses a [LOCAL] prefix for a local API, applied once', async () => {
+    const inner = new FakeTelegramAdapter();
+    const guard = new DevGuardTelegramAdapter(inner, '-100TEST', '[LOCAL]');
+    await guard.sendMessage({ chatId: '-100PROD_HQ', text: '[LOCAL] already' });
+    await guard.sendMessage({ chatId: '-100PROD_BRANCH', text: 'msg' });
+    expect(inner.sent).toEqual([
+      { chatId: '-100TEST', text: '[LOCAL] already' },
+      { chatId: '-100TEST', text: '[LOCAL] msg' },
+    ]);
+  });
+
   it('DevGuardTelegramAdapter without a bot token skips (no throw)', async () => {
     expect(await new DevGuardTelegramAdapter(null, '-100TEST').sendMessage({ chatId: '1', text: 'x' })).toEqual({
       messageId: null,

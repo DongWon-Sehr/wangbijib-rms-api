@@ -56,7 +56,11 @@ export function createAdapters(env: Env): AppAdapters {
   const telegram: TelegramNotifierPort =
     env.APP_ENV === 'prod' && rawTelegram
       ? rawTelegram
-      : new DevGuardTelegramAdapter(rawTelegram, env.TELEGRAM_CHAT_ID_TEST);
+      : new DevGuardTelegramAdapter(
+          rawTelegram,
+          env.TELEGRAM_CHAT_ID_TEST,
+          env.APP_ENV === 'local' ? '[LOCAL]' : '[DEV]',
+        );
 
   const paypal =
     env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET
