@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.45
-**최근작성일:** 2026.12.15 15:17:24
+**버전:** Draft 0.46
+**최근작성일:** 2026.12.15 22:22:40
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -287,7 +287,7 @@ erDiagram
 | `expires_at` | `TIMESTAMPTZ` | `NULL` | 가승인 홀드 만료 시각 (PayPal 기준 `authorized_at + 29 days`; 예약의 보증금 만료일은 단일 활성 건의 `expires_at`이며 API `depositExpiresAt`으로 노출. 날짜 연기 시 `new reserved_date + 2일 > expires_at`이면 재가승인(교체) 필요. 재가승인 시 새 건 기준으로 29일이 다시 시작됨) |
 | `captured_at` | `TIMESTAMPTZ` | `NULL` | 위약금 취소 또는 노쇼 승인 완료 시각 |
 | `voided_at` | `TIMESTAMPTZ` | `NULL` | 정상 방문(방문일 +2일 자동 `Void` / 현장 수동 `Void`)·D-3 이전 취소·관리자 면제·지연 승인 자동 해제·증원 재가승인으로 교체된 기존 건 해제 시각 |
-| `refunded_at` | `TIMESTAMPTZ` | `NULL` | 승인 후 환불 완료 시각 (100% 전액 또는 50% 부분 사후 수동 환불; 레거시 이관 결제 건은 `NULL`) |
+| `refunded_at` | `TIMESTAMPTZ` | `NULL` | 승인 후 환불 완료 시각 (100% 전액 또는 50% 부분 사후 수동 환불; 레거시 이관 결제 건은 콘솔 `[레거시 환불 완료]`(`deposit/legacy-refunded`) 처리 시각, 그 전에는 `NULL`) |
 | `raw_payload` | `JSONB` | `NULL` | PG API 응답 및 Webhook 원본 페이로드 (감사·디버깅용) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
@@ -506,8 +506,8 @@ DB 상태 변경과 외부 호출 사이의 유실·불일치(split-brain)를 �
 | `reservation_id` | `UUID` | `NULL` | 연관 예약 ID (조회·콘솔 표시용, FK 없음) |
 | `payment_id` | `UUID` | `NULL` | PayPal 작업 대상 `reservation_payments.id` |
 | `payload_json` | `JSONB` | `NOT NULL` | 실행 파라미터 (승인 금액·`final_capture`·`penalty_rate`·`capture_reason`, 메일 템플릿 코드·수신자, 텔레그램 대상·본문 등) |
-| `request_key` | `TEXT` | `NOT NULL UNIQUE` | 외부 멱등 키 (PayPal `PayPal-Request-Id`: `void:{paymentId}`, `capture:{paymentId}`, `refund:{paymentId}` / 메일·텔레그램: 작업 ID) |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'PENDING'` | `PENDING`, `RUNNING`, `DONE`, `DEAD`. `DEAD`: 영구 오류(4xx) 또는 최대 시도 초과 — 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`) 후 콘솔 수동 재시도 대상 |
+| `request_key` | `TEXT` | `NOT NULL UNIQUE` | 외부 멱등 키 (보증금 작업은 PayPal·Stripe 공통 `void:{paymentId}`, `capture:{paymentId}`, `refund:{paymentId}` — PayPal `PayPal-Request-Id`, Stripe `Idempotency-Key` / 메일·텔레그램: 작업 ID). 직원이 `DEAD` 보증금 작업을 원래 버튼으로 다시 실행하면 같은 행을 되살리고 제공사 키는 `payload_json.providerRequestId`(`{request_key}:{새 id}`)를 쓴다 |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'PENDING'` | `PENDING`, `RUNNING`, `DONE`, `DEAD`. `DEAD`: 영구 오류(4xx) 또는 최대 시도 초과 — 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`). 보증금 작업은 콘솔에서 원래 결제 버튼을 다시 누르면 `PENDING`(시도 0)으로 되살아남(payment-and-deposit-policy.md 6.4절) |
 | `attempts` | `SMALLINT` | `NOT NULL DEFAULT 0` | 시도 횟수 (최대 8회) |
 | `next_attempt_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 다음 시도 시각 (지수 백오프: 1분 → 2분 → 4분 … 최대 1시간) |
 | `locked_until` | `TIMESTAMPTZ` | `NULL` | `RUNNING` 작업 점유 만료 시각 (프로세스 중단 시 자동 회수) |
@@ -770,16 +770,20 @@ WHERE branch_id = $1
 
 #### 보증금 상태 (`deposit_status`) 및 과거 결제 레코드 생성
 
-레거시 보증금은 모두 방문 시 환불(해제)되었으므로 결제 이력이 있는 건은 `VOIDED`(해제 완료)로 이관한다. 원본 `deposit_paid_at`·`deposit_refund_at`은 실제로 기록된 적이 없으므로 승인·환불 금액·시각 데이터는 이관하지 않는다.
+레거시 `deposit_status` 의 `confirm` 은 Squarespace 로 보증금을 받고 **아직 환불하지 않은** 상태, `refund` 는 환불을 마친 상태다. 방문일이 이관 실행일(KST) 이후인 `confirm` 은 보증금이 아직 잡혀 있으므로 `CAPTURED` 로 이관하고, 방문 후 직원이 Squarespace 에서 직접 환불한 뒤 콘솔에서 `[레거시 환불 완료]`(`POST /admin/reservations/:id/deposit/legacy-refunded`, `ADMIN`, [reservation-api.md](../api/reservation-api.md) 6.9절)로 `REFUNDED` 를 기록한다. 이미 방문한 `confirm` 과 `refund` 는 방문 때 환불된 것으로 보고 `VOIDED`(해제 완료)로 이관한다. 원본 `deposit_paid_at`·`deposit_refund_at`은 실제로 기록된 적이 없으므로 원본의 승인·환불 시각은 이관하지 않는다.
 
-| 원본 `deposit_status` | 신규 `reservations.deposit_status` | `reservation_payments` 이관 |
-|---|---|---|
-| `n/a` (또는 공백) | `NA` | 생성 안 함 |
-| `pending` | `NA` | 생성 안 함 (실제 결제가 이루어진 적 없음) |
-| `confirm` | `VOIDED` | `provider = 'legacy_squarespace'`, `payment_kind = 'INITIAL'`, `status = 'VOIDED'`, `authorized_amount = deposit_amount`(파싱 값, 원화 의심 건은 8.3절 환산 USD), `captured_amount`·`refunded_amount`·`paypal_fee`·`net_amount` = `NULL`, `penalty_rate = 0` 레코드 1건 생성 (PG 식별자·시각 컬럼 `NULL`) |
-| `refund` | `VOIDED` | `confirm`과 동일 레코드 1건 생성 |
+| 원본 `deposit_status` | 방문일(`reserved_date`, KST) | 신규 `reservations.deposit_status` | `reservation_payments` 이관 |
+|---|---|---|---|
+| `n/a` (또는 공백) | - | `NA` | 생성 안 함 |
+| `pending` | - | `NA` | 생성 안 함 (실제 결제가 이루어진 적 없음) |
+| `confirm` | 실행일 당일 또는 이후 | `CAPTURED` | `provider = 'legacy_squarespace'`, `payment_kind = 'INITIAL'`, `status = 'CAPTURED'`, `authorized_amount = captured_amount = deposit_amount`(파싱 값, 원화 의심 건은 8.3절 환산 USD), `captured_at` = 예약 접수 시각(`created_at`), `refunded_amount`·`paypal_fee`·`net_amount` = `NULL`, `penalty_rate = 0` 레코드 1건 생성 (PG 식별자 `NULL`) |
+| `confirm` | 실행일 이전 | `VOIDED` | 위와 같되 `status = 'VOIDED'`, `captured_amount`·`captured_at` = `NULL` |
+| `refund` | - | `VOIDED` | 실행일 이전 `confirm` 과 동일 레코드 1건 생성 |
 
-> 이관 결제 건은 `CAPTURED`가 아니므로 `/analytics` 보증금 승인·정산 집계(`captured_amount`·`net_amount` 기준)에 자연히 포함되지 않으며, 통계 쿼리는 추가로 `provider = 'legacy_squarespace'` 건을 명시적으로 제외한다([reservation-api.md](../api/reservation-api.md) 8.5절).
+- **이미 이관된 예약의 보증금 정정 (재업로드):** 이 규칙 이전의 이관은 `confirm` 을 모두 `VOIDED` 로 적재했다. 같은 CSV 를 다시 올리면(`preview` 후 `apply`) 다음을 **모두** 만족하는 행만 고친다: ① 예약이 이미 있음(레거시 `id` = `reservations.id`), ② DB 의 방문일(`reserved_date`)이 실행일(KST) 당일 또는 이후, ③ CSV `deposit_status = confirm`, ④ 예약 `deposit_status = 'VOIDED'` 이고 `legacy_squarespace` 결제 건이 `VOIDED`. 결제 건은 `status = 'CAPTURED'`, `captured_amount = authorized_amount`, `captured_at` = 예약 접수 시각, 예약은 `deposit_status = 'CAPTURED'`(`updated_at` 갱신)만 바꾸고 이관 뒤 콘솔에서 고친 이름·인원·메모·상태·`version` 은 건드리지 않는다. 결과는 `depositCorrections`(예약 ID·예약번호·지점·방문일·금액)와 정보용 `pastVisitDepositConfirm`(방문일이 지난 `confirm` 건수, 변경 없음)으로 보고한다(API 8.6절).
+- **PG·배치·알림 제외:** 이관 결제 건은 PG 식별자(`order_id`·`authorization_id`·`capture_id`·`refund_id`)가 없고 `AUTHORIZED`·`CARD_SAVED`·`AUTH_FAILED`·`CREATED` 가 되지 않으므로 자동 해제·저장 카드 가승인·결제 대기 만료 배치와 PayPal·Stripe 웹훅 대상이 아니다. PG 환불(`deposit/refund`)은 `409 LEGACY_REFUND_MANUAL` 로 거부하고, `legacy-refunded` 는 PG 호출·고객 메일·텔레그램 없이 기록만 한다(환불 안내 메일은 직원이 `send-template` 으로 직접 발송).
+
+> 통계(`/analytics`) 보증금 승인·정산 집계(`captured_amount`·`net_amount` 기준)는 `provider = 'legacy_squarespace'` 건을 명시적으로 제외한다([reservation-api.md](../api/reservation-api.md) 8.5절). 이관 `CAPTURED` 건은 PG 를 거치지 않은 돈이므로 집계에 넣지 않는다.
 
 ### 8.3 멱등성 및 정제·검증 원칙
 
@@ -796,13 +800,13 @@ WHERE branch_id = $1
 
 - **입력:** 레거시 스프레드시트의 시트별 CSV(파일 → 다운로드 → CSV) `branch.csv`·`user.csv`·`user_branch_permission.csv`·`mail_template.csv`·`reservation.csv`·`activity_log.csv`·`Responses.csv`를 한 디렉터리(`LEGACY_CSV_DIR`, 기본 `seed/legacy/`, gitignore 대상)에 둔다. 헤더는 `MigrationService.SCHEMA` 컬럼명 그대로이며 없는 파일은 `"file": "missing"`으로 보고하고 건너뛴다. `Responses.csv`는 `ReservationBatch.js`와 같은 **위치 기반** 컬럼(A 지점명, B 시작 시각, L Response ID)으로 읽는다.
 - **실행:** 로컬 `pnpm migrate:legacy --dry-run|--apply [--krw-per-usd <n>]`, `prod`는 `docker compose run --rm migration --dry-run|--apply [--krw-per-usd <n>]`(인프라 4.4절 `migration` 서비스, `seed/`를 읽기 전용 마운트). 두 모드는 같은 코드로 하나의 트랜잭션 안에서 모든 INSERT를 수행하며 `--dry-run`은 끝에서 롤백한다(DB 제약 위반까지 드라이런에서 드러남). 시작 시 6장 시드(`seedDatabase`, 누락 행만 추가)를 같은 트랜잭션에서 실행해 레거시 지점 ID를 보장한다.
-- **리포트(JSON, 표준 출력):** 시트별 `rows`·`inserted`(이번 실행에 새로 적재)·`existing`(이미 있어 건너뜀)·`rejected`(시트 행 번호·ID·사유), 예약의 지점(slug)별·신규 상태별 건수, 레거시 `status`·`deposit_status` 분포, `deposit_amount` 분포(건수·최소·최대·합계·값별 건수)(환산 후 USD 기준)와 `>= 1000` 원화 의심 건(`krwSuspects`, 환율을 주면 변환값 `usd`)·`krwRateRequired`·`krwConverted`, 인원 입력 필요 건(`paxNeedsInput`, 콘솔 전용 — CLI는 항상 빈 배열), 전화번호 파싱 실패 건수, 시각 보정 건(`corrected`), 생성된 과거 결제 레코드 수, `Responses` 미적재 행(`GROUP_RESERVATION`·`BRANCH_NOT_MATCHED`·`NOT_PROCESSED`(Response ID 없음)·`MISSING_IN_RESERVATION`). 고객 이름·연락처는 리포트에 넣지 않는다.
-- **콘솔 업로드(예약 시트 전용):** 슈퍼 관리자(`ADMIN` + `is_super_admin = true`)는 콘솔 **마이그레이션** 메뉴에서 `reservation` 시트 CSV를 올려 `POST /api/v1/admin/migration/reservations`(`mode: preview|apply`, 원화 환율 `krwPerUsd`, 인원 입력 `paxOverrides`, API 명세 8.6절)로 같은 예약 적재 함수(`importReservations`, `src/scripts/migrate-legacy-lib.ts`)를 실행한다. CLI와 달리 ① 시드를 실행하지 않아 `branches`에 없는 `branch_id` 행은 거부하고, ② 필수 헤더(`id`·`branch_id`·`reservation_date`·`customer_name`·`pax`·`status` + `booking_request_date`/`created_at` 중 1개) 누락 시 파일 전체를 `400 LEGACY_CSV_MISSING_COLUMNS`로 거부하며, ③ `preview`는 같은 INSERT 후 롤백, `apply`는 커밋 + `activity_logs`(`LEGACY_RESERVATION_IMPORT`, 건수만)를 남긴다. 업로드 CSV는 요청 처리 중 메모리에서만 다루고 디스크·DB·로그에 남기지 않는다(보안 정책 4.5절). 나머지 시트(사용자·템플릿·활동 로그 등)는 CLI로만 이관한다.
+- **리포트(JSON, 표준 출력):** 시트별 `rows`·`inserted`(이번 실행에 새로 적재)·`existing`(이미 있어 건너뜀)·`rejected`(시트 행 번호·ID·사유), 예약의 지점(slug)별·신규 상태별 건수, 레거시 `status`·`deposit_status` 분포, `deposit_amount` 분포(건수·최소·최대·합계·값별 건수)(환산 후 USD 기준)와 `>= 1000` 원화 의심 건(`krwSuspects`, 환율을 주면 변환값 `usd`)·`krwRateRequired`·`krwConverted`, 인원 입력 필요 건(`paxNeedsInput`, 콘솔 전용 — CLI는 항상 빈 배열), 전화번호 파싱 실패 건수, 시각 보정 건(`corrected`), 생성된 과거 결제 레코드 수, 보증금 정정 건(`depositCorrections`)·지난 방문 `confirm` 건수(`pastVisitDepositConfirm`)(8.2절), `Responses` 미적재 행(`GROUP_RESERVATION`·`BRANCH_NOT_MATCHED`·`NOT_PROCESSED`(Response ID 없음)·`MISSING_IN_RESERVATION`). 고객 이름·연락처는 리포트에 넣지 않는다.
+- **콘솔 업로드(예약 시트 전용):** 슈퍼 관리자(`ADMIN` + `is_super_admin = true`)는 콘솔 **마이그레이션** 메뉴에서 `reservation` 시트 CSV를 올려 `POST /api/v1/admin/migration/reservations`(`mode: preview|apply`, 원화 환율 `krwPerUsd`, 인원 입력 `paxOverrides`, API 명세 8.6절)로 같은 예약 적재 함수(`importReservations`, `src/scripts/migrate-legacy-lib.ts`)를 실행한다. CLI와 달리 ① 시드를 실행하지 않아 `branches`에 없는 `branch_id` 행은 거부하고, ② 필수 헤더(`id`·`branch_id`·`reservation_date`·`customer_name`·`pax`·`status` + `booking_request_date`/`created_at` 중 1개) 누락 시 파일 전체를 `400 LEGACY_CSV_MISSING_COLUMNS`로 거부하며, ③ `preview`는 같은 INSERT 후 롤백, `apply`는 커밋 + `activity_logs`(`LEGACY_RESERVATION_IMPORT`, 건수와 보증금 정정 예약 ID만)를 남긴다. 이미 이관된 예약의 보증금 정정(8.2절)도 같은 업로드에서 처리한다. 업로드 CSV는 요청 처리 중 메모리에서만 다루고 디스크·DB·로그에 남기지 않는다(보안 정책 4.5절). 나머지 시트(사용자·템플릿·활동 로그 등)는 CLI로만 이관한다.
 - **시각 보정 규칙:** `reservation_date` 시각이 10분 단위가 아니면 거부하지 않고 **해당 시각의 정시** 로 맞춘다(분 → `:00`, 초 버림. 예: `18:08` → `18:00`, `18:15` → `18:00`, `19:58` → `19:00`). 이미 10분 단위인 시각(`18:10`, `18:30` 등)은 초만 버리고 그대로 둔다. 보정 건은 리포트 `corrected`(`row`·`id`·`from`·`to`, `HH:mm`)로 보고한다(CLI·콘솔 공통).
 - **거부(이관 제외) 규칙:** UUID가 아닌 `id`, CSV 내 중복 `id`, 시드에 없는 `branch_id`(`branch` 시트의 해당 행도 거부로 표시), 날짜·시각 파싱 불가 또는 시각 없음, `pax` 정수 1~100 밖(전화번호 형식 값은 8.3절 — 콘솔은 인원 입력 대기), 알 수 없는 `status`·`deposit_status`·`role`, 음수·비숫자 `deposit_amount`, `booking_request_date`·`created_at` 모두 파싱 불가, 고객 이름 없음. `user_branch_permission`은 이관되지 않은 사용자·지점을 가리키면 거부한다.
 - **정규화 세부:** 날짜·시각은 CSV 표시 문자열을 KST 벽시계로 해석한다(`2025-03-01 18:30:00`, 한국어 로캘 `2025. 3. 1 오후 6:30:00`, 미국 로캘 `3/1/2025 6:30:00 PM` 지원 — 실제 CSV 로캘은 수령 후 드라이런으로 확인). `created_at`은 `booking_request_date`(없으면 `created_at`), `updated_at`은 원본 `updated_at`(없으면 `created_at`). 전화번호는 원문 또는 `+숫자`가 `libphonenumber-js` 유효 번호일 때 E.164·국가 코드, 아니면 숫자만(빈 값 허용)·`UNKNOWN`. 이메일은 소문자, 빈 메모는 `NULL`. `mail_templates.subject`는 레거시에 없으므로 `''`. `admin_users`는 `id` 또는 `email`이 이미 있으면(예: OAuth로 먼저 가입) 기존 행을 유지한다. `activity_log.status` 빈 값은 `SUCCESS`.
 - **재실행:** 모든 INSERT는 `ON CONFLICT DO NOTHING`이라 재실행 시 `inserted = 0`이며 기존 예약 코드가 유지된다. `reservation_code` 충돌로 건너뛴 행은 새 코드로 최대 5회 재시도한다. 과거 결제 레코드는 **이번 실행에 새로 적재된 예약에만** 만들어 중복되지 않는다.
-- **검증:** `src/scripts/migrate-legacy.test.ts`(CSV·날짜·전화·금액 파서, 시각 보정), `src/scripts/migrate-legacy.int.test.ts`(Testcontainers, 합성 CSV `src/scripts/fixtures/legacy/` — 실제 고객 데이터 없음: 드라이런 무기록·리포트, 적재 값, 재실행 무변경), `src/modules/admin-ops/legacy-import.int.test.ts`(콘솔 업로드: 컬럼 누락 400, 슈퍼 관리자 외 403, preview 무기록, apply·재업로드, `created_at` 대체, DB 오류 시 CSV 비노출).
+- **검증:** `src/scripts/migrate-legacy.test.ts`(CSV·날짜·전화·금액 파서, 시각 보정), `src/scripts/migrate-legacy.int.test.ts`(Testcontainers, 합성 CSV `src/scripts/fixtures/legacy/` — 실제 고객 데이터 없음: 드라이런 무기록·리포트, 적재 값, 재실행 무변경), `src/modules/admin-ops/legacy-import.int.test.ts`(콘솔 업로드: 컬럼 누락 400, 슈퍼 관리자 외 403, preview 무기록, apply·재업로드, `created_at` 대체, DB 오류 시 CSV 비노출), `src/modules/admin-ops/legacy-deposit.int.test.ts`(보증금 매핑·재업로드 정정 4조건·`legacy-refunded`·배치 미대상).
 
 ---
 

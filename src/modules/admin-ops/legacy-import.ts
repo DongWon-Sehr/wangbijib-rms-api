@@ -3,7 +3,7 @@
 import type { Db } from '../../infra/db/client.js';
 import { branches } from '../../infra/db/schema/index.js';
 import { DomainError, ValidationError } from '../../infra/http/errors.js';
-import { importReservations, inTransaction, KrwRateRequiredError, PaxInputRequiredError, sheetFromCsv, type Rejected } from '../../scripts/migrate-legacy-lib.js';
+import { importReservations, inTransaction, KrwRateRequiredError, PaxInputRequiredError, sheetFromCsv, type Rejected, type ReservationStats } from '../../scripts/migrate-legacy-lib.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import type { AdminPrincipal } from '../auth/session.js';
 
@@ -25,6 +25,8 @@ export interface LegacyReservationImportResult {
   paxNeedsInput: { row: number; id: string; value: string }[];
   corrected: { row: number; id: string; from: string; to: string }[];
   phoneUnparsed: number;
+  depositCorrections: ReservationStats['depositCorrections'];
+  pastVisitDepositConfirm: number;
 }
 
 const actorOf = (p: AdminPrincipal) => ({ actorType: 'ADMIN' as const, actorId: p.id, actorEmail: p.email, actorName: p.name });
@@ -97,6 +99,8 @@ async function runImport(
             rejected: res.sheet.rejected.length,
             paymentsInserted: res.stats.paymentsInserted,
             krwConverted: res.stats.krwConverted,
+            depositCorrected: res.stats.depositCorrections.length,
+            ...(res.stats.depositCorrections.length ? { depositCorrectedIds: res.stats.depositCorrections.map((c) => c.id) } : {}),
             ...(krwPerUsd ? { krwPerUsd } : {}),
           },
         });
@@ -139,5 +143,7 @@ async function runImport(
     paxNeedsInput: r.stats.paxNeedsInput,
     corrected: r.stats.corrected,
     phoneUnparsed: r.stats.phoneUnparsed,
+    depositCorrections: r.stats.depositCorrections,
+    pastVisitDepositConfirm: r.stats.pastVisitDepositConfirm,
   };
 }

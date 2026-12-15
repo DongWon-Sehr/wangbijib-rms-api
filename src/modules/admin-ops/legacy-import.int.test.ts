@@ -123,7 +123,7 @@ describe('POST /api/v1/admin/migration/reservations', () => {
       .select()
       .from(activityLogs)
       .where(and(eq(activityLogs.action, 'LEGACY_RESERVATION_IMPORT'), eq(activityLogs.status, 'SUCCESS')));
-    expect(log!.changesJson).toEqual({ rows: 9, inserted: 5, existing: 0, rejected: 4, paymentsInserted: 2, krwConverted: 1, krwPerUsd: 1400 });
+    expect(log!.changesJson).toEqual({ rows: 9, inserted: 5, existing: 0, rejected: 4, paymentsInserted: 2, krwConverted: 1, depositCorrected: 0, krwPerUsd: 1400 });
     expect(log).toMatchObject({ status: 'SUCCESS', targetSummary: '레거시 예약 가져오기 · 신규 5건 · 기존 0건 · 거부 4건' });
     expect(await h.db.select().from(outboxJobs)).toHaveLength(0); // no guest email/telegram queued
 

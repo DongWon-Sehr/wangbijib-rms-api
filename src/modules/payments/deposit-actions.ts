@@ -1,7 +1,8 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
+  outboxJobs,
   reservationPayments,
   reservations,
   type CaptureReason,
@@ -55,10 +56,12 @@ export async function enqueueDepositVoid(
     keepReservationStatus?: boolean;
     notify?: DepositNotice;
     now?: Date;
+    reviveDead?: boolean;
   },
 ): Promise<void> {
   await enqueueOutboxJob(db, {
     jobType: 'PAYPAL_VOID',
+    ...(input.reviveDead ? { reviveDead: true } : {}),
     reservationId: input.reservationId,
     paymentId: input.payment.id,
     requestKey: `void:${input.payment.id}`,
@@ -82,11 +85,13 @@ export async function enqueueDepositCapture(
     penaltyRate: 50 | 100;
     captureReason: CaptureReason;
     now?: Date;
+    reviveDead?: boolean;
   },
 ): Promise<{ amountUsd: number }> {
   const amountUsd = Number(((Number(input.payment.authorizedAmount) * input.penaltyRate) / 100).toFixed(2));
   await enqueueOutboxJob(db, {
     jobType: 'PAYPAL_CAPTURE',
+    ...(input.reviveDead ? { reviveDead: true } : {}),
     reservationId: input.reservationId,
     paymentId: input.payment.id,
     requestKey: `capture:${input.payment.id}`,
@@ -115,6 +120,7 @@ export async function enqueueDepositAction(
     captureReason: CaptureReason;
     notifyOnVoid?: DepositNotice;
     now?: Date;
+    reviveDead?: boolean;
   },
 ): Promise<{ penaltyRate: 0 | 50 | 100; penaltyAmountUsd: number; releaseAmountUsd: number }> {
   const authorized = Number(input.payment.authorizedAmount);
@@ -125,6 +131,7 @@ export async function enqueueDepositAction(
       payment: input.payment,
       ...(input.notifyOnVoid ? { notify: input.notifyOnVoid } : {}),
       ...(input.now ? { now: input.now } : {}),
+      ...(input.reviveDead ? { reviveDead: true } : {}),
     });
     return { penaltyRate: 0, penaltyAmountUsd: 0, releaseAmountUsd: authorized };
   }
@@ -136,12 +143,33 @@ export async function enqueueDepositAction(
     penaltyRate,
     captureReason: input.captureReason,
     ...(input.now ? { now: input.now } : {}),
+    ...(input.reviveDead ? { reviveDead: true } : {}),
   });
   return {
     penaltyRate,
     penaltyAmountUsd: amountUsd,
     releaseAmountUsd: Number((authorized - amountUsd).toFixed(2)),
   };
+}
+
+// One money call per payment at a time: a void must not race a capture/refund still queued or running.
+export async function assertNoDepositJobInProgress(db: Pick<Db, 'select'>, paymentId: string): Promise<void> {
+  const [busy] = await db
+    .select({ jobType: outboxJobs.jobType })
+    .from(outboxJobs)
+    .where(
+      and(
+        eq(outboxJobs.paymentId, paymentId),
+        inArray(outboxJobs.jobType, ['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND']),
+        inArray(outboxJobs.status, ['PENDING', 'RUNNING']),
+      ),
+    )
+    .limit(1);
+  if (busy) {
+    throw new ConflictError('DEPOSIT_JOB_IN_PROGRESS', 'A deposit job for this payment is still being processed.', {
+      jobType: busy.jobType,
+    });
+  }
 }
 
 // Runs the queued PayPal job right away; RETRYING means process-outbox keeps retrying it.
