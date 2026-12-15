@@ -6,6 +6,8 @@ import { DomainError, ValidationError } from '../../infra/http/errors.js';
 import { importReservations, inTransaction, KrwRateRequiredError, PaxInputRequiredError, sheetFromCsv, type Rejected, type ReservationStats } from '../../scripts/migrate-legacy-lib.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import type { AdminPrincipal } from '../auth/session.js';
+import { triggerOutboxImmediate } from '../notifications/outbox.js';
+import type { NotificationRuntimeConfig } from '../notifications/service.js';
 
 const REQUIRED_COLUMNS = ['id', 'branch_id', 'reservation_date', 'customer_name', 'pax', 'status'];
 const CREATED_COLUMNS = ['booking_request_date', 'created_at'];
@@ -28,6 +30,8 @@ export interface LegacyReservationImportResult {
   depositCorrections: ReservationStats['depositCorrections'];
   pastVisitDepositConfirm: number;
   privateNoteMarkers: ReservationStats['privateNoteMarkers'];
+  legacyDepositPending: ReservationStats['legacyDepositPending'];
+  legacyDepositManual: ReservationStats['legacyDepositManual'];
 }
 
 const actorOf = (p: AdminPrincipal) => ({ actorType: 'ADMIN' as const, actorId: p.id, actorEmail: p.email, actorName: p.name });
@@ -39,9 +43,12 @@ export async function importLegacyReservationsCsv(
   mode: 'preview' | 'apply',
   krwPerUsd?: number,
   paxOverrides?: Record<string, number>,
+  notifications?: NotificationRuntimeConfig,
 ): Promise<LegacyReservationImportResult> {
   try {
-    return await runImport(db, principal, csv, mode, krwPerUsd, paxOverrides);
+    const result = await runImport(db, principal, csv, mode, krwPerUsd, paxOverrides, notifications);
+    if (mode === 'apply' && notifications && result.legacyDepositPending.length) triggerOutboxImmediate(notifications.outbox);
+    return result;
   } catch (e) {
     // A failed apply rolled back with its transaction, so record the failure on its own (preview is read-only: not logged).
     // Error code and details only (column names, legacy ids, counts, DB error code): never CSV content or guest PII.
@@ -68,6 +75,7 @@ async function runImport(
   mode: 'preview' | 'apply',
   krwPerUsd?: number,
   paxOverrides?: Record<string, number>,
+  notifications?: NotificationRuntimeConfig,
 ): Promise<LegacyReservationImportResult> {
   if (csv.trim() === '') throw new ValidationError('CSV is empty.', undefined, 'LEGACY_CSV_EMPTY');
   const sheet = sheetFromCsv(csv);
@@ -85,7 +93,7 @@ async function runImport(
     r = await inTransaction(db, mode === 'apply', async (tx) => {
       // No seed here: unknown branch_id rows are rejected.
       const slugById = new Map((await tx.select({ id: branches.id, slug: branches.slug }).from(branches)).map((b) => [b.id, b.slug]));
-      const res = await importReservations(tx, sheet, slugById, { krwPerUsd, apply: mode === 'apply', paxOverrides });
+      const res = await importReservations(tx, sheet, slugById, { krwPerUsd, apply: mode === 'apply', paxOverrides, notifications });
       if (mode === 'apply') {
         await writeActivityLog(tx, {
           ...actorOf(principal),
@@ -104,6 +112,10 @@ async function runImport(
             ...(res.stats.depositCorrections.length ? { depositCorrectedIds: res.stats.depositCorrections.map((c) => c.id) } : {}),
             privateNoteMarked: res.stats.privateNoteMarkers.length,
             ...(res.stats.privateNoteMarkers.length ? { privateNoteMarkedIds: res.stats.privateNoteMarkers.map((c) => c.id) } : {}),
+            legacyDepositPending: res.stats.legacyDepositPending.length,
+            ...(res.stats.legacyDepositPending.length ? { legacyDepositPendingIds: res.stats.legacyDepositPending.map((c) => c.id) } : {}),
+            legacyDepositManual: res.stats.legacyDepositManual.length,
+            ...(res.stats.legacyDepositManual.length ? { legacyDepositManualIds: res.stats.legacyDepositManual.map((c) => c.id) } : {}),
             ...(krwPerUsd ? { krwPerUsd } : {}),
           },
         });
@@ -149,5 +161,7 @@ async function runImport(
     depositCorrections: r.stats.depositCorrections,
     pastVisitDepositConfirm: r.stats.pastVisitDepositConfirm,
     privateNoteMarkers: r.stats.privateNoteMarkers,
+    legacyDepositPending: r.stats.legacyDepositPending,
+    legacyDepositManual: r.stats.legacyDepositManual,
   };
 }

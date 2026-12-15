@@ -6,6 +6,7 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import { ValidationError } from '../../infra/http/errors.js';
 import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
 import { MAIL_TEMPLATE_PRESETS, SYSTEM_EMAIL_TEMPLATE_CODES } from '../notifications/templates.js';
+import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { CARD_PAYMENT_REPORT_URL, isEmbeddable } from './external-report.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
 import { getSiteSettings, setAllLocationsMap } from './site-settings.js';
@@ -53,6 +54,8 @@ export interface AdminOpsRoutesOptions {
   /** Booking site origin: brand logo and sample manage link in mail template previews. */
   bookingOrigin?: string;
   dataGoKrServiceKey?: string;
+  /** Legacy import: the deposit payment-link mail for legacy reservations still owing a deposit. */
+  notifications?: NotificationRuntimeConfig;
 }
 
 const uuidSchema = z.uuid();
@@ -915,7 +918,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       assertSuperAdmin(principal);
       const { csv, mode, krwPerUsd, paxOverrides } = req.body;
-      const data = await importLegacyReservationsCsv(opts.db!, principal, csv, mode, krwPerUsd, paxOverrides);
+      const data = await importLegacyReservationsCsv(opts.db!, principal, csv, mode, krwPerUsd, paxOverrides, opts.notifications);
       return { data };
     },
   );

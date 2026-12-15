@@ -64,12 +64,13 @@ export const manageReservationDetailSchema = z.object({
     'TRANSFERRED',
     'CARD_SAVED',
     'AUTH_FAILED',
+    'LEGACY_PENDING',
   ]),
   totalAuthorizedAmountUsd: z.number(),
   depositExpiresAt: z.iso.datetime().nullable(),
   // CARD_SAVED only: when the saved card will be held, and for how much.
   depositHoldAt: z.iso.datetime().nullable(),
-  // AUTH_FAILED only: the reservation is cancelled unless the deposit is paid again before this time.
+  // AUTH_FAILED / LEGACY_PENDING only: the reservation is cancelled unless the deposit is paid again before this time.
   depositRetryDeadline: z.iso.datetime().nullable(),
   depositHoldAmountUsd: z.number().nullable(),
   payments: z.array(managePaymentItemSchema),

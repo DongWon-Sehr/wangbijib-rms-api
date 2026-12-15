@@ -15,6 +15,7 @@ export const SYSTEM_EMAIL_TEMPLATE_CODES = [
   'PAYMENT_EXPIRED_VOIDED',
   'DEPOSIT_AUTH_FAILED',
   'DEPOSIT_HOLD_PLACED',
+  'LEGACY_DEPOSIT_PENDING',
 ] as const;
 export type SystemEmailTemplateCode = (typeof SYSTEM_EMAIL_TEMPLATE_CODES)[number];
 
@@ -154,7 +155,9 @@ export function renderVariables(
     // Only the automatic cancel names its reason; guest/staff reasons stay internal (BOOKING_CANCELLED).
     cancel_reason: ctx.cancelReason === 'DEPOSIT_AUTH_FAILED'
       ? 'This reservation was cancelled automatically because the deposit hold could not be placed on your card by the deadline (11:59 PM Korea time, 3 days before the visit). Nothing was charged. You are welcome to book again.'
-      : '',
+      : ctx.cancelReason === 'DEPOSIT_UNPAID'
+        ? 'This reservation was cancelled automatically because the deposit was not paid by the deadline (11:59 PM Korea time, 3 days before the visit). Nothing was charged. You are welcome to book again.'
+        : '',
     change_summary: isHtml ? changeSummaryTable(ctx.changes ?? []) : '',
     deposit_notice: isHtml && depositNoticeHtml
       ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${depositNoticeHtml}</p>`
@@ -391,6 +394,11 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
     description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인이 걸렸을 때 발송합니다(Stripe 카드 저장 건만 해당). 예약할 때 바로 가승인된 건에는 보내지 않습니다.',
     variables: BASE_VARS,
   },
+  LEGACY_DEPOSIT_PENDING: {
+    name: '레거시 예약 보증금 결제 요청',
+    description: '이전 홈페이지에서 받은 9인 이상 예약 중 보증금을 아직 결제하지 않은 예약(레거시 대기)을 가져올 때 1회, 결제 기한(방문 3일 전 23:59) 전날 10:00 KST부터 리마인더로 1회 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 결제 기한 일시로 채워집니다.',
+    variables: [...BASE_VARS, 'deposit_notice'],
+  },
 };
 
 /** Code-computed [[deposit_notice]] (empty unless the case applies) and per-code variable defaults. */
@@ -403,6 +411,16 @@ function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { c
     return {
       ctx,
       depositNotice: `<strong>Deposit:</strong> Nothing is held on your card today. A temporary hold of ${formatUsd(deposit)} will be placed on your saved card on <strong>${when} (Korea time)</strong>, 3 days before your visit. It is released after a normal visit and only charged if the cancellation policy applies.<br><br>If the hold cannot be placed, we will email you. You then have until 11:59 PM Korea time that day to enter your card details again; otherwise the reservation is cancelled automatically, free of charge.`,
+    };
+  }
+  if (code === 'LEGACY_DEPOSIT_PENDING') {
+    // depositHoldAt is D-3 12:00 KST: its date is the last day to pay (deadline D-2 00:00 KST, policy 3.6).
+    const day = ctx.depositHoldAt
+      ? new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', year: 'numeric' }).format(ctx.depositHoldAt)
+      : null;
+    return {
+      ctx,
+      depositNotice: `<strong>Payment deadline:</strong> ${day ? `${day}, 11:59 PM (Korea time)` : '11:59 PM Korea time'}, 3 days before your visit.`,
     };
   }
   if (code === 'DEPOSIT_CAPTURED') {
@@ -478,6 +496,7 @@ export const DEPOSIT_STATUS_KO: Record<string, string> = {
   CAPTURE_DECLINED: '승인 거절',
   CARD_SAVED: '카드 등록 (방문 3일 전 가승인 예정)',
   AUTH_FAILED: '가승인 실패',
+  LEGACY_PENDING: '레거시 대기',
 };
 
 // "가승인 $100.00" / "부분 승인 ($100.00 중 $50.00)" / "승인 $100.00" / "가승인 취소" / "승인 거절".
