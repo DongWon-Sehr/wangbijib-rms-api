@@ -53,6 +53,8 @@ export const createPublicReservationResponseSchema = z.object({
       .nullable(),
     // Secret for resume/release of this PENDING_PAYMENT hold; null for CONFIRMED (1-8 pax).
     pendingToken: z.string().nullable(),
+    // Guest manage token (same as the confirmation mail's /r/:token link) when CONFIRMED; null while payment is pending.
+    manageToken: z.string().nullable(),
   }),
 });
 

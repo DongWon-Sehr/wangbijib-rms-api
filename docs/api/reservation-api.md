@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.65
-**최근작성일:** 2026.12.15 09:59:53
+**버전:** Draft 0.66
+**최근작성일:** 2026.12.15 13:53:58
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -330,12 +330,14 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
       "currency": "USD",
       "amount": "100.00"
     },
-    "pendingToken": "MmY0Y2E...Q.k3J9xV..."
+    "pendingToken": "MmY0Y2E...Q.k3J9xV...",
+    "manageToken": null
   }
 }
 ```
 - `pendingToken`: 이 결제 대기 홀드에 묶인 HMAC 서명 토큰(`APP_SECRET`, 예약 ID 바인딩, 토큰 자체 만료 없음 — 홀드가 살아 있는 동안만 유효). 예약 앱은 결제 화면 동안 메모리(또는 `sessionStorage`)에만 보관하고 재제출(4.3.1절)·이탈 해제(4.3.2절)에 사용한다.
-- `pax < 9`인 경우 `status: "CONFIRMED"`, `depositStatus: "NA"`, `paypal: null`, `pendingToken: null`을 반환한다. (보안상 `manageToken` 원문은 응답에 노출하지 않고 확인 이메일로만 전달한다.)
+- `pax < 9`인 경우 `status: "CONFIRMED"`, `depositStatus: "NA"`, `paypal: null`, `pendingToken: null`을 반환한다.
+- `manageToken` (`string | null`, v0.10.0~): `CONFIRMED` 이면 확인 메일의 관리 링크와 **같은** 관리 토큰(`MANAGE_TOKEN_SECRET`, 현재 `manage_token_version` — 4.5절 형식), `PENDING_PAYMENT` 면 `null`(결제 확정 후 4.4절 응답으로 받음). 예약 웹 완료 화면의 "내 예약 조회하기"가 메일 링크처럼 `/r/:token` 을 바로 연다. 이 응답은 예약을 방금 만든 브라우저에만 돌아가며, 서버는 토큰을 로그에 남기지 않는다(멱등 재생용 응답 저장은 `pendingToken` 과 같음).
 - **주요 에러:** `400 VALIDATION_ERROR`, `400 MAX_PAX_EXCEEDED`, `400 DATE_OUT_OF_RANGE`, `400 TURNSTILE_FAILED`, `409 CUTOFF_EXCEEDED` (`bookingCutoffHours` 경과), `409 SLOT_FULL`, `409 BRANCH_CLOSED`, `409 ACTIVE_RESERVATION_EXISTS` (동일 고객의 방문 예정 활성 예약 존재), `409 IDEMPOTENCY_MISMATCH` (`Idempotency-Key` payload 불일치), `409 IDEMPOTENCY_IN_PROGRESS` (in-flight `Idempotency-Key`), `429 RATE_LIMITED`, `502 PAYMENT_PROVIDER_ERROR`
 
 ### 4.3.1 결제 대기 홀드 재사용 (`resumePendingToken`)
@@ -382,10 +384,13 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
     "status": "CONFIRMED",
     "depositStatus": "AUTHORIZED",
     "totalAuthorizedAmountUsd": 100,
-    "depositExpiresAt": "2026-12-29T06:05:00.000Z"
+    "depositExpiresAt": "2026-12-29T06:05:00.000Z",
+    "depositHoldAt": null,
+    "manageToken": "2f4ca1...3.Xk9..."
   }
 }
 ```
+- `manageToken` (`string`, v0.10.0~): 확인 메일의 관리 링크와 같은 관리 토큰(4.3절 `manageToken` 과 같은 규칙). PayPal 가승인, Stripe 가승인, Stripe 카드 저장 확정 모두 이 응답으로 받으며, 이미 확정된 같은 `orderId` 재호출에도 같은 토큰을 돌려준다.
 - **주요 에러:** `404 NOT_FOUND`, `409 PAYMENT_TTL_EXPIRED`, `409 PAYMENT_ORDER_SUPERSEDED` (4.3.1절 재사용으로 교체된 이전 주문), `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`, `422 PAYMENT_AUTHORIZATION_FAILED`, `502 PAYMENT_PROVIDER_ERROR`
 
 ### 4.5 `GET /public/manage/:token`

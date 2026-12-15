@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderSeeded as renderSystemEmail } from '../../test-support/seeded-templates.js';
 import {
   brandLogoUrl,
+  changedRows,
   setMailAssetOrigin,
   consoleLinkLine,
   consoleUserApprovalLine,
@@ -276,5 +277,73 @@ describe('PAYMENT_EXPIRED_VOIDED must not read like a confirmation', () => {
     expect(html).not.toContain('Reservation Code');
     expect(html).not.toContain('Manage / Modify Reservation');
     expect(html).toContain('href="https://booking.example.com"');
+  });
+});
+
+describe('change diff ([변경] Telegram strike-through, mail [[change_summary]])', () => {
+  const tg = {
+    tag: '[변경]' as const,
+    branchNameKo: '왕비집 종로점',
+    reservationCode: 'WBJ-ABC234',
+    reservedDate: '2026-12-21',
+    slotTime: '18:30',
+    pax: 6,
+    guestName: 'Alice Kim',
+    guestPhone: '+821012345678',
+    depositStatus: 'NA',
+  };
+  const prev = { ...tg, reservedDate: '2026-12-20', pax: 4 };
+
+  it('marks only changed lines and lists them under the header', () => {
+    const text = formatReservationTelegramText({ ...tg, previous: prev });
+    expect(text.split('\n').slice(0, 2)).toEqual(['🟡 [변경] 종로점 예약알림', '- 변경 항목: 방문일, 인원']);
+    expect(text).toContain('- 방문일: <s>2026-12-20 (일) 6:30 PM</s> → 2026-12-21 (월) 6:30 PM');
+    expect(text).toContain('- 인원: <s>4명</s> → 6명');
+    expect(text).toContain('- 이름: Alice Kim');
+    expect(text).not.toContain('보증금');
+  });
+
+  it('unchanged or no previous: same text as before, no 변경 항목 line', () => {
+    const same = formatReservationTelegramText({ ...tg, previous: tg });
+    expect(same).toBe(formatReservationTelegramText(tg));
+    expect(same).not.toContain('변경 항목');
+    expect(same).not.toContain('<s>');
+  });
+
+  it('escapes user text inside the strike-through and shows added/removed memos and deposits', () => {
+    const text = formatReservationTelegramText({
+      ...tg,
+      guestName: XSS,
+      notes: 'new <b>',
+      depositStatus: 'AUTHORIZED',
+      depositAmountUsd: 100,
+      previous: { ...tg, guestName: '<i>old</i>', notes: null },
+    });
+    expect(text).not.toContain('<script>');
+    expect(text).toContain('- 이름: <s>&lt;i&gt;old&lt;/i&gt;</s> → &lt;script&gt;');
+    expect(text).toContain('- 고객메모:\n<s>(없음)</s>\n→ new &lt;b&gt;');
+    expect(text).toContain('- 보증금: <s>(없음)</s> → 가승인 $100.00');
+    expect(text).toContain('- 변경 항목: 이름, 보증금, 고객메모');
+  });
+
+  it('mail [[change_summary]]: escaped table, old value struck through, empty when nothing changed', () => {
+    const changes = changedRows([
+      { label: 'Date & Time (KST)', before: 'Dec 20 · 6:30 PM', after: 'Dec 21 · 6:30 PM' },
+      { label: 'Guests', before: '4', after: '6' },
+      { label: 'Name', before: 'Alice', after: 'Alice' },
+      { label: 'Special Request', before: '', after: XSS },
+    ]);
+    expect(changes.map((c) => c.label)).toEqual(['Date & Time (KST)', 'Guests', 'Special Request']);
+    const html = renderSystemEmail('BOOKING_MODIFIED', { ...base, changes }).html;
+    expect(html).toContain('What changed');
+    expect(html).toContain('Date &amp; Time (KST)</td>');
+    expect(html).toMatch(/<s style="[^"]*line-through[^"]*">Dec 20 · 6:30 PM<\/s> → <strong>Dec 21 · 6:30 PM<\/strong>/);
+    expect(html).toContain('>—</s> → <strong>&lt;script&gt;');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('>Name<');
+    // Summary sits above the details table in the shipped template.
+    expect(html.indexOf('What changed')).toBeLessThan(html.indexOf('Reservation Code'));
+    expect(renderSystemEmail('BOOKING_MODIFIED', base).html).not.toContain('What changed');
+    expect(renderVariables('[[change_summary]]', { ...base, changes }, false)).toBe('');
   });
 });

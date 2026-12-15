@@ -820,7 +820,11 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(emails(jobs)).toEqual(['BOOKING_CONFIRMED', 'BOOKING_MODIFIED', 'BOOKING_MODIFIED']);
     tg = telegrams(jobs).filter((j) => j.p.text!.includes('[변경]'));
     expect(tg.map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
-    expect(tg[0]!.p.text).toContain('인원 4 → 5');
+    expect(tg[0]!.p.text).toContain('- 변경 항목: 인원');
+    expect(tg[0]!.p.text).toContain('- 인원: <s>4명</s> → 5명');
+    const paxMail = jobs.filter((j) => j.type === 'EMAIL_SEND').at(-1)!.p.html!;
+    expect(paxMail).toContain('What changed');
+    expect(paxMail).toMatch(/Guests<\/td><td[^>]*><s[^>]*>4<\/s> → <strong>5<\/strong>/);
     expect(tg[0]!.p.text).toContain('관리자메모');
     expect(tg[0]!.p.text).not.toContain('secret');
 

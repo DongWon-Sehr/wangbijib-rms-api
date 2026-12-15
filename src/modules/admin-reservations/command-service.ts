@@ -479,19 +479,16 @@ export async function updateAdminReservation(
     });
 
     // Memo-only edits (internal/private notes) notify nobody; telegram only for date/time/pax.
+    // The before/after diff (strike-through) is drawn from `previous` by the notification templates.
     const customerVisible = ['reservedDate', 'slotTime', 'pax', 'guestName', 'guestPhone'].some(
       (k) => k in changes,
     );
     if (customerVisible) {
-      const labels: Record<string, string> = { reservedDate: '날짜', slotTime: '시간', pax: '인원' };
-      const diff = Object.keys(labels)
-        .filter((k) => k in changes)
-        .map((k) => `${labels[k]} ${String(changes[k]!.before)} → ${String(changes[k]!.after)}`);
       await notifyReservation(tx, notifications, reservationId, {
         emailTemplate: 'BOOKING_MODIFIED',
         telegramTag: '[변경]',
-        sendTelegram: diff.length > 0,
-        extraTelegramLine: diff.length ? `변경 내역: ${diff.join(', ')}` : null,
+        sendTelegram: ['reservedDate', 'slotTime', 'pax'].some((k) => k in changes),
+        previous: existing,
       });
     }
   });

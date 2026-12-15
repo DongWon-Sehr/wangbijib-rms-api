@@ -216,6 +216,7 @@ export async function buildApp(deps: AppDeps) {
   await app.register(publicReservationRoutes, {
     ...(deps.db ? { db: deps.db } : {}),
     appSecret: env.APP_SECRET,
+    manageTokenSecret: env.MANAGE_TOKEN_SECRET,
     clock: adapters.clock,
     botProtection: adapters.botProtection,
     rateLimiter,

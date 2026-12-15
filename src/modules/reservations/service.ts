@@ -9,6 +9,7 @@ import {
   ValidationError,
 } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
+import { issueManageToken } from '../../infra/http/manage-token.js';
 import { issuePendingToken, verifyPendingToken } from '../../infra/http/pending-token.js';
 import {
   acquireAdvisoryLocks,
@@ -50,6 +51,8 @@ const MAX_CODE_RETRIES = 5;
 export interface CreatePublicReservationDeps {
   db: Db;
   appSecret: string;
+  /** Same secret as the mail manage link, so manageToken opens the same /r/:token page. */
+  manageTokenSecret: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
   payment?: PaymentProviderPort;
@@ -363,6 +366,7 @@ export async function createPublicReservation(
                   saveCardOnly ? savedCardHoldAt(created.reservation.reservedDate) : null,
                 ),
                 pendingToken: issuePendingToken(deps.appSecret, reservationId),
+                manageToken: null,
               },
             },
           };
@@ -417,6 +421,11 @@ export async function createPublicReservation(
             paypal: null,
             stripe: null,
             pendingToken: null,
+            manageToken: issueManageToken(
+              deps.manageTokenSecret,
+              created.reservation.id,
+              created.reservation.manageTokenVersion,
+            ),
           },
         },
       };

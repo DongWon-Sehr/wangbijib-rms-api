@@ -229,6 +229,8 @@ describe('payment providers: console switch with connection check, guest choice,
     const saved = await authorize(far.reservationCode, far.stripe.paymentIntentId);
     expect(saved.json().data).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CARD_SAVED', totalAuthorizedAmountUsd: 0, depositExpiresAt: null, depositHoldAt: '2026-12-17T03:00:00.000Z' });
     let s = await state(far.reservationCode);
+    // Card-save finalize returns the same manage token as the mail link.
+    expect(saved.json().data.manageToken).toBe(s.token);
     expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CARD_SAVED', depositAmount: '100.00' });
     expect(s.pays[0]).toMatchObject({ status: 'CARD_SAVED', authorizationId: null, provider: 'stripe' });
     expect(s.pays[0]!.savedCustomerId).toBeTruthy();
