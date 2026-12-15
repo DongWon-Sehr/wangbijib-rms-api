@@ -3,7 +3,7 @@ import { verifyStripeSignature } from '../../adapters/stripe/stripe.adapter.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
-  outboxJobs,
+  isStaffVisibleStatus,
   reservationPayments,
   reservations,
   webhookEvents,
@@ -29,7 +29,6 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import {
   enqueueOutboxJob,
-  processOutboxBatch,
   sendSystemAlertTelegram,
   triggerOutboxImmediate,
   type OutboxDeps,
@@ -39,6 +38,8 @@ import {
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import {
+  assertNoDepositJobInProgress,
+  enqueueDepositCapture,
   enqueueDepositVoid,
   findActiveAuthorizedPayment,
   reservationLabel,
@@ -644,7 +645,8 @@ export async function authorizeAdditionalPublicReservation(
   return confirmedResult(updated, { authorizedAmount: incPay.authorizedAmount, expiresAt });
 }
 
-// 6.7 POST /admin/reservations/:id/deposit/void
+// 6.7 POST /admin/reservations/:id/deposit/void: any staff-visible status (CONFIRMED visit, or CANCELLED / NO_SHOW
+// whose void or capture job went DEAD), as long as the hold is still AUTHORIZED.
 export async function adminVoidDeposit(
   db: Db,
   principal: AdminPrincipal,
@@ -652,19 +654,14 @@ export async function adminVoidDeposit(
   reason: string | undefined,
   outboxDeps: OutboxDeps,
 ) {
-  const [row] = await db
-    .select()
-    .from(reservations)
-    .where(eq(reservations.id, reservationId))
-    .limit(1);
-  if (!row) throw new NotFoundError('Reservation not found.');
-  assertBranchAccess(principal, row.branchId);
+  const row = await loadStaffReservation(db, principal, reservationId);
 
   const activePay = await findActiveAuthorizedPayment(db, reservationId);
   if (!activePay || !activePay.authorizationId) {
     assertDepositNotSettled(row.depositStatus, ['VOIDED']);
     throw new ValidationError('No active authorized deposit found for this reservation.');
   }
+  await assertNoDepositJobInProgress(db, activePay.id);
 
   await enqueueDepositVoid(db, {
     reservationId,
@@ -672,6 +669,7 @@ export async function adminVoidDeposit(
     payment: activePay,
     notify: 'DEPOSIT_VOIDED',
     now: outboxDeps.clock.now(),
+    reviveDead: true,
   });
 
   await writeActivityLog(db, {
@@ -693,6 +691,64 @@ export async function adminVoidDeposit(
   };
 }
 
+// 6.8 POST /admin/reservations/:id/deposit/capture: the no-show 100% capture again, for a NO_SHOW reservation whose
+// capture job went DEAD and still holds the deposit (marking NO_SHOW is the only other way to capture).
+export async function adminCaptureNoShowDeposit(
+  db: Db,
+  principal: AdminPrincipal,
+  reservationId: string,
+  reason: string | undefined,
+  outboxDeps: OutboxDeps,
+) {
+  const row = await loadStaffReservation(db, principal, reservationId);
+  if (row.status !== 'NO_SHOW') {
+    throw new ConflictError('CONFLICT', 'Only a NO_SHOW reservation can be captured here.', { reason: 'INVALID_STATUS' });
+  }
+  const activePay = await findActiveAuthorizedPayment(db, reservationId);
+  if (!activePay || !activePay.authorizationId) {
+    assertDepositNotSettled(row.depositStatus, ['CAPTURED']);
+    throw new ValidationError('No active authorized deposit found for this reservation.');
+  }
+  await assertNoDepositJobInProgress(db, activePay.id);
+
+  const { amountUsd } = await enqueueDepositCapture(db, {
+    reservationId,
+    branchId: row.branchId,
+    payment: activePay,
+    penaltyRate: 100,
+    captureReason: 'NO_SHOW',
+    now: outboxDeps.clock.now(),
+    reviveDead: true,
+  });
+
+  await writeActivityLog(db, {
+    actorType: 'ADMIN',
+    actorId: principal.id,
+    actorEmail: principal.email,
+    actorName: principal.name,
+    action: 'PAYMENT_CAPTURE',
+    targetType: 'PAYMENT',
+    targetId: activePay.id,
+    targetSummary: `${row.reservationCode} / $${amountUsd.toFixed(2)} of $${activePay.authorizedAmount} USD (CAPTURE_100)`,
+    changes: { depositAction: 'CAPTURE_100', penaltyRate: 100, captureReason: 'NO_SHOW' },
+    details: reason ?? 'No-show capture again',
+  });
+
+  return {
+    reservationId,
+    paymentId: activePay.id,
+    captureAmountUsd: amountUsd,
+    depositProcessing: await runDepositOutbox(outboxDeps, activePay.id, ['CAPTURED']),
+  };
+}
+
+async function loadStaffReservation(db: Db, principal: AdminPrincipal, reservationId: string) {
+  const [row] = await db.select().from(reservations).where(eq(reservations.id, reservationId)).limit(1);
+  if (!row || !isStaffVisibleStatus(row.status)) throw new NotFoundError('Reservation not found.');
+  assertBranchAccess(principal, row.branchId);
+  return row;
+}
+
 // 6.9 POST /admin/reservations/:id/deposit/refund
 export async function adminRefundDeposit(
   db: Db,
@@ -706,7 +762,7 @@ export async function adminRefundDeposit(
     .from(reservations)
     .where(eq(reservations.id, reservationId))
     .limit(1);
-  if (!row) throw new NotFoundError('Reservation not found.');
+  if (!row || !isStaffVisibleStatus(row.status)) throw new NotFoundError('Reservation not found.');
   assertBranchAccess(principal, row.branchId);
 
   const [capturedPay] = await db
@@ -721,10 +777,14 @@ export async function adminRefundDeposit(
     .orderBy(desc(reservationPayments.createdAt))
     .limit(1);
 
+  if (capturedPay?.provider === 'legacy_squarespace') {
+    throw new DomainError(409, 'LEGACY_REFUND_MANUAL', 'Legacy Squarespace deposits are refunded outside the system: use deposit/legacy-refunded.');
+  }
   if (!capturedPay || !capturedPay.captureId || !capturedPay.capturedAmount) {
     assertDepositNotSettled(row.depositStatus, ['REFUNDED', 'PARTIALLY_REFUNDED']);
     throw new ValidationError('No captured deposit found to refund.');
   }
+  await assertNoDepositJobInProgress(db, capturedPay.id);
 
   const capturedUsd = Number(capturedPay.capturedAmount);
   const amountUsd =
@@ -736,6 +796,7 @@ export async function adminRefundDeposit(
     paymentId: capturedPay.id,
     requestKey: `refund:${capturedPay.id}`,
     nextAttemptAt: outboxDeps.clock.now(),
+    reviveDead: true,
     payload: {
       paymentId: capturedPay.id,
       captureId: capturedPay.captureId,
@@ -769,52 +830,55 @@ export async function adminRefundDeposit(
   };
 }
 
-// POST /admin/reservations/:id/deposit/retry
-export async function adminRetryDeposit(
+// POST /admin/reservations/:id/deposit/legacy-refunded: staff refunded a legacy Squarespace deposit outside the system.
+// Records it only: no PG call, no guest mail or telegram (staff sends the refund mail by hand).
+export async function adminMarkLegacyRefunded(
   db: Db,
   principal: AdminPrincipal,
   reservationId: string,
-  outboxDeps: OutboxDeps,
+  reason: string | undefined,
+  now: Date,
 ) {
-  const [row] = await db
-    .select()
-    .from(reservations)
-    .where(eq(reservations.id, reservationId))
-    .limit(1);
-  if (!row) throw new NotFoundError('Reservation not found.');
-  assertBranchAccess(principal, row.branchId);
-
-  const now = outboxDeps.clock.now();
-  const deadJobs = await db
-    .update(outboxJobs)
-    .set({
-      status: 'PENDING',
-      attempts: 0,
-      nextAttemptAt: now,
-      lockedUntil: null,
-      updatedAt: now,
-    })
-    .where(and(eq(outboxJobs.reservationId, reservationId), eq(outboxJobs.status, 'DEAD')))
-    .returning({ id: outboxJobs.id });
-
-  if (!deadJobs.length) {
-    throw new ValidationError('No failed (DEAD) deposit jobs to retry.');
-  }
-
-  await writeActivityLog(db, {
-    actorType: 'ADMIN',
-    actorId: principal.id,
-    actorEmail: principal.email,
-    actorName: principal.name,
-    action: 'PAYMENT_RETRY',
-    targetType: 'RESERVATION',
-    targetId: reservationId,
-    targetSummary: row.reservationCode,
-    details: `retried=${deadJobs.length}`,
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(reservations).where(eq(reservations.id, reservationId)).limit(1).for('update');
+    if (!row) throw new NotFoundError('Reservation not found.');
+    assertBranchAccess(principal, row.branchId);
+    const [pay] = await tx
+      .select()
+      .from(reservationPayments)
+      .where(
+        and(
+          eq(reservationPayments.reservationId, reservationId),
+          eq(reservationPayments.provider, 'legacy_squarespace'),
+          eq(reservationPayments.status, 'CAPTURED'),
+        ),
+      )
+      .limit(1);
+    if (!pay || row.depositStatus !== 'CAPTURED') {
+      throw new DomainError(409, 'LEGACY_REFUND_NOT_ALLOWED', 'No captured legacy Squarespace deposit to mark as refunded.', {
+        depositStatus: row.depositStatus,
+      });
+    }
+    const amount = pay.capturedAmount ?? pay.authorizedAmount;
+    await tx
+      .update(reservationPayments)
+      .set({ status: 'REFUNDED', refundedAmount: amount, refundedAt: now, updatedAt: now })
+      .where(eq(reservationPayments.id, pay.id));
+    await tx.update(reservations).set({ depositStatus: 'REFUNDED', updatedAt: now }).where(eq(reservations.id, reservationId));
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: 'PAYMENT_LEGACY_REFUND',
+      targetType: 'PAYMENT',
+      targetId: pay.id,
+      targetSummary: `${row.reservationCode} / $${amount} USD (legacy_squarespace)`,
+      changes: { depositStatus: { before: 'CAPTURED', after: 'REFUNDED' }, refundedAmount: Number(amount) },
+      details: reason ?? 'Legacy Squarespace deposit refunded outside the system',
+    });
+    return { reservationId, paymentId: pay.id, refundAmountUsd: Number(amount), depositProcessing: 'COMPLETED' as const };
   });
-
-  await processOutboxBatch(outboxDeps, 5, { reservationId });
-  return { reservationId, retriedCount: deadJobs.length };
 }
 
 type WebhookResource = Record<string, unknown>;

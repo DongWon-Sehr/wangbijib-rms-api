@@ -2,7 +2,7 @@
 // Input: one CSV per legacy sheet (`<sheet>.csv`, File > Download > CSV of wangbijib-rms-admin's spreadsheet).
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray } from 'drizzle-orm';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import type { Db } from '../infra/db/client.js';
 import {
@@ -52,12 +52,18 @@ export interface MigrationReport {
     phoneUnparsed: number;
     corrected: { row: number; id: string; from: string; to: string }[];
     paymentsInserted: number;
+    /** Already-imported rows whose legacy deposit is still held (confirm, visit today+): VOIDED -> CAPTURED (8.2). */
+    depositCorrections: { id: string; reservationCode: string; branch: string; visitDate: string; amount: number }[];
+    /** Rows with deposit_status confirm whose visit date is before today (KST): left VOIDED, count only. */
+    pastVisitDepositConfirm: number;
   };
   unprocessedResponses: { row: number; reason: string; branchName: string; start: string; responseId: string }[] | 'missing';
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATUS: Record<string, 'CONFIRMED' | 'CANCELLED'> = { confirm: 'CONFIRMED', pending: 'CONFIRMED', cancel: 'CANCELLED' };
+// confirm = taken via Squarespace, not yet refunded; refund = refunded. A confirm with a visit today+ (KST) is still held
+// (CAPTURED, refunded by staff via legacy-refunded); a past visit's confirm is treated as released (data-model.md 8.2).
 const DEPOSIT: Record<string, 'NA' | 'VOIDED'> = { '': 'NA', 'n/a': 'NA', pending: 'NA', confirm: 'VOIDED', refund: 'VOIDED' };
 const ROLES = new Set(['ADMIN', 'MANAGER', 'VIEWER']);
 // Legacy deposits were sometimes taken in KRW: any deposit_amount >= this is treated as KRW (data-model.md 8.3).
@@ -425,13 +431,16 @@ export async function importReservations(
     phoneUnparsed: 0,
     corrected: [],
     paymentsInserted: 0,
+    depositCorrections: [],
+    pastVisitDepositConfirm: 0,
   };
   const inc = (o: Record<string, number>, k: string) => (o[k] = (o[k] ?? 0) + 1);
   const resRows: (typeof reservations.$inferInsert & { id: string })[] = [];
-  const paidAmount = new Map<string, number>();
+  const paidAmount = new Map<string, { amount: number; status: 'VOIDED' | 'CAPTURED'; at: Date }>();
+  const confirmIds: string[] = []; // deposit_status confirm: correction candidates when already imported
   const seen = new Set<string>();
   const responseIds = new Set<string>();
-  const runDate = formatKstDate(new Date()); // the rate is the one on the execution date (KST)
+  const runDate = formatKstDate(new Date()); // the rate is the one on the execution date (KST); also "today" for deposits
   // One upcoming active reservation per guest (email or phone): rows that would add a second one are rejected.
   // The DB's existing upcoming reservations win, then the first such row in the sheet.
   const now = new Date();
@@ -481,7 +490,10 @@ export async function importReservations(
       continue;
     }
     const status = STATUS[legacyStatus]!;
-    const depositStatus = DEPOSIT[legacyDeposit]!;
+    const held = legacyDeposit === 'confirm' && when!.date >= runDate;
+    if (legacyDeposit === 'confirm' && !held) stats.pastVisitDepositConfirm++;
+    if (legacyDeposit === 'confirm') confirmIds.push(id);
+    const depositStatus = held ? 'CAPTURED' : DEPOSIT[legacyDeposit]!;
     const slotTime = toSlotTime(when!.time!);
     if (slotTime !== when!.time) stats.corrected.push({ row, id, from: when!.time!.slice(0, 5), to: slotTime.slice(0, 5) });
     const hasPhone = clean(v.phone_number) !== '';
@@ -533,7 +545,7 @@ export async function importReservations(
       d.max = d.max === null ? amount! : Math.max(d.max, amount!);
       inc(d.values, String(amount));
     }
-    if (depositStatus === 'VOIDED') paidAmount.set(id, amount!);
+    if (depositStatus !== 'NA') paidAmount.set(id, { amount: amount!, status: depositStatus, at: createdAt! });
     resRows.push({
       id,
       reservationCode: generateReservationCode(),
@@ -579,21 +591,64 @@ export async function importReservations(
   if (pending.length) throw new Error(`reservation_code collisions persisted for ${pending.length} rows`);
   sheet.inserted = newRes.size;
   sheet.existing = resRows.length - newRes.size;
-  // Payments only for reservations inserted now, so a re-run never duplicates them (8.2: legacy deposits were all released).
+  // Payments only for reservations inserted now, so a re-run never duplicates them (8.2).
   const payments = [...paidAmount].filter(([id]) => newRes.has(id));
   for (let i = 0; i < payments.length; i += 500) {
     await tx.insert(reservationPayments).values(
-      payments.slice(i, i + 500).map(([reservationId, amount]) => ({
+      payments.slice(i, i + 500).map(([reservationId, p]) => ({
         reservationId,
         provider: 'legacy_squarespace' as const,
         paymentKind: 'INITIAL' as const,
-        status: 'VOIDED' as const,
-        authorizedAmount: String(amount),
+        status: p.status,
+        authorizedAmount: String(p.amount),
+        ...(p.status === 'CAPTURED' ? { capturedAmount: String(p.amount), capturedAt: p.at } : {}),
         penaltyRate: 0,
       })),
     );
   }
   stats.paymentsInserted = payments.length;
+
+  // Rows imported before this rule set VOIDED for every confirm: a deposit still held (visit today+) becomes CAPTURED.
+  // Only the deposit columns change; staff edits since the first import (name, pax, notes, status) stay.
+  const correctIds = confirmIds.filter((id) => !newRes.has(id));
+  for (let i = 0; i < correctIds.length; i += 500) {
+    const due = await tx
+      .select({ reservation: reservations, payment: reservationPayments })
+      .from(reservations)
+      .innerJoin(
+        reservationPayments,
+        and(
+          eq(reservationPayments.reservationId, reservations.id),
+          eq(reservationPayments.provider, 'legacy_squarespace'),
+          eq(reservationPayments.status, 'VOIDED'),
+        ),
+      )
+      .where(
+        and(
+          inArray(reservations.id, correctIds.slice(i, i + 500)),
+          eq(reservations.depositStatus, 'VOIDED'),
+          gte(reservations.reservedDate, runDate),
+        ),
+      );
+    for (const { reservation: r, payment: p } of due) {
+      await tx
+        .update(reservationPayments)
+        .set({ status: 'CAPTURED', capturedAmount: p.authorizedAmount, capturedAt: r.createdAt, updatedAt: now })
+        .where(and(eq(reservationPayments.id, p.id), eq(reservationPayments.status, 'VOIDED')));
+      await tx
+        .update(reservations)
+        .set({ depositStatus: 'CAPTURED', updatedAt: now })
+        .where(and(eq(reservations.id, r.id), eq(reservations.depositStatus, 'VOIDED')));
+      stats.depositCorrections.push({
+        id: r.id,
+        reservationCode: r.reservationCode,
+        branch: slugById.get(r.branchId) ?? r.branchId,
+        visitDate: r.reservedDate,
+        amount: Number(p.authorizedAmount),
+      });
+    }
+  }
+  stats.depositCorrections.sort((a, b) => a.visitDate.localeCompare(b.visitDate) || a.id.localeCompare(b.id));
 
   return { sheet, stats, responseIds };
 }

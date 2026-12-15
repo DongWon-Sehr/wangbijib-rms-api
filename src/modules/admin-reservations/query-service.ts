@@ -579,7 +579,8 @@ export async function getAdminReservationDetail(
           inArray(outboxJobs.jobType, [...DEPOSIT_JOB_TYPES]),
         ),
       )
-      .orderBy(desc(outboxJobs.createdAt)),
+      // Latest activity first: a re-run DEAD job moves to the top, so depositJobs[0] is the current money job.
+      .orderBy(desc(outboxJobs.updatedAt)),
     loadFirstTelegramJobAt(db, [row.reservation.id]),
   ]);
 
