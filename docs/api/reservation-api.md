@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.69
-**최근작성일:** 2026.12.16 00:01:31
+**버전:** Draft 0.70
+**최근작성일:** 2026.12.16 01:41:43
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -691,7 +691,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 |---|---|
 | `ADMIN` | 전 지점 조회·수정, 지점 생성, 지점·본사 텔레그램 채널 Chat ID 관리, `NO_SHOW`·`CANCELLED` → `CONFIRMED` 예외 복구, 가입 승인·거절 및 사용자·권한 관리, 감사 로그 조회 등 모든 기능 |
 | `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약(수동 생성·수정·상태 변경·`internalNotes`/`privateNotes` 수정)·보증금(`void`/`refund`/`retry` — 100%·50% 사후 수동 환불 및 취소·노쇼 상태 변경 시 `depositAction` `VOID`·`CAPTURE_50`·`CAPTURE_100` 선택 포함)·슬롯·지점 정책 및 영업시간 조회 및 수정(`telegramChatId` 제외), 이메일 오타 교정 재발송·수동 메일 발송, 직원 수동 메일 템플릿 생성·수정·삭제, 텔레그램 알림 실패 확인 및 재발송 |
-| `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read` 및 본인 활동 피드 확인 시각 `POST /admin/notifications/activity/seen` 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
+| `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read` 및 본인 활동 피드 확인 시각 `POST /admin/notifications/activity/seen`, 본인 헤더 알림 숨김·비우기(6.2절) 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
 
 - **지점 텔레그램 Chat ID(`telegramChatId`) 권한:** `ADMIN` 전용이다. `GET /admin/branches`는 `MANAGER`/`VIEWER` 응답에서 `telegramChatId`를 제외하고, `PATCH /admin/branches/:id` 본문에 `telegramChatId`가 포함된 비 `ADMIN` 요청은 `403 FORBIDDEN`으로 거부한다(7장). 본문은 필드별 Zod 스키마로 검증하며(`googleMapLink`·`googleMapEmbedUrl`은 `https:` URL만, `maxPax` 0~79, `maxAdvanceDays` 1~26 등) 위반 시 `400 VALIDATION_ERROR`.
 - **비공개 메모(`privateNotes`) 권한:** 관리자 등급별 별도 분기 없이 `ADMIN`·`MANAGER`·`VIEWER` 모두 열람 가능하다(`VIEWER`는 읽기 전용, 수정은 `ADMIN`·`MANAGER`만 가능; 고객 및 매장 텔레그램 알림에는 노출하지 않음).
@@ -759,6 +759,10 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `GET` | `/admin/notifications/items` | `VIEWER` | GNB 실시간 알림(Bell) 카테고리별 항목 리스트 조회 (`?category=`) |
 | `GET` | `/admin/notifications/activity` | `VIEWER` | 헤더 "예약 알림" 활동 피드 조회 (예약 생성·변경·취소, 권한 지점 범위, 최신순, `?limit=&before=`) |
 | `POST` | `/admin/notifications/activity/seen` | `VIEWER` | 로그인 사용자의 활동 피드 확인 시각 갱신 (`admin_users.activity_feed_seen_at = NOW()`) |
+| `DELETE` | `/admin/notifications/items/:id` | `VIEWER` | 이슈 알림 항목 1건을 본인에게서 숨김 (`id` = 항목 `id`, 예: `bounce:<uuid>`) |
+| `POST` | `/admin/notifications/items/clear` | `VIEWER` | 이슈 알림 전체 비우기 (본인만) |
+| `DELETE` | `/admin/notifications/activity/:id` | `VIEWER` | 예약 알림 항목 1건을 본인에게서 숨김 |
+| `POST` | `/admin/notifications/activity/clear` | `VIEWER` | 예약 알림 전체 비우기 (본인만) |
 | `GET` | `/admin/calendar` | `VIEWER` | 월간(`month`)·주간(`week`)·일간(`day`) 캘린더용 날짜·지점·슬롯별 예약 집계 및 예약 칩 조회 |
 | `GET` | `/admin/reservations` | `VIEWER` | 예약 목록 필터·검색·정렬·페이지네이션 조회 (`isRead`는 로그인 사용자별 `reservation_reads` 기준) |
 | `GET` | `/admin/reservations/:id` | `VIEWER` | 예약 상세 + 결제·이메일 로그·텔레그램 로그 조회 |
@@ -830,7 +834,7 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
   "data": {
     "items": [
       {
-        "id": "33333333-3333-4333-8333-333333333302",
+        "id": "bounce:33333333-3333-4333-8333-333333333302",
         "category": "bouncedEmails",
         "reservationId": "33333333-3333-4333-8333-333333333302",
         "reservationCode": "WBJ-9M2Q7H",
@@ -843,7 +847,15 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
   }
 }
 ```
+- `id`: `bounce:<예약 ID>`(`bouncedEmails`)·`tg:<예약 ID>`(`failedTelegram`)·`user:<사용자 ID>`(`pendingApprovalUsers`). 숨김(`DELETE .../items/:id`)에 그대로 쓴다.
 - `reservationId`, `reservationCode`, `branchId`, `branchNameKo`: 카테고리 특성에 따라 해당 값이 없는 항목(예: `pendingApprovalUsers`)은 `null` 또는 생략될 수 있다.
+
+#### 헤더 알림 숨김·전체 비우기 (`DELETE /admin/notifications/items/:id`, `POST /admin/notifications/items/clear`, `DELETE /admin/notifications/activity/:id`, `POST /admin/notifications/activity/clear`)
+- **범위:** 로그인한 관리자 본인 화면에서만 숨긴다(`VIEWER` 이상, CSRF Origin 검사 적용, 성공 시 `204 No Content`). 원본(`email_logs`·`telegram_logs`·`activity_logs`·`admin_users`·예약)은 지우지 않으며 다른 관리자에게는 그대로 보인다. 저장은 `notification_dismissals`·`admin_users.*_cleared_at`(data-model.md 3.2·3.4절).
+- **개별 숨김:** 이슈 알림은 항목 `id`(`^(bounce|tg|user):<uuid>$`, 아니면 `400 VALIDATION_ERROR`), 예약 알림은 활동 항목 `id`(UUID). 다시 호출해도 `204`(멱등). 숨긴 뒤 같은 항목이 새로 발생하면(같은 예약의 새 반송·새 텔레그램 실패, 발생 시각 `occurredAt` 이 숨긴 시각 이후) 다시 보인다.
+- **전체 비우기:** 본인의 비운 시각을 기록해 그 시각 이전에 발생한 항목을 모두 숨긴다. 이후 새로 생긴 항목은 정상 노출된다.
+- **배지 반영:** 숨긴 항목은 `GET /admin/notifications/items` 와 `GET /admin/notifications/counts`(`totalBadgeCount`·카테고리 카운트) 양쪽에서 빠지고, 예약 알림은 `GET /admin/notifications/activity` 의 `items`·`unreadCount` 에서 빠진다.
+- **가입 승인 대기(`pendingApprovalUsers`):** 숨김은 헤더 알림만 끈다. 사용자는 계속 `PENDING` 이며 사용자 관리 화면 승인 대기 목록에는 그대로 나온다.
 
 #### `GET /admin/notifications/activity?limit=&before=` 및 `POST /admin/notifications/activity/seen` (예약 알림 피드)
 GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. 권한 지점의 예약 생성·변경·취소(고객 셀프 변경, 결제 관련 취소 포함)를 최신순으로 반환하며, 항목 클릭 시 콘솔은 예약 상세 시트를 연다.
@@ -1903,9 +1915,9 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `krwPerUsd`(선택, 양수): **실행일 기준** 원/USD 환율 1개. 원화 의심 금액(`deposit_amount >= 1000`)이 있으면 `apply`에 필수다. 모든 원화 건에 같은 환율을 적용해 `usd = round(krw / krwPerUsd, 2)`를 `reservations.deposit_amount`와 이관 `VOIDED` 결제의 `authorized_amount`에 저장하고, 관리자 메모(`internal_notes`)에 `[이관] 예약금 원화 ₩150,000 수령 (2026-12-06 기준 환율 ₩1,400/USD → $107.14)` 줄을 덧붙인다(기존 메모가 있으면 다음 줄, 날짜는 서버의 실행일 KST). 외부 환율 API는 쓰지 않는다.
   - `paxOverrides`(선택, 값은 정수 1~100): `pax` 칸에 전화번호 형식 값이 든 행(`paxNeedsInput`)의 실제 인원. 해당 행은 `pax = 입력값`으로 적재하고, 원본 값은 `phone_number`가 비어 있으면 `guest_phone`으로 옮기며(전화번호 정규화 동일) 이미 있으면 기존 전화번호를 유지한다. 관리자 메모에 `[이관] 원본 인원 칸의 전화번호 형식 값(9064206576)을 전화번호로 옮김, 인원 12명은 이관 시 입력` 또는 `[이관] 원본 인원 칸에 전화번호 형식 값(9064206576)이 있어 메모로 보존(기존 전화번호 유지), 인원 12명은 이관 시 입력` 줄을 덧붙인다.
 - **컬럼 검증(파일 전체):** 헤더는 이름으로 찾는다(공백 제거, 순서 무관, 추가 컬럼 무시). 필수 `id`·`branch_id`·`reservation_date`·`customer_name`·`pax`·`status` + `booking_request_date`/`created_at` 중 1개. 선택 `phone_number`·`email`·`notes`·`internal_notes`·`private_notes`·`deposit_status`·`deposit_amount`·`created_at`·`updated_at`. 나머지(`response_id`·`email_thread_id`·`calendar_id`·`event_id`·`is_read`·`message_sent_at`·`deposit_paid_at`·`deposit_refund_at` 등)는 무시한다.
-- **행 처리:** `data-model.md` 8.2~8.4절 CLI와 같은 함수다(원화 환산·`pax` 전화번호 처리는 8.3절. 메모 줄은 신규 적재 시에만 쓰므로 재업로드해도 중복되지 않음. 상태 매핑, 10분 단위가 아닌 시각은 정시로 보정해 `corrected`로 보고, 행 단위 거부, 기존 UUID 유지 `ON CONFLICT DO NOTHING`, 보증금은 새로 적재된 예약에만 `legacy_squarespace` 결제 행 생성 — 방문일이 실행일(KST) 당일 이후인 `confirm` 은 `CAPTURED`, 지난 방문의 `confirm` 과 `refund` 는 `VOIDED`). **이미 이관된 예약의 보증금 정정:** 예약이 이미 있고, DB 방문일이 실행일 당일 이후이고, CSV `deposit_status = confirm` 이고, 예약·`legacy_squarespace` 결제 건이 모두 `VOIDED` 인 행만 결제 건 `CAPTURED`(`captured_amount = authorized_amount`)·예약 `depositStatus = CAPTURED` 로 고친다. 다른 컬럼(이름·인원·메모·상태·`version`)은 건드리지 않는다(data-model.md 8.2절). 시드는 실행하지 않으므로 `branches`에 없는 `branch_id` 행은 거부한다. 같은 파일을 다시 올리면 `inserted: 0`, 기존 건은 `existing`으로 보고한다. 고객 메일·텔레그램은 발송하지 않는다.
+- **행 처리:** `data-model.md` 8.2~8.4절 CLI와 같은 함수다(원화 환산·`pax` 전화번호 처리는 8.3절. 메모 줄은 신규 적재 시에만 쓰므로 재업로드해도 중복되지 않음. 상태 매핑, 10분 단위가 아닌 시각은 정시로 보정해 `corrected`로 보고, 행 단위 거부, 기존 UUID 유지 `ON CONFLICT DO NOTHING`, 보증금은 새로 적재된 예약에만 `legacy_squarespace` 결제 행 생성 — 방문일이 실행일(KST) 당일 이후인 `confirm` 은 `CAPTURED`, 지난 방문의 `confirm` 과 `refund` 는 `VOIDED`). **이미 이관된 예약의 보증금 정정:** 예약이 이미 있고, DB 방문일이 실행일 당일 이후이고, CSV `deposit_status = confirm` 이고, 예약·`legacy_squarespace` 결제 건이 모두 `VOIDED` 인 행만 결제 건 `CAPTURED`(`captured_amount = authorized_amount`)·예약 `depositStatus = CAPTURED` 로 고친다. 다른 컬럼(이름·인원·메모·상태·`version`)은 건드리지 않는다(data-model.md 8.2절). **이관 표시:** 모든 이관 예약의 `private_notes` 첫 줄은 `[이관] 레거시 예약` 이다. 신규 적재는 표시 줄(+ 원문이 있으면 다음 줄에 원문), 이미 있는 예약은 현재 `private_notes` 에 그 줄이 없을 때만 맨 앞에 붙이고(콘솔에서 고친 메모 유지) `private_notes`·`updated_at` 외에는 바꾸지 않는다(`version` 그대로, 재업로드해도 한 번만). 시드는 실행하지 않으므로 `branches`에 없는 `branch_id` 행은 거부한다. 같은 파일을 다시 올리면 `inserted: 0`, 기존 건은 `existing`으로 보고한다. 고객 메일·텔레그램은 발송하지 않는다.
 - **고객당 방문 예정 예약 1건:** 미래 방문의 `CONFIRMED` 로 적재될 행이 같은 고객(정규화 이메일 또는 전화번호, 빈 값 제외)의 두 번째 방문 예정 예약이 되면 행 단위로 거부한다(`rejected` 사유 `guest already has an upcoming reservation (same email or phone)`). DB에 이미 있는 방문 예정 활성 예약이 우선이고, 다음은 시트에서 먼저 나온 행이다. 같은 `id` 로 이미 적재된 예약은 자기 자신을 막지 않는다. 지난 방문·취소 행은 이력이라 검사하지 않는다.
-- **`preview` / `apply`:** 둘 다 하나의 트랜잭션에서 같은 INSERT를 실행하며 `preview`는 끝에서 롤백한다(DB 제약 위반까지 미리보기에서 드러남). `apply`만 감사 로그 `LEGACY_RESERVATION_IMPORT`(`target_type = 'RESERVATION'`, `target_summary` = `레거시 예약 가져오기 · 신규 N건 · 기존 N건 · 거부 N건`, `changes_json`은 `rows`·`inserted`·`existing`·`rejected`·`paymentsInserted`·`krwConverted`·`depositCorrected` 건수, 보증금 정정 예약 ID `depositCorrectedIds`(있을 때만)와 적용 환율 `krwPerUsd`만)를 같은 트랜잭션에 남긴다. `apply`가 실패하면(400·422) 트랜잭션 밖에서 `status = 'FAILURE'`, `details` = 오류 코드, `changes_json` = 오류 코드·세부값(누락 컬럼명·레거시 ID·건수, PII 없음)으로 따로 기록한다.
+- **`preview` / `apply`:** 둘 다 하나의 트랜잭션에서 같은 INSERT를 실행하며 `preview`는 끝에서 롤백한다(DB 제약 위반까지 미리보기에서 드러남). `apply`만 감사 로그 `LEGACY_RESERVATION_IMPORT`(`target_type = 'RESERVATION'`, `target_summary` = `레거시 예약 가져오기 · 신규 N건 · 기존 N건 · 거부 N건`, `changes_json`은 `rows`·`inserted`·`existing`·`rejected`·`paymentsInserted`·`krwConverted`·`depositCorrected`·`privateNoteMarked` 건수, 보증금 정정 예약 ID `depositCorrectedIds`·이관 표시 예약 ID `privateNoteMarkedIds`(각각 있을 때만)와 적용 환율 `krwPerUsd`만)를 같은 트랜잭션에 남긴다. `apply`가 실패하면(400·422) 트랜잭션 밖에서 `status = 'FAILURE'`, `details` = 오류 코드, `changes_json` = 오류 코드·세부값(누락 컬럼명·레거시 ID·건수, PII 없음)으로 따로 기록한다.
 - **업로드 데이터 취급:** CSV는 요청 처리 중 메모리에서만 다루며 디스크(임시 파일 포함)·DB·로그에 남기지 않는다. 요청 로그는 본문을 기록하지 않고, DB 오류는 쿼리 파라미터(고객 정보)가 담긴 드라이버 메시지 대신 `422 LEGACY_IMPORT_FAILED`(`details.dbCode`·`constraint`만)로 변환한다(보안 정책 4.5절).
 
 **`POST /admin/migration/reservations` Response `200 OK`**
@@ -1927,11 +1939,12 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     "corrected": [{ "row": 9, "id": "aaaaaaaa-0000-4000-8000-000000000008", "from": "18:15", "to": "18:00" }],
     "phoneUnparsed": 1,
     "depositCorrections": [{ "id": "aaaaaaaa-0000-4000-8000-000000000001", "reservationCode": "WBJ-7B6GTZ", "branch": "myeongdong-central", "visitDate": "2026-12-20", "amount": 120 }],
-    "pastVisitDepositConfirm": 3
+    "pastVisitDepositConfirm": 3,
+    "privateNoteMarkers": [{ "id": "aaaaaaaa-0000-4000-8000-000000000002", "reservationCode": "WBJ-3KQ8MX" }]
   }
 }
 ```
-- `rows`: 빈 줄을 뺀 데이터 행 수. `rejected[].row`는 시트 행 번호(헤더 = 1행). `byStatus`는 적재 대상 행의 신규 상태별 건수, `krwSuspects`는 `deposit_amount >= 1000`(원화 의심, `amount`는 원화 원문, `krwPerUsd`를 주면 변환값 `usd` 포함), `krwRateRequired`는 원화 의심 건이 있는데 환율이 없을 때 `true`(이때 금액은 변환하지 않은 원문으로 보고하고 `apply`는 거부), `krwConverted`는 변환 건수이며 `depositAmounts`는 변환 후 USD 값 기준이다. `paxNeedsInput`은 `pax`가 전화번호 형식(정수 1~100이 아니고 전화 문자만으로 숫자 7자리 이상)인데 `paxOverrides`에 값이 없는 행(`value`는 원본 값)으로, 적재 대상·`rejected` 어디에도 넣지 않는다. 그 밖의 잘못된 `pax`(0, 500, `abc` 등)는 종전대로 `rejected`. `depositCorrections`는 이미 이관된 예약 중 보증금을 `VOIDED` → `CAPTURED` 로 고치는(`preview`) / 고친(`apply`) 건(방문일 순, `branch` 는 지점 slug, `amount` 는 USD), `pastVisitDepositConfirm`은 적재 대상 행 중 방문일이 실행일(KST) 이전인 `deposit_status = confirm` 건수(정보용, 변경 없음)다. 응답에는 고객 이름·이메일을 넣지 않는다(`paxNeedsInput.value`는 담당자 확인용 원본 셀 값).
+- `rows`: 빈 줄을 뺀 데이터 행 수. `rejected[].row`는 시트 행 번호(헤더 = 1행). `byStatus`는 적재 대상 행의 신규 상태별 건수, `krwSuspects`는 `deposit_amount >= 1000`(원화 의심, `amount`는 원화 원문, `krwPerUsd`를 주면 변환값 `usd` 포함), `krwRateRequired`는 원화 의심 건이 있는데 환율이 없을 때 `true`(이때 금액은 변환하지 않은 원문으로 보고하고 `apply`는 거부), `krwConverted`는 변환 건수이며 `depositAmounts`는 변환 후 USD 값 기준이다. `paxNeedsInput`은 `pax`가 전화번호 형식(정수 1~100이 아니고 전화 문자만으로 숫자 7자리 이상)인데 `paxOverrides`에 값이 없는 행(`value`는 원본 값)으로, 적재 대상·`rejected` 어디에도 넣지 않는다. 그 밖의 잘못된 `pax`(0, 500, `abc` 등)는 종전대로 `rejected`. `depositCorrections`는 이미 이관된 예약 중 보증금을 `VOIDED` → `CAPTURED` 로 고치는(`preview`) / 고친(`apply`) 건(방문일 순, `branch` 는 지점 slug, `amount` 는 USD), `pastVisitDepositConfirm`은 적재 대상 행 중 방문일이 실행일(KST) 이전인 `deposit_status = confirm` 건수(정보용, 변경 없음), `privateNoteMarkers`는 이미 이관된 예약 중 `private_notes` 에 `[이관] 레거시 예약` 줄을 붙이는(`preview`) / 붙인(`apply`) 건(ID 순, 예약 ID·예약번호만)이다. 응답에는 고객 이름·이메일을 넣지 않는다(`paxNeedsInput.value`는 담당자 확인용 원본 셀 값).
 
 | 오류 | 조건 |
 |---|---|

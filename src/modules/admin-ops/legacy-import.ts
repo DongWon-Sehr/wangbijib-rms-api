@@ -27,6 +27,7 @@ export interface LegacyReservationImportResult {
   phoneUnparsed: number;
   depositCorrections: ReservationStats['depositCorrections'];
   pastVisitDepositConfirm: number;
+  privateNoteMarkers: ReservationStats['privateNoteMarkers'];
 }
 
 const actorOf = (p: AdminPrincipal) => ({ actorType: 'ADMIN' as const, actorId: p.id, actorEmail: p.email, actorName: p.name });
@@ -101,6 +102,8 @@ async function runImport(
             krwConverted: res.stats.krwConverted,
             depositCorrected: res.stats.depositCorrections.length,
             ...(res.stats.depositCorrections.length ? { depositCorrectedIds: res.stats.depositCorrections.map((c) => c.id) } : {}),
+            privateNoteMarked: res.stats.privateNoteMarkers.length,
+            ...(res.stats.privateNoteMarkers.length ? { privateNoteMarkedIds: res.stats.privateNoteMarkers.map((c) => c.id) } : {}),
             ...(krwPerUsd ? { krwPerUsd } : {}),
           },
         });
@@ -145,5 +148,6 @@ async function runImport(
     phoneUnparsed: r.stats.phoneUnparsed,
     depositCorrections: r.stats.depositCorrections,
     pastVisitDepositConfirm: r.stats.pastVisitDepositConfirm,
+    privateNoteMarkers: r.stats.privateNoteMarkers,
   };
 }

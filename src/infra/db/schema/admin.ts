@@ -41,6 +41,9 @@ export const adminUsers = pgTable(
     rejectedReason: text(),
     rejectedAt: timestamp({ withTimezone: true }),
     activityFeedSeenAt: timestamp({ withTimezone: true }),
+    // Per-admin "clear all" of the header popovers: items at or before these times are hidden for this admin only.
+    activityFeedClearedAt: timestamp({ withTimezone: true }),
+    notificationItemsClearedAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -109,6 +112,18 @@ export const reservationReads = pgTable(
     readAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.reservationId] })],
+);
+
+// data-model.md 3.2: per-admin dismissal of one header notification (item_key = the API item id, e.g. `bounce:<uuid>`,
+// or `activity:<activity_log id>`). Hides the item for this admin until it occurs again after dismissed_at.
+export const notificationDismissals = pgTable(
+  'notification_dismissals',
+  {
+    userId: uuid().notNull().references(() => adminUsers.id, { onDelete: 'cascade' }),
+    itemKey: text().notNull(),
+    dismissedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.itemKey] })],
 );
 
 export const ACTOR_TYPES = ['GUEST', 'ADMIN', 'SYSTEM', 'WEBHOOK'] as const;
