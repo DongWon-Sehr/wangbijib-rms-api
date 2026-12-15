@@ -203,7 +203,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
       .map((j) => j.payloadJson as { targetType: string; text: string })
       .filter((p) => p.text.includes('[보증금]'));
 
-  it('admin cancel at D-3+ defaults to VOID: payment voided, cancel mail shows 0% penalty', async () => {
+  it('admin cancel at D-3+ defaults to VOID: payment voided, DEPOSIT_VOIDED after the void', async () => {
     const r = await seedDeposit('2026-12-10');
     const res = await changeStatus(r.id, { status: 'CANCELLED' });
     expect(res.statusCode).toBe(200);
@@ -219,9 +219,9 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     const cancelMail = all.find(
       (j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'BOOKING_CANCELLED',
     )!;
-    expect((cancelMail.payloadJson as { html: string }).html).toContain('You have not been charged.');
-    // Cancel-time void is covered by the cancel mail: no separate DEPOSIT_VOIDED mail.
-    expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED']);
+    expect((cancelMail.payloadJson as { html: string }).html).not.toMatch(/released|charged/);
+    // The void result follows the provider's success as its own mail, once.
+    expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED', 'DEPOSIT_VOIDED']);
 
     const [log] = await db
       .select()
@@ -352,6 +352,8 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     const voidJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYPAL_VOID')!;
     expect(voidJob.status).toBe('PENDING');
     expect(voidJob.lastError).toContain('timeout');
+    // No DEPOSIT_VOIDED until the void succeeds.
+    expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED']);
   });
 
   it('capture refused by PayPal with 422: card refusal -> CAPTURE_DECLINED, other 422 stays for staff', async () => {

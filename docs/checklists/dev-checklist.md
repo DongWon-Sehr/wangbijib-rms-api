@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.80
-**최근작성일:** 2026.12.15 09:00:19
+**버전:** Draft 0.81
+**최근작성일:** 2026.12.15 09:59:53
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,8 +20,8 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신 릴리스는 api #126(0.8.2) · console #84(0.9.1) · booking #82(0.6.2). Stripe(두 번째 보증금 결제사)는 2026.12.14 운영에서 켰다(운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). `dev`에만 있는 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · console 0.10.0(#85) · booking 문서 #83 — 다음 릴리스에서 운영 반영. 1~5단계 코드 중 남은 일은 1건: 4절 취소 메일 보증금 안내 시점 변경(2026.12.08 결정, 미구현 — 시드 `BOOKING_CANCELLED` 에 `[[deposit_notice]]` 가 남아 있고 취소 경로가 `notifyOnVoid` 를 넘기지 않음). 화면 쪽 남은 일은 각 레포 체크리스트(console: OpenAPI 타입 CI 점검·지점 등록 UI·해외 카드 통계 직접 구현, booking: `api:check` CI·Step 4 결제 `ErrorBoundary`·Squarespace 전환). 그 밖에는 사용자 작업(PayPal Sandbox Void·수동 환불 확인, Stripe 환불·대시보드 직접 승인/환불·3-D Secure·노쇼 승인 확인, prod 백업 타이머·복구 검증, BIMI, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(Squarespace 링크 교체·Elfsight 제거)이다.
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200·0.9.0, 마이그레이션은 배포 때마다 적용 — 저장소·dev 기준 `0000`~`0018`, 운영은 다음 릴리스 전까지 `0017`). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
+- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신 릴리스는 api #126(0.8.2) · console #84(0.9.1) · booking #82(0.6.2). Stripe(두 번째 보증금 결제사)는 2026.12.14 운영에서 켰다(운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). `dev`에만 있는 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · console 0.10.0(#85) · booking 문서 #83 — 다음 릴리스에서 운영 반영. 1~5단계 api 코드는 남은 일 없음 — 마지막 항목인 4절 취소 메일 보증금 안내 시점 변경(2026.12.08 결정)은 2026.12.15 로컬 구현(v0.9.1, 마이그레이션 `0019_cancel_mail_reason`), `dev` 반영 대기. 화면 쪽 남은 일은 각 레포 체크리스트(console: OpenAPI 타입 CI 점검·지점 등록 UI·해외 카드 통계 직접 구현, booking: `api:check` CI·Step 4 결제 `ErrorBoundary`·Squarespace 전환). 그 밖에는 사용자 작업(PayPal Sandbox Void·수동 환불 확인, Stripe 환불·대시보드 직접 승인/환불·3-D Secure·노쇼 승인 확인, prod 백업 타이머·복구 검증, BIMI, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(Squarespace 링크 교체·Elfsight 제거)이다.
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200·0.9.0, 마이그레이션은 배포 때마다 적용 — 저장소·dev 기준 `0000`~`0018` — `0019_cancel_mail_reason` 은 `dev` 반영 대기, 운영은 다음 릴리스 전까지 `0017`). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
   - `console`: `https://dev-admin.wangbijib-restaurant.com` 운영 중(응답 확인 2026.12.15). Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
@@ -166,8 +166,8 @@
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`
 - [x] `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수, `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋
 - [x] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) — `PAX_INCREASE`·`DATE_EXPIRY`·`BOTH`, D-2 이후 날짜 변경 `MODIFY_RESTRICTED_PENALTY_WINDOW`, 인원 축소 원보증금 유지, 확정 시 슬롯·버전·마감 재검증 및 실패 시 새 홀드 Void (`manage-deposit.int.test.ts`)
-- [ ] 취소 메일 보증금 안내 시점 변경(2026.12.08 결정): `BOOKING_CANCELLED` 에서 보증금 문단(`[[deposit_notice]]`)을 빼고, 취소와 함께 처리되는 0% `Void` 도 PayPal 성공 후 `DEPOSIT_VOIDED` 발송(고객 셀프·관리자 취소 공통). 레거시 이관 예약(`NA`/`VOIDED`, 금액 > 0) 취소 메일에 "가승인 $0 해제" 문구가 나가는 문제도 함께 해소
-- [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, `BOOKING_CANCELLED` 메일에 위약금 결과 포함(승인 시 `DEPOSIT_CAPTURED` 추가)
+- [x] 취소 메일 보증금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, v0.9.1, 마이그레이션 `0019_cancel_mail_reason`): `BOOKING_CANCELLED` 에서 보증금 문단(`[[deposit_notice]]`)을 빼고, 취소와 함께 처리되는 0% `Void` 도 결제사(PayPal·Stripe) 성공 후 `DEPOSIT_VOIDED` 1통 발송(고객 셀프·관리자 취소 공통, 실패·재시도 중에는 미발송). 레거시 이관 예약(`NA`/`VOIDED`, 금액 > 0) 취소 메일의 "가승인 $0 해제" 문구도 함께 해소. 가승인 실패 자동 취소의 사유는 새 변수 `[[cancel_reason]]` 로 표시(배포된 본문은 마이그레이션이 `[[deposit_notice]]` 자리를 바꿈) — `templates.unit.test.ts`, `deposit-actions.int.test.ts`, `manage-deposit.int.test.ts`, `system-mail-templates.int.test.ts`
+- [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, 보증금 결과는 결제사 처리 성공 후 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED` 로 안내(2026.12.15부터 — 이전에는 `BOOKING_CANCELLED` 에 위약금 결과 포함)
 - [x] 고객 셀프 작업 활동 로그(`actorType = GUEST`): 8인 이하 온라인 생성 · 셀프 변경/이메일 수정 · 재가승인 확정 · 셀프 취소 → 콘솔 예약 알림 피드 노출
 - [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
 - [x] 방문일 +2일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
@@ -197,7 +197,7 @@
 - [x] 마스킹 카드 저장 + 저장 카드 삭제(2026.12.15, v0.9.0): `card_brand`·`card_last4`(마이그레이션 `0018`), 정산 끝난 저장 카드는 `hold-saved-cards` 배치가 Stripe 에서 삭제(`payment-providers.int.test.ts`) — `dev` 반영(#127), 운영 릴리스 대기(운영 0.8.2)
 - [x] 결제 확인 경합 수정(2026.12.14, v0.8.2): 브라우저 `authorize` 와 결제사 웹훅이 겹쳐도 확정된 가승인을 해제하지 않음(`payment-providers.int.test.ts`). 아웃박스 오류 문구에 네트워크 원인(`fetch failed (ETIMEDOUT…)`) 포함
 - [x] 예약 변경 직후 저장 카드 즉시 가승인 + 카드 거절은 402 만 인정(2026.12.14, v0.8.2): 권한 부족(403)·중복 요청(409)으로 고객이 `AUTH_FAILED`·자동 취소되지 않음
-- [x] 카드 저장 예약 메일 안내(2026.12.14, 마이그레이션 `0017_mail_deposit_notice`): 확정·변경 메일 `[[deposit_notice]]`(가승인 일시·자동 취소 규칙, 카드 저장 예약만), 가승인 완료 메일 `DEPOSIT_HOLD_PLACED`, 자동 취소 메일의 취소 사유
+- [x] 카드 저장 예약 메일 안내(2026.12.14, 마이그레이션 `0017_mail_deposit_notice`): 확정·변경 메일 `[[deposit_notice]]`(가승인 일시·자동 취소 규칙, 카드 저장 예약만), 가승인 완료 메일 `DEPOSIT_HOLD_PLACED`, 자동 취소 메일의 취소 사유(2026.12.15부터 `[[cancel_reason]]`)
 - [x] 가승인 실패 후 재결제 기한 자동 취소(2026.12.14, 마이그레이션 `0016_deposit_auth_failed_deadline` — 배포된 `DEPOSIT_AUTH_FAILED` 메일 본문에 기한 문구 반영): 방문 2일 전 00:00 KST 까지 가승인이 없으면 `hold-saved-cards` 가 예약 취소, 관리 상세 `depositRetryDeadline`
 - [x] 예약 상세 `payments[].provider` 는 `ADMIN` 에게만 반환(2026.12.14)
 - [x] 배치 스케줄러 직렬 실행(2026.12.14): 작업마다 잠금용 DB 연결을 하나 잡고 일하는 데 하나를 더 쓰므로, 연결 수(10)만큼의 작업이 기동 시 동시에 시작하면 서로 기다려 API 가 멈춘다 — 한 번에 하나씩 실행하도록 변경(`scheduler.ts`). 배치 실패 경보는 원인(`cause`)을 SQL 본문보다 앞에 표시
