@@ -242,6 +242,57 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(weekCal.json().data.days[0].slots[0].reservations[0].guestName).toBe('ABC Travel Group');
   });
 
+  it('read-all marks every visible unread reservation for the caller only, within branch scope and branchIds', async () => {
+    const central = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/reservations',
+      headers: adminHeaders(adminCookie, { 'idempotency-key': randomUUID() }),
+      payload: {
+        branchId: centralId,
+        reservedDate: '2026-12-26',
+        slotTime: '18:00',
+        pax: 2,
+        guestName: 'Read All Central',
+        guestEmail: 'readall-central@example.com',
+        guestPhone: '+14155550777',
+      },
+    });
+    expect(central.statusCode, central.body).toBe(201);
+    const centralResId = central.json().data.id as string;
+    const unread = async (cookie: string) =>
+      (
+        (
+          await app.inject({ method: 'GET', url: '/api/v1/admin/reservations?unreadOnly=true&pageSize=100', headers: { cookie } })
+        ).json().data as Array<{ id: string }>
+      ).map((r) => r.id);
+    const readAll = (cookie: string, query = '') =>
+      app.inject({ method: 'POST', url: `/api/v1/admin/reservations/read-all${query}`, headers: adminHeaders(cookie) });
+
+    // An unassigned branch in branchIds is rejected like the list.
+    const forbidden = await readAll(managerCookie, `?branchIds=${centralId}`);
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json().error.code).toBe('FORBIDDEN_BRANCH');
+
+    const managerUnreadBefore = await unread(managerCookie);
+    expect(managerUnreadBefore.length).toBeGreaterThan(0);
+    const adminUnreadBefore = await unread(adminCookie);
+    // The manager's reservations are unread for the ADMIN too (shared rows, separate read state).
+    for (const id of managerUnreadBefore) expect(adminUnreadBefore).toContain(id);
+    const first = await readAll(managerCookie);
+    expect(first.statusCode).toBe(200);
+    expect(first.json().data.markedCount).toBeGreaterThan(0);
+    expect(await unread(managerCookie)).toEqual([]);
+    expect((await readAll(managerCookie)).json().data.markedCount).toBe(0);
+
+    // Per admin: another admin's read state is untouched, even for the very reservations the manager just read.
+    const adminUnread = await unread(adminCookie);
+    expect(adminUnread.sort()).toEqual(adminUnreadBefore.sort());
+    expect(adminUnread).toContain(centralResId);
+    // branchIds narrows the ADMIN's own read-all.
+    expect((await readAll(adminCookie, `?branchIds=${jongnoId}`)).statusCode).toBe(200);
+    expect(await unread(adminCookie)).toEqual([centralResId]);
+  });
+
   it('filters by derived telegramStatus and exposes deposit outbox job state on detail', async () => {
     const list = await app.inject({
       method: 'GET',

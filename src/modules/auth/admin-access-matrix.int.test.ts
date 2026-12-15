@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { branches, type AdminRole } from '../../infra/db/schema/index.js';
+import { branches, reservationReads, type AdminRole } from '../../infra/db/schema/index.js';
 import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness } from '../../test-support/harness.js';
 
 // Each admin create needs its own guest: one upcoming active reservation per email/phone.
@@ -65,6 +65,7 @@ const ROUTES: Record<string, RouteSpec> = {
     payload: (c) => ({ version: 1, targetBranchId: c.branchA, reason: 'matrix test' }),
   },
   'POST /api/v1/admin/reservations/{id}/read': { min: 'VIEWER', doc: '개인 읽음 처리 (2.3 예외)', params: rid },
+  'POST /api/v1/admin/reservations/read-all': { min: 'VIEWER', doc: '개인 읽음 처리 (2.3 예외)' },
   'GET /api/v1/admin/events': { min: 'VIEWER', doc: '실시간 이벤트 구독 (SSE)', sse: true },
   'GET /api/v1/admin/notifications/counts': { min: 'VIEWER', doc: '예약 조회 (알림 요약)' },
   'GET /api/v1/admin/notifications/items': { min: 'VIEWER', doc: '예약 조회 (알림 요약)' },
@@ -440,6 +441,21 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
         expect(feed.statusCode).toBe(200);
         expect(feed.body).not.toContain(resB);
       }
+    });
+
+    it('read-all marks only assigned-branch reservations as read', async () => {
+      const cookie = await sessionCookie(h, users.VIEWER);
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/reservations/read-all',
+        headers: { cookie, origin: CONSOLE_ORIGIN },
+      });
+      expect(res.statusCode).toBe(200);
+      const read = (
+        await h.db.select().from(reservationReads).where(eq(reservationReads.userId, users.VIEWER))
+      ).map((r) => r.reservationId);
+      expect(read).toContain(resA);
+      expect(read).not.toContain(resB);
     });
 
     it('branch-B slot/branch/analytics endpoints → 403 FORBIDDEN_BRANCH for a branch-A MANAGER', async () => {
