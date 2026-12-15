@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { PAYMENT_TTL_MS } from '../../config/constants.js';
+import { isVisitDone, PAYMENT_TTL_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import {
@@ -58,8 +58,9 @@ import { assertSlotBookable, normalizeGuestEmail, validateE164Phone } from './po
 import { assertNoOtherActiveReservation, customerLockKeys, loadSingleSlotBookabilityData } from './repo.js';
 
 const CANCEL_IDEMPOTENCY_SCOPE = 'POST:/api/v1/public/manage/:token/cancel';
-const NEUTRAL_RESEND_MESSAGE =
-  'If there are upcoming reservations for this email address, their management links have been sent to it.';
+const RESEND_SENT_MESSAGE = 'The management link has been sent to this email address.';
+// Same error for "no such code/email" and "exists but not for guests" (past visit, NO_SHOW, EXPIRED): no existence hint.
+const lookupNotFound = () => new NotFoundError('No reservation matched the provided details.', 'RESERVATION_LOOKUP_FAILED');
 
 export interface ManageServiceDeps {
   db: Db;
@@ -725,18 +726,18 @@ export async function resendManageLinks(
     );
   }
 
-  if (input.withinCooldown) {
-    return { message: NEUTRAL_RESEND_MESSAGE, matchedCount: 0 };
-  }
-
   const normalizedEmail = normalizeGuestEmail(input.guestEmail);
   const upcoming = await findUpcomingActiveReservationsByEmail(
     deps.db,
     normalizedEmail,
     deps.clock.now(),
   );
+  // Only CONFIRMED before visit + 10 min; the guest is told there is none (user decision 2026.12.15).
+  if (upcoming.length === 0) throw lookupNotFound();
+  // A repeat within the cooldown already got the mail: same success, no second mail.
+  if (input.withinCooldown) return { message: RESEND_SENT_MESSAGE, matchedCount: upcoming.length };
 
-  if (upcoming.length > 0 && deps.notifications) {
+  if (deps.notifications) {
     // One upcoming reservation per guest (public + admin create rule).
     const first = upcoming[0]!;
     const base = deps.bookingOrigin.replace(/\/$/, '');
@@ -784,7 +785,7 @@ export async function resendManageLinks(
     triggerOutboxImmediate(deps.notifications.outbox);
   }
 
-  return { message: NEUTRAL_RESEND_MESSAGE, matchedCount: upcoming.length };
+  return { message: RESEND_SENT_MESSAGE, matchedCount: upcoming.length };
 }
 
 export async function lookupManageReservation(
@@ -820,12 +821,17 @@ export async function lookupManageReservation(
     ((normalizedEmail !== undefined && row.guestEmail.toLowerCase() === normalizedEmail) ||
       (normalizedPhone !== undefined && row.guestPhone === normalizedPhone));
 
-  if (!matched) {
-    throw new NotFoundError(
-      'No reservation matched the provided details.',
-      'RESERVATION_LOOKUP_FAILED',
+  if (!matched) throw lookupNotFound();
+  if (row.status === 'PENDING_PAYMENT') {
+    throw new ConflictError(
+      'RESERVATION_PAYMENT_INCOMPLETE',
+      'The booking was left before payment and is not confirmed. Start a new booking in about 10 minutes.',
     );
   }
+  // CONFIRMED / CANCELLED until visit + 10 min only; past visits, NO_SHOW and EXPIRED look like no match.
+  const visible =
+    (row.status === 'CONFIRMED' || row.status === 'CANCELLED') && !isVisitDone(row.reservedAt, deps.clock.now());
+  if (!visible) throw lookupNotFound();
 
   const manageToken = issueManageToken(deps.manageTokenSecret, row.id, row.manageTokenVersion);
   const base = deps.bookingOrigin.replace(/\/$/, '');

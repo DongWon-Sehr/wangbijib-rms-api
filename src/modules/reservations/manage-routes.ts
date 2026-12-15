@@ -73,7 +73,7 @@ export const publicManageRoutes: FastifyPluginAsyncZod<PublicManageRoutesOptions
     {
       schema: {
         tags: ['public'],
-        summary: 'Resend management links for upcoming reservations to the provided email',
+        summary: 'Resend the management link of the upcoming CONFIRMED reservation (404 RESERVATION_LOOKUP_FAILED if none)',
         body: resendLinkBodySchema,
         response: {
           200: resendLinkResponseSchema,

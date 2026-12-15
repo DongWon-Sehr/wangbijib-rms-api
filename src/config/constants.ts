@@ -4,6 +4,11 @@ export const BOOKING_SESSION_TTL_MS = 30 * 60 * 1000;
 // Deposit checkout window: PENDING_PAYMENT slot hold and INCREMENTAL re-authorization orders (payment-and-deposit-policy.md 3.2).
 export const PAYMENT_TTL_MINUTES = 10;
 export const PAYMENT_TTL_MS = PAYMENT_TTL_MINUTES * 60_000;
+// Visit time + 10 min: the NO_SHOW window opens and a CONFIRMED reservation shows as 방문완료 (VISITED, display only).
+export const VISIT_DONE_AFTER_MS = 10 * 60_000;
+// The one "visit passed" rule: 방문완료 display, NO_SHOW window start, guest lookup/resend cut-off.
+export const isVisitDone = (reservedAt: Date, now: Date): boolean =>
+  now.getTime() >= reservedAt.getTime() + VISIT_DONE_AFTER_MS;
 // purge-abandoned-holds: EXPIRED never-paid holds are hard-deleted this long after expiry (security-rbac-and-privacy-policy.md 4.2.1).
 export const ABANDONED_HOLD_RETENTION_DAYS = 30;
 

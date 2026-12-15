@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.21  
-**최근작성일:** 2026.12.14 06:24:51  
+**버전:** Draft 0.22  
+**최근작성일:** 2026.12.16 00:01:31  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -44,6 +44,7 @@
 > - 보증금(`AUTHORIZED`)을 보유한 예약이 정상 방문한 경우(추후 인원을 8인 이하로 축소한 예약 포함)에도 예약 상태는 `CONFIRMED`를 유지한다. 노쇼가 처리되지 않으면 기본적으로 방문일 +2일(`00:00 KST` 이후 매시간 실행) 자동 릴리즈 배치가 활성 가승인을 전액 `Void`해 `deposit_status = 'VOIDED'`로 전환하며, 고객 요청 시 직원이 콘솔 `[보증금 해제(Void)]`(`POST /admin/reservations/:id/deposit/void`)로 즉시 해제할 수도 있다.
 > - **노쇼가 발생한 예약만 관리자가 수동으로 `NO_SHOW` 마킹** 한다.
 > - 방문 시각이 경과한(`reserved_at <= NOW()`) `CONFIRMED` 예약은 통계 산출 및 개인정보 보존 관점에서 **방문 완료로 간주(Implicit Visited)** 한다.
+> - **콘솔 표시 `방문완료` (v0.12.0, 표시 전용):** 방문 시각 + 10분(노쇼 처리 가능 시작 시각과 같음, `VISIT_DONE_AFTER_MS`)이 지난 `CONFIRMED` 예약은 콘솔에 `방문완료` 로 표시하고 상태 필터에서도 따로 고른다(관리자 API `displayStatus = 'VISITED'`, `status` 필터 `VISITED`; 필터 `CONFIRMED` 는 방문 전 확정만). DB 상태는 `CONFIRMED` 그대로라 배치·마이그레이션이 없고, 노쇼 확정·취소·보증금 처리도 지금과 같다(처리하면 `NO_SHOW`·`CANCELLED` 로 표시).
 
 ### 2.2 허용 / 금지 상태 전이 매트릭스
 

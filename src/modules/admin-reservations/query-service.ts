@@ -1,7 +1,9 @@
-import { and, asc, desc, eq, gte, ilike, inArray, lte, notInArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, inArray, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { isVisitDone, VISIT_DONE_AFTER_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
+  DISPLAY_STATUSES,
   emailLogs,
   outboxJobs,
   reservationPayments,
@@ -10,11 +12,11 @@ import {
   reservations,
   slotDefaults,
   slotOverrides,
-  STAFF_VISIBLE_STATUSES,
   isStaffVisibleStatus,
   telegramLogs,
   type DepositStatus,
-  type ReservationStatus,
+  type DisplayStatus,
+  type StaffVisibleStatus,
 } from '../../infra/db/schema/index.js';
 import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
 import { assertBranchAccess } from '../auth/guard.js';
@@ -76,11 +78,31 @@ function parseCsvEnum<T extends string>(raw: string | undefined, allowed: readon
   return [...new Set(out)];
 }
 
-// status CSV -> staff-visible statuses. PENDING_PAYMENT/EXPIRED are accepted but dropped (old console URLs),
-// so a filter of only hidden statuses matches nothing instead of everything.
-function parseStaffStatusFilter(raw: string | undefined, fallback: readonly ReservationStatus[]): ReservationStatus[] {
-  const requested = parseCsvEnum<ReservationStatus>(raw, RESERVATION_STATUSES);
-  return requested.length ? requested.filter(isStaffVisibleStatus) : [...fallback];
+export function toDisplayStatus(status: StaffVisibleStatus, reservedAt: Date, now: Date): DisplayStatus {
+  return status === 'CONFIRMED' && isVisitDone(reservedAt, now) ? 'VISITED' : status;
+}
+
+// status CSV -> SQL over display statuses: CONFIRMED = before visit + 10 min, VISITED = CONFIRMED after it (DB stays
+// CONFIRMED). PENDING_PAYMENT/EXPIRED are accepted but dropped (old console URLs), so a filter of only hidden
+// statuses matches nothing instead of everything.
+function buildStatusFilter(raw: string | undefined, fallback: readonly DisplayStatus[], now: Date): SQL {
+  const requested = parseCsvEnum<string>(raw, [...RESERVATION_STATUSES, 'VISITED']);
+  const wanted = requested.length
+    ? requested.filter((s): s is DisplayStatus => (DISPLAY_STATUSES as readonly string[]).includes(s))
+    : fallback;
+  const visitDoneBefore = new Date(now.getTime() - VISIT_DONE_AFTER_MS);
+  const conds: SQL[] = [];
+  const closed = wanted.filter((s) => s === 'NO_SHOW' || s === 'CANCELLED');
+  if (closed.length) conds.push(inArray(reservations.status, closed));
+  const before = wanted.includes('CONFIRMED');
+  const after = wanted.includes('VISITED');
+  if (before || after) {
+    const confirmed = eq(reservations.status, 'CONFIRMED');
+    if (before && after) conds.push(confirmed);
+    else if (before) conds.push(and(confirmed, gt(reservations.reservedAt, visitDoneBefore))!);
+    else conds.push(and(confirmed, lte(reservations.reservedAt, visitDoneBefore))!);
+  }
+  return conds.length ? or(...conds)! : sql`false`;
 }
 
 // Upcoming CONFIRMED visits (KST today+) sharing an email or phone, as in the legacy admin: past visits of repeat
@@ -170,6 +192,7 @@ export function formatAdminSummary(
     guestPhone: row.guestPhone,
     guestCountryCode: row.guestCountryCode,
     status: row.status,
+    displayStatus: toDisplayStatus(row.status, row.reservedAt, new Date()),
     depositStatus: row.depositStatus,
     totalAuthorizedAmountUsd: row.depositStatus === 'AUTHORIZED' ? Number(row.depositAmount) : 0,
     depositAmountUsd: Number(row.depositAmount),
@@ -242,8 +265,7 @@ export async function listAdminReservations(
     }
   }
 
-  const statuses = parseStaffStatusFilter(query.status, STAFF_VISIBLE_STATUSES);
-  conditions.push(statuses.length ? inArray(reservations.status, statuses) : sql`false`);
+  conditions.push(buildStatusFilter(query.status, DISPLAY_STATUSES, new Date()));
 
   const depositStatuses = parseCsvEnum<DepositStatus>(query.depositStatus, [
     'NA',
@@ -752,7 +774,7 @@ export async function getAdminCalendar(
     return { view: query.view, dateFrom: query.dateFrom, dateTo: query.dateTo, days: [] };
   }
 
-  const statuses = parseStaffStatusFilter(query.status, ['CONFIRMED', 'NO_SHOW']);
+  const statusFilter = buildStatusFilter(query.status, ['CONFIRMED', 'VISITED', 'NO_SHOW'], query.now);
 
   const [resRows, branchRows, defaultRows, overrideRows] = await Promise.all([
     db
@@ -767,7 +789,7 @@ export async function getAdminCalendar(
           inArray(reservations.branchId, allowedBranches),
           gte(reservations.reservedDate, query.dateFrom),
           lte(reservations.reservedDate, query.dateTo),
-          statuses.length ? inArray(reservations.status, statuses) : sql`false`,
+          statusFilter,
         ),
       )
       .orderBy(asc(reservations.reservedDate), asc(reservations.slotTime)),
@@ -959,6 +981,7 @@ export async function getAdminCalendar(
       guestName: r.guestName,
       pax: r.pax,
       status: r.status,
+      displayStatus: isStaffVisibleStatus(r.status) ? toDisplayStatus(r.status, r.reservedAt, query.now) : r.status,
       depositStatus: r.depositStatus,
       isRead: readSet.has(r.id),
     });

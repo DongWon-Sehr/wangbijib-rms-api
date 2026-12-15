@@ -939,7 +939,7 @@
     },
     "/api/v1/public/manage/resend-link": {
       "post": {
-        "summary": "Resend management links for upcoming reservations to the provided email",
+        "summary": "Resend the management link of the upcoming CONFIRMED reservation (404 RESERVATION_LOOKUP_FAILED if none)",
         "tags": [
           "public"
         ],
@@ -3215,6 +3215,15 @@
                               "CANCELLED"
                             ]
                           },
+                          "displayStatus": {
+                            "type": "string",
+                            "enum": [
+                              "CONFIRMED",
+                              "VISITED",
+                              "NO_SHOW",
+                              "CANCELLED"
+                            ]
+                          },
                           "depositStatus": {
                             "type": "string",
                             "enum": [
@@ -3323,6 +3332,7 @@
                           "guestPhone",
                           "guestCountryCode",
                           "status",
+                          "displayStatus",
                           "depositStatus",
                           "totalAuthorizedAmountUsd",
                           "depositAmountUsd",
@@ -3556,791 +3566,11 @@
                             "CANCELLED"
                           ]
                         },
-                        "depositStatus": {
-                          "type": "string",
-                          "enum": [
-                            "NA",
-                            "PENDING",
-                            "AUTHORIZED",
-                            "CAPTURED",
-                            "VOIDED",
-                            "EXPIRED",
-                            "PARTIALLY_REFUNDED",
-                            "REFUNDED",
-                            "CAPTURE_DECLINED",
-                            "TRANSFERRED",
-                            "CARD_SAVED",
-                            "AUTH_FAILED"
-                          ]
-                        },
-                        "totalAuthorizedAmountUsd": {
-                          "type": "number"
-                        },
-                        "depositAmountUsd": {
-                          "type": "number"
-                        },
-                        "depositCapturedAmountUsd": {
-                          "type": [
-                            "number",
-                            "null"
-                          ]
-                        },
-                        "depositExpiresAt": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "isRead": {
-                          "type": "boolean"
-                        },
-                        "isDuplicateSuspect": {
-                          "type": "boolean"
-                        },
-                        "emailBounceStatus": {
-                          "type": "string",
-                          "enum": [
-                            "NONE",
-                            "BOUNCED",
-                            "CORRECTED"
-                          ]
-                        },
-                        "telegramStatus": {
-                          "type": "string",
-                          "enum": [
-                            "PENDING",
-                            "SENT",
-                            "PARTIAL_FAILED",
-                            "FAILED",
-                            "SKIPPED"
-                          ]
-                        },
-                        "telegramLastSentAt": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "version": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
-                        },
-                        "notes": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "internalNotes": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "privateNotes": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "updatedAt": {
-                          "type": "string"
-                        },
-                        "suggestedEmail": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "transferredFrom": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "id": {
-                                  "type": "string",
-                                  "format": "uuid",
-                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                                },
-                                "reservationCode": {
-                                  "type": "string"
-                                },
-                                "branchId": {
-                                  "type": "string",
-                                  "format": "uuid",
-                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                                },
-                                "branchNameKo": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "reservationCode",
-                                "branchId",
-                                "branchNameKo"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "transferredTo": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "id": {
-                                  "type": "string",
-                                  "format": "uuid",
-                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                                },
-                                "reservationCode": {
-                                  "type": "string"
-                                },
-                                "branchId": {
-                                  "type": "string",
-                                  "format": "uuid",
-                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                                },
-                                "branchNameKo": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "reservationCode",
-                                "branchId",
-                                "branchNameKo"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "payments": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "propertyNames": {
-                              "type": "string"
-                            },
-                            "additionalProperties": {}
-                          }
-                        },
-                        "depositJobs": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "paymentId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "jobType": {
-                                "type": "string",
-                                "enum": [
-                                  "PAYPAL_VOID",
-                                  "PAYPAL_CAPTURE",
-                                  "PAYPAL_REFUND"
-                                ]
-                              },
-                              "status": {
-                                "type": "string",
-                                "enum": [
-                                  "PENDING",
-                                  "RUNNING",
-                                  "DONE",
-                                  "DEAD"
-                                ]
-                              },
-                              "attempts": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "nextAttemptAt": {
-                                "type": "string"
-                              },
-                              "lastError": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "createdAt": {
-                                "type": "string"
-                              },
-                              "updatedAt": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "paymentId",
-                              "jobType",
-                              "status",
-                              "attempts",
-                              "nextAttemptAt",
-                              "lastError",
-                              "createdAt",
-                              "updatedAt"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "lastEmailSentAt": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "lastTelegramSentAt": {
-                          "type": [
-                            "string",
-                            "null"
-                          ]
-                        },
-                        "branchTelegramChannelUnset": {
-                          "type": "boolean"
-                        },
-                        "emailLogs": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "templateId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "systemTemplateCode": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "recipientEmail": {
-                                "type": "string"
-                              },
-                              "subject": {
-                                "type": "string"
-                              },
-                              "provider": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "providerMessageId": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "status": {
-                                "type": "string",
-                                "enum": [
-                                  "QUEUED",
-                                  "SENT",
-                                  "DELIVERED",
-                                  "BOUNCED",
-                                  "FAILED"
-                                ]
-                              },
-                              "errorMessage": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "sentAt": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "bouncedAt": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "createdAt": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "templateId",
-                              "systemTemplateCode",
-                              "status",
-                              "sentAt",
-                              "bouncedAt",
-                              "createdAt"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "telegramLogs": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "targetType": {
-                                "type": "string",
-                                "enum": [
-                                  "BRANCH",
-                                  "HQ",
-                                  "ALERT"
-                                ]
-                              },
-                              "eventType": {
-                                "type": "string"
-                              },
-                              "status": {
-                                "type": "string",
-                                "enum": [
-                                  "SENT",
-                                  "FAILED",
-                                  "SKIPPED"
-                                ]
-                              },
-                              "errorMessage": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "sentAt": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "createdAt": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "targetType",
-                              "eventType",
-                              "status",
-                              "errorMessage",
-                              "sentAt",
-                              "createdAt"
-                            ],
-                            "additionalProperties": false
-                          }
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "reservationCode",
-                        "branchId",
-                        "branchNameKo",
-                        "reservedDate",
-                        "slotTime",
-                        "pax",
-                        "guestName",
-                        "guestEmail",
-                        "guestPhone",
-                        "guestCountryCode",
-                        "status",
-                        "depositStatus",
-                        "totalAuthorizedAmountUsd",
-                        "depositAmountUsd",
-                        "depositCapturedAmountUsd",
-                        "depositExpiresAt",
-                        "isRead",
-                        "isDuplicateSuspect",
-                        "emailBounceStatus",
-                        "telegramStatus",
-                        "telegramLastSentAt",
-                        "version",
-                        "notes",
-                        "internalNotes",
-                        "privateNotes",
-                        "createdAt",
-                        "updatedAt",
-                        "suggestedEmail",
-                        "transferredFrom",
-                        "transferredTo",
-                        "payments",
-                        "depositJobs",
-                        "lastEmailSentAt",
-                        "lastTelegramSentAt",
-                        "branchTelegramChannelUnset",
-                        "emailLogs",
-                        "telegramLogs"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/reservations/duplicate-groups": {
-      "get": {
-        "summary": "Upcoming duplicate suspects grouped by shared email or phone (transitive)",
-        "tags": [
-          "admin-reservations"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "query",
-            "name": "branchIds",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "query",
-            "name": "branchId",
-            "required": false
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "key": {
-                            "type": "string"
-                          },
-                          "matchedEmails": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "matchedPhones": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "reservations": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "id": {
-                                  "type": "string",
-                                  "format": "uuid",
-                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                                },
-                                "reservationCode": {
-                                  "type": "string"
-                                },
-                                "branchId": {
-                                  "type": "string",
-                                  "format": "uuid",
-                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                                },
-                                "branchNameKo": {
-                                  "type": "string"
-                                },
-                                "reservedDate": {
-                                  "type": "string",
-                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-                                },
-                                "slotTime": {
-                                  "type": "string",
-                                  "pattern": "^\\d{2}:\\d{2}$"
-                                },
-                                "pax": {
-                                  "type": "integer",
-                                  "minimum": -9007199254740991,
-                                  "maximum": 9007199254740991
-                                },
-                                "guestName": {
-                                  "type": "string"
-                                },
-                                "guestEmail": {
-                                  "type": "string"
-                                },
-                                "guestPhone": {
-                                  "type": "string"
-                                },
-                                "guestCountryCode": {
-                                  "type": "string"
-                                },
-                                "status": {
-                                  "type": "string",
-                                  "enum": [
-                                    "CONFIRMED",
-                                    "NO_SHOW",
-                                    "CANCELLED"
-                                  ]
-                                },
-                                "depositStatus": {
-                                  "type": "string",
-                                  "enum": [
-                                    "NA",
-                                    "PENDING",
-                                    "AUTHORIZED",
-                                    "CAPTURED",
-                                    "VOIDED",
-                                    "EXPIRED",
-                                    "PARTIALLY_REFUNDED",
-                                    "REFUNDED",
-                                    "CAPTURE_DECLINED",
-                                    "TRANSFERRED",
-                                    "CARD_SAVED",
-                                    "AUTH_FAILED"
-                                  ]
-                                },
-                                "totalAuthorizedAmountUsd": {
-                                  "type": "number"
-                                },
-                                "depositAmountUsd": {
-                                  "type": "number"
-                                },
-                                "depositCapturedAmountUsd": {
-                                  "type": [
-                                    "number",
-                                    "null"
-                                  ]
-                                },
-                                "depositExpiresAt": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "isRead": {
-                                  "type": "boolean"
-                                },
-                                "isDuplicateSuspect": {
-                                  "type": "boolean"
-                                },
-                                "emailBounceStatus": {
-                                  "type": "string",
-                                  "enum": [
-                                    "NONE",
-                                    "BOUNCED",
-                                    "CORRECTED"
-                                  ]
-                                },
-                                "telegramStatus": {
-                                  "type": "string",
-                                  "enum": [
-                                    "PENDING",
-                                    "SENT",
-                                    "PARTIAL_FAILED",
-                                    "FAILED",
-                                    "SKIPPED"
-                                  ]
-                                },
-                                "telegramLastSentAt": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "version": {
-                                  "type": "integer",
-                                  "minimum": -9007199254740991,
-                                  "maximum": 9007199254740991
-                                },
-                                "notes": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "internalNotes": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "privateNotes": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "createdAt": {
-                                  "type": "string"
-                                },
-                                "updatedAt": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "id",
-                                "reservationCode",
-                                "branchId",
-                                "branchNameKo",
-                                "reservedDate",
-                                "slotTime",
-                                "pax",
-                                "guestName",
-                                "guestEmail",
-                                "guestPhone",
-                                "guestCountryCode",
-                                "status",
-                                "depositStatus",
-                                "totalAuthorizedAmountUsd",
-                                "depositAmountUsd",
-                                "depositCapturedAmountUsd",
-                                "depositExpiresAt",
-                                "isRead",
-                                "isDuplicateSuspect",
-                                "emailBounceStatus",
-                                "telegramStatus",
-                                "telegramLastSentAt",
-                                "version",
-                                "notes",
-                                "internalNotes",
-                                "privateNotes",
-                                "createdAt",
-                                "updatedAt"
-                              ],
-                              "additionalProperties": false
-                            }
-                          }
-                        },
-                        "required": [
-                          "key",
-                          "matchedEmails",
-                          "matchedPhones",
-                          "reservations"
-                        ],
-                        "additionalProperties": false
-                      }
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/reservations/{id}": {
-      "get": {
-        "summary": "Get full reservation detail for admin console",
-        "tags": [
-          "admin-reservations"
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "reservationCode": {
-                          "type": "string"
-                        },
-                        "branchId": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "branchNameKo": {
-                          "type": "string"
-                        },
-                        "reservedDate": {
-                          "type": "string",
-                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-                        },
-                        "slotTime": {
-                          "type": "string",
-                          "pattern": "^\\d{2}:\\d{2}$"
-                        },
-                        "pax": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
-                        },
-                        "guestName": {
-                          "type": "string"
-                        },
-                        "guestEmail": {
-                          "type": "string"
-                        },
-                        "guestPhone": {
-                          "type": "string"
-                        },
-                        "guestCountryCode": {
-                          "type": "string"
-                        },
-                        "status": {
+                        "displayStatus": {
                           "type": "string",
                           "enum": [
                             "CONFIRMED",
+                            "VISITED",
                             "NO_SHOW",
                             "CANCELLED"
                           ]
@@ -4757,6 +3987,816 @@
                         "guestPhone",
                         "guestCountryCode",
                         "status",
+                        "displayStatus",
+                        "depositStatus",
+                        "totalAuthorizedAmountUsd",
+                        "depositAmountUsd",
+                        "depositCapturedAmountUsd",
+                        "depositExpiresAt",
+                        "isRead",
+                        "isDuplicateSuspect",
+                        "emailBounceStatus",
+                        "telegramStatus",
+                        "telegramLastSentAt",
+                        "version",
+                        "notes",
+                        "internalNotes",
+                        "privateNotes",
+                        "createdAt",
+                        "updatedAt",
+                        "suggestedEmail",
+                        "transferredFrom",
+                        "transferredTo",
+                        "payments",
+                        "depositJobs",
+                        "lastEmailSentAt",
+                        "lastTelegramSentAt",
+                        "branchTelegramChannelUnset",
+                        "emailLogs",
+                        "telegramLogs"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/duplicate-groups": {
+      "get": {
+        "summary": "Upcoming duplicate suspects grouped by shared email or phone (transitive)",
+        "tags": [
+          "admin-reservations"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "branchIds",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "branchId",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "matchedEmails": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "matchedPhones": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "reservations": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "reservationCode": {
+                                  "type": "string"
+                                },
+                                "branchId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "branchNameKo": {
+                                  "type": "string"
+                                },
+                                "reservedDate": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                },
+                                "slotTime": {
+                                  "type": "string",
+                                  "pattern": "^\\d{2}:\\d{2}$"
+                                },
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "guestName": {
+                                  "type": "string"
+                                },
+                                "guestEmail": {
+                                  "type": "string"
+                                },
+                                "guestPhone": {
+                                  "type": "string"
+                                },
+                                "guestCountryCode": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "CONFIRMED",
+                                    "NO_SHOW",
+                                    "CANCELLED"
+                                  ]
+                                },
+                                "displayStatus": {
+                                  "type": "string",
+                                  "enum": [
+                                    "CONFIRMED",
+                                    "VISITED",
+                                    "NO_SHOW",
+                                    "CANCELLED"
+                                  ]
+                                },
+                                "depositStatus": {
+                                  "type": "string",
+                                  "enum": [
+                                    "NA",
+                                    "PENDING",
+                                    "AUTHORIZED",
+                                    "CAPTURED",
+                                    "VOIDED",
+                                    "EXPIRED",
+                                    "PARTIALLY_REFUNDED",
+                                    "REFUNDED",
+                                    "CAPTURE_DECLINED",
+                                    "TRANSFERRED",
+                                    "CARD_SAVED",
+                                    "AUTH_FAILED"
+                                  ]
+                                },
+                                "totalAuthorizedAmountUsd": {
+                                  "type": "number"
+                                },
+                                "depositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "depositCapturedAmountUsd": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "depositExpiresAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "isRead": {
+                                  "type": "boolean"
+                                },
+                                "isDuplicateSuspect": {
+                                  "type": "boolean"
+                                },
+                                "emailBounceStatus": {
+                                  "type": "string",
+                                  "enum": [
+                                    "NONE",
+                                    "BOUNCED",
+                                    "CORRECTED"
+                                  ]
+                                },
+                                "telegramStatus": {
+                                  "type": "string",
+                                  "enum": [
+                                    "PENDING",
+                                    "SENT",
+                                    "PARTIAL_FAILED",
+                                    "FAILED",
+                                    "SKIPPED"
+                                  ]
+                                },
+                                "telegramLastSentAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "version": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "notes": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "internalNotes": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "privateNotes": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "createdAt": {
+                                  "type": "string"
+                                },
+                                "updatedAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "reservationCode",
+                                "branchId",
+                                "branchNameKo",
+                                "reservedDate",
+                                "slotTime",
+                                "pax",
+                                "guestName",
+                                "guestEmail",
+                                "guestPhone",
+                                "guestCountryCode",
+                                "status",
+                                "displayStatus",
+                                "depositStatus",
+                                "totalAuthorizedAmountUsd",
+                                "depositAmountUsd",
+                                "depositCapturedAmountUsd",
+                                "depositExpiresAt",
+                                "isRead",
+                                "isDuplicateSuspect",
+                                "emailBounceStatus",
+                                "telegramStatus",
+                                "telegramLastSentAt",
+                                "version",
+                                "notes",
+                                "internalNotes",
+                                "privateNotes",
+                                "createdAt",
+                                "updatedAt"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "matchedEmails",
+                          "matchedPhones",
+                          "reservations"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reservations/{id}": {
+      "get": {
+        "summary": "Get full reservation detail for admin console",
+        "tags": [
+          "admin-reservations"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "reservationCode": {
+                          "type": "string"
+                        },
+                        "branchId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "branchNameKo": {
+                          "type": "string"
+                        },
+                        "reservedDate": {
+                          "type": "string",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                        },
+                        "slotTime": {
+                          "type": "string",
+                          "pattern": "^\\d{2}:\\d{2}$"
+                        },
+                        "pax": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "guestName": {
+                          "type": "string"
+                        },
+                        "guestEmail": {
+                          "type": "string"
+                        },
+                        "guestPhone": {
+                          "type": "string"
+                        },
+                        "guestCountryCode": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "CONFIRMED",
+                            "NO_SHOW",
+                            "CANCELLED"
+                          ]
+                        },
+                        "displayStatus": {
+                          "type": "string",
+                          "enum": [
+                            "CONFIRMED",
+                            "VISITED",
+                            "NO_SHOW",
+                            "CANCELLED"
+                          ]
+                        },
+                        "depositStatus": {
+                          "type": "string",
+                          "enum": [
+                            "NA",
+                            "PENDING",
+                            "AUTHORIZED",
+                            "CAPTURED",
+                            "VOIDED",
+                            "EXPIRED",
+                            "PARTIALLY_REFUNDED",
+                            "REFUNDED",
+                            "CAPTURE_DECLINED",
+                            "TRANSFERRED",
+                            "CARD_SAVED",
+                            "AUTH_FAILED"
+                          ]
+                        },
+                        "totalAuthorizedAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositCapturedAmountUsd": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "depositExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isRead": {
+                          "type": "boolean"
+                        },
+                        "isDuplicateSuspect": {
+                          "type": "boolean"
+                        },
+                        "emailBounceStatus": {
+                          "type": "string",
+                          "enum": [
+                            "NONE",
+                            "BOUNCED",
+                            "CORRECTED"
+                          ]
+                        },
+                        "telegramStatus": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "SENT",
+                            "PARTIAL_FAILED",
+                            "FAILED",
+                            "SKIPPED"
+                          ]
+                        },
+                        "telegramLastSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "notes": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "internalNotes": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "privateNotes": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        },
+                        "suggestedEmail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "transferredFrom": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "reservationCode": {
+                                  "type": "string"
+                                },
+                                "branchId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "branchNameKo": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "reservationCode",
+                                "branchId",
+                                "branchNameKo"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "transferredTo": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "reservationCode": {
+                                  "type": "string"
+                                },
+                                "branchId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "branchNameKo": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "reservationCode",
+                                "branchId",
+                                "branchNameKo"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "payments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          }
+                        },
+                        "depositJobs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "paymentId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "jobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYPAL_VOID",
+                                  "PAYPAL_CAPTURE",
+                                  "PAYPAL_REFUND"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING",
+                                  "RUNNING",
+                                  "DONE",
+                                  "DEAD"
+                                ]
+                              },
+                              "attempts": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAttemptAt": {
+                                "type": "string"
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "paymentId",
+                              "jobType",
+                              "status",
+                              "attempts",
+                              "nextAttemptAt",
+                              "lastError",
+                              "createdAt",
+                              "updatedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "lastEmailSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastTelegramSentAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "branchTelegramChannelUnset": {
+                          "type": "boolean"
+                        },
+                        "emailLogs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "templateId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "systemTemplateCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recipientEmail": {
+                                "type": "string"
+                              },
+                              "subject": {
+                                "type": "string"
+                              },
+                              "provider": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "providerMessageId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "QUEUED",
+                                  "SENT",
+                                  "DELIVERED",
+                                  "BOUNCED",
+                                  "FAILED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bouncedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "templateId",
+                              "systemTemplateCode",
+                              "status",
+                              "sentAt",
+                              "bouncedAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "telegramLogs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "targetType": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ",
+                                  "ALERT"
+                                ]
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SENT",
+                                  "FAILED",
+                                  "SKIPPED"
+                                ]
+                              },
+                              "errorMessage": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "sentAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "targetType",
+                              "eventType",
+                              "status",
+                              "errorMessage",
+                              "sentAt",
+                              "createdAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "reservationCode",
+                        "branchId",
+                        "branchNameKo",
+                        "reservedDate",
+                        "slotTime",
+                        "pax",
+                        "guestName",
+                        "guestEmail",
+                        "guestPhone",
+                        "guestCountryCode",
+                        "status",
+                        "displayStatus",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
@@ -4957,6 +4997,15 @@
                             "CANCELLED"
                           ]
                         },
+                        "displayStatus": {
+                          "type": "string",
+                          "enum": [
+                            "CONFIRMED",
+                            "VISITED",
+                            "NO_SHOW",
+                            "CANCELLED"
+                          ]
+                        },
                         "depositStatus": {
                           "type": "string",
                           "enum": [
@@ -5369,6 +5418,7 @@
                         "guestPhone",
                         "guestCountryCode",
                         "status",
+                        "displayStatus",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
@@ -5595,6 +5645,15 @@
                           "type": "string",
                           "enum": [
                             "CONFIRMED",
+                            "NO_SHOW",
+                            "CANCELLED"
+                          ]
+                        },
+                        "displayStatus": {
+                          "type": "string",
+                          "enum": [
+                            "CONFIRMED",
+                            "VISITED",
                             "NO_SHOW",
                             "CANCELLED"
                           ]
@@ -6018,6 +6077,7 @@
                         "guestPhone",
                         "guestCountryCode",
                         "status",
+                        "displayStatus",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
@@ -6182,6 +6242,15 @@
                           "type": "string",
                           "enum": [
                             "CONFIRMED",
+                            "NO_SHOW",
+                            "CANCELLED"
+                          ]
+                        },
+                        "displayStatus": {
+                          "type": "string",
+                          "enum": [
+                            "CONFIRMED",
+                            "VISITED",
                             "NO_SHOW",
                             "CANCELLED"
                           ]
@@ -6598,6 +6667,7 @@
                         "guestPhone",
                         "guestCountryCode",
                         "status",
+                        "displayStatus",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
