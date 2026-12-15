@@ -21,7 +21,9 @@ import {
   reservations,
   telegramChannels,
   telegramLogs,
+  webhookEvents,
 } from '../../infra/db/schema/index.js';
+import { AuthorizationNotHeldError } from '../../ports/payment.port.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { processOutboxBatch } from '../notifications/outbox.js';
 import { createPayPalOutboxHandler } from './outbox-handler.js';
@@ -345,5 +347,155 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
       expect(await pay(payment.id)).toMatchObject({ status: 'REFUNDED', refundedAmount: '100.00' });
       expect((await res(reservation.id)).depositStatus).toBe('REFUNDED');
     });
+  });
+
+  it('a webhook whose processing threw is processed again on the provider retry, then is a duplicate', async () => {
+    const { payment } = await seed({
+      status: 'EXPIRED',
+      depositStatus: 'EXPIRED',
+      payment: { authorizationId: null, status: 'EXPIRED' },
+    });
+    const body = {
+      id: `WH-RETRY-${randomUUID()}`,
+      event_type: 'PAYMENT.AUTHORIZATION.CREATED',
+      resource: { id: 'AUTH-RETRY-1', supplementary_data: { related_ids: { order_id: payment.orderId } } },
+    };
+    const send = () => app.inject({ method: 'POST', url: '/api/v1/webhooks/paypal', payload: body });
+    // First transaction is the event lock, the second (the late-hold void) fails once.
+    const original = db.transaction.bind(db);
+    const spy = vi
+      .spyOn(db, 'transaction')
+      .mockImplementationOnce((fn, cfg) => original(fn, cfg))
+      .mockImplementationOnce(() => Promise.reject(new Error('db blip')));
+    const failed = await send();
+    spy.mockRestore();
+    expect(failed.statusCode).toBe(500);
+    const [stuck] = await db.select().from(webhookEvents).where(eq(webhookEvents.externalEventId, body.id));
+    expect(stuck!.status).toBe('RECEIVED');
+
+    const retried = await send();
+    expect(retried.json()).toMatchObject({ duplicate: false, processed: true });
+    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    const [done] = await db.select().from(webhookEvents).where(eq(webhookEvents.externalEventId, body.id));
+    expect(done!.status).toBe('PROCESSED');
+    expect((await send()).json()).toMatchObject({ duplicate: true, processed: false });
+  });
+
+  it('two deliveries of the same event at once: processed once', async () => {
+    const { payment } = await seed({
+      status: 'EXPIRED',
+      depositStatus: 'EXPIRED',
+      payment: { authorizationId: null, status: 'EXPIRED' },
+    });
+    const body = {
+      id: `WH-RACE-${randomUUID()}`,
+      event_type: 'PAYMENT.AUTHORIZATION.CREATED',
+      resource: { id: 'AUTH-RACE-1', supplementary_data: { related_ids: { order_id: payment.orderId } } },
+    };
+    const results = await Promise.all(
+      [1, 2].map(() => app.inject({ method: 'POST', url: '/api/v1/webhooks/paypal', payload: body })),
+    );
+    expect(results.map((r) => r.json().duplicate).sort()).toEqual([false, true]);
+    expect(await audit('PAYMENT_LATE_AUTH_VOIDED', payment.id)).toHaveLength(1);
+  });
+
+  it('AUTHORIZATION.CREATED for a FAILED re-authorization order voids the hold', async () => {
+    const { payment } = await seed({
+      payment: { authorizationId: null, status: 'FAILED', paymentKind: 'INCREMENTAL' },
+    });
+    const r = await webhook('PAYMENT.AUTHORIZATION.CREATED', {
+      id: 'AUTH-FAILED-1',
+      supplementary_data: { related_ids: { order_id: payment.orderId } },
+    });
+    expect(r.json()).toMatchObject({ processed: true });
+    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    expect(paypal.voidedIds).toContain('AUTH-FAILED-1');
+  });
+
+  it('Stripe approval after the payment window: the hold Stripe.js already placed is released', async () => {
+    const { reservation, payment } = await seed({
+      status: 'EXPIRED',
+      depositStatus: 'EXPIRED',
+      payment: { provider: 'stripe', orderId: `pi_late_${seq + 1}`, authorizationId: null, status: 'CREATED' },
+    });
+    const r = await app.inject({
+      method: 'POST',
+      url: `/api/v1/public/reservations/${reservation.reservationCode}/paypal/authorize`,
+      headers: { 'idempotency-key': randomUUID() },
+      payload: { orderId: payment.orderId },
+    });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error.code).toBe('PAYMENT_TTL_EXPIRED');
+    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    expect(paypal.voidedIds).toContain(payment.orderId);
+    expect(await audit('PAYMENT_LATE_AUTH_VOIDED', payment.id)).toHaveLength(1);
+    // The webhook for the same hold arriving later does not void it twice.
+    const late = await webhook('PAYMENT.AUTHORIZATION.CREATED', {
+      id: payment.orderId,
+      supplementary_data: { related_ids: { order_id: payment.orderId } },
+    });
+    expect(late.json()).toMatchObject({ processed: false });
+  });
+
+  it('PayPal authorization not CREATED (PENDING): not confirmed, 422, and an alert', async () => {
+    const { reservation, payment } = await seed({
+      status: 'PENDING_PAYMENT',
+      depositStatus: 'PENDING',
+      payment: {
+        authorizationId: null,
+        status: 'CREATED',
+        pendingExpiresAt: new Date(clock.now().getTime() + 5 * 60_000),
+      },
+    });
+    paypal.failNext = new AuthorizationNotHeldError('AUTH-PENDING-1', 'PENDING');
+    const r = await app.inject({
+      method: 'POST',
+      url: `/api/v1/public/reservations/${reservation.reservationCode}/paypal/authorize`,
+      headers: { 'idempotency-key': randomUUID() },
+      payload: { orderId: payment.orderId },
+    });
+    expect(r.statusCode).toBe(422);
+    expect(r.json().error.code).toBe('PAYMENT_AUTHORIZATION_FAILED');
+    expect((await res(reservation.id)).status).toBe('PENDING_PAYMENT');
+    expect((await pay(payment.id)).status).toBe('CREATED');
+    const alerts = await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'PAYMENT_AUTH_NOT_HELD'));
+    expect(alerts).toHaveLength(1);
+  });
+
+  it('prod boot with PAYMENT_TEST_EMAILS: boots (live $2 test) but sends one ALERT telegram', async () => {
+    const telegram = new FakeTelegramAdapter();
+    const prodApp = await buildApp({
+      env: loadEnv({
+        ...fixtureEnvSource,
+        NODE_ENV: 'test',
+        APP_ENV: 'prod',
+        PAYPAL_ENV: 'live',
+        PAYPAL_CLIENT_ID: 'c', PAYPAL_CLIENT_SECRET: 'cs', PAYPAL_WEBHOOK_ID: 'w',
+        EMAIL_API_KEY: 'k', EMAIL_WEBHOOK_SECRET: 's', TELEGRAM_BOT_TOKEN: 't', TURNSTILE_SECRET_KEY: 'ts',
+        PAYMENT_TEST_EMAILS: 'owner@example.com',
+      }),
+      db,
+      checkDb: async () => true,
+      enableScheduler: false,
+      adapters: {
+        clock,
+        botProtection: new BypassBotProtectionAdapter(),
+        oauth: new FakeOAuthAdapter(),
+        email: new FakeEmailAdapter(),
+        telegram,
+        payment: paypal,
+      },
+      logger: false,
+    });
+    try {
+      await vi.waitFor(async () => {
+        const logs = await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'PAYMENT_TEST_EMAILS_IN_PROD'));
+        expect(logs).toHaveLength(1);
+      });
+      expect(telegram.sent.at(-1)!.text).toContain('PAYMENT_TEST_EMAILS');
+      expect(telegram.sent.at(-1)!.text).not.toContain('owner@example.com');
+    } finally {
+      await prodApp.close();
+    }
   });
 });

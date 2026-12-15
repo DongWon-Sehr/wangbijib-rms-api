@@ -273,6 +273,21 @@ export async function patchManageReservation(
           : dateReauth
             ? 'DATE_EXPIRY'
             : null;
+    // A deposit paid on the old Squarespace site is not a hold here: a change that needs a new authorization would
+    // charge a second full deposit, so the guest is sent to the restaurant instead (reservation-api.md 4.6).
+    if (reauthorizationReason) {
+      const [legacy] = await tx
+        .select({ id: reservationPayments.id })
+        .from(reservationPayments)
+        .where(and(eq(reservationPayments.reservationId, r.id), eq(reservationPayments.provider, 'legacy_squarespace')))
+        .limit(1);
+      if (legacy) {
+        throw new ConflictError(
+          'LEGACY_CHANGE_CONTACT_STORE',
+          'This reservation was booked on our previous website. Please contact the restaurant to change the party size or date.',
+        );
+      }
+    }
     if (reauthorizationReason && emailChanged) {
       throw new ValidationError(
         'Please change your email separately from changes that require a new deposit authorization.',

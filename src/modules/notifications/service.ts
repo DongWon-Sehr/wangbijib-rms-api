@@ -13,6 +13,7 @@ import {
   telegramLogs,
   webhookEvents,
   type TelegramTargetType,
+  type WebhookProvider,
 } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import {
@@ -821,6 +822,42 @@ export async function sendManualTemplateEmail(
   };
 }
 
+// Every provider webhook (PayPal, Stripe, Brevo) runs through here: the event row is stored, then processed under its
+// row lock. An event whose earlier attempt threw is still RECEIVED, so the provider's retry processes it again (the
+// handler returned 500); a concurrent delivery of the same event waits for the lock and then sees it finished.
+export async function processWebhookEventOnce(
+  db: Db,
+  event: { provider: WebhookProvider; externalEventId: string; eventType: string; payload: Record<string, unknown> },
+  now: () => Date,
+  process: () => Promise<boolean>,
+): Promise<{ duplicate: boolean; processed: boolean }> {
+  await db
+    .insert(webhookEvents)
+    .values({
+      provider: event.provider,
+      externalEventId: event.externalEventId,
+      eventType: event.eventType,
+      payloadJson: event.payload,
+      status: 'RECEIVED',
+    })
+    .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.externalEventId] });
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: webhookEvents.id, status: webhookEvents.status })
+      .from(webhookEvents)
+      .where(and(eq(webhookEvents.provider, event.provider), eq(webhookEvents.externalEventId, event.externalEventId)))
+      .for('update');
+    if (!row || row.status !== 'RECEIVED') return { duplicate: true, processed: false };
+    // The work itself runs on other pooled connections (it has its own transactions); only the lock lives in tx.
+    const processed = await process();
+    await tx
+      .update(webhookEvents)
+      .set({ status: processed ? 'PROCESSED' : 'IGNORED', processedAt: now() })
+      .where(eq(webhookEvents.id, row.id));
+    return { duplicate: false, processed };
+  });
+}
+
 export async function handleBrevoWebhook(
   db: Db,
   secretHeader: string | undefined,
@@ -839,24 +876,22 @@ export async function handleBrevoWebhook(
     payload.id ?? `${eventType}:${messageId ?? email ?? 'unknown'}:${payload.ts_event ?? payload.date ?? ''}`,
   );
 
-  // Idempotent insert into webhook_events
-  const inserted = await db
-    .insert(webhookEvents)
-    .values({
-      provider: 'brevo',
-      externalEventId,
-      eventType,
-      payloadJson: payload,
-      status: 'RECEIVED',
-    })
-    .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.externalEventId] })
-    .returning({ id: webhookEvents.id });
+  return processWebhookEventOnce(
+    db,
+    { provider: 'brevo', externalEventId, eventType, payload },
+    () => outboxDeps.clock.now(),
+    () => applyBrevoEvent(db, eventType, messageId, email, payload, outboxDeps),
+  );
+}
 
-  if (!inserted.length) {
-    return { duplicate: true, processed: false };
-  }
-
-  const webhookId = inserted[0]!.id;
+async function applyBrevoEvent(
+  db: Db,
+  eventType: string,
+  messageId: string | null,
+  email: string | null,
+  payload: Record<string, unknown>,
+  outboxDeps: OutboxDeps,
+): Promise<boolean> {
   const now = outboxDeps.clock.now();
 
   const bounceEvents = new Set(['hard_bounce', 'soft_bounce', 'blocked', 'invalid_email']);
@@ -932,12 +967,7 @@ export async function handleBrevoWebhook(
     }
   }
 
-  await db
-    .update(webhookEvents)
-    .set({ status: matchedLog ? 'PROCESSED' : 'IGNORED', processedAt: now })
-    .where(eq(webhookEvents.id, webhookId));
-
-  return { duplicate: false, processed: Boolean(matchedLog) };
+  return Boolean(matchedLog);
 }
 
 // Captured total for the "부분 승인 ($X 중 $Y)" telegram label; only looked up once a capture happened.

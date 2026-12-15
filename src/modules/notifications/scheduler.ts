@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../../infra/db/client.js';
+import { safeErrorLog } from '../../infra/logger/safe-error.js';
 
 export interface ScheduledJob {
   name: string;
@@ -26,7 +27,9 @@ export class BatchScheduler {
       if (this.stopped) return;
       // One job at a time: each holds a pooled connection for its lock and needs another to work, so as many
       // jobs as the pool has connections starting together (all of them do at boot) would wait on each other forever.
-      const p = (this.queue = this.queue.then(() => this.runWithLeaderLock(job))).finally(() => {
+      // A tick still queued at stop() is skipped; the one already running finishes before stop() resolves.
+      const next = this.queue.then(() => (this.stopped ? false : this.runWithLeaderLock(job)));
+      const p = (this.queue = next).finally(() => {
         this.inFlight.delete(p);
       });
       this.inFlight.add(p);
@@ -36,6 +39,13 @@ export class BatchScheduler {
     const timer = setInterval(tick, job.intervalMs);
     timer.unref();
     this.timers.push(timer);
+  }
+
+  // Runs a job now, outside its interval (same lock); stop() waits for it like a tick.
+  runNow(job: ScheduledJob): void {
+    if (this.stopped) return;
+    const p = this.runWithLeaderLock(job).finally(() => this.inFlight.delete(p));
+    this.inFlight.add(p);
   }
 
   // Transaction-scoped lock: acquired and released on the same connection that the transaction
@@ -51,7 +61,7 @@ export class BatchScheduler {
         return true;
       });
     } catch (err) {
-      this.logger?.error({ job: job.name, err }, 'scheduled job error');
+      this.logger?.error({ job: job.name, err: safeErrorLog(err) }, 'scheduled job error');
       await Promise.resolve(this.onJobError?.(job.name, err)).catch(() => undefined);
       return false;
     }

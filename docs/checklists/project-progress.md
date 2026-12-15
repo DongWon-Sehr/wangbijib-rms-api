@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.57  
-**최근작성일:** 2026.12.16 01:41:43
+**버전:** Draft 0.58  
+**최근작성일:** 2026.12.16 01:44:15
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -48,7 +48,11 @@
 | 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | 코드 완료. Fake 실스택 QA 통과, dev Sandbox 실카드 가승인·콘솔 50% 부분 승인(`WBJ-ETNSQ4`)·Webhook 수신 확인(2026.12.05). 직원용 보증금 표기: 가승인 / 부분 승인 / 승인 / 가승인 취소 / 승인 거절, 수동 환불 후 부분 환불 / 전액 환불. 남음: Sandbox [해제] Void·수동 환불 확인(5절) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | 🔄 | 🔄 | 3개 레포 첫 운영 배포 완료(2026.12.07, api #76 · booking #37 · console #48), 두 번째 릴리스 api #78 · console #50. api 호스트 스크립트·레거시 이관(CLI·콘솔 업로드) 작성 완료 — 남음: prod 서버 타이머 설치·R2 실업로드, 실제 CSV 이관, 운영 도메인 전환(Elfsight 교체) |
-| 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-22, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
+| 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-24, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
+
+**최근 작업 (2026.12.16)**
+
+- 🔄 오픈 전 점검 수정 (api 0.14.0, 로컬 작업 — PR 전): 레거시(Squarespace) 보증금 예약의 재가승인 필요 변경 차단(`409 LEGACY_CHANGE_CONTACT_STORE`), 처리 중 실패한 웹훅의 재전송 재처리(PayPal·Stripe·Brevo), 만료 후 도착한 Stripe 홀드 즉시 해제, 재가승인 일시 오류 시 `FAILED` 대신 `CREATED` 유지 + 지연 승인 안전망에 `FAILED` 포함, PayPal·Stripe·Brevo 호출 15초 제한·outbox 작업별 점유 갱신, DB 오류의 고객 정보가 로그·경보·`last_error` 로 나가지 않게 함(S-23), 운영 부팅 가드(`PAYPAL_ENV=live`·Turnstile·Stripe 라이브 키·웹훅 비밀값, `PAYMENT_TEST_EMAILS` 는 경보만), PayPal 가승인 `PENDING` 은 확정하지 않음, `PAYMENT_TEST_DEPOSIT_USD` 정수만, 저장 카드 가승인이 제공사 오류로 무료 취소 기한까지 실패하면 재시도 중단·직원 경보, 관리자 라우트 지점 범위 재점검(S-24, 누락 없음)
 
 **최근 작업 (2026.12.08)**
 

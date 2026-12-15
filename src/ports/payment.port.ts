@@ -1,9 +1,26 @@
+import { ExternalProviderError } from './email.port.js';
+
 export interface CreateOrderResult {
   orderId: string;
   approvalUrl: string | null;
   /** Stripe only: handed to the browser to confirm the card, never stored. */
   clientSecret?: string;
   raw?: Record<string, unknown>;
+}
+
+/**
+ * The provider authorized the order but did not place a hold (PayPal authorization status PENDING, DENIED, ...).
+ * Permanent for this call: the reservation is not confirmed. A PENDING one that completes later arrives as a late
+ * PAYMENT.AUTHORIZATION.CREATED webhook and is voided like any late hold.
+ */
+export class AuthorizationNotHeldError extends ExternalProviderError {
+  constructor(
+    readonly authorizationId: string,
+    readonly status: string,
+  ) {
+    super(`Authorization ${authorizationId} is ${status}, not CREATED`, 422, true);
+    this.name = 'AuthorizationNotHeldError';
+  }
 }
 
 export interface AuthorizeOrderResult {

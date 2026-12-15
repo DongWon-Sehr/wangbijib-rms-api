@@ -47,6 +47,8 @@ services:
   api-dev:
     image: ghcr.io/dongwon-sehr/wangbijib-rms-api:${API_DEV_TAG}
     restart: unless-stopped
+    # SIGTERM → finish the running batch job, close the DB (infrastructure.md). Docker's 10s default can cut it.
+    stop_grace_period: 30s
     env_file: .env
     environment:
       TZ: Asia/Seoul

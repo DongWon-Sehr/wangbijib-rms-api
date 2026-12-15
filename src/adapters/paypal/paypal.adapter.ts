@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { ExternalProviderError } from '../../ports/email.port.js';
-import type {
-  AuthorizeOrderResult,
-  CaptureAuthorizationResult,
-  CreateOrderResult,
-  PaymentProviderPort,
-  RefundCaptureResult,
+import { ExternalProviderError, PROVIDER_TIMEOUT_MS } from '../../ports/email.port.js';
+import {
+  AuthorizationNotHeldError,
+  type AuthorizeOrderResult,
+  type CaptureAuthorizationResult,
+  type CreateOrderResult,
+  type PaymentProviderPort,
+  type RefundCaptureResult,
 } from '../../ports/payment.port.js';
 
 export class PayPalPaymentAdapter implements PaymentProviderPort {
@@ -33,6 +34,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
         'content-type': 'application/x-www-form-urlencoded',
       },
       body: 'grant_type=client_credentials',
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
     if (!res.ok) {
       throw new ExternalProviderError(`PayPal OAuth failed (${res.status})`, res.status, false);
@@ -68,6 +70,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
         ...(prefer ? { prefer } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
 
     if (res.status === 204) return {} as T;
@@ -134,6 +137,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
       payments?: {
         authorizations?: Array<{
           id: string;
+          status?: string;
           amount: { value: string; currency_code: string };
           expiration_time?: string;
         }>;
@@ -143,6 +147,8 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     if (!auth) {
       throw new ExternalProviderError('PayPal authorize response missing authorization', 502, false);
     }
+    // Only CREATED is a hold the deposit flow can rely on (PENDING is under PayPal review, DENIED holds nothing).
+    if (auth.status && auth.status !== 'CREATED') throw new AuthorizationNotHeldError(auth.id, auth.status);
     // Card payments carry the masked card; a PayPal-wallet payment has none.
     const card = (data.payment_source as { card?: { brand?: string; last_digits?: string } } | undefined)?.card;
     return {

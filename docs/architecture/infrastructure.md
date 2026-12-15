@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.55
-**최근작성일:** 2026.12.15 13:36:03
+**버전:** Draft 0.56
+**최근작성일:** 2026.12.16 01:44:15
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -237,6 +237,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 
 - **공통 운영 규칙:**
   - 모든 상시 컨테이너에 `restart: unless-stopped` 적용.
+  - `api-prod`·`api-dev` 는 `stop_grace_period: 30s` (Docker 기본 10초). 배포·재시작의 `SIGTERM` 뒤 SSE 스트림 종료 → 실행 중인 배치 잡 완료 → DB 종료 순으로 끝내며, 30초가 지나면 `SIGKILL` 로 잡이 중간에 끊긴다([backend-architecture.md](./backend-architecture.md) 6.1절).
   - **타임존 정책:** PostgreSQL 컨테이너(`postgres-prod`, `postgres-dev`)는 `TIMESTAMPTZ` 일관성과 로그·백업 기준 통일을 위해 **`TZ: UTC`를 권장** 한다. 애플리케이션(`api-prod`, `api-dev`)은 모든 비즈니스 날짜·마감 계산 시 명시적으로 `Asia/Seoul`(KST)을 적용한다.
   - **구조화 로그 및 로테이션:** API는 Fastify 내장 **Pino JSON 구조화 로깅** 을 출력하며 고객 이메일·전화번호·이름·세션 쿠키·관리 토큰 등 **PII 자동 레닥션** 을 적용한다. Docker Compose에는 YAML 앵커(`x-logging: &logging`)로 전 컨테이너 로그 로테이션(`json-file`, `max-size: "10m"`, `max-file: "5"`)을 강제해 디스크 고갈을 방지한다.
   - **Webhook 서명 검증:** PayPal Webhook(`POST /api/v1/webhooks/paypal`) 및 Brevo 바운스 Webhook(`POST /api/v1/webhooks/brevo`)은 원문 바디 서명 검증과 `webhook_events` 멱등성 테이블을 필수로 통과한다.
@@ -268,6 +269,8 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - **텔레그램:** `APP_ENV=dev` 또는 `local`에서는 `DevGuardTelegramAdapter`가 모든 지점·본사(예약·알림) Chat ID를 무시하고 **`TELEGRAM_CHAT_ID_TEST`로 강제 리다이렉트** 하고 메시지 앞에 `[DEV]`(`dev` 서버)·`[LOCAL]`(로컬 실행) 접두어를 붙인다(미설정 시 발송 생략 — `telegram_logs.status = 'SKIPPED'`, 원래 대상 chat 폴백 없음 · 운영 채널 발송 원천 차단).
 - **이메일(Brevo):** `dev`/`local`에서는 `DevGuardEmailAdapter`가 `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 Dry-Run(로그·`email_logs` 기록만), `false`이면 제목에 `[DEV]` 접두사를 붙여 실제 발송한다(수신자 허용 목록은 두지 않음 — PR #24 결정, 실발송 점검 시에만 `false`로 잠시 전환).
 - **PayPal:** `APP_ENV !== 'prod'`에서 `PAYPAL_ENV=live`가 감지되면 서버 부팅 시 즉시 Fail-Fast 종료한다.
+- **운영 부팅 가드 (v0.14.0):** `APP_ENV=prod` 는 `PAYPAL_ENV=live`, `TURNSTILE_SECRET_KEY` 설정, (Stripe 를 쓰면) 라이브 `STRIPE_SECRET_KEY`(`sk_live_`·`rk_live_`) + `STRIPE_WEBHOOK_SECRET` 이 없으면 부팅하지 않는다. `PAYMENT_TEST_EMAILS` 가 비어 있지 않으면 부팅은 하되 `ERROR` 로그와 알림 채널 텔레그램(`PAYMENT_TEST_EMAILS_IN_PROD`)을 보낸다 — 오픈 전 실결제 테스트 뒤 비우고 재시작. 자세한 목록은 [backend-architecture.md](./backend-architecture.md) 2.3절.
+- **외부 호출 시간 제한 (v0.14.0):** PayPal·Stripe·Brevo 호출은 15초, 텔레그램은 5초에서 끊고 일시 오류로 재시도한다. outbox 작업 점유(120초)는 배치가 작업을 하나씩 실행하기 직전마다 다시 잡아(아직 자기 점유일 때만), 느린 배치의 뒤 작업이 다른 배치와 두 번 실행되지 않는다.
 
 #### 운영·배포 필수 환경변수 (`.env.example` 템플릿 동기화 기준)
 

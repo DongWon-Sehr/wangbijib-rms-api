@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.32
-**최근작성일:** 2026.12.16 01:41:43
+**버전:** Draft 0.33
+**최근작성일:** 2026.12.16 01:44:15
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -244,6 +244,7 @@
 |---|---|
 | **`APP_SECRET` 및 `TRUST_PROXY`** | - `APP_SECRET`: 최소 32바이트 이상 암호학적 랜덤 키 (쿠키/OAuth `state` 서명 및 예약 세션 토큰(`X-Booking-Session`) HMAC 서명용, `prod`/`dev` 분리). 미설정 시 부팅 실패.<br>- `TRUST_PROXY`: Caddy 리버스 프록시 뒤인 서버(`prod`/`dev`)는 `true`, 로컬은 `false`로 명시적으로 설정하여 클라이언트의 `X-Forwarded-For` 헤더 스푸핑 및 Rate Limit 우회를 차단 |
 | **Pino 구조화 로그 PII 레닥션** | `pino` 로거의 `redact` 옵션으로 다음 경로(camelCase·snake_case 모두)를: `req.headers.authorization`, `req.headers.cookie`, `req.headers["x-booking-session"]`, `res.headers["set-cookie"]`, `*.guestEmail`, `*.guest_email`, `*.guestPhone`, `*.guest_phone`, `*.guestName`, `*.guest_name`, `*.email`, `*.phone`, `*.manageToken`, `*.manage_token`, `*.turnstileToken`, `*.turnstile_token`, `*.token`, `*.password`, `*.secret`, `*.apiKey`, `*.api_key` — 자동 `[REDACTED]` 처리하여 평문 PII·토큰이 컨테이너 로그 파일에 남지 않도록 강제. 요청 로그의 `req.url`에 들어 있는 관리 토큰(`/public/manage/:token/...`)도 직렬화 시 `[REDACTED]`로 치환한다 |
+| **DB 오류 메시지 PII 차단 (v0.14.0)** | 실패한 쿼리 오류(Drizzle `DrizzleQueryError`)는 메시지에 SQL 과 바인딩 값(고객 이름·이메일·전화번호)을, `params` 필드에 같은 값을 담는다. 오류를 밖으로 내보내는 모든 곳 — 500 오류 로그·배치 오류 로그·outbox 즉시 처리 오류 로그(`safeErrorLog`), 배치 실패 텔레그램 경보·outbox `last_error`·메일/텔레그램 로그 오류(`safeErrorText`, `src/infra/logger/safe-error.ts`) — 는 이 오류를 `Database query failed (<Postgres 코드>: <Postgres 메시지>)` 로만 바꿔 기록한다(Postgres `detail` 도 제외, 값이 담길 수 있어서). 그 밖의 오류는 메시지·원인 코드·스택을 그대로 둔다 |
 | **실카드 테스트 보증금 오버라이드 (`PAYMENT_TEST_EMAILS`)** | 목록의 게스트 이메일로 9인 이상 예약 시 보증금이 `PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`)로 낮아진다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 2.1.1절). 게스트 이메일은 검증하지 않으므로 값이 설정된 동안에는 목록의 이메일을 아는 누구나 테스트 금액으로 예약할 수 있다. 운영 실결제 검증 시간에만 설정하고 그 외에는 **반드시 빈 값** 으로 둔다. 값이 있으면 부팅 시 `WARN`(이메일 수만, 주소는 기록하지 않음)을 남긴다 |
 | **운영 `/openapi.json` 차단** | `APP_ENV === 'prod'` 환경에서는 `/openapi.json` 및 OpenAPI 문서 UI 라우트를 등록하지 않음(`404 NOT_FOUND`)으로써 내부 API 스키마 노출을 차단. (`local`·`dev` 환경에서만 계약 생성·검증용으로 활성화) |
 | **개발용 로그인 (`DEV_LOGIN_ENABLED`)** | `POST /admin/auth/dev-login`(OAuth 없는 QA/E2E 로그인)은 `APP_ENV = local`이면서 `DEV_LOGIN_ENABLED = true`일 때만 라우트를 등록한다. `local` 외 환경에서 `true`면 부팅 실패. |
