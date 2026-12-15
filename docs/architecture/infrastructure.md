@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.53
-**최근작성일:** 2026.12.14 14:23:59
+**버전:** Draft 0.54
+**최근작성일:** 2026.12.15 10:28:58
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -402,6 +402,8 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
   - 구버전 컨테이너 교체 완료 및 안정화 확인 후 후속 배포에서 **Contract(구 컬럼 제거, `NOT NULL` 제약 강화)** 를 수행한다. 이로써 배포 실패 시 이전 이미지 태그로 즉시 롤백해도 스키마 호환성이 유지된다.
 - **롤백 정책 (`wangbijib-rms-api`):** 배포 전 현재 실행 중인 이미지 태그를 기록하고, `/health` 검증 실패 시 `API_PROD_TAG=<이전 태그> docker compose up -d api-prod`로 즉시 롤백한다. (`api-dev`와 `api-prod`는 서로 다른 VM에서 실행되므로 상호 영향 없이 개별 배포·롤백 가능)
 - **ARM 네이티브 빌드:** Public 레포지토리이므로 GitHub Actions 무료 `ubuntu-24.04-arm` 러너를 사용해 QEMU 에뮬레이션 없이 `linux/arm64` 이미지를 빠르게 빌드한다.
+- **Node 런타임 고정 (v0.9.2):** API 이미지는 정확한 버전 태그 `node:22.24.0-alpine3.25`(`Dockerfile` 빌드·실행 단계 모두)를 쓰고, CI `setup-node` 는 `.nvmrc`(`22.24.0`)를 읽어 같은 버전으로 테스트한다(`package.json` `engines` 는 `>=22 <23` 범위 유지). 떠 있는 태그(`node:22-alpine`)는 다시 빌드할 때마다 Node·Alpine이 말없이 바뀔 수 있어 쓰지 않는다. 버전은 보안 릴리스 등 필요할 때 의도적으로, 별도 PR로 `Dockerfile`·`.nvmrc` 를 함께 올리고 Node 릴리스 노트를 확인한다.
+- **외부 API 연결 (v0.9.2):** 컨테이너에는 IPv6 경로가 없고, 운영 VM에서 유럽(`api.telegram.org`)까지 TCP 연결이 약 250ms 걸린다. 서버는 시작 시 Node happy eyeballs 주소당 연결 대기를 250ms에서 2.5초로 늘린다(장애 기록·텔레그램 재시도 규칙은 [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 3.1절).
 - **시크릿 및 배포 권한 분리:** GitHub Environments(`dev`, `prod`)에서 배포 대상 VM(Tailscale 호스트명)·서비스(`api-dev` vs `api-prod`)·Tailscale 태그(`tag:ci-dev`→`tag:dev-vm`, `tag:ci-prod`→`tag:prod-vm`만 ACL 허용) 및 SSH 배포 키를 분리해 `dev` 워크플로우가 `prod` VM에 접속할 수 없도록 제한한다.
 
 ### 7.2 모니터링 및 알림

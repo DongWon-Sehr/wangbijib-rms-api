@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadEnv } from '../config/env.js';
 import { fixtureEnvSource } from '../config/fixture-env.js';
+import { providerErrorText } from '../modules/notifications/outbox.js';
 import { ExternalProviderError } from '../ports/email.port.js';
 import { BrevoEmailAdapter, DevGuardEmailAdapter, FakeEmailAdapter } from './email/brevo.adapter.js';
 import { createAdapters } from './index.js';
@@ -283,6 +284,32 @@ describe('TelegramBotAdapter (mocked fetch)', () => {
     expect(e403.message).toContain('bot was kicked');
     expect(await providerError(tg.sendMessage({ chatId: '1', text: 'x' }))).toMatchObject({ permanent: false });
     expect(await providerError(tg.sendMessage({ chatId: '1', text: 'x' }))).toMatchObject({ permanent: false });
+  });
+
+  // Node fetch's connect failure: TypeError('fetch failed') whose cause carries the code.
+  const fetchFailed = (code: string) => () => {
+    throw new TypeError('fetch failed', { cause: Object.assign(new Error(''), { code }) });
+  };
+
+  it('retries once at once on a connect failure (ETIMEDOUT) and sends with a request timeout', async () => {
+    const tg = new TelegramBotAdapter('t', 0);
+    responses.push(fetchFailed('ETIMEDOUT'), json(200, { ok: true, result: { message_id: 7 } }));
+    expect(await tg.sendMessage({ chatId: '1', text: 'x' })).toEqual({ messageId: '7' });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('a second connect failure surfaces with its cause; a non-connect error is not retried', async () => {
+    const tg = new TelegramBotAdapter('t', 0);
+    responses.push(fetchFailed('UND_ERR_CONNECT_TIMEOUT'), fetchFailed('UND_ERR_CONNECT_TIMEOUT'));
+    const err = await tg.sendMessage({ chatId: '1', text: 'x' }).catch((e: unknown) => e);
+    expect(providerErrorText(err)).toBe('fetch failed (UND_ERR_CONNECT_TIMEOUT)');
+    expect(calls).toHaveLength(2);
+
+    // ECONNRESET may come after the request reached Telegram: a resend could duplicate the message.
+    responses.push(fetchFailed('ECONNRESET'));
+    await expect(tg.sendMessage({ chatId: '1', text: 'x' })).rejects.toThrow('fetch failed');
+    expect(calls).toHaveLength(3);
   });
 });
 
