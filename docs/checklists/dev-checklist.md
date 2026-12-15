@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.79
-**최근작성일:** 2026.12.15 08:34:30
+**버전:** Draft 0.80
+**최근작성일:** 2026.12.15 09:00:19
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -16,16 +16,16 @@
 
 ---
 
-## 현재 상태 및 인수인계 (2026.12.05 코드 점검 기준)
+## 현재 상태 및 인수인계 (2026.12.15 점검 기준)
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이어서 api #78 · console #50(자동 메일 편집·전날 리마인더·고객당 방문 예정 1건 제한). 이어서 booking #49(운영 릴리스, #42~#47: Step 4 카드 버튼만 표시·카드 발급 국가 안내·뱃지 색·자체 결제 버튼, Step 3 Turnstile 대기·제출 로딩·결제 버튼 문구). 현재 `dev`와 `main` 내용이 같다. 1~5단계 코드는 완료, 남은 일은 사용자 작업(PayPal Sandbox Void·수동 환불 확인, 운영 실결제 `$2` 검증, prod 백업 타이머·R2, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(운영 도메인·Elfsight 교체)이다.
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200, 마이그레이션은 배포 때마다 적용 — 저장소 기준 `0000`~`0018`). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
+- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신 릴리스는 api #126(0.8.2) · console #84(0.9.1) · booking #82(0.6.2). Stripe(두 번째 보증금 결제사)는 2026.12.14 운영에서 켰다(운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). `dev`에만 있는 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · console 0.10.0(#85) · booking 문서 #83 — 다음 릴리스에서 운영 반영. 1~5단계 코드 중 남은 일은 1건: 4절 취소 메일 보증금 안내 시점 변경(2026.12.08 결정, 미구현 — 시드 `BOOKING_CANCELLED` 에 `[[deposit_notice]]` 가 남아 있고 취소 경로가 `notifyOnVoid` 를 넘기지 않음). 화면 쪽 남은 일은 각 레포 체크리스트(console: OpenAPI 타입 CI 점검·지점 등록 UI·해외 카드 통계 직접 구현, booking: `api:check` CI·Step 4 결제 `ErrorBoundary`·Squarespace 전환). 그 밖에는 사용자 작업(PayPal Sandbox Void·수동 환불 확인, Stripe 환불·대시보드 직접 승인/환불·3-D Secure·노쇼 승인 확인, prod 백업 타이머·복구 검증, BIMI, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(Squarespace 링크 교체·Elfsight 제거)이다.
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200·0.9.0, 마이그레이션은 배포 때마다 적용 — 저장소·dev 기준 `0000`~`0018`, 운영은 다음 릴리스 전까지 `0017`). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송.
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
-  - `console`: `https://dev-admin.wangbijib-restaurant.com` 배포(응답 확인 2026.12.05). DNS `dev-admin.` CNAME·Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
-- **prod 서버:** 첫 `main` 릴리스 완료(2026.12.07, api #76 — 이후 릴리스 #78 · #80 · #82 · #84 · #89 · #93 · #95 · #97). prod `<배포 경로>/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록의 현재 상태는 [setup-checklist.md](setup-checklist.md) 기준으로 확인한다.
+  - `console`: `https://dev-admin.wangbijib-restaurant.com` 운영 중(응답 확인 2026.12.15). Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
+- **prod 서버:** 첫 `main` 릴리스 완료(2026.12.07, api #76 — 이후 릴리스 #78 ~ #126, `https://api.wangbijib-restaurant.com/health` 0.8.2 확인 2026.12.15). prod `<배포 경로>/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록의 현재 상태는 [setup-checklist.md](setup-checklist.md) 기준으로 확인한다.
 - **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DATABASE_URL=postgresql://…@localhost:5432/…`.
 - **검증 명령:** `pnpm typecheck`, `pnpm test`(Testcontainers라 Docker 필요), `pnpm openapi:check`(API 스키마 변경 시 `pnpm openapi:export` 후 `openapi.json` 커밋), 스키마 변경 시 `pnpm db:generate --name <이름>`.
 - **배포:** `dev` 머지 시 `.github/workflows/deploy.yml`이 자동 배포, 결과는 텔레그램 테스트 채널로 알림. 서버 수동 작업은 Tailscale SSH(`ssh wangbijib-rms-dev-api`)로 `<배포 경로>`에서 `docker compose …`(`COMPOSE_FILE` 지정됨).
@@ -194,14 +194,14 @@
 - [x] 환경변수 정리(2026.12.14): 코드 기본값 제거(필수 값 없으면 부팅 실패, `env.test.ts`), `API_PUBLIC_URL` → `API_BASE_URL`(`/api/v1` 포함) 복원, `.env.example` 그룹 제목·선택값 옵션 주석, 공개 문서·주석에서 서버 경로 제거
 - [x] 메일 로고 단일화(2026.12.14): 발송·미리보기 모두 api 로고만 사용, 예약 사이트 사본으로 넘어가는 대체 로직 제거, `API_BASE_URL` 필수화 (`templates.unit.test.ts`, `env.test.ts`)
 - [x] Stripe 카드 저장 후 방문 3일 전 가승인(2026.12.14, 마이그레이션 `0015_saved_card_deposit`): 방문일이 3일보다 멀면 SetupIntent 로 카드만 저장(`CARD_SAVED`), `hold-saved-cards` 배치(5분)가 방문 3일 전 12:00 KST 부터 저장 카드로 가승인, 거절 시 `AUTH_FAILED` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램(예약 유지), 관리 화면 재결제(`DEPOSIT_RETRY`), 카드 저장 상태의 증원·날짜 변경은 결제 없이 반영, 지점 이동 시 저장 카드 이전, `setup_intent.succeeded` 웹훅 (`payment-providers.int.test.ts`, `stripe.adapter.unit.test.ts`)
-- [x] 마스킹 카드 저장 + 저장 카드 삭제(2026.12.15, v0.9.0): `card_brand`·`card_last4`(마이그레이션 `0018`), 정산 끝난 저장 카드는 `hold-saved-cards` 배치가 Stripe 에서 삭제(`payment-providers.int.test.ts`)
+- [x] 마스킹 카드 저장 + 저장 카드 삭제(2026.12.15, v0.9.0): `card_brand`·`card_last4`(마이그레이션 `0018`), 정산 끝난 저장 카드는 `hold-saved-cards` 배치가 Stripe 에서 삭제(`payment-providers.int.test.ts`) — `dev` 반영(#127), 운영 릴리스 대기(운영 0.8.2)
 - [x] 결제 확인 경합 수정(2026.12.14, v0.8.2): 브라우저 `authorize` 와 결제사 웹훅이 겹쳐도 확정된 가승인을 해제하지 않음(`payment-providers.int.test.ts`). 아웃박스 오류 문구에 네트워크 원인(`fetch failed (ETIMEDOUT…)`) 포함
 - [x] 예약 변경 직후 저장 카드 즉시 가승인 + 카드 거절은 402 만 인정(2026.12.14, v0.8.2): 권한 부족(403)·중복 요청(409)으로 고객이 `AUTH_FAILED`·자동 취소되지 않음
 - [x] 카드 저장 예약 메일 안내(2026.12.14, 마이그레이션 `0017_mail_deposit_notice`): 확정·변경 메일 `[[deposit_notice]]`(가승인 일시·자동 취소 규칙, 카드 저장 예약만), 가승인 완료 메일 `DEPOSIT_HOLD_PLACED`, 자동 취소 메일의 취소 사유
 - [x] 가승인 실패 후 재결제 기한 자동 취소(2026.12.14, 마이그레이션 `0016_deposit_auth_failed_deadline` — 배포된 `DEPOSIT_AUTH_FAILED` 메일 본문에 기한 문구 반영): 방문 2일 전 00:00 KST 까지 가승인이 없으면 `hold-saved-cards` 가 예약 취소, 관리 상세 `depositRetryDeadline`
 - [x] 예약 상세 `payments[].provider` 는 `ADMIN` 에게만 반환(2026.12.14)
 - [x] 배치 스케줄러 직렬 실행(2026.12.14): 작업마다 잠금용 DB 연결을 하나 잡고 일하는 데 하나를 더 쓰므로, 연결 수(10)만큼의 작업이 기동 시 동시에 시작하면 서로 기다려 API 가 멈춘다 — 한 번에 하나씩 실행하도록 변경(`scheduler.ts`). 배치 실패 경보는 원인(`cause`)을 SQL 본문보다 앞에 표시
-- [ ] Stripe 실제 연동 검증: 테스트 키로 가승인·해제·부분 승인·환불·웹훅 실호출, 대시보드에서 직접 한 승인·환불의 웹훅 반영 — 구현 예정
+- [ ] Stripe 실제 연동 검증(구현 완료, 2026.12.14 운영에서 켬): 운영 실카드로 확인 완료(2026.12.14) — 카드 저장(방문 3일보다 먼 예약), 날짜 변경, 배치의 저장 카드 자동 가승인, 가승인 완료 메일, 즉시 가승인(방문 2일 전 예약), 고객 취소 50% 부분 승인($1 승인 · $1 해제). 남은 확인: 환불, Stripe 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
 - [x] 보증금 승인 거절을 500이 아닌 `422 PAYMENT_AUTHORIZATION_FAILED` 로 응답(2026.12.14): 결제사가 승인되지 않은 주문이라고 답한 경우(카드 미입력·거절) (`payments.int.test.ts`)
 - [x] 예약 사이트 표시 옵션(2026.12.14): `site_settings`(마이그레이션 `0013`), `GET /public/site-settings`, `PATCH /admin/site-settings`(`ADMIN`), 활동 로그 (`payment-providers.int.test.ts`, 권한 매트릭스)
@@ -223,7 +223,8 @@
   - [x] 감사 로그 범위 보강: 이관 `apply` 실패 `FAILURE` 기록(오류 코드·세부값만)·성공 `target_summary`, `RESERVATION_PURGE`(미결제 홀드 삭제 배치, 건수만), `EMAIL_BOUNCE`(Brevo 반송 Webhook) + 통합 테스트
   - [x] 원화 보증금 USD 환산: `deposit_amount >= 1000` 건은 실행일 기준 환율 1개(`krwPerUsd`, CLI `--krw-per-usd`)로 `round(krw / rate, 2)` 변환해 `deposit_amount`·이관 결제 `authorized_amount`에 저장, `internal_notes`에 `[이관] 예약금 원화 … (YYYY-MM-DD 기준 환율 …)` 줄 추가(신규 적재 시만). 환율 없는 미리보기는 `krwRateRequired: true` + 원문 금액, 환율 없는 `apply`는 `400 LEGACY_KRW_RATE_REQUIRED`(`details.count`, CLI 오류 종료). 리포트 `krwSuspects[].usd`·`krwConverted`, `depositAmounts`는 변환 후 기준 ([data-model.md](../architecture/data-model.md) 8.3절) — api #70, dev·prod 배포
   - [x] `pax` 전화번호 형식 값(숫자 7자리 이상): 거부 대신 `paxNeedsInput` 보고 → `paxOverrides[id]`(정수 1~100)로 인원 입력 후 적재, 원본 값은 빈 `guest_phone`으로 이동(있으면 유지) + 메모 줄. 미입력 `apply`는 `400 LEGACY_PAX_INPUT_REQUIRED`(`details.ids`). 콘솔 전용 — CLI는 종전대로 거부 — api #70 · console #43, dev·prod 배포
-- [ ] prod 서버 `<배포 경로>/.env` 작성, 시드, `main` 배포, 백업 타이머 확인
+- [x] prod 서버 `<배포 경로>/.env` 작성, 시드, `main` 배포 *(첫 운영 릴리스 2026.12.07 api #76, 직원 템플릿 시드 prod 실행 — 3절, 최신 #126 `/health` 0.8.2 확인 2026.12.15)*
+  - [ ] prod 백업 타이머 확인 — 위 호스트 스크립트 블로커 항목(`install-systemd.sh --env prod`, R2 실업로드)과 함께 확인
 - [ ] 백업 복구 검증 (임시 컨테이너 복원)
 - [ ] 전환 절차는 [setup-checklist.md](setup-checklist.md) 3절
 

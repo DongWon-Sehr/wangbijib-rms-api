@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.35
-**최근작성일:** 2026.12.15 08:34:30
+**버전:** Draft 0.36
+**최근작성일:** 2026.12.15 09:00:19
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -13,7 +13,7 @@
 ## 1. 외부 심사 · 인증 연동
 
 - [x] **메일 로고 주소 (2026.12.14)** — api 서버 `.env` 의 `API_BASE_URL`(필수, `/api/v1` 포함 — dev `https://dev-api.…/api/v1`, prod `https://api.…/api/v1`, 콘솔·예약 사이트의 `VITE_API_BASE_URL` 과 같은 값). dev·prod 설정 완료.
-- [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 보증금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`, `setup_intent.succeeded` (Stripe 제한 키를 쓰면 `Customers`·`SetupIntents`·`PaymentIntents` Write, `Payment Methods` Read 권한 필요)) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증
+- [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 보증금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`, `setup_intent.succeeded` (Stripe 제한 키를 쓰면 `Customers`·`SetupIntents`·`PaymentIntents` Write, `Payment Methods` Read 권한 필요)) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증 — *(2026.12.15 기준: ①~④ 운영 완료 — 웹훅은 prod·dev 엔드포인트에 이벤트 등록, 운영 예약 사이트에 라이브 공개 키 반영 확인, 2026.12.14 운영에서 켜고 실카드로 카드 저장·날짜 변경·자동 가승인·가승인 완료 메일·즉시 가승인·고객 취소 50% 부분 승인 확인. ⑤ 테스트 모드 선검증 기록은 없음. 남은 확인: 환불, 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인 — [dev-checklist.md](dev-checklist.md) 5절)*
 - [x] **PayPal Business 계정 확인 및 앱 생성** *(2026.12.02 완료)*
   - 기존 실운영 비즈니스 계정 확인 (KYC 제한 없음, 기존 연동 앱 유지)
   - `웹사이트 기본 설정` → `PayPal 계정 선택사항(PayPal account optional)`: **켬(On)** 확인
@@ -79,17 +79,17 @@
   - [x] GitHub api 레포 → Settings → Environments `dev`·`prod` 생성. 각각 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`(개인키), Variables `DEPLOY_HOST`(Tailscale 호스트명 `wangbijib-rms-dev-api` / `wangbijib-rms-prod-api`)·`PUBLIC_HOST`(`dev-api.<도메인>` / `api.<도메인>`)
   - [x] 배포 결과 알림 시크릿: `dev`·`prod` 모두 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEPLOY_CHAT_ID`(`dev`·`prod` 모두 테스트 채널 ID — 추후 개발 알림 채널로 교체)
   - [x] GHCR 이미지 pull 확인 — dev 서버가 로그인 없이 pull 성공(별도 공개 설정 불필요)
-- [ ] **서버 시크릿 생성 (서버 `<배포 경로>/.env`)** *(dev 2026.12.04 완료 — 서버에서 `openssl rand`로 생성, 로컬 API 키 복사, Redirect URI는 dev 주소 / prod는 첫 운영 배포 전)*
+- [x] **서버 시크릿 생성 (서버 `<배포 경로>/.env`)** *(dev 2026.12.04 완료 — 서버에서 `openssl rand`로 생성, 로컬 API 키 복사, Redirect URI는 dev 주소 / prod는 첫 운영 배포(2026.12.07) 전 완료 — prod 필수 시크릿이 없으면 부팅이 실패하므로 운영 `/health` 정상(2026.12.15 0.8.2)으로 확인)*
   - `APP_SECRET`, `MANAGE_TOKEN_SECRET`(비회원 관리 링크 HMAC 전용, 32바이트 이상, `APP_SECRET`과 분리) 각각 별도 난수로 생성
   - `EMAIL_WEBHOOK_SECRET`: prod는 **필수** (없으면 부팅 실패) — Brevo Webhook 헤더(`X-Brevo-Webhook-Secret` 또는 `Authorization: Bearer`)와 같은 값. `DEV_LOGIN_ENABLED`는 서버에 넣지 않는다
 - [ ] **서버별 텔레그램 채널 시드 (`prod` / `dev` OCI VM)** ([infrastructure.md](../architecture/infrastructure.md) 4.6절)
   - [ ] `prod`: 운영자가 SSH로 접속해 `seed/telegram-channels.local.json`을 직접 작성(실제 `HQ`·`ALERT`·지점별 chat ID, `chmod 600`, Git·CI에 올리지 않음) → `api-prod` 컨테이너에서 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 값 확인
   - [x] `dev`: 로컬 시드 파일을 `<배포 경로>/seed/`(`ubuntu` 소유 `700`, 파일 `600`)로 복사 → `docker compose run --rm --no-deps -T --user root api-dev node dist/scripts/seed.js` 실행 *(2026.12.04)* — `seed` 폴더가 없으면 첫 배포 때 Docker가 root 소유로 만들므로 미리 만들어 둘 것
-- [ ] **Cloudflare 무료 계정 세팅 (Pages · R2 · Turnstile)** *(Turnstile · R2 2026.12.02 완료)*
+- [x] **Cloudflare 무료 계정 세팅 (Pages · R2 · Turnstile)** *(Turnstile · R2 2026.12.02 완료, Pages dev 2026.12.05 · prod 2026.12.07)*
   - [x] **Turnstile:** `wangbijib-rms-booking` 위젯 생성 (`booking.`, `dev-booking.`, `localhost`, `Managed`) → 로컬 `.env` `TURNSTILE_SECRET_KEY` 확보
     - 로컬 UI 검토용으로 허용 호스트에 `127.0.0.1` 추가(2026.12.06, 운영·dev 위젯 공용) — 운영 오픈 전 제거(3절 전환 준비)
   - [x] **R2:** 백업 버킷 생성 (`APAC`, `Standard`, 전체 객체 30일 자동 삭제 규칙 적용)
-  - [ ] **Pages:** `wangbijib-rms-booking`, `wangbijib-rms-console` 프로젝트 생성 및 GitHub 연결 *(프론트 스캐폴딩 직후 연결 예정)*
+  - [x] **Pages:** `wangbijib-rms-booking`, `wangbijib-rms-console` 프로젝트 생성 및 GitHub 연결 *(GitHub 연결 대신 각 레포 `deploy.yml` 이 wrangler 로 프로젝트 생성·배포 — dev·prod 프로젝트 운영 중, `booking.`·`admin.`·`dev-booking.`·`dev-admin.` 응답 확인 2026.12.15)*
   - [x] **R2 API 토큰:** Account API token(Object Read & Write, 백업 버킷 한정, TTL Forever) 발급 → `R2_ENDPOINT`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY` 확보 *(2026.12.04 완료)*
   - [x] **age 키쌍:** 맥 로컬에 비밀키(`600`) 생성, 공개키를 `BACKUP_AGE_PUBLIC_KEY`로 확보 *(2026.12.04 완료)* — 비밀키는 서버에 올리지 않음
   - [x] age 비밀키 2차 보관 *(2026.12.04 완료)* — 유실 시 기존 백업 복구 불가
@@ -109,8 +109,8 @@
     3. BIMI 레코드: `default._bimi` TXT `v=BIMI1; l=https://<로고 SVG 주소>; a=<인증서 PEM 주소>`
     4. Gmail·Apple Mail 표시에는 VMC(상표 등록 필요) 또는 CMC(상표 불필요, 로고 1년 이상 공개 사용 이력 필요) 인증서가 필요하다(DigiCert·Sectigo 등, 연 수십만~100만 원대). 인증서 없이도 Yahoo·AOL 등 일부는 표시된다
   - [ ] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 (dev 2026.12.05 완료, prod 대기) 및 Gmail·iCloud·Outlook 실계정 수신 테스트
-- [ ] **Squarespace Domains DNS 레코드 추가**
-  - `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME`)
+- [x] **Squarespace Domains DNS 레코드 추가**
+  - [x] `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME` → 각 Pages 프로젝트) *(2026.12.15 DNS 조회 확인)*
   - [x] `api.` (`A` → `prod` VM Reserved IP), `dev-api.` (`A` → `dev` VM Reserved IP) *(2026.12.03 등록)*
   - [x] Brevo 인증 레코드(`@` `brevo-code` TXT, `brevo1`/`brevo2._domainkey` DKIM CNAME, `_dmarc` TXT) *(2026.12.02 등록, 2026.12.04 DNS 조회 확인)* — SPF는 불필요(Brevo 반송 도메인 사용, DMARC는 DKIM으로 정렬)
 - [x] **공공데이터포털 특일정보 API 활용신청·키 발급** *(2026.12.03 승인)*
@@ -164,5 +164,5 @@
     - [ ] 롤백 절차: URL 매핑 한 줄 삭제 → 기존 페이지 slug `/reservations` 복원(또는 활성화) → 내비게이션 Link를 기존 페이지로 되돌림
   - [ ] 전환 후 외부 링크 교체(리다이렉트로 동작은 하지만 한 단계 줄이기 위해): Google 비즈니스 프로필(지도) 예약 링크, Instagram 등 SNS 프로필 링크, 안내 메일·템플릿 내 예약 링크
   - [ ] 전환 안정화(수일 모니터링) 후 **Elfsight 위젯 제거 · 구독 해지** 및 기존 Google Sheets / GAS 아카이브
-  - [ ] **현재 주의:** 운영 Squarespace 헤더 버튼 `Reservations`가 `https://dev-booking.<도메인>/`을 가리키고 있음(2026.12.05 확인) — 실제 고객이 dev 환경에서 예약할 수 있으므로 운영 전환 전까지 버튼을 숨기거나 기존 예약 페이지로 되돌린다
+  - [x] ~~현재 주의: 운영 Squarespace 헤더 버튼 `Reservations`가 `https://dev-booking.<도메인>/`을 가리키고 있음(2026.12.05 확인) — 실제 고객이 dev 환경에서 예약할 수 있으므로 운영 전환 전까지 버튼을 숨기거나 기존 예약 페이지로 되돌린다~~ — 해소: 2026.12.15 공개 페이지 HTML 의 예약 링크는 모두 `/reservations`(기존 Elfsight 페이지), `dev-booking.` 링크 없음
   - [ ] 메인 사이트 담당자 확인 요청: 헤더 Instagram 아이콘이 Squarespace 기본값(`instagram.com/squarespace`)으로 연결됨, 영업시간 표기 불일치(푸터 11AM / 흐르는 문구 11:30AM), 사이트 제목 미설정("— Your Site Title"), 교차 도메인 분석 도구(GA4 등) 설정 여부
