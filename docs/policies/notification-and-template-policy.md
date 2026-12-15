@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.40
-**최근작성일:** 2026.12.15 13:36:03
+**버전:** Draft 0.41
+**최근작성일:** 2026.12.15 13:53:58
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -93,13 +93,15 @@
 > - **위약금 50% (`Partial Capture`, D-2 취소) → `DEPOSIT_CAPTURED`:** 위약금 비율(`50%`), 위약금 청구 금액(`[[penalty_amount]]`), 잔여 50% 가승인 자동 해제 금액 및 카드사 해제 반영 3~7영업일 안내를 함께 표시한다.
 > - **위약금 100% (`Full Capture`, D-1·당일 취소) → `DEPOSIT_CAPTURED`:** 위약금 비율(`100%`), 전액 청구 금액(`[[penalty_amount]]`)을 명확히 안내한다(환불 불가).
 >
-> **변경 알림 본문 자동 생성 (수동 메모 대체):** 관리자 수정 `[변경]` 은 날짜·시간·인원의 변경 전·후 값을, 본사 `[지점 이동]` 은 지점·이전 예약번호·날짜·시간·인원을 `변경 내역:` 줄로 붙인다(예: `변경 내역: 인원 4 → 5`). 고객 셀프 수정(증원 재가승인 포함)의 `[변경]` 알림에는 변경 내역 줄이 없고 현재 값만 표시한다. 고객 요청사항·보증금 상태의 전·후 비교는 포함하지 않는다. 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다. 메시지 세부 포맷(태그 `[신규]`/`[변경]`/`[취소]`/`[노쇼]`/`[지점 이동]`, 변경 항목 `이전 → 이후` 나열 + 현재 상태 1줄 요약 + 콘솔 링크)은 초안이며 구현 단계에서 확정한다.
+> **변경 알림 본문 자동 생성 (수동 메모 대체, 2026.12.15 개정 — v0.10.0):** `[변경]` 알림(관리자 수정, 고객 셀프 수정, 증원 재가승인 확정 — 지점방·본사방 공통)은 변경 전 예약 행과 비교해 **보이는 값이 바뀐 줄만** `<s>이전 값</s> → 새 값` 으로 표시하고(HTML `parse_mode`, 이전·새 값 모두 이스케이프, 빈 값은 `(없음)`), 제목 줄 바로 아래에 `- 변경 항목: 방문일, 인원` 처럼 바뀐 항목 이름을 나열한다. 비교 대상은 방문일(날짜+시간), 이름, 인원, 연락처(마스킹된 표시값), 보증금(상태·금액 표시값), 고객메모, 관리자메모다. 바뀌지 않은 줄은 기존과 같고, 바뀐 것이 없으면 `변경 항목` 줄도 없다. 예전 관리자 수정의 `변경 내역: 인원 4 → 5` 줄은 이 표시로 대체했다. 본사 `[지점 이동]` 은 그대로 `변경 내역:` 줄(지점·이전 예약번호·날짜·시간·인원)을 붙인다. 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다.
 >
-> **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} {태그} {지점} 예약알림` ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 보증금: {상태}` — **단체(9인+) 보증금 예약만** 표시하고 보증금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역·고객메모·관리자메모(있을 때) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약). 링크 줄은 `consoleLinkLine` 이 만든다 — `CONSOLE_ORIGIN` 이 `https://` 면 HTML 링크 `<a href=…>예약 상세보기</a>`, `http://`(로컬)면 Telegram 이 localhost·http 링크를 클릭 가능하게 만들지 않으므로 복사 가능한 평문 `예약 상세보기: <url>`, 그 외 스킴이면 줄을 생략한다.
+> 예시(날짜·인원 변경): `🟡 [변경] 종로점 예약알림` / `- 변경 항목: 방문일, 인원` / `- 예약번호: WBJ-ABC234` / `- 방문일: <s>2026-12-20 (일) 6:30 PM</s> → 2026-12-21 (월) 6:30 PM` / `- 이름: Alice Kim` / `- 인원: <s>4명</s> → 6명` / …
+>
+> **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} {태그} {지점} 예약알림` ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 보증금: {상태}` — **단체(9인+) 보증금 예약만** 표시하고 보증금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역(지점 이동)·고객메모·관리자메모(있을 때, `[변경]` 이면 위 취소선 규칙) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약). 링크 줄은 `consoleLinkLine` 이 만든다 — `CONSOLE_ORIGIN` 이 `https://` 면 HTML 링크 `<a href=…>예약 상세보기</a>`, `http://`(로컬)면 Telegram 이 localhost·http 링크를 클릭 가능하게 만들지 않으므로 복사 가능한 평문 `예약 상세보기: <url>`, 그 외 스킴이면 줄을 생략한다.
 
 > **직원 알림 용어 (확정):** 텔레그램 등 직원 알림에는 DB·PayPal 용어(`CAPTURED`, `CAPTURE_DECLINED` 등)와 "매입"을 쓰지 않는다. `- 보증금:` 줄은 다음 다섯 가지만 쓴다(`depositStatusKo`): 예약(가승인) `가승인 $100.00` / 50% 위약금 `부분 승인 ($100.00 중 $50.00)` / 노쇼·100% 위약금 `승인 $100.00` / 청구 없이 끝남(무료 취소·방문 후 해제·기한 만료·지점 이동으로 이전) `가승인 취소` / 카드사 거절 `승인 거절`. 관리자 수동 환불만 `부분 환불`·`전액 환불` 과 `- 환불 $X` 줄을 쓴다. `[업무]` 승인 거절·환불 완료 알림은 예약 UUID 대신 `예약: WBJ-XXXXXX (지점명)` 을 표시한다.
 >
-> **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 `변경 내역: 인원 4 → 5` 줄과 함께 보낸다. 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `dev`의 `[DEV]`·`local`의 `[LOCAL]` 접두어는 그대로 유지된다. 상태 변경 알림(취소 `BOOKING_CANCELLED` 메일 + `[취소]`, 노쇼 `[노쇼]`, 취소 복구 `BOOKING_CONFIRMED` 메일 + `[취소 복구]`, 노쇼 복구는 없음)은 상태 변경과 같은 트랜잭션에서 outbox 에 적재하고 즉시 발송한다.
+> **관리자 작업 알림 규칙 (구현):** 관리자 수정은 고객 노출 항목(날짜·시간·인원·이름·연락처)이 바뀔 때만 `BOOKING_MODIFIED` 를 보내고(`internal_notes`/`private_notes` 만 수정 시 미발송), 텔레그램 `[변경]` 은 날짜·시간·인원이 바뀔 때만 보내며 바뀐 줄은 취소선으로 표시한다(위 "변경 알림 본문 자동 생성"). 지점 이동 텔레그램 3건은 모두 `event_type = BOOKING_TRANSFERRED` 이며 본사 `[지점 이동]` 은 `변경 내역: 지점 {원래} → {새}, 이전 예약번호 …, 날짜·시간·인원 변경` 줄을 붙인다. `dev`의 `[DEV]`·`local`의 `[LOCAL]` 접두어는 그대로 유지된다. 상태 변경 알림(취소 `BOOKING_CANCELLED` 메일 + `[취소]`, 노쇼 `[노쇼]`, 취소 복구 `BOOKING_CONFIRMED` 메일 + `[취소 복구]`, 노쇼 복구는 없음)은 상태 변경과 같은 트랜잭션에서 outbox 에 적재하고 즉시 발송한다.
 >
 > **텔레그램 메시지 본문 보안 원칙:** 텔레그램 알림에는 예약번호, 지점명, 일시, 인원, 고객명, 연락처, 보증금 상태, `notes`(고객 요청사항), `internal_notes`(직원 공유 메모)를 포함할 수 있으나, **`private_notes`(내부 전용 비공개 메모)와 비회원 관리 링크 원본 토큰(`manage_url`)은 절대 포함하지 않는다.**
 
@@ -164,7 +166,7 @@
 | **직원 수동 템플릿 (`mail_templates`, `system_code IS NULL`)** | `ADMIN` / `MANAGER` / `VIEWER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` | `ADMIN` / `MANAGER` |
 | **자동 메일 (`mail_templates.system_code`)** | `ADMIN` / `MANAGER` / `VIEWER` | 불가 (시드 10종 고정) | `ADMIN` | 삭제 불가 / 자동 발송 켜기·끄기만 `ADMIN` | 확정 메일(`BOOKING_CONFIRMED`) 재발송만 `ADMIN` / `MANAGER` |
 
-- **편집기 미리보기 (`POST /admin/mail-templates/preview`, `VIEWER` 이상):** 콘솔 편집 화면은 저장 전 초안을 샘플 고객 값과 실제 지점 정보로 서버 렌더링해(수동 발송과 같은 이스케이프·브랜드 외곽) 빈 `sandbox` iframe에 표시한다. 발송·저장하지 않는다. 자동 메일 편집 화면은 `systemCode` 를 함께 보내 자동 메일 컨텍스트로 렌더링한다(샘플: 50% 일부 청구·시스템 자동 취소라 `[[deposit_notice]]`·`[[cancel_reason]]` 가 보임).
+- **편집기 미리보기 (`POST /admin/mail-templates/preview`, `VIEWER` 이상):** 콘솔 편집 화면은 저장 전 초안을 샘플 고객 값과 실제 지점 정보로 서버 렌더링해(수동 발송과 같은 이스케이프·브랜드 외곽) 빈 `sandbox` iframe에 표시한다. 발송·저장하지 않는다. 자동 메일 편집 화면은 `systemCode` 를 함께 보내 자동 메일 컨텍스트로 렌더링한다(샘플: 50% 일부 청구·시스템 자동 취소·날짜와 인원 변경이라 `[[deposit_notice]]`·`[[cancel_reason]]`·`[[change_summary]]` 가 보임).
 - **`requiresAltBranch` 자동 체크 (콘솔):** 제목·본문에 `[[alt_` 변수가 있으면 콘솔이 `requiresAltBranch`를 켜고 해제를 막는다(대체 지점 값 없이 발송되는 것을 방지). 변수가 없을 때는 직원이 직접 켜고 끌 수 있으며, 서버 판단 기준은 여전히 저장된 플래그다.
 - **수동 발송 요청 (`POST /admin/reservations/:id/email/send-template`):** 본문에 **`templateId`** (DB 수동 템플릿) 또는 **`systemTemplate: "BOOKING_CONFIRMED"`** (확정 메일 재발송) 중 **정확히 1개** 를 지정한다. 둘 다 없거나 둘 다 있으면 `400 VALIDATION_ERROR`를 반환한다.
 
@@ -198,6 +200,7 @@
 | `[[reservation_details]]` | 예약 상세 표 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[manage_button]]` | 예약 관리 버튼 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML (`manage_url`) | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[deposit_notice]]` | 보증금 안내 문단 (블록, 자동 메일 전용) — `BOOKING_CONFIRMED`·`BOOKING_MODIFIED` 는 카드만 저장된 예약의 가승인 일시·자동 취소 안내, `DEPOSIT_CAPTURED` 는 일부 청구 시 잔여 홀드 해제 문장, 그 외 빈 값. `BOOKING_CANCELLED` 에서는 뺐다(보증금 결과는 결제사 성공 후 `DEPOSIT_*` 메일로 안내, 2026.12.08 결정) | 코드 계산 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
+| `[[change_summary]]` | 바뀐 항목 표 (블록, `BOOKING_MODIFIED` 전용, v0.10.0) — 변경 전 예약과 비교해 바뀐 고객 노출 항목만 `What changed` 표로 보여 준다. 항목: Date &amp; Time (KST), Guests, Name, Phone, Special Request, Deposit(관리자메모 등 내부 값은 넣지 않음). 이전 값은 취소선(`<s style="text-decoration:line-through">`, 메일 클라이언트용 인라인 스타일), 새 값은 굵게, 빈 값은 `—`. 바뀐 항목이 없으면 빈 값(표째 없음). 메일은 영어 1벌이라(4.1) 라벨도 영어. 배포된 변경 메일 본문에는 마이그레이션 `0020_change_mail_summary` 가 첫 표(예약 상세) 앞에, 표가 없으면 맨 끝에 넣는다(이미 있으면 건너뜀) | 코드 계산 HTML (값은 이스케이프) | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[cancel_reason]]` | 고객에게 보이는 취소 사유 (`BOOKING_CANCELLED` 전용) — 시스템 자동 취소(`cancel_reason = 'DEPOSIT_AUTH_FAILED'`)일 때만 "기한까지 가승인이 걸리지 않아 자동 취소, 청구 없음" 문장, 고객·직원이 적은 취소 사유는 내부용이라 빈 값 | 코드 계산 문장 (`reservations.cancel_reason`) | HTML 이스케이프 (기본 본문은 `<p data-if="cancel_reason">` 로 빈 값이면 문단째 숨김) |
 
 > **프리셋 블록과 빈 값 숨김 (`data-if`):** 콘솔 편집기의 `블록` 메뉴는 `GET /admin/mail-template-presets` 의 **편집 가능한 HTML** 을 넣는다. 예약 상세 표(항목명은 일반 글자, 값은 `[[reservation_code]]` 등 인라인 변수)와 예약 관리 버튼(`<a href="[[manage_url]]">`, 글자 수정 가능)이며, 자동 메일 기본 본문도 같은 HTML을 쓴다. 요소에 `data-if="<변수>"` 가 있으면(`tr`·`p`·`div`·`span`·`a`) 발송 시 그 변수 값이 비면 요소째 뺀다 — 프리셋의 주소·보증금(`$0` 포함)·고객 요청사항 행, Google Maps 링크(`https` 아님), 관리 버튼(안전한 링크 없음)에 쓴다. 인라인 요소를 먼저 판단한 뒤 행 단위를 판단한다. 변수를 쉼표로 여러 개 적으면(`data-if="reservation_date,reservation_time"`) 모두 비었을 때만 뺀다. 콘솔은 표 셀 메뉴의 `값 없으면 숨김` 토글로 그 행에 든 변수를 자동으로 조건에 넣는다(변수를 고르지 않음, 변수 없는 행은 비활성).

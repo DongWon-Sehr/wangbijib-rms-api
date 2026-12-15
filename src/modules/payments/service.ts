@@ -15,7 +15,7 @@ import {
   UnauthorizedError,
   ValidationError,
 } from '../../infra/http/errors.js';
-import { parseManageToken, verifyManageToken } from '../../infra/http/manage-token.js';
+import { issueManageToken, parseManageToken, verifyManageToken } from '../../infra/http/manage-token.js';
 import { PAYMENT_TTL_MINUTES } from '../../config/constants.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ExternalProviderError } from '../../ports/email.port.js';
@@ -109,6 +109,7 @@ export async function authorizePublicReservation(
       totalAuthorizedAmountUsd: held ? Number(pay.authorizedAmount) : 0,
       depositExpiresAt: pay.expiresAt ? pay.expiresAt.toISOString() : null,
       depositHoldAt: held ? null : savedCardHoldAt(resv.reservedDate).toISOString(),
+      manageToken: issueManageToken(deps.manageTokenSecret, resv.id, resv.manageTokenVersion),
     };
   };
   const already = confirmedWith(row.reservation, payRow);
@@ -341,6 +342,7 @@ export async function authorizePublicReservation(
     totalAuthorizedAmountUsd: saved ? 0 : expectedAmount,
     depositExpiresAt: expiresAt ? expiresAt.toISOString() : null,
     depositHoldAt: saved ? savedCardHoldAt(updated.reservedDate).toISOString() : null,
+    manageToken: issueManageToken(deps.manageTokenSecret, updated.id, updated.manageTokenVersion),
   };
 }
 
@@ -619,6 +621,7 @@ export async function authorizeAdditionalPublicReservation(
         branch: b,
         emailTemplate: 'BOOKING_MODIFIED',
         telegramTag: '[변경]',
+        previous: r,
       });
 
       return updatedRes;

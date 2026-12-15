@@ -23,6 +23,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export interface PublicReservationRoutesOptions {
   db?: Db;
   appSecret: string;
+  manageTokenSecret: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
   rateLimiter: RateLimiter;
@@ -68,6 +69,7 @@ export const publicReservationRoutes: FastifyPluginAsyncZod<PublicReservationRou
         {
           db: opts.db,
           appSecret: opts.appSecret,
+          manageTokenSecret: opts.manageTokenSecret,
           clock: opts.clock,
           botProtection: opts.botProtection,
           ...(opts.payment ? { payment: opts.payment } : {}),

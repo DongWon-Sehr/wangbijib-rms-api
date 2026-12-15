@@ -207,6 +207,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(createRes.statusCode).toBe(201);
     const created = createRes.json().data;
     expect(created.status).toBe('PENDING_PAYMENT');
+    expect(created.manageToken).toBeNull();
     expect(created.depositAmountUsd).toBe(100);
     expect(created.paypal.orderId).toBeTruthy();
     expect(created.paymentExpiresAt).toBe(new Date(clock.now().getTime() + PAYMENT_TTL_MS).toISOString());
@@ -265,6 +266,9 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(authRes.json().data.status).toBe('CONFIRMED');
     expect(authRes.json().data.depositStatus).toBe('AUTHORIZED');
     expect(paymentAdapter.authorizedOrderIds).toContain(created.paypal.orderId);
+    const manage = await app.inject({ method: 'GET', url: `/api/v1/public/manage/${authRes.json().data.manageToken}` });
+    expect(manage.statusCode).toBe(200);
+    expect(manage.json().data.reservationCode).toBe(created.reservationCode);
 
     // 2b. Once CONFIRMED it appears on every staff screen.
     expect(await staffView(created.reservationCode, '2026-12-10')).toMatchObject({

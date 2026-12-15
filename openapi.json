@@ -859,6 +859,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "manageToken": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -869,7 +875,8 @@
                         "paymentExpiresAt",
                         "paypal",
                         "stripe",
-                        "pendingToken"
+                        "pendingToken",
+                        "manageToken"
                       ],
                       "additionalProperties": false
                     }
@@ -7469,6 +7476,9 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "manageToken": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -7477,7 +7487,8 @@
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositExpiresAt",
-                        "depositHoldAt"
+                        "depositHoldAt",
+                        "manageToken"
                       ],
                       "additionalProperties": false
                     }

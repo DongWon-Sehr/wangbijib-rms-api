@@ -39,6 +39,7 @@ import {
 } from './outbox.js';
 import { deriveEmailBounceStatus, deriveTelegramStatus } from './status-helper.js';
 import {
+  changedRows,
   formatDateEn,
   formatReservationTelegramText,
   formatTime12,
@@ -46,6 +47,7 @@ import {
   renderVariables,
   wrapBrandEmailHtml,
   brandLogoUrl,
+  type ChangeRow,
   type SystemEmailTemplateCode,
   type TemplateContext,
 } from './templates.js';
@@ -89,6 +91,23 @@ function buildManageUrl(bookingOrigin: string, secret: string, reservationId: st
   return `${bookingOrigin.replace(/\/$/, '')}/r/${token}`;
 }
 
+/** Guest-visible fields a change can touch (mail is English, policy 4.1); internal memos never go to the guest. */
+export function mailChangeRows(
+  before: typeof reservations.$inferSelect,
+  after: typeof reservations.$inferSelect,
+): ChangeRow[] {
+  const when = (r: typeof before) => `${formatDateEn(r.reservedDate)} · ${formatTime12(toHHMM(r.slotTime))}`;
+  const deposit = (r: typeof before) => (Number(r.depositAmount) > 0 ? `$${Number(r.depositAmount).toFixed(0)} USD` : '');
+  return changedRows([
+    { label: 'Date & Time (KST)', before: when(before), after: when(after) },
+    { label: 'Guests', before: String(before.pax), after: String(after.pax) },
+    { label: 'Name', before: before.guestName, after: after.guestName },
+    { label: 'Phone', before: before.guestPhone, after: after.guestPhone },
+    { label: 'Special Request', before: before.notes ?? '', after: after.notes ?? '' },
+    { label: 'Deposit', before: deposit(before), after: deposit(after) },
+  ]);
+}
+
 // Call with the domain transaction (transactional outbox, policy 3.1); the caller runs
 // triggerOutboxImmediate(cfg.outbox) after commit.
 export async function enqueueReservationEventNotifications(
@@ -106,9 +125,11 @@ export async function enqueueReservationEventNotifications(
     penaltyRate?: number;
     penaltyAmountUsd?: number;
     releaseAmountUsd?: number;
+    /** [변경]: the row before the change; mail [[change_summary]] and Telegram strike-through compare against it. */
+    previous?: typeof reservations.$inferSelect;
   },
 ): Promise<void> {
-  const { reservation, branch } = input;
+  const { reservation, branch, previous } = input;
   const slotTime = toHHMM(reservation.slotTime);
   const manageUrl = buildManageUrl(
     cfg.bookingOrigin,
@@ -138,6 +159,7 @@ export async function enqueueReservationEventNotifications(
       logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,
       notes: reservation.notes,
+      ...(previous ? { changes: mailChangeRows(previous, reservation) } : {}),
     };
     const template = await loadSystemTemplate(db, input.emailTemplate);
     // Never fail the domain transaction over a missing or turned-off template: skip the mail and log it instead.
@@ -174,6 +196,21 @@ export async function enqueueReservationEventNotifications(
       internalNotes: reservation.internalNotes,
       extraLine: input.extraTelegramLine ?? null,
       consoleUrl: `${cfg.consoleOrigin.replace(/\/$/, '')}/reservations/${reservation.id}`,
+      ...(previous
+        ? {
+            previous: {
+              reservedDate: previous.reservedDate,
+              slotTime: toHHMM(previous.slotTime),
+              pax: previous.pax,
+              guestName: previous.guestName,
+              guestPhone: previous.guestPhone,
+              depositStatus: previous.depositStatus,
+              depositAmountUsd: Number(previous.depositAmount),
+              notes: previous.notes,
+              internalNotes: previous.internalNotes,
+            },
+          }
+        : {}),
     });
 
     const eventType = input.telegramEventType ?? input.emailTemplate ?? 'BOOKING_UPDATED';

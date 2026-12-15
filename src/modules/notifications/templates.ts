@@ -47,6 +47,19 @@ export interface TemplateContext {
   altBranchAddress?: string | null;
   altBranchGoogleLink?: string | null;
   customNote?: string | null;
+  /** BOOKING_MODIFIED only: guest-visible fields whose value changed, plain text ([[change_summary]]). */
+  changes?: ChangeRow[];
+}
+
+export interface ChangeRow {
+  label: string;
+  before: string;
+  after: string;
+}
+
+/** Rows whose before and after differ; unchanged fields are dropped. */
+export function changedRows(rows: ChangeRow[]): ChangeRow[] {
+  return rows.filter((r) => r.before !== r.after);
 }
 
 export function escapeHtml(raw: string): string {
@@ -142,6 +155,7 @@ export function renderVariables(
     cancel_reason: ctx.cancelReason === 'DEPOSIT_AUTH_FAILED'
       ? 'This reservation was cancelled automatically because the deposit hold could not be placed on your card by the deadline (11:59 PM Korea time, 3 days before the visit). Nothing was charged. You are welcome to book again.'
       : '',
+    change_summary: isHtml ? changeSummaryTable(ctx.changes ?? []) : '',
     deposit_notice: isHtml && depositNoticeHtml
       ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${depositNoticeHtml}</p>`
       : '',
@@ -258,6 +272,18 @@ function reservationDetailsTable(ctx: TemplateContext): string {
   </table>`;
 }
 
+// Old value struck through (inline style: some mail clients ignore <s>), new value bold. Empty values show as "—".
+function changeSummaryTable(rows: ChangeRow[]): string {
+  if (!rows.length) return '';
+  const val = (v: string) => (v ? escapeHtml(v).replaceAll('\n', '<br>') : '—');
+  return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;border:1px solid #e7e2da;border-radius:10px;border-collapse:separate;"><tbody><tr><td colspan="2" style="padding:8px 12px;font-size:12px;font-weight:700;color:#1c1917;background:#faf8f5;border-bottom:1px solid #f5f5f4;">What changed</td></tr>${rows
+    .map(
+      (r) =>
+        `<tr><td style="${TD_LABEL}">${escapeHtml(r.label)}</td><td style="${TD_VALUE}"><s style="color:#a8a29e;text-decoration:line-through;">${val(r.before)}</s> → <strong>${val(r.after)}</strong></td></tr>`,
+    )
+    .join('')}</tbody></table>`;
+}
+
 function manageButton(url: string | undefined): string {
   const safe = sanitizeHttpsUrl(url);
   if (!safe) return '';
@@ -312,8 +338,8 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   BOOKING_MODIFIED: {
     name: '예약 변경',
-    description: '고객이 관리 링크에서 예약을 바꾸거나 직원이 날짜·시간·인원 등을 수정했을 때 발송합니다. [[deposit_notice]]는 카드만 저장된 예약일 때만 (바뀐 방문일 기준) 가승인 일시 안내로 채워집니다.',
-    variables: [...BASE_VARS, 'deposit_notice'],
+    description: '고객이 관리 링크에서 예약을 바꾸거나 직원이 날짜·시간·인원 등을 수정했을 때 발송합니다. [[change_summary]]는 바뀐 항목만 이전 값(취소선) → 새 값 표로 채워집니다(바뀐 항목이 없으면 빈 값). [[deposit_notice]]는 카드만 저장된 예약일 때만 (바뀐 방문일 기준) 가승인 일시 안내로 채워집니다.',
+    variables: [...BASE_VARS, 'change_summary', 'deposit_notice'],
   },
   BOOKING_CANCELLED: {
     name: '예약 취소',
@@ -420,7 +446,14 @@ export interface TelegramReservationMessageInput {
   internalNotes?: string | null;
   extraLine?: string | null;
   consoleUrl?: string;
+  /** [변경] only: values before the change; a line whose shown value differs gets "<s>old</s> → new". */
+  previous?: TelegramPreviousValues;
 }
+
+export type TelegramPreviousValues = Pick<
+  TelegramReservationMessageInput,
+  'reservedDate' | 'slotTime' | 'pax' | 'guestName' | 'guestPhone' | 'depositStatus' | 'depositAmountUsd' | 'notes' | 'internalNotes'
+>;
 
 const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
   '[신규]': '🟢',
@@ -487,19 +520,34 @@ export function formatKoVisitDateTime(reservedDate: string, slotTime: string): s
 export function formatReservationTelegramText(input: TelegramReservationMessageInput): string {
   const shortBranch = input.branchNameKo.replace('왕비집', '').trim() || input.branchNameKo;
   const emoji = TAG_EMOJI[input.tag] ?? 'ℹ️';
+  const prev = input.previous;
+  const changed: string[] = [];
+  // Compares what the line shows (formatted, masked), so only visibly different values are marked.
+  const show = (label: string, now: string, before: string | undefined, sep = ' → ') => {
+    if (before === undefined || before === now) return escapeHtml(now);
+    changed.push(label);
+    return `<s>${escapeHtml(before || '(없음)')}</s>${sep}${escapeHtml(now || '(없음)')}`;
+  };
+  // Deposit only exists for 9+ group bookings; 'NA' means no deposit, so its line is omitted (unless it just changed).
+  const depositText = (status: string, usd?: number) => (status === 'NA' ? '' : depositStatusKo(status, usd, input.capturedAmountUsd));
   const lines = [
     `${emoji} ${escapeHtml(input.tag)} ${escapeHtml(shortBranch)} 예약알림`,
     `- 예약번호: ${escapeHtml(input.reservationCode)}`,
-    `- 방문일: ${escapeHtml(formatKoVisitDateTime(input.reservedDate, input.slotTime))}`,
-    `- 이름: ${escapeHtml(input.guestName)}`,
-    `- 인원: ${input.pax}명`,
-    `- 연락처: ${escapeHtml(maskPhone(input.guestPhone))}`,
+    `- 방문일: ${show('방문일', formatKoVisitDateTime(input.reservedDate, input.slotTime), prev && formatKoVisitDateTime(prev.reservedDate, prev.slotTime))}`,
+    `- 이름: ${show('이름', input.guestName, prev?.guestName)}`,
+    `- 인원: ${show('인원', `${input.pax}명`, prev && `${prev.pax}명`)}`,
+    `- 연락처: ${show('연락처', maskPhone(input.guestPhone), prev && maskPhone(prev.guestPhone))}`,
   ];
-  // Deposit only exists for 9+ group bookings; 'NA' means no deposit, so omit the line.
-  if (input.depositStatus !== 'NA') lines.push(`- 보증금: ${escapeHtml(depositStatusKo(input.depositStatus, input.depositAmountUsd, input.capturedAmountUsd))}`);
+  const deposit = depositText(input.depositStatus, input.depositAmountUsd);
+  const prevDeposit = prev && depositText(prev.depositStatus, prev.depositAmountUsd);
+  if (deposit || prevDeposit) lines.push(`- 보증금: ${show('보증금', deposit, prevDeposit)}`);
   if (input.extraLine) lines.push(`- ${escapeHtml(input.extraLine)}`);
-  if (input.notes) lines.push(`- 고객메모:\n${escapeHtml(input.notes)}`);
-  if (input.internalNotes) lines.push(`- 관리자메모:\n${escapeHtml(input.internalNotes)}`);
+  const memo = (label: string, now?: string | null, before?: string | null) => {
+    if (now || (prev && before)) lines.push(`- ${label}:\n${show(label, now ?? '', prev && (before ?? ''), '\n→ ')}`);
+  };
+  memo('고객메모', input.notes, prev?.notes);
+  memo('관리자메모', input.internalNotes, prev?.internalNotes);
+  if (changed.length) lines.splice(1, 0, `- 변경 항목: ${changed.join(', ')}`);
   const link = consoleLinkLine(input.consoleUrl ?? '');
   if (link) lines.push(`\n${link}`);
   return lines.join('\n');
