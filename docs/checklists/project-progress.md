@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.58  
-**최근작성일:** 2026.12.16 01:44:15
+**버전:** Draft 0.59  
+**최근작성일:** 2026.12.16 07:38:31
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,7 +52,8 @@
 
 **최근 작업 (2026.12.16)**
 
-- 🔄 오픈 전 점검 수정 (api 0.14.0, 로컬 작업 — PR 전): 레거시(Squarespace) 보증금 예약의 재가승인 필요 변경 차단(`409 LEGACY_CHANGE_CONTACT_STORE`), 처리 중 실패한 웹훅의 재전송 재처리(PayPal·Stripe·Brevo), 만료 후 도착한 Stripe 홀드 즉시 해제, 재가승인 일시 오류 시 `FAILED` 대신 `CREATED` 유지 + 지연 승인 안전망에 `FAILED` 포함, PayPal·Stripe·Brevo 호출 15초 제한·outbox 작업별 점유 갱신, DB 오류의 고객 정보가 로그·경보·`last_error` 로 나가지 않게 함(S-23), 운영 부팅 가드(`PAYPAL_ENV=live`·Turnstile·Stripe 라이브 키·웹훅 비밀값, `PAYMENT_TEST_EMAILS` 는 경보만), PayPal 가승인 `PENDING` 은 확정하지 않음, `PAYMENT_TEST_DEPOSIT_USD` 정수만, 저장 카드 가승인이 제공사 오류로 무료 취소 기한까지 실패하면 재시도 중단·직원 경보, 관리자 라우트 지점 범위 재점검(S-24, 누락 없음)
+- ✅ 미열람 `NEW` 배지·`전체 읽음` (api 0.15.0 · console 0.17.0, dev·운영 반영 2026.12.16): 콘솔 예약 목록의 안 읽음 표시를 레거시 `N` 모양 `NEW` 배지(예약번호 오른쪽, 데스크톱·모바일)로 바꾸고, `[전체 읽음]` 버튼 + API `POST /admin/reservations/read-all`(본인 읽음만, 지점 범위)
+- ✅ 오픈 전 점검 수정 (api #144, api 0.14.0, 운영 반영 2026.12.16): 레거시(Squarespace) 보증금 예약의 재가승인 필요 변경 차단(`409 LEGACY_CHANGE_CONTACT_STORE`), 처리 중 실패한 웹훅의 재전송 재처리(PayPal·Stripe·Brevo), 만료 후 도착한 Stripe 홀드 즉시 해제, 재가승인 일시 오류 시 `FAILED` 대신 `CREATED` 유지 + 지연 승인 안전망에 `FAILED` 포함, PayPal·Stripe·Brevo 호출 15초 제한·outbox 작업별 점유 갱신, DB 오류의 고객 정보가 로그·경보·`last_error` 로 나가지 않게 함(S-23), 운영 부팅 가드(`PAYPAL_ENV=live`·Turnstile·Stripe 라이브 키·웹훅 비밀값, `PAYMENT_TEST_EMAILS` 는 경보만), PayPal 가승인 `PENDING` 은 확정하지 않음, `PAYMENT_TEST_DEPOSIT_USD` 정수만, 저장 카드 가승인이 제공사 오류로 무료 취소 기한까지 실패하면 재시도 중단·직원 경보, 관리자 라우트 지점 범위 재점검(S-24, 누락 없음)
 
 **최근 작업 (2026.12.08)**
 

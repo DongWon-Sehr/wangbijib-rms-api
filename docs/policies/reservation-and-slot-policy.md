@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.16 00:01:31  
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.16 07:26:42  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -244,7 +244,7 @@ SELECT pg_advisory_xact_lock(
 ### 5.4 개인별 읽음 상태 관리 (`reservation_reads`)
 
 - 예약의 읽음 여부는 사용자별 개인 테이블 **`reservation_reads(user_id, reservation_id, read_at)`** 로 독립 관리한다.
-- 특정 관리자가 예약 상세를 열람해 읽음 처리(`POST /admin/reservations/:id/read`)하더라도 다른 관리자의 안 읽음(신규 확인 대기) 표시에는 영향을 주지 않으며, **`VIEWER` 역시 할당 지점 예약에 대해 본인 시점의 개인 읽음 처리를 수행할 수 있다.**
+- 특정 관리자가 예약 상세를 열람해 읽음 처리(`POST /admin/reservations/:id/read`)하거나 목록에서 **`전체 읽음`** (`POST /admin/reservations/read-all`, 본인이 볼 수 있는 지점의 안 읽은 예약 전체)을 누르더라도 다른 관리자의 안 읽음(신규 확인 대기) 표시에는 영향을 주지 않으며, **`VIEWER` 역시 할당 지점 예약에 대해 본인 시점의 개인 읽음 처리를 수행할 수 있다.**
 
 ### 5.5 실시간 콘솔 이벤트 전파 (SSE)
 

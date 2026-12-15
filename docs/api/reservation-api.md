@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.71
-**최근작성일:** 2026.12.16 01:44:15
+**버전:** Draft 0.72
+**최근작성일:** 2026.12.16 07:26:42
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -694,7 +694,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 |---|---|
 | `ADMIN` | 전 지점 조회·수정, 지점 생성, 지점·본사 텔레그램 채널 Chat ID 관리, `NO_SHOW`·`CANCELLED` → `CONFIRMED` 예외 복구, 가입 승인·거절 및 사용자·권한 관리, 감사 로그 조회 등 모든 기능 |
 | `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약(수동 생성·수정·상태 변경·`internalNotes`/`privateNotes` 수정)·보증금(`void`/`refund`/`retry` — 100%·50% 사후 수동 환불 및 취소·노쇼 상태 변경 시 `depositAction` `VOID`·`CAPTURE_50`·`CAPTURE_100` 선택 포함)·슬롯·지점 정책 및 영업시간 조회 및 수정(`telegramChatId` 제외), 이메일 오타 교정 재발송·수동 메일 발송, 직원 수동 메일 템플릿 생성·수정·삭제, 텔레그램 알림 실패 확인 및 재발송 |
-| `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read` 및 본인 활동 피드 확인 시각 `POST /admin/notifications/activity/seen`, 본인 헤더 알림 숨김·비우기(6.2절) 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
+| `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read`·`POST /admin/reservations/read-all` 및 본인 활동 피드 확인 시각 `POST /admin/notifications/activity/seen`, 본인 헤더 알림 숨김·비우기(6.2절) 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
 
 - **지점 텔레그램 Chat ID(`telegramChatId`) 권한:** `ADMIN` 전용이다. `GET /admin/branches`는 `MANAGER`/`VIEWER` 응답에서 `telegramChatId`를 제외하고, `PATCH /admin/branches/:id` 본문에 `telegramChatId`가 포함된 비 `ADMIN` 요청은 `403 FORBIDDEN`으로 거부한다(7장). 본문은 필드별 Zod 스키마로 검증하며(`googleMapLink`·`googleMapEmbedUrl`은 `https:` URL만, `maxPax` 0~79, `maxAdvanceDays` 1~26 등) 위반 시 `400 VALIDATION_ERROR`.
 - **비공개 메모(`privateNotes`) 권한:** 관리자 등급별 별도 분기 없이 `ADMIN`·`MANAGER`·`VIEWER` 모두 열람 가능하다(`VIEWER`는 읽기 전용, 수정은 `ADMIN`·`MANAGER`만 가능; 고객 및 매장 텔레그램 알림에는 노출하지 않음).
@@ -774,6 +774,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/reservations/:id/transfer` | `MANAGER` | 지점 이동 — 원래 예약 취소(`BRANCH_TRANSFER`) + 대상 지점 새 예약 생성 + 가승인 이전 (원래·대상 지점 모두 권한 필요, `Idempotency-Key` 필수) |
 | `PATCH` | `/admin/reservations/:id/status` | `MANAGER` | 예약 상태 변경 (`CONFIRMED`/`NO_SHOW`/`CANCELLED`) — 취소·노쇼 보증금 처리(`depositAction`: `VOID` \| `CAPTURE_50` \| `CAPTURE_100`)는 이 엔드포인트로만 수행 |
 | `POST` | `/admin/reservations/:id/read` | `VIEWER` | 로그인 사용자 개인 예약 읽음(`isRead = true`) 멱등 처리 (`reservation_reads`, `VIEWER` 이상 전원 허용) |
+| `POST` | `/admin/reservations/read-all` | `VIEWER` | 로그인 사용자가 볼 수 있는 안 읽은 예약 전체를 본인 읽음 처리 (`branchIds` 로 좁힘 가능, 6.8절) |
 | `POST` | `/admin/reservations/:id/deposit/void` | `MANAGER` | 보증금 가승인 홀드 수동 즉시 해제 (`Void`, PayPal·Stripe 공통 — 현장 요청 시 즉시 해제, 정상 방문 미처리 건은 방문일 +2일 자동 `Void`. `CONFIRMED` 외에 해제·승인 작업이 실패해 홀드가 남은 `CANCELLED`·`NO_SHOW` 도 대상, 예약 상태는 바꾸지 않음) |
 | `POST` | `/admin/reservations/:id/deposit/capture` | `MANAGER` | 노쇼 승인 작업이 실패(`DEAD`)해 홀드가 남은 `NO_SHOW` 예약의 보증금 100% 승인을 다시 실행 (`Capture`, 예약 상태는 바꾸지 않음) |
 | `POST` | `/admin/reservations/:id/deposit/refund` | `MANAGER` | 승인 완료(`CAPTURED`) 보증금 사후 수동 환불 (`Refund` — 100% 전액 / 50% 부분 환불 선택, 이중 확인 및 사유 필수) |
@@ -1356,6 +1357,16 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     "readAt": "2026-12-01T08:20:00.000Z"
   }
 }
+```
+
+#### `POST /admin/reservations/read-all` (전체 읽음)
+현재 로그인한 관리자가 볼 수 있는 예약 중 아직 읽지 않은 것을 모두 그 관리자 본인의 읽음으로 기록한다(`reservation_reads` 에 `INSERT … ON CONFLICT DO NOTHING`, 이미 읽은 건의 `read_at` 은 그대로).
+- **범위:** 목록(6.1절)과 같은 지점 범위 — 쿼리 `branchIds`(CSV, 선택)를 주면 그 지점만, 없으면 본인에게 할당된 모든 지점(`ADMIN` 은 전 지점). 권한 밖 지점을 넣으면 `403 FORBIDDEN_BRANCH`. 상태는 직원 화면에 보이는 `CONFIRMED`·`NO_SHOW`·`CANCELLED` 만(`PENDING_PAYMENT`·`EXPIRED` 제외). 날짜·검색·상태·보증금 등 다른 목록 필터는 적용하지 않는다(모두 적용하려면 목록 쿼리 전체를 다시 만들어야 해서, 지점 범위의 안 읽은 예약 전체로 정함).
+- **권한·개인별 독립:** `VIEWER` 이상(6.8절과 같은 2.3 예외). 다른 관리자의 읽음 상태는 바꾸지 않으며, `activity_logs` 감사 대상이 아니다. 로그에 고객 정보를 남기지 않는다.
+
+**Response `200 OK`** — `markedCount` 는 이번 요청으로 새로 읽음 처리된 건수(이미 모두 읽었으면 `0`).
+```json
+{ "data": { "markedCount": 12 } }
 ```
 
 ### 6.9 보증금 처리 API (`.../deposit/void`, `.../capture`, `.../refund`, `.../legacy-refunded`)
@@ -2027,7 +2038,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `BOOKING_SESSION_REQUIRED` | `401` | 예약 세션 토큰(`X-Booking-Session`) 누락·위조·만료 — Turnstile 재실행 후 `POST /public/booking-session`으로 재발급 |
 | `UNAUTHORIZED` | `401` | 관리자 미로그인, 세션 만료/무효화, Webhook 서명 검증 실패 |
 | `OAUTH_EXCHANGE_FAILED` | `401` | Google·Kakao 인가 코드 교환 실패 또는 프로필 식별자 없음 |
-| `FORBIDDEN` | `403` | 역할 권한 부족 (`VIEWER`의 운영 데이터 변경 요청 — 본인 개인 읽음 `POST /admin/reservations/:id/read` 제외, 비 `ADMIN`의 사용자 관리·지점 `telegramChatId` 수정·`NO_SHOW`/`CANCELLED` → `CONFIRMED` 예외 복구) |
+| `FORBIDDEN` | `403` | 역할 권한 부족 (`VIEWER`의 운영 데이터 변경 요청 — 본인 개인 읽음 `POST /admin/reservations/:id/read`·`POST /admin/reservations/read-all` 제외, 비 `ADMIN`의 사용자 관리·지점 `telegramChatId` 수정·`NO_SHOW`/`CANCELLED` → `CONFIRMED` 예외 복구) |
 | `FORBIDDEN_SUPER_ADMIN_ONLY` | `403` | 슈퍼 관리자 전용 기능(레거시 CSV 마이그레이션, 슈퍼 관리자 부여·회수 및 슈퍼 관리자 계정 변경)을 일반 `ADMIN`이 요청 |
 | `FORBIDDEN_BRANCH` | `403` | 할당되지 않은 지점의 예약/슬롯/통계 접근 시도 |
 | `ACCOUNT_PENDING_APPROVAL` | `403` | 간편가입 신청 완료 후 본사 관리자 승인 대기 중 (`PENDING`) |
