@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, isNotNull, or, sql } from 'drizzle-orm';
+import { VISIT_DONE_AFTER_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import type { Tx } from './repo.js';
@@ -78,10 +79,9 @@ export async function findUpcomingActiveReservationsByEmail(
     .where(
       and(
         sql`LOWER(${reservations.guestEmail}) = ${normalizedEmail}`,
-        or(
-          and(eq(reservations.status, 'CONFIRMED'), gt(reservations.reservedAt, now)),
-          and(eq(reservations.status, 'PENDING_PAYMENT'), gt(reservations.pendingExpiresAt, now)),
-        ),
+        eq(reservations.status, 'CONFIRMED'),
+        // Visit not passed yet (isVisitDone): unpaid holds, expired and past visits never get a link.
+        gt(reservations.reservedAt, new Date(now.getTime() - VISIT_DONE_AFTER_MS)),
       ),
     )
     .orderBy(asc(reservations.reservedAt));

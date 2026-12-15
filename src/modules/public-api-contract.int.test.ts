@@ -193,7 +193,7 @@ describe('Public API contract (PostgreSQL integration)', () => {
     );
   });
 
-  it('POST /public/manage/resend-link (4.9) is neutral for unknown emails', async () => {
+  it('POST /public/manage/resend-link (4.9): 200 for an upcoming reservation, 404 RESERVATION_LOOKUP_FAILED otherwise', async () => {
     const known = await h.app.inject({
       method: 'POST',
       url: '/api/v1/public/manage/resend-link',
@@ -207,8 +207,8 @@ describe('Public API contract (PostgreSQL integration)', () => {
       payload: { guestEmail: 'nobody-here@example.com', turnstileToken: 'ok' },
     });
     expectContract(known, 200, resendLinkResponseSchema);
-    expectContract(unknown, 200, resendLinkResponseSchema);
-    expect(unknown.json()).toEqual(known.json());
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json().error.code).toBe('RESERVATION_LOOKUP_FAILED');
   });
 
   it('POST /public/manage/:token/cancel (4.8)', async () => {

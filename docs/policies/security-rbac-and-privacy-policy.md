@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.30
-**최근작성일:** 2026.12.15 22:22:40
+**버전:** Draft 0.31
+**최근작성일:** 2026.12.16 00:01:31
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -147,16 +147,17 @@
    - 요청: `reservationCode` + `guestEmail` 또는 `guestPhone`(E.164) 중 **정확히 1개** + `turnstileToken`. 이메일은 소문자·trim, 전화번호는 E.164 숫자로 정규화해 비교한다.
    - 일치 시 `200 { manageToken, manageUrl }`을 반환한다(메일 링크와 같은 HMAC 관리 토큰, 현재 `manage_token_version`). 클라이언트는 `/r/:token`으로 이동하며 이메일 왕복은 없다.
    - 불일치 시 원인과 무관하게 항상 같은 **`404 RESERVATION_LOOKUP_FAILED`** 와 일반 메시지를 반환해 어느 요소가 틀렸는지 노출하지 않는다.
+   - **상태 제한 (v0.12.0):** 일치해도 방문 시각 + 10분 전의 `CONFIRMED`·`CANCELLED` 만 토큰을 준다. 방문이 지난 예약·`NO_SHOW`·`EXPIRED` 는 불일치와 같은 `404`, 결제 대기(`PENDING_PAYMENT`)는 토큰 없이 `409 RESERVATION_PAYMENT_INCOMPLETE`(약 10분 뒤 새 예약 안내 — 두 요소를 모두 아는 사람에게만 나감).
    - **이메일 단독·전화번호 단독 조회는 허용하지 않는다** (개인정보·열거 방어). 전화번호만으로 링크를 받는 경로도 없다(SMS 미지원).
    - **방어:** Cloudflare Turnstile 필수, **Rate Limit:** IP 기준 및 `reservationCode` 기준 각각 **5 req / 15분**. `Idempotency-Key`는 불필요하다.
-4. **링크 재발송 (`POST /public/manage/resend-link`) 및 계정 열거(Enumeration) 방어:**
+4. **링크 재발송 (`POST /public/manage/resend-link`) 및 메일 폭탄 방어:**
    - 요청: `guestEmail` + `turnstileToken` (예약번호 불필요).
-   - 서버는 해당 이메일의 **예정된 활성 예약** (`CONFIRMED` 또는 미만료 `PENDING_PAYMENT`, `reserved_at > NOW()` — 고객당 예정 예약 1건 원칙이라 방문 시각이 가장 이른 1건)의 예약번호와 현재 관리 링크를 **그 이메일 주소로만** 발송한다(`MANAGE_LINK_RESEND`). 토큰 버전을 바꾸지 않으므로 제3자가 반복 전송해도 정상 사용자의 링크는 무효화되지 않는다(링크 무효화 DoS 원천 제거).
+   - 서버는 해당 이메일의 **방문 전 확정 예약** (`CONFIRMED` 이고 방문 시각 + 10분 전, v0.12.0 — 결제 대기·만료·취소·노쇼·방문이 지난 예약은 제외. 고객당 예정 예약 1건 원칙이라 방문 시각이 가장 이른 1건)의 예약번호와 현재 관리 링크를 **그 이메일 주소로만** 발송한다(`MANAGE_LINK_RESEND`). 토큰 버전을 바꾸지 않으므로 제3자가 반복 전송해도 정상 사용자의 링크는 무효화되지 않는다(링크 무효화 DoS 원천 제거).
    - 링크는 항상 예약에 저장된 이메일로만 발송되므로 요청자가 다른 주소로 링크를 받을 수 없다.
    - 메일 폭탄 방지를 위해 아래 방어를 유지한다.
      - **Cloudflare Turnstile** 봇 검증 필수
      - **Rate Limit:** IP 기준 및 이메일 기준 각각 **5 req / 15분** 제한 + 동일 이메일 재발송 쿨다운(3분)
-     - **존재 여부 비노출:** 예약 존재 여부, 쿨다운 여부와 무관하게 외부 응답은 항상 동일한 **`200 OK`** 중립 메시지를 반환한다.
+     - **대상 예약이 없으면 `404 RESERVATION_LOOKUP_FAILED` (v0.12.0, 사용자 결정 2026.12.15):** 메일 없이 조회 실패와 같은 오류를 돌려 예약 사이트가 `예약 정보가 없습니다` 를 보여 준다. 이메일별 예약 유무가 드러나는 대신 고객 안내를 택했고, 대량 확인은 Turnstile·위 Rate Limit 으로 늦춘다(위험 수용). 쿨다운 중이면 대상이 있을 때 메일 없이 같은 `200` 을 준다.
 5. **고객 이메일 셀프 교정 (`PATCH /public/manage/:token`의 `guestEmail`):**
    - 이메일 링크·예약 조회 어느 경로로 들어온 관리 화면에서도 가능하며, 방문 시각 전까지 수정할 수 있다(30분 변경 마감 미적용). 성명·전화번호는 직원만 수정한다.
    - 변경 시 정규화·검증 후 `guest_email` 갱신(바운스 상태는 `email_logs`에서 조회 시 산출), **`manage_token_version + 1`** (기존 링크 무효화), 새 관리 링크가 담긴 `BOOKING_CONFIRMED`를 새 주소로 발송(outbox), 활동 로그 `RESERVATION_UPDATE`(행위자 `GUEST`, `changes_json.guestEmail` 전후 값 — 콘솔 예약 알림 피드 노출)를 기록하고 `version`도 1 올린다. `EMAIL_CORRECT_RESEND`는 관리자 이메일 교정 재발송에만 사용한다.

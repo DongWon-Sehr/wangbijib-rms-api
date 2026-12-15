@@ -1,4 +1,5 @@
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { isVisitDone } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branchOperatingHours,
@@ -538,9 +539,8 @@ export async function changeAdminReservationStatus(
       if (existing.status !== 'CONFIRMED') {
         throw new ConflictError('CONFLICT', 'Only CONFIRMED reservations can be marked NO_SHOW.');
       }
-      const tenMinAfterVisit = existing.reservedAt.getTime() + 10 * 60 * 1000;
       const maxNoShowDate = addDaysYmd(existing.reservedDate, 1);
-      if (now.getTime() < tenMinAfterVisit || todayKst > maxNoShowDate) {
+      if (!isVisitDone(existing.reservedAt, now) || todayKst > maxNoShowDate) {
         throw new ConflictError(
           'NO_SHOW_WINDOW_INVALID',
           'NO_SHOW can only be marked from 10 minutes after visit time through D+1.',

@@ -34,6 +34,9 @@ export const STAFF_VISIBLE_STATUSES = ['CONFIRMED', 'NO_SHOW', 'CANCELLED'] as c
 export type StaffVisibleStatus = (typeof STAFF_VISIBLE_STATUSES)[number];
 export const isStaffVisibleStatus = (s: string): s is StaffVisibleStatus =>
   (STAFF_VISIBLE_STATUSES as readonly string[]).includes(s);
+// Console-only status: VISITED (방문완료) = CONFIRMED whose visit time + VISIT_DONE_AFTER_MS has passed. Never stored.
+export const DISPLAY_STATUSES = ['CONFIRMED', 'VISITED', 'NO_SHOW', 'CANCELLED'] as const;
+export type DisplayStatus = (typeof DISPLAY_STATUSES)[number];
 
 export const DEPOSIT_STATUSES = [
   'NA',

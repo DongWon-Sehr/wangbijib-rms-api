@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.68
-**최근작성일:** 2026.12.15 22:22:40
+**버전:** Draft 0.69
+**최근작성일:** 2026.12.16 00:01:31
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -103,6 +103,7 @@
 |---|---|---|
 | `status` | `PENDING_PAYMENT` \| `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` \| `EXPIRED` | 예약 진행 상태 ( **방문 마킹(`VISITED`) 없음** — 정상 방문은 `CONFIRMED` 유지, 방문일 기준 2일 이내(D+0 ~ D+1) 노쇼만 수동 마킹, +2일 미처리 보증금은 정상 방문 판단 자동 `Void`; 10분 결제 TTL 만료는 `EXPIRED`) |
 | `bookingMode` | `ONLINE` \| `WALK_IN_ONLY` \| `HIDDEN` | 지점 예약 노출 모드 (`ONLINE`: 온라인 예약 가능, `WALK_IN_ONLY`: 워크인 전용 안내 노출, `HIDDEN`: 고객 화면 비노출) |
+| `displayStatus` | `CONFIRMED` \| `VISITED` \| `NO_SHOW` \| `CANCELLED` | 관리자 응답 전용 표시 상태 (v0.12.0, DB 저장 없음). `VISITED`(방문완료) = `status` 가 `CONFIRMED` 이고 방문 시각 + 10분(`VISIT_DONE_AFTER_MS`, 노쇼 처리 가능 시작 시각과 같음)이 지난 예약. 그 외에는 `status` 와 같다. 노쇼 확정·취소·보증금 처리는 `status` 기준 그대로 |
 | `depositStatus` | `NA` \| `PENDING` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `CAPTURE_DECLINED` \| `TRANSFERRED` | 예약 보증금 상태 (`PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `CAPTURE_DECLINED`: 위약금 승인 거절 — 매장 손실 처리, `TRANSFERRED`: 지점 이동으로 가승인을 새 예약으로 이전한 원래 예약 — 승인·정산·통계 제외) |
 | `paymentStatus` | `CREATED` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `FAILED` \| `CAPTURE_DECLINED` \| `VOID_PENDING` | 결제 트랜잭션 상태 (`PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `VOID_PENDING`: 증원 재가승인으로 교체되어 해제 대기 중) |
 | `paymentKind` | `INITIAL` \| `INCREMENTAL` | 결제 건 구분 (`INITIAL`: 최초 예약 가승인, `INCREMENTAL`: 증원 재가승인(교체) — 인원 증가로 보증금 구간 상승 시 새 전체 보증금액으로 받은 교체 가승인) |
@@ -175,7 +176,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 | `PATCH` | `/public/manage/:token` | Manage Token | 고객 셀프 예약 변경 (날짜·시간·인원·요청사항·이메일; 보증금 구간 상승 시 새 전체 보증금액 PayPal 주문 반환, 이메일 변경 시 새 `manageToken` 반환) |
 | `POST` | `/public/manage/:token/paypal/authorize-additional` | Manage Token + `Idempotency-Key` | 증원 재가승인(교체, `INCREMENTAL`) 확정, 보류 변경사항 원자적 반영 및 기존 가승인 해제 |
 | `POST` | `/public/manage/:token/cancel` | Manage Token + `Idempotency-Key` | 고객 셀프 예약 취소 (보증금 `AUTHORIZED` 시 활성 결제 건에 KST D-Day 4단계 위약금) |
-| `POST` | `/public/manage/resend-link` | Turnstile + Rate Limit | 이메일만으로 관리 링크 복구 — 해당 이메일의 방문 예정 활성 예약(고객당 1건, 예약 상세 + 현재 관리 링크, 토큰 버전 유지·무효화 없음)을 그 이메일로만 발송 |
+| `POST` | `/public/manage/resend-link` | Turnstile + Rate Limit | 이메일만으로 관리 링크 복구 — 해당 이메일의 방문 전 `CONFIRMED` 예약(방문 시각 + 10분 전, 고객당 1건, 없으면 `404 RESERVATION_LOOKUP_FAILED`, 예약 상세 + 현재 관리 링크, 토큰 버전 유지·무효화 없음)을 그 이메일로만 발송 |
 | `POST` | `/public/manage/lookup` | Turnstile + Rate Limit | 예약 조회 (예약번호 + 이메일 또는 전화번호 2요소 일치 시 `manageToken`·`manageUrl` 즉시 반환) |
 
 ### 4.1 `GET /public/branches`
@@ -608,9 +609,10 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 ALREADY_CANCELLED`, `409 RESERVATION_NOT_CANCELLABLE` (`CONFIRMED`가 아닌 예약), `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
 ### 4.9 `POST /public/manage/resend-link`
-예약번호 없이 **이메일만으로 관리 링크를 복구** 한다. 해당 이메일(정규화: 소문자·trim)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 `PENDING_PAYMENT` + `pending_expires_at > NOW()` — 4.3절 1건 제한과 동일 정의) 을 예약 상세와 **현재 유효한 관리 링크(관리 버튼)** 로 **그 이메일 주소로만** 발송한다(자동 메일 `MANAGE_LINK_RESEND`). 결과가 항상 같은 중립 응답이고 3분 쿨다운·Rate Limit으로 중복 발송을 막으므로 `Idempotency-Key`는 사용하지 않는다. 메일을 실제로 발송 대기열에 넣은 경우에만 감사 로그(`activity_logs`)에 `MANAGE_LINK_RESEND`(`actor_type = GUEST`, 대상 예약, 요청 IP)를 남긴다. 일치하는 예약이 없거나 쿨다운으로 발송하지 않은 요청은 남기지 않는다.
+예약번호 없이 **이메일만으로 관리 링크를 복구** 한다. 해당 이메일(정규화: 소문자·trim)의 방문 전 확정 예약(`CONFIRMED` + `reserved_at + 10분 > NOW()` — 방문 시각 + 10분은 콘솔 `방문완료`·노쇼 처리 시작과 같은 규칙 `isVisitDone`, v0.12.0. `PENDING_PAYMENT`·`EXPIRED`·`CANCELLED`·`NO_SHOW`·방문이 지난 예약은 대상 아님) 을 예약 상세와 **현재 유효한 관리 링크(관리 버튼)** 로 **그 이메일 주소로만** 발송한다(자동 메일 `MANAGE_LINK_RESEND`). 3분 쿨다운·Rate Limit으로 중복 발송을 막으므로 `Idempotency-Key`는 사용하지 않는다. 메일을 실제로 발송 대기열에 넣은 경우에만 감사 로그(`activity_logs`)에 `MANAGE_LINK_RESEND`(`actor_type = GUEST`, 대상 예약, 요청 IP)를 남긴다. 일치하는 예약이 없거나 쿨다운으로 발송하지 않은 요청은 남기지 않는다.
 - **무효화 없음 (DoS 방지):** 관리 토큰은 `HMAC(MANAGE_TOKEN_SECRET, id:manage_token_version)`으로 재계산되므로 재발송이 기존 링크를 무효화하지 않는다(버전 변경 없음). 제3자가 반복 요청해도 정상 사용자의 링크는 유지되며, 메일은 요청한 이메일 주소로만 발송된다. 동일 이메일 재발송은 3분 쿨다운을 적용한다.
-- **계정 열거(Enumeration) 방지:** 일치 예약 유무와 무관하게 항상 동일한 `200 OK` 중립 메시지를 반환한다.
+- **대상 예약이 없으면 `404 RESERVATION_LOOKUP_FAILED` (v0.12.0, 2026.12.15 사용자 결정):** 메일을 보내지 않고 4.10절 조회 실패와 같은 오류를 반환한다(예약 사이트 `예약 정보가 없습니다`). 이전의 "항상 같은 `200` 중립 응답"(이메일 열거 방지)은 고객 안내를 위해 포기했다 — 예약 유무는 이메일 단위로 드러나지만 Turnstile·IP/이메일 Rate Limit 은 그대로다.
+- **쿨다운 중 재요청:** 대상 예약이 있으면 메일 없이 같은 `200` 을, 없으면 `404` 를 반환한다.
 
 **Request**
 ```json
@@ -623,11 +625,11 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 ```json
 {
   "data": {
-    "message": "If there are upcoming reservations for this email address, their management links have been sent to it."
+    "message": "The management link has been sent to this email address."
   }
 }
 ```
-- **주요 에러:** `400 TURNSTILE_FAILED`, `429 RATE_LIMITED`
+- **주요 에러:** `400 TURNSTILE_FAILED`, `404 RESERVATION_LOOKUP_FAILED`(대상 예약 없음), `429 RATE_LIMITED`
 
 ### 4.10 `POST /public/manage/lookup` (예약 조회)
 항공사 방식 2요소 조회다. **예약번호 + 이메일 또는 전화번호 중 정확히 하나** 가 일치하면 이메일 왕복 없이 관리 토큰을 즉시 반환하고, 클라이언트는 `/r/:token`으로 이동한다.
@@ -635,6 +637,10 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **정규화:** 이메일은 소문자·trim, 전화번호는 E.164로 비교한다. `guestEmail`·`guestPhone`을 둘 다 보내거나 둘 다 생략하면 `400 VALIDATION_ERROR`를 반환한다.
 - **단일 요소 조회 금지:** 이메일 단독·전화번호 단독 조회는 지원하지 않는다(개인정보·열거 방지). 이메일 단독 복구는 4.9절 메일 발송만 허용하며, 전화번호 단독 복구는 지원하지 않는다(SMS 없음).
 - **불일치 응답 일관화:** 예약번호 없음·요소 불일치 등 어떤 이유든 항상 동일한 `404 RESERVATION_LOOKUP_FAILED`와 일반 메시지를 반환해 어느 요소가 틀렸는지 노출하지 않는다.
+- **상태별 조회 결과 (v0.12.0):** 두 요소가 일치해도 아래처럼 고객에게 보여 줄 예약만 토큰을 준다. "방문이 지남" = 방문 시각 + 10분이 지남(콘솔 `방문완료`·노쇼 처리 시작과 같은 규칙 `isVisitDone`).
+  - `CONFIRMED`·`CANCELLED` 이고 방문 전 → `200`(지금과 같음, 취소 건은 취소 상태 화면).
+  - `CONFIRMED`·`CANCELLED` 이고 방문이 지남, `NO_SHOW`, `EXPIRED` → 불일치와 **똑같은** `404 RESERVATION_LOOKUP_FAILED`(예약 존재를 알리지 않음).
+  - `PENDING_PAYMENT` → `409 RESERVATION_PAYMENT_INCOMPLETE`(토큰 없음) — 결제 도중 이탈해 확정된 예약이 없으니 약 10분 뒤(결제 대기 만료 후) 새로 예약하라는 안내. 예약번호와 이메일/전화번호를 둘 다 아는 사람에게만 나가는 응답이다.
 - **보호:** Cloudflare Turnstile 필수, Rate Limit **IP 및 예약번호 기준 각 5 req / 15분** (11.2절). 상태를 바꾸지 않으므로 `Idempotency-Key`는 사용하지 않는다.
 
 **Request**
@@ -654,7 +660,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
   }
 }
 ```
-- **주요 에러:** `400 VALIDATION_ERROR`, `400 TURNSTILE_FAILED`, `404 RESERVATION_LOOKUP_FAILED`, `429 RATE_LIMITED`
+- **주요 에러:** `400 VALIDATION_ERROR`, `400 TURNSTILE_FAILED`, `404 RESERVATION_LOOKUP_FAILED`, `409 RESERVATION_PAYMENT_INCOMPLETE`, `429 RATE_LIMITED`
 
 ---
 
@@ -876,7 +882,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `view`: `month` (기본) | `week` | `day`
   - `dateFrom`, `dateTo`: `YYYY-MM-DD` (필수; 허용 범위: `month` 최대 42일, `week` 최대 7일, `day` 단일 1일 — 초과 시 `400 VALIDATION_ERROR`)
   - `branchIds`: 콤마 구분 지점 ID 다중 필터 (생략 시 권한 내 전체 지점, 단일 `branchId` 별칭 허용)
-  - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `NO_SHOW` | `CANCELLED` (기본 `CONFIRMED,NO_SHOW`; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위)
+  - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `VISITED` | `NO_SHOW` | `CANCELLED` (기본 `CONFIRMED,VISITED,NO_SHOW`; 값의 뜻은 6.4절 목록과 같음; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위). 슬롯 칩(`reservations[]`)에 `displayStatus`(2.1절)를 함께 내려 준다
 - **월간(`view=month`) 집계 규칙:**
   - `days[]`는 예약 유무와 관계없이 `dateFrom`~`dateTo`의 **모든 날짜** 를, 각 날짜의 `byBranch[]`는 필터(권한) 내 **모든 지점** 을(`display_order` 순) 담는다. 예약이 없으면 건수·인원은 `0`이다.
   - `slotCapacity`: 그 날짜·지점의 유효 슬롯 수용 팀 수 합계 — `GET /admin/slots/effective`(7.3절)와 같은 규칙(영업시간 → 공휴일이면 `holiday_uses_sunday_hours` 시 일요일 영업시간 → `slot_overrides` > `slot_defaults`)의 `effectiveCapacity` 합. 휴무일·휴무 처리된 공휴일은 `0`.
@@ -941,6 +947,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
                 "guestName": "Jane Doe",
                 "pax": 10,
                 "status": "CONFIRMED",
+                "displayStatus": "CONFIRMED",
                 "depositStatus": "AUTHORIZED",
                 "isRead": true
               }
@@ -958,7 +965,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `branchIds`: 콤마 구분 지점 ID 다중 필터 (생략 시 권한 내 전체 지점, 단일 `branchId` 별칭 허용)
   - `dateType`: `reserved` (기본, 방문일 기준) | `created` (예약생성일 기준)
   - `dateFrom`, `dateTo`: `YYYY-MM-DD` (날짜 범위)
-  - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `NO_SHOW` | `CANCELLED` (생략 시 세 상태 전체; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위)
+  - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `VISITED` | `NO_SHOW` | `CANCELLED` (생략 시 전체; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위). 응답 `displayStatus`(2.1절) 기준이다 — `CONFIRMED` = 확정(방문 전: DB `CONFIRMED` 이고 `reserved_at + 10분 > 지금`), `VISITED` = 방문완료(DB `CONFIRMED` 이고 `reserved_at + 10분 <= 지금`), 둘 다 주면 DB `CONFIRMED` 전체. 시각 비교는 절대 시각(`timestamptz`)이라 KST 변환이 필요 없다
   - `depositStatus`: 콤마 구분 다중 필터
   - `emailBounceStatus`: `NONE` | `BOUNCED` | `CORRECTED`
   - `telegramStatus`: 콤마 구분 다중 필터 `PENDING` | `SENT` | `PARTIAL_FAILED` | `FAILED` | `SKIPPED` (예: `FAILED,PARTIAL_FAILED` — 콘솔 `텔레그램 실패` 칩). 응답 행의 `telegramStatus`와 같은 규칙으로 판정하며, 허용 외 값은 `400 VALIDATION_ERROR`
@@ -986,6 +993,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
       "guestPhone": "+14155550199",
       "guestCountryCode": "US",
       "status": "CONFIRMED",
+      "displayStatus": "CONFIRMED",
       "depositStatus": "AUTHORIZED",
       "totalAuthorizedAmountUsd": 200,
       "depositAmountUsd": 200,
@@ -1051,6 +1059,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
     "guestPhone": "+14155550199",
     "guestCountryCode": "US",
     "status": "CONFIRMED",
+    "displayStatus": "CONFIRMED",
     "depositStatus": "AUTHORIZED",
     "totalAuthorizedAmountUsd": 200,
     "depositAmountUsd": 200,
@@ -2010,7 +2019,8 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `NOT_FOUND` | `404` | 존재하지 않는 지점(`HIDDEN` 지점의 Public 조회 포함)·예약·템플릿 |
 | `INVALID_MANAGE_TOKEN` | `404` | 서명이 맞지 않거나 버전이 올라가(관리자 이메일 교정·고객 이메일 수정·PII 마스킹) 폐기된 고객 관리 토큰 |
 | `INVALID_PENDING_TOKEN` | `404` | 결제 대기 홀드 해제(`POST /public/reservations/:code/release`)의 `pendingToken` 서명 불일치 또는 예약번호와 토큰의 예약 불일치 |
-| `RESERVATION_LOOKUP_FAILED` | `404` | 예약 조회(`POST /public/manage/lookup`) 불일치 — 예약번호 없음·이메일/전화번호 불일치 등 사유와 무관하게 동일한 일반 메시지 |
+| `RESERVATION_LOOKUP_FAILED` | `404` | 예약 조회(`POST /public/manage/lookup`) 불일치 — 예약번호 없음·이메일/전화번호 불일치·방문이 지난 예약·노쇼·만료 등 사유와 무관하게 동일한 일반 메시지. 관리 링크 재발송(`POST /public/manage/resend-link`)에서 대상 예약이 없을 때도 같은 코드(v0.12.0) |
+| `RESERVATION_PAYMENT_INCOMPLETE` | `409` | 예약 조회 대상이 결제 대기(`PENDING_PAYMENT`) — 확정된 예약 없음, 약 10분 뒤 새로 예약(v0.12.0) |
 | `SLOT_FULL` | `409` | 해당 시간대 잔여 예약 가능 팀 수 소진, `slot_overrides`/`slot_defaults` 정원 `0` 마감, 브레이크타임·영업시간 외 시각, 지점 슬롯 목록에 없는 시각 |
 | `BRANCH_CLOSED` | `409` | `WALK_IN_ONLY` 지점에 대한 온라인 예약·가용성 조회, 정기 휴무일(`branch_operating_hours.is_closed`, 공휴일 일요일 영업시간 적용 포함) 예약 시도 |
 | `ACTIVE_RESERVATION_EXISTS` | `409` | 고객 신규 예약·고객 이메일 변경, 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정 시 동일 고객(정규화 이메일 또는 E.164 전화번호 일치)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)이 이미 존재 — 기존 예약 정보 미노출 일반 메시지, 관리 링크·예약 조회·링크 재발송 안내 |
@@ -2047,7 +2057,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 - **비회원 관리 토큰:** `HMAC-SHA256(MANAGE_TOKEN_SECRET, id:manage_token_version)` 기반 무상태 토큰으로 DB에 저장하지 않는다. 링크 재발송(이메일 기준 목록 발송)과 예약 조회(예약번호 + 이메일 또는 전화번호)는 같은 토큰을 다시 전달하고, 관리자 이메일 교정·고객 이메일 수정·1년 PII 마스킹 시에만 버전을 올려 기존 링크를 무효화하며, 예약번호 단독 또는 이메일·전화번호 단독으로 토큰을 얻거나 조회·변경·취소할 수 없다.
 - **동시성 제어:** 예약 생성·변경 시 PostgreSQL 트랜잭션과 슬롯 단위 Advisory Lock(`pg_advisory_xact_lock`)으로 오버부킹을 원천 차단하고(고객 예약 생성은 고객 이메일·전화번호 Advisory Lock을 함께 잡아 고객당 활성 예약 1건 제한을 보장), 관리자 동시 수정은 `version` 낙관적 락으로 보호한다.
 - **감사 추적:** 관리자 변경 요청(예약 수정, 상태/보증금 변경, 슬롯/지점/사용자 설정, 메일·텔레그램 발송)은 `activity_logs`에 수행자(`actor_id`)와 변경 diff(`changesJson`)를 함께 기록한다.
-- **개인정보 보호:** 공개 API 에러 메시지나 관리 링크 재발송(resend-link, 4.9절)·예약 조회(`404 RESERVATION_LOOKUP_FAILED`)·중복 예약 제한(`409 ACTIVE_RESERVATION_EXISTS`) 응답에서 타인의 이메일·예약 존재 여부나 기존 예약 상세를 추론할 수 없도록 응답을 일관화한다.
+- **개인정보 보호:** 공개 API 에러 메시지나 예약 조회(`404 RESERVATION_LOOKUP_FAILED`)·중복 예약 제한(`409 ACTIVE_RESERVATION_EXISTS`) 응답에서 타인의 이메일·예약 존재 여부나 기존 예약 상세를 추론할 수 없도록 응답을 일관화한다. 예외: 관리 링크 재발송(4.9절)은 v0.12.0 부터 대상 예약이 없으면 `404` 를 반환한다(고객 안내 우선, 사용자 결정 2026.12.15 — Turnstile·Rate Limit 으로 대량 확인을 늦춤).
 
 ### 11.2 Rate Limiting 기준
 
