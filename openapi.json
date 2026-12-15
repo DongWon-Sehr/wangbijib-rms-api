@@ -7053,6 +7053,81 @@
         }
       }
     },
+    "/api/v1/admin/notifications/items/{id}": {
+      "delete": {
+        "summary": "Dismiss one bell item for the current admin (id as returned by GET items)",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(bounce|tg|user):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/notifications/items/clear": {
+      "post": {
+        "summary": "Clear all current bell items for the current admin",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/notifications/activity/{id}": {
+      "delete": {
+        "summary": "Dismiss one reservation activity feed item for the current admin",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/notifications/activity/clear": {
+      "post": {
+        "summary": "Clear the reservation activity feed for the current admin",
+        "tags": [
+          "Admin Notifications"
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/api/v1/admin/reservations/{id}/email/correct-and-resend": {
       "post": {
         "summary": "Correct guest email, rotate manage token, and resend confirmation email",

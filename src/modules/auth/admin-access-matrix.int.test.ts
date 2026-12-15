@@ -70,6 +70,14 @@ const ROUTES: Record<string, RouteSpec> = {
   'GET /api/v1/admin/notifications/items': { min: 'VIEWER', doc: '예약 조회 (알림 요약)' },
   'GET /api/v1/admin/notifications/activity': { min: 'VIEWER', doc: '예약 알림 피드' },
   'POST /api/v1/admin/notifications/activity/seen': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)' },
+  'DELETE /api/v1/admin/notifications/items/{id}': {
+    min: 'VIEWER',
+    doc: '예약 알림 피드 (2.3 예외)',
+    params: () => ({ id: 'user:00000000-0000-4000-8000-000000000001' }),
+  },
+  'POST /api/v1/admin/notifications/items/clear': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)' },
+  'DELETE /api/v1/admin/notifications/activity/{id}': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)', params: rid },
+  'POST /api/v1/admin/notifications/activity/clear': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)' },
   'POST /api/v1/admin/reservations/{id}/email/correct-and-resend': {
     min: 'MANAGER',
     doc: '알림 / 메일 발송',
