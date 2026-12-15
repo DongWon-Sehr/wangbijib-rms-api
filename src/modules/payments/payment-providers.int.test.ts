@@ -232,6 +232,8 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CARD_SAVED', depositAmount: '100.00' });
     expect(s.pays[0]).toMatchObject({ status: 'CARD_SAVED', authorizationId: null, provider: 'stripe' });
     expect(s.pays[0]!.savedCustomerId).toBeTruthy();
+    // Only the masked card is kept here; admins and staff see it.
+    expect(s.pays[0]).toMatchObject({ cardBrand: 'VISA', cardLast4: '4242' });
     // Mails: only the saved-card booking is told about the later hold; a hold placed at booking reads as before.
     const mailsOf = async (code: string, template: string) => {
       const [r] = await db.select().from(reservations).where(eq(reservations.reservationCode, code));
@@ -259,9 +261,9 @@ describe('payment providers: console switch with connection check, guest choice,
 
     // The provider is shown to admins only.
     const detail = async (cookie: string) =>
-      (await app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${s.r.id}`, headers: { cookie } })).json().data.payments[0].provider;
-    expect(await detail(adminCookie)).toBe('stripe');
-    expect(await detail(viewerCookie)).toBeNull();
+      (await app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${s.r.id}`, headers: { cookie } })).json().data.payments[0];
+    expect(await detail(adminCookie)).toMatchObject({ provider: 'stripe', cardBrand: 'VISA', cardLast4: '4242' });
+    expect(await detail(viewerCookie)).toMatchObject({ provider: null, cardLast4: '4242' });
 
     // More guests: no new checkout, the saved card will simply be held for more.
     const grown = await app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${s.token}`, payload: { version: s.r.version, pax: 22 } });
@@ -277,6 +279,9 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(s.r.depositStatus).toBe('AUTHORIZED');
     expect(s.pays[0]).toMatchObject({ status: 'AUTHORIZED' });
     expect(s.pays[0]!.authorizationId).toBeTruthy();
+    // While its hold is open the saved card stays at the provider.
+    expect(s.pays[0]!.savedCustomerId).toBeTruthy();
+    expect(pay.deletedSavedCards).not.toContain(s.pays[0]!.savedCustomerId);
     expect(await job()).toEqual({ held: 0, failed: 0, dropped: 0, cancelled: 0 });
 
     // A refused card: the reservation stays, staff and guest are told, and the manage page opens a new checkout.
@@ -286,6 +291,7 @@ describe('payment providers: console switch with connection check, guest choice,
     const cancelledLater = (await book({ reservedDate: '2026-12-22' })).json().data;
     await authorize(cancelledLater.reservationCode, cancelledLater.stripe.paymentIntentId);
     await db.update(reservations).set({ status: 'CANCELLED' }).where(eq(reservations.reservationCode, cancelledLater.reservationCode));
+    const goneCustomer = (await state(cancelledLater.reservationCode)).pays[0]!.savedCustomerId!;
     clock.set('2026-12-18T03:00:00Z');
     // A key without permission is not a refused card: nothing changes for the guest and the batch alert fires.
     pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (403): more_permissions_required', 403, true);
@@ -294,6 +300,10 @@ describe('payment providers: console switch with connection check, guest choice,
     pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (402): card_declined', 402, true);
     expect(await job()).toEqual({ held: 0, failed: 1, dropped: 0, cancelled: 0 });
     expect((await state(cancelledLater.reservationCode)).pays[0]).toMatchObject({ status: 'VOIDED' });
+    // Cancelled before the hold, or refused: the card is deleted at the provider on the next run, the masked card stays.
+    expect(pay.deletedSavedCards).toContain(goneCustomer);
+    expect((await state(cancelledLater.reservationCode)).pays[0]).toMatchObject({ savedCustomerId: null, savedPaymentMethodId: null, cardLast4: '4242' });
+    expect((await state(second.reservationCode)).pays[0]).toMatchObject({ status: 'FAILED', savedCustomerId: null });
     s = await state(second.reservationCode);
     expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'AUTH_FAILED' });
     expect(s.pays[0]).toMatchObject({ status: 'FAILED' });

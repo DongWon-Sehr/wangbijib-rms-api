@@ -103,10 +103,16 @@ describe('system email templates (notification-and-template-policy.md 4.1)', () 
     expect(renderSystemEmail('DEPOSIT_CAPTURED', { ...base, penaltyRate: 100, penaltyAmountUsd: 150 }).html).not.toContain('remaining');
     expect(renderSystemEmail('DEPOSIT_REFUNDED', base).html).toContain('a refund of $75 USD');
     expect(renderSystemEmail('PAYMENT_EXPIRED_VOIDED', base).html).toContain('the temporary hold of $150 USD has been released');
-    const cancelled = renderSystemEmail('BOOKING_CANCELLED', base).html;
-    expect(cancelled).toContain('Cancellation fee 50% ($75 USD) charged to your card. The remaining $75 USD hold has been released');
-    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, penaltyRate: 0, penaltyAmountUsd: 0, releaseAmountUsd: 150 }).html).toContain('($150 USD) has been released. You have not been charged.');
-    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, depositAmountUsd: 0 }).html).not.toContain('Deposit:');
+    // The cancel mail is sent before the provider call, so it never states a deposit result (2026.12.08 decision).
+    for (const ctx of [base, { ...base, penaltyRate: 0, penaltyAmountUsd: 0, releaseAmountUsd: 150 }, { ...base, depositStatus: 'NA' }, { ...base, depositStatus: 'CARD_SAVED' }]) {
+      const cancelled = renderSystemEmail('BOOKING_CANCELLED', ctx).html;
+      expect(cancelled).not.toMatch(/released|charged|Cancellation fee|Reason:/);
+    }
+    // Guest/staff reasons stay internal; only the automatic cancel for a failed saved-card hold names its reason.
+    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, cancelReason: 'Trip cancelled' }).html).not.toContain('Reason:');
+    expect(renderSystemEmail('BOOKING_CANCELLED', { ...base, cancelReason: 'DEPOSIT_AUTH_FAILED' }).html).toContain(
+      '<strong>Reason:</strong> This reservation was cancelled automatically because the deposit hold could not be placed',
+    );
     expect(renderSystemEmail('BOOKING_CONFIRMED', base).html).toContain('>Deposit<');
     expect(renderSystemEmail('BOOKING_CONFIRMED', { ...base, depositAmountUsd: 0 }).html).not.toContain('>Deposit<');
   });

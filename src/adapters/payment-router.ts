@@ -16,6 +16,7 @@ export class RoutingPaymentAdapter implements PaymentProviderPort {
       createOrder: off,
       authorizeOrder: off,
       authorizeSavedCard: off,
+      deleteSavedCard: off,
       voidAuthorization: off,
       captureAuthorization: off,
       refundCapture: off,
@@ -34,6 +35,7 @@ export class RoutingPaymentAdapter implements PaymentProviderPort {
   authorizeOrder: PaymentProviderPort['authorizeOrder'] = (i) => this.by(i.orderId).authorizeOrder(i);
   // Only Stripe saves cards.
   authorizeSavedCard: PaymentProviderPort['authorizeSavedCard'] = (i) => this.stripe.authorizeSavedCard(i);
+  deleteSavedCard: PaymentProviderPort['deleteSavedCard'] = (i) => this.stripe.deleteSavedCard(i);
   voidAuthorization: PaymentProviderPort['voidAuthorization'] = (i) => this.by(i.authorizationId).voidAuthorization(i);
   captureAuthorization: PaymentProviderPort['captureAuthorization'] = (i) => this.by(i.authorizationId).captureAuthorization(i);
   refundCapture: PaymentProviderPort['refundCapture'] = (i) => this.by(i.captureId).refundCapture(i);

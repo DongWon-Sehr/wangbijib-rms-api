@@ -71,6 +71,9 @@ export const reservationPayments = pgTable(
     // Stripe customer + card saved at booking; the hold is placed with them 3 days before the visit.
     savedCustomerId: text('saved_customer_id'),
     savedPaymentMethodId: text('saved_payment_method_id'),
+    // Masked card for staff ("VISA •••• 4206"): brand and last digits only, never the number.
+    cardBrand: text('card_brand'),
+    cardLast4: text('card_last4'),
     captureId: text('capture_id').unique(),
     refundId: text('refund_id').unique(),
     authorizedAmount: numeric('authorized_amount', { precision: 10, scale: 2 }).notNull(),

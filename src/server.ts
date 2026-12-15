@@ -1,8 +1,12 @@
+import net from 'node:net';
 import { buildApp } from './app.js';
 import { EnvError, loadEnv } from './config/env.js';
 import { createDb } from './infra/db/client.js';
 
 async function main() {
+  // Node's happy eyeballs gives each address 250 ms by default and then drops it. The TCP handshake to
+  // api.telegram.org (Europe) from the server takes about that long, so fetch failed with ETIMEDOUT at random.
+  net.setDefaultAutoSelectFamilyAttemptTimeout(2_500);
   let env;
   try {
     env = loadEnv();

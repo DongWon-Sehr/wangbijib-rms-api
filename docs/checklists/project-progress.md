@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.47  
-**최근작성일:** 2026.12.14 09:55:47  
+**버전:** Draft 0.52  
+**최근작성일:** 2026.12.15 11:20:21
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -78,7 +78,12 @@
 - ✅ api `feat/payment-test-deposit`: 운영 실카드 소액 검증용 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(목록 이메일 9인+ 보증금 `$2`, 노쇼 `$2`·D-2 50% `$1` 승인) — booking·console은 서버 금액을 그대로 표시해 변경 없음
 - ✅ api #94 · 릴리스 #95: 노쇼 마킹 구간을 방문일 D+1 23:59 KST까지로 단축, 정상 방문 보증금 자동 `Void`를 방문일 +2일 `00:00 KST` 이후 매시간 배치로 변경(날짜 연기 재가승인 판정도 `+2일` 기준) — console(`fix/no-show-window`: 노쇼 버튼·재승인 사전 경고·안내 문구)·booking #53(재가승인 사전 안내 판정·5개 언어 안내 문구)도 같은 기준으로 수정
 - ✅ 앱 버전 표기 (api #96 · 릴리스 #97, console #56 · 릴리스 #57): api `package.json` `version` 단일 관리 + `GET /health` 의 `version` 응답, console 로고 옆 `v<버전>` 표기(툴팁에 api 버전) — 두 저장소 `AGENTS.md` "앱 버전" 규칙 추가
-- 🔧 결제사 선택(2026.12.14, api·console·booking `feat/payment-providers`): PayPal·Stripe 를 콘솔에서 켜고 끄기(연동 확인 후), 둘 다 켜면 고객이 예약 단계에서 선택 — 코드·테스트 완료, Stripe 키 설정과 테스트 키 실호출 검증 남음
+- ✅ 마스킹 카드 표시 + 저장 카드 삭제(2026.12.15, api 0.9.0·console 0.10.0): 카드 브랜드·끝 4자리만 보관해 콘솔에 표시, 정산이 끝난 Stripe 저장 카드는 배치가 삭제 — api #127 · console #85, 운영 반영 2026.12.15
+- ✅ 취소 메일 보증금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, api 0.9.1, 마이그레이션 `0019_cancel_mail_reason`): 취소 메일에서 보증금 문단을 빼고, 취소와 함께 하는 0% 해제도 결제사 성공 후 `DEPOSIT_VOIDED` 발송(고객·관리자 취소 공통). 이관 예약 취소 메일의 "가승인 $0 해제" 문구 해소, 가승인 실패 자동 취소 사유는 `[[cancel_reason]]` — 운영 반영 2026.12.15
+- ✅ 텔레그램 지연·미도착 수정(2026.12.15, api 0.9.2): 운영 발송 실패 `fetch failed (ETIMEDOUT)` 의 원인은 텔레그램 서버까지의 연결 시간(약 250ms)이 Node 기본 연결 시도 제한(250ms)과 겹친 것. 제한을 2.5초로 늘리고 텔레그램 요청은 시도당 5초 제한, 연결 실패는 1회 즉시 재시도, Node 이미지 `node:22.24.0-alpine3.25` 고정 — 운영 반영 2026.12.15
+- ✅ booking 체크리스트 항목 정리(2026.12.15, booking 0.6.3, `fix/booking-checklist-items`): CI 가 api 저장소 `dev` 브랜치의 `openapi.json` 으로 `pnpm api:check` 실행(타입 재생성: `DEPOSIT_HOLD_PLACED`), Step 4 결제 영역 전용 `ErrorBoundary`(결제 오류 안내·새로고침·뒤로, 재가승인 모달 안에서도 동작, 접근 가능한 이름용 모달 제목 유지) — 운영 반영 2026.12.15
+- ✅ console 체크리스트 항목 정리(2026.12.15, console 0.11.0, `feat/console-checklist-items`): CI `api:check`(같은 기준), 지점 등록 대화상자(`POST /admin/branches`, `ADMIN` 전용), 지점 수정에 다국어 이름·소개·프로모션, 주소, 지도 링크, 노출 순서, 신규 오픈 배지, 셀프 변경·취소 마감 추가(`slug` 는 읽기 전용: api `PATCH /admin/branches/:id` 가 `slug` 를 받지 않음), `MANUAL` 공휴일 이름 수정, 메일 편집기 변수 `cancel_reason` — 운영 반영 2026.12.15. 남음: 해외 카드 결제 통계 직접 구현 — 데이터가 외부 Apps Script·Google 계정에만 있고 이 시스템에는 테이블·API 가 없음
+- 🔄 결제사 선택(2026.12.14, api·console·booking `feat/payment-providers`): PayPal·Stripe 를 콘솔에서 켜고 끄기(연동 확인 후, 이후 한 번에 한 곳만 켜짐) — 코드·테스트 완료, Stripe 운영 키·웹훅 설정 후 2026.12.14 운영에서 켬. 운영 실카드로 카드 저장·날짜 변경·자동 가승인·가승인 완료 메일·즉시 가승인·고객 취소 50% 부분 승인 확인. 남은 확인: 환불, Stripe 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인
 - ✅ 문서 점검에서 나온 코드 문제 수정(2026.12.14, api `fix/audit-findings`): 기본 슬롯 저장 시 날짜 오버라이드 보존, PayPal `422` 결제수단 거절 `CAPTURE_DECLINED` 기록, `prod` PayPal 키 필수, 메일 템플릿 HTML 허용 목록 정리, 1년 비식별화에 고객 수행 로그 포함
 - ✅ 문서 전면 점검(2026.12.14, api #98 · console #58 · booking #53): 세 저장소 문서를 현재 코드와 대조해 어긋난 내용 정리(api `docs/sync-with-code`, console `fix/no-show-window`, booking #53) — 만들지 않은 기능은 "구현 예정"으로 표시
 - ✅ 통계 탭 분리(api #99/#100 · console #59/#60/#61/#62): console 통계 메뉴를 `예약 보증금`(`/analytics/deposits`)·`해외 카드 결제`(`/analytics/card-payments`) 탭으로 나누고, 카드 결제 탭은 임시로 Apps Script 페이지를 `iframe` 으로 표시 — api `GET /admin/analytics/card-payments` 가 삽입 가능 여부를 확인하고 안 되면 콘솔이 500 공통 화면 표시(직접 구현 전 임시)
@@ -143,10 +148,9 @@
 - [ ] 레거시 `reservation` 시트 CSV를 콘솔 **마이그레이션** 메뉴(슈퍼 관리자)에서 업로드 → 미리보기 확인 → 적재 (그 외 시트는 CSV 전달 → CLI 드라이런 → 이관)
 - [x] ~~한국어 고객 메일 문구 검토~~ — 종료: 메일 언어 개념 제거 결정(2026.12.06), 모든 메일은 영문 1벌·정의된 내용 그대로 발송
 - [x] Dependabot 보안 알림·보안 수정 PR 활성화(S-18, 2026.12.05, 3개 레포 — 버전 업데이트 PR은 끔). 보안 수정 PR은 기본 브랜치 `main` 대상으로 올라오므로 `dev` 경유로 옮겨 처리
-- [ ] **Squarespace 운영 헤더 버튼 `Reservations`가 `dev-booking.`을 가리킴** — 운영 전환 전까지 숨기거나 기존 예약 페이지로 되돌리기, 전환 시 `booking.`·같은 탭으로 변경
+- [ ] Squarespace 운영 `Reservations` 링크 — 2026.12.15 공개 페이지 HTML 확인: 메인·`/reservations` 의 예약 링크는 모두 `/reservations`(기존 Elfsight 예약 페이지)이고 `dev-booking.`·`booking.` 링크는 없음(이전 `dev-booking.` 연결은 해소). 전환 시 `booking.`·같은 탭으로 변경
 - [ ] 방문 분석: 공식 사이트 빌더(Squarespace) 쪽 분석 도구로 처리(예약 사이트 교차 도메인 분석은 보류)
 - [ ] 운영 실결제 검증(`$2`): prod 배포 후 `PAYMENT_TEST_EMAILS=<본인 이메일>` → 노쇼 `$2` 승인·D-2 취소 `$1` 부분 승인·환불 → **고객 오픈 전 변수 비우고 재시작 후 `$100` 표시 확인(필수)** ([setup-checklist.md](setup-checklist.md))
-- [ ] 신규 언어(ja·zh-Hans·zh-Hant) 원어민 검수
 - [x] `main`(운영) 배포 — 첫 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이후 api 릴리스 #78 · #80 · #82 · #84 · #89 · #93 · #95 · #97
 
 ## 6. 갱신 규칙

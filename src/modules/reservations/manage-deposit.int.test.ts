@@ -609,10 +609,10 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
       .filter((j) => j.jobType === 'EMAIL_SEND')
       .map((j) => j.payloadJson as { systemTemplateCode: string; html: string });
     const mail = mailCodes.find((m) => m.systemTemplateCode === 'BOOKING_CANCELLED');
-    expect(mail?.html).toContain(rate === 0 ? 'You have not been charged.' : `Cancellation fee ${rate}%`);
-    // notification policy: a capture also sends DEPOSIT_CAPTURED; a void with cancellation sends no DEPOSIT_VOIDED.
+    expect(mail?.html).not.toMatch(/released|charged|Cancellation fee/);
+    // notification policy: the deposit result follows the provider's success (void DEPOSIT_VOIDED, capture DEPOSIT_CAPTURED).
     expect(mailCodes.map((m) => m.systemTemplateCode).sort()).toEqual(
-      rate === 0 ? ['BOOKING_CANCELLED'] : ['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED'],
+      ['BOOKING_CANCELLED', rate === 0 ? 'DEPOSIT_VOIDED' : 'DEPOSIT_CAPTURED'],
     );
 
     const logs = await guestLogs(s.id, 'RESERVATION_CANCEL');
@@ -639,6 +639,19 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     expect(res.json().error.code).toBe('CUTOFF_EXCEEDED');
     expect((await paymentsOf(s.id))[0]!.status).toBe('AUTHORIZED');
     expect((await jobsOf(s.id)).filter((j) => j.jobType.startsWith('PAYPAL_'))).toHaveLength(0);
+  });
+
+  it('self-cancel with deposit: a failed 0% void sends no DEPOSIT_VOIDED', async () => {
+    const s = await seed({ reservedDate: '2026-12-10', pax: 22, depositUsd: 200 });
+    clock.set('2026-12-07T03:00:00Z'); // D-3 -> 0%
+    const spy = vi.spyOn(payment, 'voidAuthorization').mockRejectedValueOnce(new Error('PayPal 503'));
+    const res = await cancel(s.token);
+    spy.mockRestore();
+    expect(res.json().data).toMatchObject({ status: 'CANCELLED', penaltyRate: 0, depositProcessing: 'RETRYING' });
+    const mails = (await jobsOf(s.id))
+      .filter((j) => j.jobType === 'EMAIL_SEND')
+      .map((j) => (j.payloadJson as { systemTemplateCode: string }).systemTemplateCode);
+    expect(mails).toEqual(['BOOKING_CANCELLED']);
   });
 
   it('self-cancel with deposit: PayPal failure still cancels, reports RETRYING and expires pending replacement orders', async () => {

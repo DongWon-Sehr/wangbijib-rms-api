@@ -625,6 +625,7 @@ export async function changeAdminReservationStatus(
           payment,
           action,
           captureReason,
+          notifyOnVoid: 'DEPOSIT_VOIDED',
           now,
         });
         await writeActivityLog(tx, {

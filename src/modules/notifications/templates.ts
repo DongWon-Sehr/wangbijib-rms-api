@@ -138,6 +138,10 @@ export function renderVariables(
       : '',
     reservation_details: isHtml ? reservationDetailsTable(ctx) : '',
     manage_button: isHtml ? manageButton(ctx.manageUrl) : '',
+    // Only the automatic cancel names its reason; guest/staff reasons stay internal (BOOKING_CANCELLED).
+    cancel_reason: ctx.cancelReason === 'DEPOSIT_AUTH_FAILED'
+      ? 'This reservation was cancelled automatically because the deposit hold could not be placed on your card by the deadline (11:59 PM Korea time, 3 days before the visit). Nothing was charged. You are welcome to book again.'
+      : '',
     deposit_notice: isHtml && depositNoticeHtml
       ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${depositNoticeHtml}</p>`
       : '',
@@ -313,8 +317,8 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   BOOKING_CANCELLED: {
     name: '예약 취소',
-    description: '고객 또는 직원이 예약을 취소했을 때, 보증금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소했을 때 발송합니다. [[deposit_notice]]는 보증금이 있을 때만 위약금 청구·가승인 해제 안내(자동 취소는 취소 사유) 문단으로 채워집니다.',
-    variables: [...BASE_VARS, 'deposit_notice'],
+    description: '고객 또는 직원이 예약을 취소했을 때, 보증금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소했을 때 발송합니다. 보증금 결과(해제·청구)는 적지 않고 결제사 처리 성공 후 보증금 메일로 따로 안내합니다. [[cancel_reason]]은 시스템 자동 취소일 때만 취소 사유로 채워집니다.',
+    variables: [...BASE_VARS, 'cancel_reason'],
   },
   BOOKING_TRANSFERRED: {
     name: '지점 이동',
@@ -374,19 +378,6 @@ function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { c
       ctx,
       depositNotice: `<strong>Deposit:</strong> Nothing is held on your card today. A temporary hold of ${formatUsd(deposit)} will be placed on your saved card on <strong>${when} (Korea time)</strong>, 3 days before your visit. It is released after a normal visit and only charged if the cancellation policy applies.<br><br>If the hold cannot be placed, we will email you. You then have until 11:59 PM Korea time that day to enter your card details again; otherwise the reservation is cancelled automatically, free of charge.`,
     };
-  }
-  if (code === 'BOOKING_CANCELLED' && ctx.cancelReason === 'DEPOSIT_AUTH_FAILED') {
-    return { ctx, depositNotice: '<strong>Reason:</strong> This reservation was cancelled automatically because the deposit hold could not be placed on your card by the deadline (11:59 PM Korea time, 3 days before the visit). Nothing was charged. You are welcome to book again.' };
-  }
-  if (code === 'BOOKING_CANCELLED' && (ctx.depositStatus === 'CARD_SAVED' || ctx.depositStatus === 'AUTH_FAILED')) {
-    return { ctx, depositNotice: '<strong>Deposit:</strong> No hold was placed on your card. You have not been charged.' };
-  }
-  if (code === 'BOOKING_CANCELLED' && deposit > 0) {
-    const notice =
-      (ctx.penaltyAmountUsd ?? 0) > 0
-        ? `Cancellation fee ${ctx.penaltyRate ?? 0}% (${formatUsd(ctx.penaltyAmountUsd)}) charged to your card.${(ctx.releaseAmountUsd ?? 0) > 0 ? ` The remaining ${formatUsd(ctx.releaseAmountUsd)} hold has been released and will not be charged.` : ''}`
-        : `The temporary hold on your card (${formatUsd(ctx.releaseAmountUsd)}) has been released. You have not been charged.`;
-    return { ctx, depositNotice: `<strong>Deposit:</strong> ${notice} Your card statement may take 3–7 business days to update.` };
   }
   if (code === 'DEPOSIT_CAPTURED') {
     // Context has no capture reason (cancel vs no-show), so the fee name stays neutral.

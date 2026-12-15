@@ -95,6 +95,7 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
   suggestedEmail: z.string().nullable(),
   transferredFrom: transferSummarySchema.nullable(),
   transferredTo: transferSummarySchema.nullable(),
+  // `provider` (which provider took the deposit) is ADMIN only, null for other roles; `cardBrand`/`cardLast4` are the masked card.
   payments: z.array(z.record(z.string(), z.unknown())),
   // Deposit (PAYPAL_*) outbox jobs, newest first. Console shows [재시도] only when one is DEAD.
   depositJobs: z.array(
@@ -121,7 +122,6 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
       systemTemplateCode: z.string().nullable(),
       recipientEmail: z.string(),
       subject: z.string(),
-      // Which provider took the deposit: ADMIN only (settlement, provider enquiries); null for other roles.
       provider: z.string().nullable(),
       providerMessageId: z.string().nullable(),
       status: z.enum(EMAIL_LOG_STATUSES),

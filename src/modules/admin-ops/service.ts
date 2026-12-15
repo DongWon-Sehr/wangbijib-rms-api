@@ -642,11 +642,12 @@ export async function previewMailTemplate(
   const subjectDraft = draft.subject;
   const bodyDraft = sanitizeTemplateHtml(draft.bodyHtml); // same strip as save
   if (draft.systemCode) {
-    // Sample a partial charge so [[deposit_notice]] shows its longest form.
+    // Sample a partial charge and the automatic cancel so [[deposit_notice]] / [[cancel_reason]] show.
     return renderSystemEmail(
       draft.systemCode,
       {
         ...ctx,
+        cancelReason: 'DEPOSIT_AUTH_FAILED',
         penaltyRate: 50,
         penaltyAmountUsd: 50,
         releaseAmountUsd: 50,

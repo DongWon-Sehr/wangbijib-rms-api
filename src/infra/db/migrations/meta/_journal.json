@@ -127,6 +127,20 @@
       "when": 1797237610889,
       "tag": "0017_mail_deposit_notice",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797291000368,
+      "tag": "0018_masked_card",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797296170925,
+      "tag": "0019_cancel_mail_reason",
+      "breakpoints": true
     }
   ]
 }
