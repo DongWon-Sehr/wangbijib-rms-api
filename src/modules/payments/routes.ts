@@ -11,8 +11,9 @@ import { authenticateAdminRequest } from '../auth/guard.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { listEnabledProviders, listProviderSettings, setProviderEnabled, type PaymentChecks } from './providers.js';
 import {
+  adminMarkLegacyRefunded,
+  adminCaptureNoShowDeposit,
   adminRefundDeposit,
-  adminRetryDeposit,
   adminVoidDeposit,
   authorizeAdditionalPublicReservation,
   authorizePublicReservation,
@@ -72,11 +73,11 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     };
   };
 
-  // Deposit void/refund/retry require Idempotency-Key (reservation-api.md 6.9).
+  // Deposit void/capture/refund require Idempotency-Key (reservation-api.md 6.9).
   async function idempotentAdmin<T>(
     req: { headers: Record<string, string | string[] | undefined>; params: { id: string }; body?: unknown },
     principalId: string,
-    action: 'void' | 'refund' | 'retry',
+    action: 'void' | 'capture' | 'refund' | 'legacy-refunded',
     run: () => Promise<T>,
   ): Promise<{ data: T }> {
     const idemKey = requireIdempotencyKey(req.headers['idempotency-key']);
@@ -193,7 +194,7 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     {
       schema: {
         tags: ['Admin Payments'],
-        summary: 'Void active PayPal deposit authorization (MANAGER+)',
+        summary: 'Void the active deposit hold, PayPal or Stripe (MANAGER+; CONFIRMED, CANCELLED or NO_SHOW)',
         params: z.object({ id: uuidSchema }),
         body: z.object({ reason: z.string().max(500).optional() }).optional(),
         response: {
@@ -212,6 +213,36 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
       const deps = svcDeps();
       return idempotentAdmin(req, principal.id, 'void', () =>
         adminVoidDeposit(deps.db, principal, req.params.id, req.body?.reason, deps.notifications.outbox),
+      );
+    },
+  );
+
+  // 6.8 POST /api/v1/admin/reservations/:id/deposit/capture
+  app.post(
+    '/api/v1/admin/reservations/:id/deposit/capture',
+    {
+      schema: {
+        tags: ['Admin Payments'],
+        summary: 'Capture 100% of a NO_SHOW reservation deposit still held after its capture job failed (MANAGER+)',
+        params: z.object({ id: uuidSchema }),
+        body: z.object({ reason: z.string().max(500).optional() }).optional(),
+        response: {
+          200: z.object({
+            data: z.object({
+              reservationId: uuidSchema,
+              paymentId: uuidSchema,
+              captureAmountUsd: z.number(),
+              depositProcessing: z.enum(['COMPLETED', 'RETRYING']),
+            }),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const deps = svcDeps();
+      return idempotentAdmin(req, principal.id, 'capture', () =>
+        adminCaptureNoShowDeposit(deps.db, principal, req.params.id, req.body?.reason, deps.notifications.outbox),
       );
     },
   );
@@ -249,29 +280,32 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     },
   );
 
-  // POST /api/v1/admin/reservations/:id/deposit/retry
+  // POST /api/v1/admin/reservations/:id/deposit/legacy-refunded (ADMIN): record a Squarespace refund done by hand.
   app.post(
-    '/api/v1/admin/reservations/:id/deposit/retry',
+    '/api/v1/admin/reservations/:id/deposit/legacy-refunded',
     {
       schema: {
         tags: ['Admin Payments'],
-        summary: 'Re-queue DEAD PayPal outbox jobs for a reservation (MANAGER+)',
+        summary: 'Mark a captured legacy Squarespace deposit as refunded outside the system (ADMIN)',
         params: z.object({ id: uuidSchema }),
+        body: z.object({ reason: z.string().max(500).optional() }).optional(),
         response: {
           200: z.object({
             data: z.object({
               reservationId: uuidSchema,
-              retriedCount: z.number().int(),
+              paymentId: uuidSchema,
+              refundAmountUsd: z.number(),
+              depositProcessing: z.enum(['COMPLETED', 'RETRYING']),
             }),
           }),
         },
       },
     },
     async (req) => {
-      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       const deps = svcDeps();
-      return idempotentAdmin(req, principal.id, 'retry', () =>
-        adminRetryDeposit(deps.db, principal, req.params.id, deps.notifications.outbox),
+      return idempotentAdmin(req, principal.id, 'legacy-refunded', () =>
+        adminMarkLegacyRefunded(deps.db, principal, req.params.id, req.body?.reason, opts.clock.now()),
       );
     },
   );

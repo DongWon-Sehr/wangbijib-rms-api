@@ -624,6 +624,7 @@ export async function changeAdminReservationStatus(
           captureReason,
           notifyOnVoid: 'DEPOSIT_VOIDED',
           now,
+          reviveDead: true,
         });
         await writeActivityLog(tx, {
           actorType: 'ADMIN',

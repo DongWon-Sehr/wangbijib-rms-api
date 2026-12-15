@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.33
-**최근작성일:** 2026.12.15 09:59:53
+**버전:** Draft 0.34
+**최근작성일:** 2026.12.15 22:22:40
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 보증금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -154,7 +154,7 @@ sequenceDiagram
    - **총 보증금 (`reservations.deposit_amount` / API `totalAuthorizedAmountUsd`):** 활성 결제 건의 `authorized_amount`.
    - **유효 만료일 (API `depositExpiresAt`):** 활성 결제 건의 `expires_at`. 날짜 연기 시 재가승인 필요 여부(`new reserved_date + 2일 <= expires_at`, 5절)를 이 값으로 판정한다. 재가승인(교체)이 확정되면 새 건의 29일 만료 기간이 새로 시작되는 이점이 있다.
    - **실행 대상:** `Void` / `Partial Capture(50%)` / `Full Capture(100%)`는 활성 `AUTHORIZED` 건 1건에, `Refund`는 승인 완료(`CAPTURED`) 건에 대해 PayPal API를 실행한다.
-   - **실패 복구 (Outbox 자동 재시도):** 예약 상태 변경(취소·노쇼 등)과 결제 `outbox_jobs`를 한 트랜잭션에 커밋한 뒤 실행하므로, PayPal 호출이 실패해도 예약 상태 변경은 이미 확정되어 있다. 실패한 결제 건은 `AUTHORIZED`(환불 시 `CAPTURED`)로 남아 `process-outbox`(매 1분, 최대 1시간 간격 백오프, 최대 8회)가 자동 재시도한다. API는 `200 OK`와 함께 `depositProcessing`(성공 시 `"COMPLETED"`, 재시도 대기 시 `"RETRYING"`)을 반환하며, 최대 시도 초과(`DEAD`) 건만 알림 채널 `[시스템]` 경보 후 콘솔 `[재시도]`(`POST /admin/reservations/:id/deposit/retry`)로 다시 대기열에 넣는다.
+   - **실패 복구 (Outbox 자동 재시도):** 예약 상태 변경(취소·노쇼 등)과 결제 `outbox_jobs`를 한 트랜잭션에 커밋한 뒤 실행하므로, PayPal 호출이 실패해도 예약 상태 변경은 이미 확정되어 있다. 실패한 결제 건은 `AUTHORIZED`(환불 시 `CAPTURED`)로 남아 `process-outbox`(매 1분, 최대 1시간 간격 백오프, 최대 8회)가 자동 재시도한다. API는 `200 OK`와 함께 `depositProcessing`(성공 시 `"COMPLETED"`, 재시도 대기 시 `"RETRYING"`)을 반환하며, 최대 시도 초과·영구 오류(`DEAD`) 건은 알림 채널 `[시스템]` 경보와 함께 콘솔 보증금 영역에 실패(작업 종류·시각·사유)로 표시되고, 직원이 **원래 결제 버튼을 다시 눌러** 처리한다(해제 `[보증금 환불]` = `deposit/void`, 노쇼 승인 `[노쇼 위약금 승인]` = `deposit/capture`, 환불 `[환불 (Refund)]` = `deposit/refund`). 별도 `[재시도]` 버튼·API는 없다. 규칙은 6.4절 끝 **DEAD 작업 다시 처리** 참조.
 
 ### 3.5 관리자 지점 이동 시 가승인 이전 (`TRANSFERRED`)
 
@@ -274,19 +274,21 @@ D-2 취소 50% 자동 부분 승인, 노쇼 100% 승인 및 관리자 상태 변
 
 - **자동 릴리즈 배치 (`auto-void-visited-deposits`, `src/modules/payments/jobs.ts`):** **매시간** (방문일 +2일 `00:00 KST` 이후 대상) (PostgreSQL Advisory Leader Lock)에 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - INTERVAL '2 days'` 조건에 해당하는 예약의 활성 `AUTHORIZED` 결제 건을 **정상 방문으로 판단하여 자동 `Void`(수수료 `$0`)** 하도록 `PAYPAL_VOID` outbox 작업을 기록한다. (`today_kst = (NOW() AT TIME ZONE 'Asia/Seoul')::date`)
 - **수동 즉시 해제 병행:** 고객이 매장에서 현장 즉시 해제를 요청하는 경우 직원이 콘솔에서 `[보증금 해제(Void)]`를 수동 실행할 수 있다.
-- **감사 로그 및 장애 복구:** 자동 `Void` 결과는 `activity_logs`에 `actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`로 기록한다. PayPal `Void` 호출이 실패한 건은 `AUTHORIZED` 상태를 유지한 채 `process-outbox`가 백오프 재시도하며, 최대 시도 초과(`DEAD`) 시 **알림 채널 `[시스템]` 경보** 를 발송한다.
+- **감사 로그 및 장애 복구:** 자동 `Void` 결과는 `activity_logs`에 `actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`로 기록한다. PayPal `Void` 호출이 실패한 건은 `AUTHORIZED` 상태를 유지한 채 `process-outbox`가 백오프 재시도하며, 최대 시도 초과(`DEAD`) 시 **알림 채널 `[시스템]` 경보** 를 발송한다. 배치는 `DEAD` 해제 작업을 되살리지 않으므로 직원이 콘솔 `[보증금 환불]` 로 다시 처리한다(6.4절 끝).
 
 ### 4.6.0 위약금 승인 거절 (`CAPTURE_DECLINED`) — 매장 감수 원칙
 
 PayPal 가승인의 승인 보장(honor period)은 승인 후 3일뿐이므로, 그 이후 발생하는 늦은 취소(D-2·D-1·당일)·노쇼 승인은 고객 카드 한도·잔액, 카드사 위험 판정, 홀드 만료 등에 따라 **거절될 수 있다.** 본 서비스는 별도 재승인·재청구 없이 **거절 손실을 매장이 감수** 하는 것을 원칙으로 한다.
 
-- **판정:** `PAYPAL_CAPTURE` outbox 작업에서 PayPal 승인 응답이 `status = DECLINED`이거나 `PAYMENT.CAPTURE.DENIED` Webhook을 수신하면, 해당 결제 건을 `reservation_payments.status = 'CAPTURE_DECLINED'`로 기록하고 outbox 작업은 재시도 없이 `DONE`으로 종료한다. PayPal이 승인 요청을 `422`로 거절한 경우(2026.12.14): 먼저 가승인 상태를 조회해 이미 `VOIDED`/`EXPIRED`이면 6.4절의 불일치 처리(`PG_DB_MISMATCH`)를 따르고, 오류 코드가 결제수단·결제자 거절(`INSTRUMENT_DECLINED`, `PAYER_CANNOT_PAY`, `TRANSACTION_REFUSED`, `PAYMENT_DENIED`)이면 위와 같이 `CAPTURE_DECLINED`로 기록한다. 그 밖의 4xx(인증·요청 오류 등 우리 쪽 문제)는 outbox 작업이 즉시 `DEAD`가 되어 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`)가 나가고 결제 건은 `AUTHORIZED`로 남는다(콘솔 `[재시도]` 대상). 재시도 작업이 PayPal 조회에서 가승인이 이미 `VOIDED`/`EXPIRED`임을 확인한 경우도 6.4절을 따른다. 일시 오류(5xx·`429`·타임아웃)는 기존대로 재시도한다.
+- **판정:** `PAYPAL_CAPTURE` outbox 작업에서 PayPal 승인 응답이 `status = DECLINED`이거나 `PAYMENT.CAPTURE.DENIED` Webhook을 수신하면, 해당 결제 건을 `reservation_payments.status = 'CAPTURE_DECLINED'`로 기록하고 outbox 작업은 재시도 없이 `DONE`으로 종료한다. PayPal이 승인 요청을 `422`로 거절한 경우(2026.12.14): 먼저 가승인 상태를 조회해 이미 `VOIDED`/`EXPIRED`이면 6.4절의 불일치 처리(`PG_DB_MISMATCH`)를 따르고, 오류 코드가 결제수단·결제자 거절(`INSTRUMENT_DECLINED`, `PAYER_CANNOT_PAY`, `TRANSACTION_REFUSED`, `PAYMENT_DENIED`)이면 위와 같이 `CAPTURE_DECLINED`로 기록한다. 그 밖의 4xx(인증·요청 오류 등 우리 쪽 문제)는 outbox 작업이 즉시 `DEAD`가 되어 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`)가 나가고 결제 건은 `AUTHORIZED`로 남는다(원인을 고친 뒤 콘솔 `[노쇼 위약금 승인]`·`[보증금 환불]` 등 원래 버튼으로 다시 처리, 6.4절 끝). 재시도 작업이 PayPal 조회에서 가승인이 이미 `VOIDED`/`EXPIRED`임을 확인한 경우도 6.4절을 따른다. 일시 오류(5xx·`429`·타임아웃)는 기존대로 재시도한다.
 - **예약 상태:** 이미 확정된 `CANCELLED` / `NO_SHOW`는 그대로 유지한다.
 - **보증금 집계:** 활성 건의 승인이 거절되면 `deposit_status = 'CAPTURE_DECLINED'`로 확정한다. 거절 건의 `captured_amount`·`paypal_fee`·`net_amount`는 `NULL`이며 통계 승인액·정산액에 포함되지 않는다.
 - **알림:** 본사 알림 채널(`[업무]`)에 승인 거절 알림(예약번호·지점·금액)을 1회 발송하고 `activity_logs`(`PAYMENT_CAPTURE_DECLINED`, `actor_type = 'SYSTEM'`)에 기록한다. 고객에게 별도 청구 메일·재결제 요청은 보내지 않는다.
 - **재시도·재청구 없음:** 콘솔에 `CAPTURE_DECLINED` 건의 재승인·재청구 버튼은 제공하지 않는다(가승인이 이미 소멸했거나 거절된 상태이며, 게스트 카드는 재결제 수단이 없다).
 
 ### 4.6 승인 완료(`CAPTURED`) 건 사후 수동 환불 (`Refund`) 절차
+
+> **레거시(Squarespace) 이관 보증금:** 구 사이트에서 예약하고 전환 후 방문하는 고객의 보증금은 `provider = 'legacy_squarespace'` `CAPTURED` 로 이관된다([data-model.md](../architecture/data-model.md) 8.2절). 시스템이 PG 로 환불할 수 없으므로 아래 `deposit/refund` 는 `409 LEGACY_REFUND_MANUAL` 로 거부한다. 직원이 Squarespace 에서 직접 환불한 뒤 `ADMIN` 이 콘솔에서 `POST /admin/reservations/:id/deposit/legacy-refunded` 로 `REFUNDED` 를 기록하고(감사 로그 `PAYMENT_LEGACY_REFUND`, 고객 메일·텔레그램 자동 발송 없음), 환불 안내 메일은 직원이 `send-template` 으로 직접 보낸다. 이관 건은 자동 해제·저장 카드 가승인 배치와 통계 승인·정산 집계 대상이 아니다.
 
 0~2일 전 취소 승인 건, 노쇼 승인 건, 또는 오조작 승인 건에 대해 사후 환불이 필요한 경우 **`MANAGER` 이상 (`ADMIN` 및 할당 지점 `MANAGER`)** 이 콘솔에서 100% 전액 또는 50% 부분 환불을 실행할 수 있다.
 
@@ -339,7 +341,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
   4. `POST /public/manage/:token/cancel`
   5. `POST /admin/reservations/:id/deposit/void`
   6. `POST /admin/reservations/:id/deposit/refund`
-  7. `POST /admin/reservations/:id/deposit/retry`
+  7. `POST /admin/reservations/:id/deposit/capture` (노쇼 승인 작업 `DEAD` 후 다시 승인)
   8. `POST /admin/reservations` (관리자 수동 예약 생성 — 더블클릭 중복 생성 방지)
   9. `POST /admin/reservations/:id/transfer` (관리자 지점 이동 — 중복 이동·중복 예약 생성 방지)
 - **저장 및 TTL:** `idempotency_keys(key, scope, request_hash, status, response_status, response_body, expires_at, created_at)` 테이블(PK `(key, scope)`, `status`: `IN_PROGRESS` \| `COMPLETED` \| `FAILED`)에 저장하며 **24시간 TTL** 후 `cleanup-expired-sessions` 배치(매시간)로 정리한다.
@@ -358,10 +360,10 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
 
 1. **동일 `Idempotency-Key` 재전송 (네트워크 재시도):** `idempotency_keys` 규약에 따라 저장된 **`200 OK` 응답을 그대로 재반환** 한다 (Strict Idempotency).
 2. **새 요청(다른 키 또는 키 미지정)으로 이미 동일 처리가 완료된 결제 호출:**
-   - 대상 결제 건이 이미 `VOIDED`된 상태에 `void`, 이미 `REFUNDED` 또는 `PARTIALLY_REFUNDED` 처리된 상태에 `refund` 요청 시 **`409 CONFLICT` (`ALREADY_PROCESSED`)** 를 반환한다. 같은 결제 건에 대한 outbox 작업이 이미 대기·재시도 중이면 새 작업을 만들지 않는다(`request_key` 유니크). 재시도 한도를 넘긴 `DEAD` 작업은 `POST /admin/reservations/:id/deposit/retry`로만 다시 대기열에 넣는다.
+   - 대상 결제 건이 이미 `VOIDED`된 상태에 `void`, 이미 `REFUNDED` 또는 `PARTIALLY_REFUNDED` 처리된 상태에 `refund` 요청 시 **`409 CONFLICT` (`ALREADY_PROCESSED`)** 를 반환한다. 같은 결제 건에 대한 outbox 작업이 이미 대기·재시도 중이면 `void`·`capture`·`refund` 모두 **`409 DEPOSIT_JOB_IN_PROGRESS`** 를 반환한다(해제와 승인이 겹치지 않게). 재시도 한도를 넘긴 `DEAD` 작업은 원래 버튼(같은 `request_key`)을 다시 누르면 되살아나 다시 실행된다(6.4절 끝).
 3. **허용되지 않는 결제 상태 전이 호출:**
    - 예: 이미 `CAPTURED`된 건에 `void`, 이미 `VOIDED`/`EXPIRED`된 건에 승인(`depositAction: CAPTURE_50`/`CAPTURE_100`) 요청 시 **`409 CONFLICT` (`INVALID_DEPOSIT_STATE`)** 를 반환한다.
-4. **PG 레벨 2중 방어:** 백엔드가 PayPal API를 호출할 때 `PayPal-Request-Id` 헤더에 결정적 키(`auth:{paymentId}`, `void:{paymentId}`, `capture:{paymentId}`, `refund:{paymentId}`)를 항상 전송해 네트워크 재시도 시 PG 중복 실행을 원천 차단한다.
+4. **PG 레벨 2중 방어:** 백엔드가 PayPal API를 호출할 때 `PayPal-Request-Id` 헤더(Stripe 는 `Idempotency-Key`)에 결정적 키(`auth:{paymentId}`, `void:{paymentId}`, `capture:{paymentId}`, `refund:{paymentId}`)를 항상 전송해 네트워크 재시도 시 PG 중복 실행을 원천 차단한다. 예외: 직원이 `DEAD` 작업을 다시 실행할 때는 `{결정적 키}:{새 id}` 를 쓴다(Stripe 가 같은 키의 오류 응답을 24시간 되돌려주므로). 이 경우 첫 시도부터 제공사 상태를 먼저 조회해 중복 실행을 막는다.
 
 ### 6.3 PayPal Webhook 검증 및 멱등성 (`webhook_events`)
 
@@ -381,8 +383,16 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
 | 장애 유형 | 시스템 대응 및 복구 절차 |
 |---|---|
 | **PayPal API 호출 실패 / 타임아웃 / 5xx (동기 호출: Order 생성·`authorize`)** | DB 상태를 임의 변경하지 않고 클라이언트에게 **`502 PAYMENT_PROVIDER_ERROR`** 반환. `Void`/`Capture`/`Refund`는 outbox 경로이므로 `502` 대신 아래 부분 실패 규칙(`200 OK` + `depositProcessing`)을 따른다 (예약 생성 Step 3.5인 경우 선점 레코드를 즉시 `EXPIRED`로 보상 전환 + 감사 로그(행 삭제 금지), 증원 재가승인(교체) 주문 생성 실패 시 기존 확정 예약·기존 가승인 영향 없음) |
-| **`Void` / `Capture` / `Refund` outbox 실행 실패** (증원 교체 후 기존 가승인 해제 포함) | 1. 예약 상태 변경과 결제 `outbox_jobs`가 이미 한 트랜잭션으로 커밋되어 있으므로 예약 상태(`CANCELLED`/`NO_SHOW` 등) 및 증원 변경은 확정 유지된다.<br>2. 실패한 결제 건은 기존 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 보존한 채 `process-outbox`가 백오프 재시도한다.<br>3. API는 `200 OK` + `depositProcessing: "RETRYING"`을 반환하고, `DEAD` 전환 건만 알림 채널 `[시스템]` 경보 후 콘솔 `[재시도]`로 재대기열화한다. |
-| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 0. **조회 시점(구현):** 한 번이라도 점유된 작업(`attempts > 1` — 점유 만료·직전 실패 모두)은 PayPal 호출 전 상태를 조회한다. `Void`: 이미 `VOIDED`면 호출 없이 수렴, `EXPIRED`면 결제 행 `EXPIRED`, 그 외(`CAPTURED` 등)는 불일치. `Capture`: `CAPTURED`면 같은 `PayPal-Request-Id`로 재호출해 원 승인 결과를 재수신, `VOIDED`/`EXPIRED`면 결제 행과 `reservations.deposit_status`를 그 상태로 맞추고 불일치. `Refund`: `GET /v2/payments/captures/{id}`가 `REFUNDED`(부분 환불 요청은 `PARTIALLY_REFUNDED` 포함)면 호출 없이 수렴. 수렴은 `PAYMENT_RECONCILE` 감사 로그, 불일치는 알림 채널 `[시스템]` `PG_DB_MISMATCH` 경보 후 작업 종료.<br>1. 해당 outbox 작업은 `RUNNING` 점유가 만료된 채 남는다.<br>2. `process-outbox`가 재시도 전에 PayPal `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다(동일 `PayPal-Request-Id` 재사용으로 중복 실행도 차단).<br>3. 비동기 **PayPal Webhook** 수신 시에도 같은 결과로 수렴한다. |
+| **`Void` / `Capture` / `Refund` outbox 실행 실패** (증원 교체 후 기존 가승인 해제 포함) | 1. 예약 상태 변경과 결제 `outbox_jobs`가 이미 한 트랜잭션으로 커밋되어 있으므로 예약 상태(`CANCELLED`/`NO_SHOW` 등) 및 증원 변경은 확정 유지된다.<br>2. 실패한 결제 건은 기존 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 보존한 채 `process-outbox`가 백오프 재시도한다.<br>3. API는 `200 OK` + `depositProcessing: "RETRYING"`을 반환하고, `DEAD` 전환 건은 알림 채널 `[시스템]` 경보 후 콘솔에 실패로 표시되며 직원이 원래 결제 버튼을 다시 눌러 처리한다(아래 **DEAD 작업 다시 처리** ). |
+| **PayPal 성공 직후 DB 커밋 실패 (Split-brain)** | 0. **조회 시점(구현):** 한 번이라도 점유된 작업(`attempts > 1` — 점유 만료·직전 실패 모두)과 직원이 다시 실행한 `DEAD` 작업(`payload_json.providerRequestId` 보유)은 제공사 호출 전 상태를 조회한다(PayPal·Stripe 공통). `Void`: 이미 `VOIDED`면 호출 없이 수렴, `EXPIRED`면 결제 행 `EXPIRED`, 그 외(`CAPTURED` 등)는 불일치. `Capture`: `CAPTURED`면 같은 `PayPal-Request-Id`로 재호출해 원 승인 결과를 재수신, `VOIDED`/`EXPIRED`면 결제 행과 `reservations.deposit_status`를 그 상태로 맞추고 불일치. `Refund`: `GET /v2/payments/captures/{id}`가 `REFUNDED`(부분 환불 요청은 `PARTIALLY_REFUNDED` 포함)면 호출 없이 수렴. 수렴은 `PAYMENT_RECONCILE` 감사 로그, 불일치는 알림 채널 `[시스템]` `PG_DB_MISMATCH` 경보 후 작업 종료.<br>1. 해당 outbox 작업은 `RUNNING` 점유가 만료된 채 남는다.<br>2. `process-outbox`가 재시도 전에 PayPal `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다(동일 `PayPal-Request-Id` 재사용으로 중복 실행도 차단).<br>3. 비동기 **PayPal Webhook** 수신 시에도 같은 결과로 수렴한다. |
+
+- **DEAD 작업 다시 처리 (원래 버튼, PayPal·Stripe 공통):**
+  - `PAYPAL_VOID`·`PAYPAL_CAPTURE`·`PAYPAL_REFUND` 는 이름과 달리 두 제공사 공통 작업이다(`RoutingPaymentAdapter` 가 결제 id 접두어 `pi_`·`ch_`·`re_`·`seti_` 를 Stripe 로 보낸다).
+  - 해제·승인·환불 경로는 중간 상태를 쓰지 않으므로 `DEAD` 후에도 결제 건은 `AUTHORIZED`(환불은 `CAPTURED`) 그대로이고, 원래 버튼이 다시 유효하다. 버튼별 허용 상태: `deposit/void` — 예약 `CONFIRMED`·`CANCELLED`·`NO_SHOW` + 활성 `AUTHORIZED`, `deposit/capture` — `NO_SHOW` + 활성 `AUTHORIZED`(100%, `NO_SHOW` 사유), `deposit/refund` — `CAPTURED`(예약 상태 무관). 레거시(`legacy_squarespace`) 결제 건은 어느 버튼도 PG 를 호출하지 않는다(8.2절 규칙 유지).
+  - 서버는 같은 `request_key` 의 `DEAD` 행을 `PENDING`(시도 0, 오류 비움, 새 요청 내용, 새 제공사 키)으로 되살려 즉시 실행한다. 관리자 버튼·관리자 상태 변경만 되살리고, 배치(`auto-void-visited-deposits` 등)는 되살리지 않는다(매시간 같은 실패를 반복하지 않게).
+  - 콘솔은 `depositJobs[]` 첫 항목(최근 갱신)이 `DEAD` 일 때만 실패로 표시한다. 다른 버튼으로 처리가 끝나면 그 작업이 첫 항목이 되어 지난 실패는 더는 현재 실패로 보이지 않는다.
+  - 교체·지연 승인으로 생긴 이전 홀드의 해제(`VOID_PENDING` 결제 건, `keepReservationStatus`)가 `DEAD` 가 되면 원래 버튼으로는 다시 처리할 수 없다(활성 가승인이 아님). 이 홀드는 제공사 만료(PayPal 약 29일, Stripe 약 7일)로 자동 해제된다.
+  - `CANCELLED` 인데 해제가 `DEAD` 로 남은 홀드는 자동 릴리즈 배치 대상(`CONFIRMED` 만)이 아니므로 직원이 `[보증금 환불]` 을 누르지 않으면 제공사 만료(PayPal 약 29일, Stripe 약 7일)까지 고객 카드에 잡혀 있다. 늦은 취소 위약금 승인(`CAPTURE_50`/`CAPTURE_100`)이 `DEAD` 가 된 `CANCELLED` 예약은 해제만 가능하다(위약금 재승인 버튼 없음).
 
 ---
 

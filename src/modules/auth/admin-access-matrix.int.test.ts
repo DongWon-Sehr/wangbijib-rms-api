@@ -82,14 +82,15 @@ const ROUTES: Record<string, RouteSpec> = {
     params: rid,
     payload: () => ({ systemTemplate: 'BOOKING_CONFIRMED' }),
   },
-  'POST /api/v1/admin/reservations/{id}/deposit/void': { min: 'MANAGER', doc: '보증금 해제 / 재시도', params: rid, payload: () => ({}) },
+  'POST /api/v1/admin/reservations/{id}/deposit/void': { min: 'MANAGER', doc: '보증금 해제 / 노쇼 승인', params: rid, payload: () => ({}) },
+  'POST /api/v1/admin/reservations/{id}/deposit/capture': { min: 'MANAGER', doc: '보증금 해제 / 노쇼 승인', params: rid, payload: () => ({}) },
   'POST /api/v1/admin/reservations/{id}/deposit/refund': {
     min: 'MANAGER',
     doc: '보증금 환불',
     params: rid,
     payload: () => ({ refundRate: 100, reason: 'matrix test' }),
   },
-  'POST /api/v1/admin/reservations/{id}/deposit/retry': { min: 'MANAGER', doc: '보증금 해제 / 재시도', params: rid },
+  'POST /api/v1/admin/reservations/{id}/deposit/legacy-refunded': { min: 'ADMIN', doc: '레거시 보증금 환불 기록', params: rid, payload: () => ({}) },
   'GET /api/v1/admin/branches': { min: 'VIEWER', doc: '지점 정책 (조회)' },
   'PATCH /api/v1/admin/branches/{id}': {
     min: 'MANAGER',
@@ -387,7 +388,7 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
       ['POST', '/email/send-template', { systemTemplate: 'BOOKING_CONFIRMED' }],
       ['POST', '/deposit/void', {}],
       ['POST', '/deposit/refund', { refundRate: 100, reason: 'scope test' }],
-      ['POST', '/deposit/retry'],
+      ['POST', '/deposit/capture', {}],
     ];
 
     for (const role of ['MANAGER', 'VIEWER'] as const) {

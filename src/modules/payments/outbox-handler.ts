@@ -118,13 +118,16 @@ export function createPayPalOutboxHandler(
   return async (job: typeof outboxJobs.$inferSelect): Promise<void> => {
     const now = clock.now();
     const p = job.payloadJson as Record<string, unknown>;
+    // A staff re-run of a DEAD job carries its own provider key; like a later attempt it checks the provider state first.
+    const requestId = p.providerRequestId ? String(p.providerRequestId) : job.requestKey;
+    const recheck = job.attempts > 1 || !!p.providerRequestId;
 
     if (job.jobType === 'PAYPAL_VOID') {
       const authorizationId = String(p.authorizationId);
       const paymentId = job.paymentId ?? String(p.paymentId ?? '');
       const keepReservationStatus = Boolean(p.keepReservationStatus);
 
-      const remote = job.attempts > 1 ? (await paymentPort.getAuthorization({ authorizationId })).status : null;
+      const remote = recheck ? (await paymentPort.getAuthorization({ authorizationId })).status : null;
       if (remote === 'EXPIRED') {
         await markPayment(job, paymentId, 'EXPIRED', keepReservationStatus);
         await reconcileAudit(job, paymentId, `authorization ${authorizationId} already EXPIRED`);
@@ -139,7 +142,7 @@ export function createPayPalOutboxHandler(
       } else {
         await paymentPort.voidAuthorization({
           authorizationId,
-          requestId: job.requestKey,
+          requestId,
         });
       }
 
@@ -185,7 +188,7 @@ export function createPayPalOutboxHandler(
       const captureReason = (p.captureReason as CaptureReason | undefined) ?? 'ADMIN_MANUAL';
 
       // CAPTURED remotely: re-send with the same PayPal-Request-Id, PayPal replays the original capture.
-      const remote = job.attempts > 1 ? (await paymentPort.getAuthorization({ authorizationId })).status : null;
+      const remote = recheck ? (await paymentPort.getAuthorization({ authorizationId })).status : null;
       if (remote === 'VOIDED' || remote === 'EXPIRED') {
         await markPayment(job, paymentId, remote, false);
         await alertMismatch(job, paymentId, `capture requested but authorization ${authorizationId} is ${remote}`);
@@ -198,7 +201,7 @@ export function createPayPalOutboxHandler(
           authorizationId,
           amountUsd,
           finalCapture: true,
-          requestId: job.requestKey,
+          requestId,
         });
       } catch (err) {
         // 422 = PayPal refused the capture itself. A hold that is gone is reconciled; a card/payer refusal is a
@@ -296,7 +299,7 @@ export function createPayPalOutboxHandler(
       const isFull = Boolean(p.isFull);
       const note = p.reason ? String(p.reason) : undefined;
 
-      const remote = job.attempts > 1 ? (await paymentPort.getCapture({ captureId })).status : null;
+      const remote = recheck ? (await paymentPort.getCapture({ captureId })).status : null;
       const alreadyRefunded = remote === 'REFUNDED' || (remote === 'PARTIALLY_REFUNDED' && !isFull);
       if (alreadyRefunded) await reconcileAudit(job, paymentId, `capture ${captureId} already ${remote}`);
       const res: { refundId: string | null; refundedAmountUsd: number; refundedFeeUsd: number | null; raw?: Record<string, unknown> } =
@@ -306,7 +309,7 @@ export function createPayPalOutboxHandler(
               captureId,
               amountUsd,
               ...(note ? { note } : {}),
-              requestId: job.requestKey,
+              requestId,
             });
 
       const nextStatus = isFull ? 'REFUNDED' : 'PARTIALLY_REFUNDED';

@@ -76,23 +76,42 @@ export async function enqueueOutboxJob(
     payload: Record<string, unknown>;
     requestKey?: string;
     nextAttemptAt?: Date;
+    // Staff pressed the deposit button again: a DEAD job with this request key runs again (payment policy 6.4).
+    reviveDead?: boolean;
   },
 ): Promise<string> {
   const id = randomUUID();
   const requestKey = input.requestKey ?? `${input.jobType.toLowerCase()}:${id}`;
-  await dbOrTx
-    .insert(outboxJobs)
-    .values({
-      id,
-      jobType: input.jobType,
-      reservationId: input.reservationId ?? null,
-      paymentId: input.paymentId ?? null,
-      payloadJson: input.payload,
-      requestKey,
+  const insert = dbOrTx.insert(outboxJobs).values({
+    id,
+    jobType: input.jobType,
+    reservationId: input.reservationId ?? null,
+    paymentId: input.paymentId ?? null,
+    payloadJson: input.payload,
+    requestKey,
+    status: 'PENDING',
+    ...(input.nextAttemptAt ? { nextAttemptAt: input.nextAttemptAt } : {}),
+  });
+  if (!input.reviveDead) {
+    await insert.onConflictDoNothing({ target: outboxJobs.requestKey });
+    return id;
+  }
+  const at = input.nextAttemptAt ?? sql`now()`;
+  await insert.onConflictDoUpdate({
+    target: outboxJobs.requestKey,
+    set: {
       status: 'PENDING',
-      ...(input.nextAttemptAt ? { nextAttemptAt: input.nextAttemptAt } : {}),
-    })
-    .onConflictDoNothing({ target: outboxJobs.requestKey });
+      attempts: 0,
+      lockedUntil: null,
+      lastError: null,
+      nextAttemptAt: at,
+      updatedAt: at,
+      // New provider idempotency key: Stripe replays a stored error for a reused key. The handler checks the
+      // provider state first on such a re-run, so an earlier call that did succeed is converged, not repeated.
+      payloadJson: { ...input.payload, providerRequestId: `${requestKey}:${id}` },
+    },
+    setWhere: eq(outboxJobs.status, 'DEAD'),
+  });
   return id;
 }
 
