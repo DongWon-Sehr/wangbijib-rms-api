@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.53  
-**최근작성일:** 2026.12.15 14:00:39
+**버전:** Draft 0.54  
+**최근작성일:** 2026.12.15 15:28:35
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -81,6 +81,7 @@
 - ✅ 마스킹 카드 표시 + 저장 카드 삭제(2026.12.15, api 0.9.0·console 0.10.0): 카드 브랜드·끝 4자리만 보관해 콘솔에 표시, 정산이 끝난 Stripe 저장 카드는 배치가 삭제 — api #127 · console #85, 운영 반영 2026.12.15
 - ✅ 취소 메일 보증금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, api 0.9.1, 마이그레이션 `0019_cancel_mail_reason`): 취소 메일에서 보증금 문단을 빼고, 취소와 함께 하는 0% 해제도 결제사 성공 후 `DEPOSIT_VOIDED` 발송(고객·관리자 취소 공통). 이관 예약 취소 메일의 "가승인 $0 해제" 문구 해소, 가승인 실패 자동 취소 사유는 `[[cancel_reason]]` — 운영 반영 2026.12.15
 - ✅ 변경 알림 전·후 비교 + 완료 화면 관리 토큰(2026.12.15, api 0.10.0, `feat/change-diff-notice`, 마이그레이션 `0020_change_mail_summary`): `[변경]` 텔레그램은 바뀐 줄만 취소선(`<s>이전</s> → 새 값`)과 `변경 항목` 줄, 변경 메일은 `[[change_summary]]` 표; 예약 완료 응답에 메일 링크와 같은 `manageToken` — console 0.11.1 변수 칩(`change_summary`)·booking 0.7.0 완료 화면 `/r/:token` 연결과 함께 운영 반영 2026.12.15
+- ✅ 변경 메일 상세 표 헤더(2026.12.15, api 0.10.1, `feat/change-mail-details-header`, 마이그레이션 `0021_change_mail_details_header`·`0022_mail_drop_kst`): `BOOKING_MODIFIED` 예약 상세 표에 `Updated reservation` 헤더 행(`What changed` 와 같은 스타일), 고객 메일 `KST` 표기 제거, 텔레그램 수동 재발송 API 삭제(콘솔 0.12.0 과 함께 배포), 메일 발송 로그 요약을 모든 역할에 공개 — console 0.12.0 · booking 0.8.0 과 함께 운영 반영 2026.12.15
 - ✅ 텔레그램 지연·미도착 수정(2026.12.15, api 0.9.2): 운영 발송 실패 `fetch failed (ETIMEDOUT)` 의 원인은 텔레그램 서버까지의 연결 시간(약 250ms)이 Node 기본 연결 시도 제한(250ms)과 겹친 것. 제한을 2.5초로 늘리고 텔레그램 요청은 시도당 5초 제한, 연결 실패는 1회 즉시 재시도, Node 이미지 `node:22.24.0-alpine3.25` 고정 — 운영 반영 2026.12.15
 - ✅ booking 체크리스트 항목 정리(2026.12.15, booking 0.6.3, `fix/booking-checklist-items`): CI 가 api 저장소 `dev` 브랜치의 `openapi.json` 으로 `pnpm api:check` 실행(타입 재생성: `DEPOSIT_HOLD_PLACED`), Step 4 결제 영역 전용 `ErrorBoundary`(결제 오류 안내·새로고침·뒤로, 재가승인 모달 안에서도 동작, 접근 가능한 이름용 모달 제목 유지) — 운영 반영 2026.12.15
 - ✅ console 체크리스트 항목 정리(2026.12.15, console 0.11.0, `feat/console-checklist-items`): CI `api:check`(같은 기준), 지점 등록 대화상자(`POST /admin/branches`, `ADMIN` 전용), 지점 수정에 다국어 이름·소개·프로모션, 주소, 지도 링크, 노출 순서, 신규 오픈 배지, 셀프 변경·취소 마감 추가(`slug` 는 읽기 전용: api `PATCH /admin/branches/:id` 가 `slug` 를 받지 않음), `MANUAL` 공휴일 이름 수정, 메일 편집기 변수 `cancel_reason` — 운영 반영 2026.12.15. 남음: 해외 카드 결제 통계 직접 구현 — 데이터가 외부 Apps Script·Google 계정에만 있고 이 시스템에는 테이블·API 가 없음

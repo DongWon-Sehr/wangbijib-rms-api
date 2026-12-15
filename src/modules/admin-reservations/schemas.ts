@@ -114,24 +114,26 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
   lastEmailSentAt: z.string().nullable(),
   lastTelegramSentAt: z.string().nullable(),
   branchTelegramChannelUnset: z.boolean(),
-  // Super admin (admin_users.is_super_admin) only; [] for everyone else.
+  // Every role gets the summary fields; the optional detail fields are sent to the super admin
+  // (admin_users.is_super_admin) only and omitted for everyone else.
   emailLogs: z.array(
     z.object({
       id: z.string(),
       templateId: z.string().nullable(),
       systemTemplateCode: z.string().nullable(),
-      recipientEmail: z.string(),
-      subject: z.string(),
-      provider: z.string().nullable(),
-      providerMessageId: z.string().nullable(),
+      recipientEmail: z.string().optional(),
+      subject: z.string().optional(),
+      provider: z.string().nullable().optional(),
+      providerMessageId: z.string().nullable().optional(),
       status: z.enum(EMAIL_LOG_STATUSES),
       // Full provider error/bounce reason, capped at 8KB with a `…[truncated N chars]` marker.
-      errorMessage: z.string().nullable(),
+      errorMessage: z.string().nullable().optional(),
       sentAt: z.string().nullable(),
       bouncedAt: z.string().nullable(),
       createdAt: z.string(),
     }),
   ),
+  // Super admin only; [] for everyone else.
   telegramLogs: z.array(
     z.object({
       id: z.string(),

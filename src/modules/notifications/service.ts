@@ -15,7 +15,6 @@ import {
 } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import {
-  DomainError,
   NotFoundError,
   UnauthorizedError,
   ValidationError,
@@ -99,7 +98,7 @@ export function mailChangeRows(
   const when = (r: typeof before) => `${formatDateEn(r.reservedDate)} · ${formatTime12(toHHMM(r.slotTime))}`;
   const deposit = (r: typeof before) => (Number(r.depositAmount) > 0 ? `$${Number(r.depositAmount).toFixed(0)} USD` : '');
   return changedRows([
-    { label: 'Date & Time (KST)', before: when(before), after: when(after) },
+    { label: 'Date & Time', before: when(before), after: when(after) },
     { label: 'Guests', before: String(before.pax), after: String(after.pax) },
     { label: 'Name', before: before.guestName, after: after.guestName },
     { label: 'Phone', before: before.guestPhone, after: after.guestPhone },
@@ -553,179 +552,6 @@ export async function markActivityFeedSeen(
     .update(adminUsers)
     .set({ activityFeedSeenAt: clock.now(), updatedAt: clock.now() })
     .where(eq(adminUsers.id, principal.id));
-}
-
-export async function resendTelegramNotification(
-  db: Db,
-  principal: AdminPrincipal,
-  reservationId: string,
-  targets: Array<'BRANCH' | 'HQ'>,
-  outboxDeps: OutboxDeps,
-  consoleOrigin: string,
-) {
-  const [row] = await db
-    .select({ reservation: reservations, branch: branches })
-    .from(reservations)
-    .innerJoin(branches, eq(branches.id, reservations.branchId))
-    .where(eq(reservations.id, reservationId))
-    .limit(1);
-
-  if (!row) throw new NotFoundError('Reservation not found.');
-  assertBranchAccess(principal, row.reservation.branchId);
-
-  const uniqueTargets = [...new Set(targets)];
-  if (!uniqueTargets.length) {
-    throw new ValidationError('At least one target is required.');
-  }
-
-  // If BRANCH-only requested and branch chat_id is unset -> 400 VALIDATION_ERROR
-  if (uniqueTargets.length === 1 && uniqueTargets[0] === 'BRANCH' && !row.branch.telegramChatId) {
-    throw new ValidationError('Branch Telegram channel is not configured.', { field: 'targets' });
-  }
-
-  // 60s cooldown check based on latest telegram_logs for this reservation
-  const now = outboxDeps.clock.now();
-  const [latestLog] = await db
-    .select()
-    .from(telegramLogs)
-    .where(eq(telegramLogs.reservationId, reservationId))
-    .orderBy(desc(telegramLogs.createdAt))
-    .limit(1);
-
-  if (latestLog) {
-    const elapsedSec = Math.floor((now.getTime() - latestLog.createdAt.getTime()) / 1000);
-    if (elapsedSec < 60) {
-      const retryAfter = 60 - elapsedSec;
-      throw new DomainError(
-        429,
-        'RATE_LIMITED',
-        `Telegram resend cooldown active. Retry in ${retryAfter}s.`,
-        { retryAfter },
-      );
-    }
-  }
-
-  const channels = await db.select().from(telegramChannels);
-  const hqChatId = channels.find((c) => c.code === 'HQ')?.chatId ?? null;
-
-  const text = formatReservationTelegramText({
-    tag: '[재발송]',
-    branchNameKo: row.branch.nameI18n.ko,
-    reservationCode: row.reservation.reservationCode,
-    reservedDate: row.reservation.reservedDate,
-    slotTime: toHHMM(row.reservation.slotTime),
-    pax: row.reservation.pax,
-    guestName: row.reservation.guestName,
-    guestPhone: row.reservation.guestPhone,
-    depositStatus: row.reservation.depositStatus,
-    depositAmountUsd: Number(row.reservation.depositAmount),
-    capturedAmountUsd: await loadCapturedUsd(db, reservationId, row.reservation.depositStatus),
-    notes: row.reservation.notes,
-    internalNotes: row.reservation.internalNotes,
-    consoleUrl: `${consoleOrigin.replace(/\/$/, '')}/reservations/${reservationId}`,
-  });
-
-  const results: Array<{
-    logId: string;
-    target: 'BRANCH' | 'HQ';
-    status: 'SENT' | 'FAILED' | 'SKIPPED';
-    errorMessage: string | null;
-  }> = [];
-
-  for (const target of uniqueTargets) {
-    const chatId = target === 'BRANCH' ? row.branch.telegramChatId : hqChatId;
-    if (!chatId) {
-      const [inserted] = await db
-        .insert(telegramLogs)
-        .values({
-          reservationId,
-          targetType: target,
-          chatId: '',
-          eventType: 'TELEGRAM_RESEND',
-          status: 'SKIPPED',
-          errorMessage: 'Channel chat_id is not configured',
-          createdAt: now,
-        })
-        .returning({ id: telegramLogs.id });
-      results.push({
-        logId: inserted!.id,
-        target,
-        status: 'SKIPPED',
-        errorMessage: 'Channel chat_id is not configured',
-      });
-      continue;
-    }
-
-    try {
-      const res = await outboxDeps.telegram.sendMessage({
-        chatId,
-        text,
-        parseMode: 'HTML',
-        targetLabel: target === 'BRANCH' ? `BRANCH(${row.branch.nameI18n.ko})` : 'HQ',
-      });
-      const status = res.skipped ? 'SKIPPED' : 'SENT';
-      const [inserted] = await db
-        .insert(telegramLogs)
-        .values({
-          reservationId,
-          targetType: target,
-          chatId,
-          eventType: 'TELEGRAM_RESEND',
-          status,
-          sentAt: status === 'SENT' ? now : null,
-          createdAt: now,
-        })
-        .returning({ id: telegramLogs.id });
-      results.push({ logId: inserted!.id, target, status, errorMessage: null });
-    } catch (err) {
-      const errMsg = providerErrorText(err);
-      const [inserted] = await db
-        .insert(telegramLogs)
-        .values({
-          reservationId,
-          targetType: target,
-          chatId,
-          eventType: 'TELEGRAM_RESEND',
-          status: 'FAILED',
-          errorMessage: errMsg,
-          createdAt: now,
-        })
-        .returning({ id: telegramLogs.id });
-      results.push({ logId: inserted!.id, target, status: 'FAILED', errorMessage: errMsg });
-    }
-  }
-
-  await writeActivityLog(db, {
-    actorType: 'ADMIN',
-    actorId: principal.id,
-    actorEmail: principal.email,
-    actorName: principal.name,
-    action: 'TELEGRAM_RESEND',
-    targetType: 'RESERVATION',
-    targetId: reservationId,
-    targetSummary: `${row.reservation.reservationCode} / ${row.reservation.guestName}`,
-    details: `targets=${uniqueTargets.join(',')}`,
-  });
-
-  outboxDeps.eventBus.emit({
-    type: 'NOTIFICATION_CHANGED',
-    branchId: row.reservation.branchId,
-    reservationId,
-    occurredAt: now.toISOString(),
-  });
-
-  const allLogs = await db
-    .select()
-    .from(telegramLogs)
-    .where(eq(telegramLogs.reservationId, reservationId));
-  const derived = deriveTelegramStatus(allLogs, null, now); // resend always writes logs first
-
-  return {
-    reservationId,
-    telegramStatus: derived.status,
-    telegramLastSentAt: derived.lastSentAt,
-    results,
-  };
 }
 
 export async function correctEmailAndResend(

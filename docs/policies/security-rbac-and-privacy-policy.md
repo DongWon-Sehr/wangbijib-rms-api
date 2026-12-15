@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.28
-**최근작성일:** 2026.12.15 08:34:30
+**버전:** Draft 0.29
+**최근작성일:** 2026.12.15 15:17:24
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -79,7 +79,7 @@
 | **예약 조회** | 목록·상세·알림 요약·바운스 목록 조회 (`GET`) | 전 지점 | 할당 지점 | 할당 지점 | 미할당 지점 접근 시 `403 FORBIDDEN_BRANCH` |
 | **예약 캘린더 / 중복 의심 그룹** | `GET /admin/calendar`, `GET /admin/reservations/duplicate-groups` | 전 지점 | 할당 지점 | 할당 지점 | 조회 전용 |
 | **GNB 알림(Bell)** | `GET /admin/notifications/counts`, `GET /admin/notifications/items` | 전 지점 | 할당 지점 | 할당 지점 | 조회 전용, 할당 지점 예약만 집계 |
-| **예약 상세 원본 알림 로그** | `GET /admin/reservations/:id`의 `emailLogs`/`telegramLogs` | **슈퍼 관리자 전용** | **불가** | **불가** | 그 외에는 빈 배열, 대신 `lastEmailSentAt`·`lastTelegramSentAt`·`branchTelegramChannelUnset` 요약만 제공 |
+| **예약 상세 알림 로그** | `GET /admin/reservations/:id`의 `emailLogs`/`telegramLogs` | 메일 로그 요약 전 지점, 상세·텔레그램 로그는 **슈퍼 관리자 전용** | 메일 로그 요약만 | 메일 로그 요약만 | 메일 로그 요약 = `id`·`templateId`·`systemTemplateCode`·`status`·`sentAt`·`bouncedAt`·`createdAt`(v0.10.1), 상세 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 와 `telegramLogs` 는 슈퍼 관리자만(그 외 키 없음·빈 배열). 또 `lastEmailSentAt`·`lastTelegramSentAt`·`branchTelegramChannelUnset` 요약만 제공 |
 | **실시간 이벤트 구독 (SSE)** | `GET /api/v1/admin/events` | 전 지점 | 할당 지점 | 할당 지점 | 활성 세션 쿠키 필수, `branchIds` 스코프 필터링, 세션 무효화·`DISABLED` 시 즉시 종료 |
 | **예약 수동 생성** | `POST /admin/reservations` (전화·현장·80인+ 대형 단체 예약 입력) | 전 지점 | 할당 지점 | **불가** (`403`) | 즉시 `CONFIRMED`, 보증금 미적용, `policy_version = NULL`, 정원·`maxPax` 초과는 `allowOverbooking` + `reason` 필수(최대 100인) |
 | **예약 수정 / 상태** | 일시·인원·연락처·상태(`NO_SHOW`/`CANCELLED`) 변경 | 전 지점 | 할당 지점 | **불가** (`403`) | 취소·노쇼 보증금 처리는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로만 수행(`NO_SHOW`는 항상 `CAPTURE_100`); `AUTHORIZED` 0~2일 전 취소 시 `VOID` / `CAPTURE_50` / `CAPTURE_100` 예외 선택(`reason` 필수)은 `MANAGER` 이상 허용; `NO_SHOW` 마킹은 방문 시각 +10분 ~ 방문일 D+1(KST) 사이만 허용; `NO_SHOW` → `CONFIRMED` 노쇼 복구와 `CANCELLED` → `CONFIRMED` 취소 복구(지점 이동 취소 제외, 슬롯 재검증)는 `ADMIN` 전용·`reason` 필수 |
@@ -90,7 +90,7 @@
 | **`internal_notes` / `private_notes`** | 직원 공유 메모 / 내부 전용 비공개 메모 | 열람 · 수정 | 열람 · 수정 | **열람만 (읽기 전용)** | **`private_notes`는 관리자 간 열람 분기 없음** |
 | **보증금 해제 / 재시도** | `POST .../deposit/void` (정상 방문 해제, `CONFIRMED` 유지), `.../retry` | 전 지점 | 할당 지점 | **불가** | `Idempotency-Key` 필수. `retry`는 `DEAD` outbox 작업 재대기열화. 별도 승인 엔드포인트 없음 |
 | **보증금 환불** | `POST .../deposit/refund` (승인 완료 건 100% / 50% 사후 수동 환불) | 전 지점 | 할당 지점 | **불가** | `refundRate` (`100` \| `50`) 명시 선택 + 이중 확인 + `reason` 사유 필수 + 감사 로그 + 알림 채널 `[업무]` 알림 |
-| **알림 / 메일 발송** | 텔레그램 재발송, 오타 교정 재발송, 수동 메일 발송 (`send-template`) | 전 지점 | 할당 지점 | **불가** | 텔레그램 재발송 60초 쿨다운, 수동 발송은 DB 수동 템플릿(`templateId`) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
+| **알림 / 메일 발송** | 오타 교정 재발송, 수동 메일 발송 (`send-template`) — 텔레그램은 자동 발송만(수동 재발송 v0.10.1 삭제) | 전 지점 | 할당 지점 | **불가** | 수동 발송은 DB 수동 템플릿(`templateId`) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
 | **지점 관리** | 지점 생성 (`POST /admin/branches`) | **전용** | **불가** | **불가** | - |
 | **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고. 공휴일 일요일 영업시간 적용 여부(`holidayUsesSundayHours`, `branches.holiday_uses_sunday_hours`)도 지점 정책 수정에 포함 |
 | **지점 텔레그램 채널 ID** | `branches.telegram_chat_id` 조회·수정 (`GET /admin/branches`의 `telegramChatId`, `PATCH /admin/branches/:id`의 `telegramChatId`) | **전용** | **불가** | **불가** | DB가 단일 기준(지점별 환경변수 없음). `MANAGER`/`VIEWER` 응답에서는 `telegramChatId` 필드 생략, 비 `ADMIN`이 `telegramChatId`를 보내면 `403 FORBIDDEN`. 초기값은 gitignore 대상 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재하며, 이후 변경은 `ADMIN`이 콘솔(지점 설정 또는 설정 "텔레그램" 탭)에서 수행(미설정 지점은 본사 예약 채널 단독 발송) |
@@ -213,7 +213,7 @@
 - **표준 `action` Enum** (다른 문서는 이 목록의 이름만 사용한다):
   - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE` (`purge-abandoned-holds` 배치가 30일 지난 미결제 임시 점유를 삭제한 실행 1회당 1건, `actor_type = SYSTEM`, 건수만), `RESERVATION_TRANSFER` (지점 이동 — 원래·새 예약 양쪽에 기록, `changes_json`에 지점·일시·인원 전후 값과 연결 예약 ID)
   - 결제: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`, `PAYMENT_RECONCILE`
-  - 알림/메일: `EMAIL_BOUNCE` (Brevo 반송 Webhook, `actor_type = WEBHOOK`, `details` = 반송 사유; 전달 완료 이벤트는 `email_logs`에만), `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND` (고객 관리 링크 재발송 — 메일이 실제 대기열에 들어간 경우만, `actor_type = GUEST`, `target_type = 'RESERVATION'`), `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
+  - 알림/메일: `EMAIL_BOUNCE` (Brevo 반송 Webhook, `actor_type = WEBHOOK`, `details` = 반송 사유; 전달 완료 이벤트는 `email_logs`에만), `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND` (고객 관리 링크 재발송 — 메일이 실제 대기열에 들어간 경우만, `actor_type = GUEST`, `target_type = 'RESERVATION'`), `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
   - 운영/슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
   - 계정/보안/배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`
   - 이관: `LEGACY_RESERVATION_IMPORT` (콘솔 레거시 예약 CSV `apply`, `target_type = 'RESERVATION'`, `target_summary` = `레거시 예약 가져오기 · 신규 N건 · 기존 N건 · 거부 N건`, `changes_json`은 건수만. 실패한 `apply`도 `status = 'FAILURE'`·`details` = 오류 코드로 기록하며 `changes_json`에는 오류 코드와 세부값(누락 컬럼명·레거시 ID·건수)만. `preview`는 기록하지 않음)
