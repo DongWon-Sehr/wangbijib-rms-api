@@ -5460,6 +5460,56 @@
         }
       }
     },
+    "/api/v1/admin/reservations/read-all": {
+      "post": {
+        "summary": "Mark every reservation visible to the current admin (optionally narrowed by branchIds) as read",
+        "tags": [
+          "admin-reservations"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "branchIds",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "markedCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "markedCount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/reservations/{id}/read": {
       "post": {
         "summary": "Idempotently mark reservation as read for current admin user",

@@ -13,6 +13,7 @@ import {
   slotDefaults,
   slotOverrides,
   isStaffVisibleStatus,
+  STAFF_VISIBLE_STATUSES,
   telegramLogs,
   type DepositStatus,
   type DisplayStatus,
@@ -739,6 +740,26 @@ export async function markReservationRead(
     isRead: true,
     readAt: (existing?.readAt ?? now).toISOString(),
   };
+}
+
+/** Marks every staff-visible reservation in the caller's (optionally narrowed) branches as read for this admin. */
+export async function markAllReservationsRead(
+  db: Db,
+  principal: AdminPrincipal,
+  branchIdsCsv: string | undefined,
+  now: Date,
+): Promise<{ markedCount: number }> {
+  const allowedBranches = resolveAllowedBranchFilter(principal, branchIdsCsv);
+  if (!allowedBranches.length) return { markedCount: 0 };
+  const result = await db.execute(sql`
+    INSERT INTO reservation_reads (user_id, reservation_id, read_at)
+    SELECT ${principal.id}::uuid, r.id, ${now.toISOString()}::timestamptz
+    FROM reservations r
+    WHERE r.branch_id IN (${sql.join(allowedBranches.map((id) => sql`${id}`), sql`, `)})
+      AND r.status IN (${sql.join(STAFF_VISIBLE_STATUSES.map((s) => sql`${s}`), sql`, `)})
+    ON CONFLICT DO NOTHING
+  `);
+  return { markedCount: result.count };
 }
 
 function diffDaysInclusive(dateFrom: string, dateTo: string): number {

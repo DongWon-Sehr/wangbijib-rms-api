@@ -246,6 +246,15 @@ export const adminTransferBodySchema = z.object({
   reason: z.string().trim().min(5).max(500),
 });
 
+// Same branch filter as the list (CSV, default = every branch the caller can access). Other list filters are ignored.
+export const markAllReadQuerySchema = z.object({
+  branchIds: z.string().optional(),
+});
+
+export const markAllReadResponseSchema = z.object({
+  data: z.object({ markedCount: z.number().int() }),
+});
+
 export const markReadResponseSchema = z.object({
   data: z.object({
     reservationId: uuidSchema,

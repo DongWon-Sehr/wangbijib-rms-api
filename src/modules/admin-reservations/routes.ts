@@ -18,6 +18,7 @@ import {
   getAdminReservationDetail,
   listAdminReservations,
   listDuplicateGroups,
+  markAllReservationsRead,
   markReservationRead,
 } from './query-service.js';
 import {
@@ -33,6 +34,8 @@ import {
   adminReservationDetailResponseSchema,
   adminTransferBodySchema,
   adminUpdateReservationBodySchema,
+  markAllReadQuerySchema,
+  markAllReadResponseSchema,
   markReadResponseSchema,
   reservationIdParamsSchema,
 } from './schemas.js';
@@ -194,6 +197,25 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       reply.header('Cache-Control', 'no-store');
       const data = await getAdminReservationDetail(cfg.db, principal, req.params.id);
       return { data: forViewer(principal, data) };
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/reservations/read-all',
+    {
+      schema: {
+        tags: ['admin-reservations'],
+        summary: 'Mark every reservation visible to the current admin (optionally narrowed by branchIds) as read',
+        querystring: markAllReadQuerySchema,
+        response: { 200: markAllReadResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      const cfg = authCfg();
+      const principal = await authenticateAdminRequest(req, cfg, 'VIEWER');
+      reply.header('Cache-Control', 'no-store');
+      const data = await markAllReservationsRead(cfg.db, principal, req.query.branchIds, cfg.clock.now());
+      return { data };
     },
   );
 
