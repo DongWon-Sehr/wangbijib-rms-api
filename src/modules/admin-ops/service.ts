@@ -642,11 +642,16 @@ export async function previewMailTemplate(
   const subjectDraft = draft.subject;
   const bodyDraft = sanitizeTemplateHtml(draft.bodyHtml); // same strip as save
   if (draft.systemCode) {
-    // Sample a partial charge and the automatic cancel so [[deposit_notice]] / [[cancel_reason]] show.
+    // Sample a partial charge, the automatic cancel and a date+pax change so [[deposit_notice]] / [[cancel_reason]] /
+    // [[change_summary]] show.
     return renderSystemEmail(
       draft.systemCode,
       {
         ...ctx,
+        changes: [
+          { label: 'Date & Time (KST)', before: `${formatDateEn(addDaysYmd(visit, -1))} · 6:30 PM`, after: `${ctx.reservationDate} · 6:30 PM` },
+          { label: 'Guests', before: '2', after: String(ctx.pax) },
+        ],
         cancelReason: 'DEPOSIT_AUTH_FAILED',
         penaltyRate: 50,
         penaltyAmountUsd: 50,

@@ -110,6 +110,8 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
               totalAuthorizedAmountUsd: z.number(),
               depositExpiresAt: z.string().nullable(),
               depositHoldAt: z.string().nullable(),
+              // Guest manage token, same as the confirmation mail's /r/:token link.
+              manageToken: z.string(),
             }),
           }),
         },

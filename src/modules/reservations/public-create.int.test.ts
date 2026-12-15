@@ -101,6 +101,10 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
       paypal: null,
     });
     expect(body1.reservationCode).toMatch(/^WBJ-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{6}$/);
+    // manageToken opens the same manage page as the confirmation mail link.
+    const manage = await app.inject({ method: 'GET', url: `/api/v1/public/manage/${body1.manageToken}` });
+    expect(manage.statusCode).toBe(200);
+    expect(manage.json().data.reservationCode).toBe(body1.reservationCode);
     expect(botProtection.calls.length).toBe(callsBefore + 1);
 
     // Check DB normalization & derived country

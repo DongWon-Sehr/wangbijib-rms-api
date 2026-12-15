@@ -177,3 +177,19 @@ describe('Stage 3 notification unit logic', () => {
     });
   });
 });
+
+describe('mailChangeRows (guest-visible fields only)', () => {
+  it('compares date+time, pax, name, phone, request and deposit; never internal memos', async () => {
+    const { mailChangeRows } = await import('./service.js');
+    const before = {
+      reservedDate: '2026-12-20', slotTime: '18:30:00', pax: 9, guestName: 'Alice', guestPhone: '+821012345678',
+      notes: null, depositAmount: '150.00', internalNotes: 'a',
+    } as unknown as Parameters<typeof mailChangeRows>[0];
+    expect(mailChangeRows(before, { ...before, internalNotes: 'b' })).toEqual([]);
+    expect(mailChangeRows(before, { ...before, reservedDate: '2026-12-21', pax: 8, depositAmount: '0.00' })).toEqual([
+      { label: 'Date & Time (KST)', before: 'Dec 20 · 6:30 PM', after: 'Dec 21 · 6:30 PM' },
+      { label: 'Guests', before: '9', after: '8' },
+      { label: 'Deposit', before: '$150 USD', after: '' },
+    ]);
+  });
+});

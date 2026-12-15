@@ -141,6 +141,13 @@
       "when": 1797296170925,
       "tag": "0019_cancel_mail_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797310198956,
+      "tag": "0020_change_mail_summary",
+      "breakpoints": true
     }
   ]
 }

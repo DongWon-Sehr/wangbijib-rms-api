@@ -393,6 +393,7 @@ export async function patchManageReservation(
         emailTemplate: emailChanged ? 'BOOKING_CONFIRMED' : 'BOOKING_MODIFIED',
         telegramTag: '[변경]',
         sendTelegram: nonEmailChanged,
+        previous: r,
       });
     }
 
