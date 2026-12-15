@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.64
-**최근작성일:** 2026.12.15 08:34:30
+**버전:** Draft 0.65
+**최근작성일:** 2026.12.15 09:59:53
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -569,11 +569,11 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `404 NOT_FOUND`, `409 PAYMENT_TTL_EXPIRED`, `409 SLOT_FULL`, `409 CUTOFF_EXCEEDED`, `409 VERSION_CONFLICT`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`, `422 PAYMENT_AUTHORIZATION_FAILED`, `502 PAYMENT_PROVIDER_ERROR`
 
 ### 4.8 `POST /public/manage/:token/cancel`
-`cancelCutoffMinutes`(기존 방문 1분 전) 이내의 `CONFIRMED` 예약을 `CANCELLED`로 변경한다. 요청 헤더 `Idempotency-Key`(UUID, 1.5절 규약)를 적용한다. `depositStatus === "AUTHORIZED"`인 예약(추후 인원을 8인 이하로 축소한 예약 포함)은 KST 달력 일수(`daysUntilVisit = reserved_date_kst - today_kst`) 기준 4단계 위약금 정책에 따라 **단일 활성 `AUTHORIZED` 결제 건** 의 가승인액 기준으로 PayPal API를 자동 실행한다. 취소 확인 이메일(`BOOKING_CANCELLED`)은 바로 발송하되 보증금 결과는 적지 않고, PayPal 처리 성공 후 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED` 로 따로 안내한다(2026.12.08 개정, 구현 예정).
+`cancelCutoffMinutes`(기존 방문 1분 전) 이내의 `CONFIRMED` 예약을 `CANCELLED`로 변경한다. 요청 헤더 `Idempotency-Key`(UUID, 1.5절 규약)를 적용한다. `depositStatus === "AUTHORIZED"`인 예약(추후 인원을 8인 이하로 축소한 예약 포함)은 KST 달력 일수(`daysUntilVisit = reserved_date_kst - today_kst`) 기준 4단계 위약금 정책에 따라 **단일 활성 `AUTHORIZED` 결제 건** 의 가승인액 기준으로 PayPal API를 자동 실행한다. 취소 확인 이메일(`BOOKING_CANCELLED`)은 바로 발송하되 보증금 결과는 적지 않고, PayPal 처리 성공 후 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED` 로 따로 안내한다(2026.12.08 개정, 2026.12.15 구현 v0.9.1).
 - **`daysUntilVisit >= 3` (D-3 이전):** 위약금 **0%** → 활성 결제 건 PayPal **`Void`** (`depositStatus = "VOIDED"`, `penaltyRate = 0`, 수수료 `$0`).
 - **`daysUntilVisit === 2` (D-2):** 위약금 **50%** → 활성 결제 건 PayPal **`Partial Capture`** (`authorizedAmountUsd × 50%` + `final_capture: true`, 잔여 50% 자동 해제, `depositStatus = "CAPTURED"`, `penaltyRate = 50`, `capture_reason = "LATE_CANCEL_50"`).
 - **`daysUntilVisit <= 1` (D-1 또는 방문 당일 1분 전까지):** 위약금 **100%** → 활성 결제 건 PayPal **`Full Capture`** (`authorizedAmountUsd × 100%` + `final_capture: true`, `depositStatus = "CAPTURED"`, `penaltyRate = 100`, `capture_reason = "LATE_CANCEL_100"`).
-- **취소 확정과 PayPal 처리 분리 (Outbox):** 예약 `CANCELLED` 전환, 위약금 구간·금액 확정, `PAYPAL_VOID`/`PAYPAL_CAPTURE` outbox 작업 기록을 **한 트랜잭션으로 커밋** 한 뒤 PayPal 호출을 즉시 실행한다. PayPal 호출이 실패해도 취소는 이미 확정되어 있고 `process-outbox`가 자동 재시도하므로, 고객에게는 항상 `200 OK`를 반환한다(`depositProcessing: "COMPLETED" | "RETRYING"`). 취소 확인 메일의 위약금·해제 금액은 커밋 시 확정한 금액으로 발송한다.
+- **취소 확정과 PayPal 처리 분리 (Outbox):** 예약 `CANCELLED` 전환, 위약금 구간·금액 확정, `PAYPAL_VOID`/`PAYPAL_CAPTURE` outbox 작업 기록을 **한 트랜잭션으로 커밋** 한 뒤 PayPal 호출을 즉시 실행한다. PayPal 호출이 실패해도 취소는 이미 확정되어 있고 `process-outbox`가 자동 재시도하므로, 고객에게는 항상 `200 OK`를 반환한다(`depositProcessing: "COMPLETED" | "RETRYING"`). 취소 확인 메일에는 보증금 결과를 적지 않고, 결제사 처리가 성공한 뒤에만 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED` 를 1통 보낸다(실패·재시도 중에는 보증금 메일 없음).
 
 **Request** (선택)
 ```json
@@ -599,7 +599,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - D-3 이전 취소(`Void`) 시 `depositStatus: "VOIDED"`, `penaltyRate: 0`, `capturedAmountUsd: 0`, `releasedAmountUsd: 200`(가승인액 전액)을 반환한다. 보증금이 없는 예약은 `depositStatus: "NA"`, `penaltyRate: 0`, `capturedAmountUsd: 0`, `releasedAmountUsd: 0`을 반환한다.
 - 위약금 구간·금액은 같은 시각의 `GET /public/manage/:token` `cancellationPreview`와 동일한 식(`penaltyAmountUsd` = `capturedAmountUsd`, `releaseAmountUsd` = `releasedAmountUsd`)으로 계산한다. Outbox 작업은 공용 헬퍼(`payments/deposit-actions.ts` `enqueueDepositAction`)로 `PAYPAL_VOID`(`requestKey = void:{paymentId}`) 또는 `PAYPAL_CAPTURE`(`requestKey = capture:{paymentId}`, `final_capture: true`, `capture_reason = LATE_CANCEL_50 | LATE_CANCEL_100`)를 기록하며, 같은 트랜잭션에서 결제 대기(`CREATED`) `INCREMENTAL` 재가승인 주문은 `EXPIRED` 처리한다.
 - `depositProcessing: "RETRYING"`이면 PayPal 호출이 실패해 결제 건이 `AUTHORIZED`로 남은 상태이며 응답 `depositStatus`도 `"AUTHORIZED"`다(취소 자체는 확정, `process-outbox`가 재시도). 승인 거절(`CAPTURE_DECLINED`)은 재시도 대상이 아니므로 `"COMPLETED"`와 `depositStatus: "CAPTURE_DECLINED"`를 반환한다.
-- 활동 로그 `RESERVATION_CANCEL`(actor `GUEST`, `changes_json.deposit`에 `penaltyRate`·`capturedAmountUsd`·`releasedAmountUsd`)을 기록한다. 메일: `BOOKING_CANCELLED`(취소 확인만, 보증금 결과 없음) + PayPal 처리 성공 시 outbox 핸들러가 0% `Void`는 `DEPOSIT_VOIDED`, 승인(50%/100%)은 `DEPOSIT_CAPTURED`를 발송한다(notification-and-template-policy.md 보증금 처리 공통 — 2026.12.08 개정, 구현 예정. 현재 구현은 `BOOKING_CANCELLED`에 위약금·해제 금액을 적고 0% `Void`의 `DEPOSIT_VOIDED`를 보내지 않는다).
+- 활동 로그 `RESERVATION_CANCEL`(actor `GUEST`, `changes_json.deposit`에 `penaltyRate`·`capturedAmountUsd`·`releasedAmountUsd`)을 기록한다. 메일: `BOOKING_CANCELLED`(취소 확인만, 보증금 결과 없음) + PayPal 처리 성공 시 outbox 핸들러가 0% `Void`는 `DEPOSIT_VOIDED`, 승인(50%/100%)은 `DEPOSIT_CAPTURED`를 발송한다(notification-and-template-policy.md 보증금 처리 공통 — 2026.12.08 개정, 2026.12.15 구현 v0.9.1).
 - **주요 에러:** `404 INVALID_MANAGE_TOKEN`, `409 CUTOFF_EXCEEDED`, `409 ALREADY_CANCELLED`, `409 RESERVATION_NOT_CANCELLABLE` (`CONFIRMED`가 아닌 예약), `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
 ### 4.9 `POST /public/manage/resend-link`
@@ -1304,8 +1304,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 
   | 변경 | 고객 메일 | 직원 텔레그램 (`BRANCH`+`HQ`) |
   |---|---|---|
-  | 취소 (`CANCELLED`) | `BOOKING_CANCELLED` | `[취소]` |
-  | 노쇼 (`NO_SHOW`) | 없음 | `[노쇼]` |
+  | 취소 (`CANCELLED`) | `BOOKING_CANCELLED` (보증금 결과 없음) + 보증금 처리 성공 후 `DEPOSIT_VOIDED`(`VOID`) / `DEPOSIT_CAPTURED`(`CAPTURE_*`) | `[취소]` (+ 처리 성공 후 `[보증금]`) |
+  | 노쇼 (`NO_SHOW`) | 없음 (보증금이 있으면 승인 성공 후 `DEPOSIT_CAPTURED`) | `[노쇼]` (+ 승인 성공 후 `[보증금]`) |
   | 노쇼 복구 (`NO_SHOW`→`CONFIRMED`) | 없음 | 없음 |
   | 취소 복구 (`CANCELLED`→`CONFIRMED`) | `BOOKING_CONFIRMED` | `[취소 복구]` (eventType `BOOKING_RESTORED`) |
 - **노쇼 마킹 가능 구간 (서버 강제):** `status = "NO_SHOW"`는 `reserved_at + 10분 <= NOW()`이고 `today_kst <= reserved_date + 1일`(방문일 D+1 23:59 KST까지)일 때만 허용하며, 그 외에는 `409 NO_SHOW_WINDOW_INVALID`를 반환한다.
@@ -1660,7 +1660,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 | `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤100,000자, 선택 `systemCode`)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
 
 - **`POST /admin/mail-templates/preview`:** 실제 수동 발송과 같은 방식(저장 시와 같은 허용 목록 HTML 정리, 변수 HTML 이스케이프, 브랜드 외곽 `wrapBrandEmailHtml`)으로 렌더링해 `{ "data": { "subject": "...", "html": "<!DOCTYPE html>..." } }`를 반환한다. 샘플 값은 고객 `Jane Doe`·4명·`WBJ-SAMPLE`·오늘(KST)+7일 18:30이고, 지점 변수는 표시 순서 첫 번째 지점, 대체 지점 변수(`[[alt_*]]`)는 두 번째 지점의 실제 정보를 쓴다. 콘솔은 결과를 빈 `sandbox` iframe에 표시한다(스크립트 미실행).
-- **`systemCode` (선택, 자동 메일 코드):** 지정하면 해당 자동 메일 컨텍스트로 렌더링한다(자동 메일 전용 블록 변수 포함). 샘플은 보증금 50% 일부 청구라 `[[deposit_notice]]` 가 보인다.
+- **`systemCode` (선택, 자동 메일 코드):** 지정하면 해당 자동 메일 컨텍스트로 렌더링한다(자동 메일 전용 블록 변수 포함). 샘플은 보증금 50% 일부 청구·시스템 자동 취소라 `[[deposit_notice]]`·`[[cancel_reason]]` 가 보인다.
 
 **`GET /admin/mail-templates` Response `200 OK`**
 ```json

@@ -83,7 +83,8 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
     const items = await list();
     expect(items.map((t) => t.code)).toContain('VISIT_REMINDER');
     expect(items).toHaveLength(12);
-    expect(items.find((t) => t.code === 'BOOKING_CANCELLED')!.variables).toContain('deposit_notice');
+    expect(items.find((t) => t.code === 'BOOKING_CANCELLED')!.variables).toContain('cancel_reason');
+    expect(items.find((t) => t.code === 'BOOKING_CANCELLED')!.variables).not.toContain('deposit_notice');
     const staff = () => db.select().from(mailTemplates).where(isNull(mailTemplates.systemCode));
     expect(await staff()).toEqual([]);
 
@@ -141,7 +142,8 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
     });
     expect(preview.statusCode).toBe(200);
     expect(preview.json().data.subject).toBe('[Wangbijib] Reservation Cancelled (WBJ-SAMPLE)');
-    expect(preview.json().data.html).toContain('Cancellation fee 50%');
+    expect(preview.json().data.html).not.toContain('Cancellation fee');
+    expect(preview.json().data.html).toContain('<strong>Reason:</strong> This reservation was cancelled automatically');
     expect(preview.json().data.html).not.toContain('[[');
   });
 

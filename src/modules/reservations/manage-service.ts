@@ -613,13 +613,14 @@ export async function cancelManageReservation(
         // Cancellation and the PayPal outbox job commit together; PayPal runs right after commit.
         if (active?.authorizationId) {
           await expirePendingReplacementOrders(tx, r.id, now);
-          // Void with a cancellation sends no DEPOSIT_VOIDED (BOOKING_CANCELLED covers it); capture sends DEPOSIT_CAPTURED.
+          // BOOKING_CANCELLED has no deposit result: DEPOSIT_VOIDED / DEPOSIT_CAPTURED follow the provider's success.
           await enqueueDepositAction(tx, {
             reservationId: r.id,
             branchId: r.branchId,
             payment: active,
             action: defaultDepositAction(penaltyRate),
             captureReason: penaltyRate === 50 ? 'LATE_CANCEL_50' : 'LATE_CANCEL_100',
+            notifyOnVoid: 'DEPOSIT_VOIDED',
             now,
           });
         }
