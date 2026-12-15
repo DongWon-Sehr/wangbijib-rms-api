@@ -72,6 +72,7 @@ export class DevGuardTelegramAdapter implements TelegramNotifierPort {
   constructor(
     private readonly inner: TelegramNotifierPort | null,
     private readonly testChatId: string | undefined,
+    private readonly prefix = '[DEV]',
   ) {}
 
   async sendMessage(input: SendTelegramInput): Promise<SendTelegramResult> {
@@ -81,7 +82,7 @@ export class DevGuardTelegramAdapter implements TelegramNotifierPort {
       return { messageId: null, skipped: true };
     }
     const chatId = this.testChatId;
-    const text = input.text.startsWith('[DEV]') ? input.text : `[DEV] ${input.text}`;
+    const text = input.text.startsWith(this.prefix) ? input.text : `${this.prefix} ${input.text}`;
     return this.inner.sendMessage({
       chatId,
       text,
