@@ -15,7 +15,7 @@ import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
-import { activityLogs, adminUsers, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults, userBranchPermissions } from '../../infra/db/schema/index.js';
+import { activityLogs, adminUsers, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults, telegramChannels, telegramLogs, userBranchPermissions } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { createAdminSession } from '../auth/session.js';
@@ -346,6 +346,39 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(cancelMails).toHaveLength(1);
     expect((cancelMails[0]!.payloadJson as { html: string }).html).toContain('cancelled automatically because the deposit hold could not be placed');
     expect(await job()).toMatchObject({ cancelled: 0 });
+
+    // A provider error (not a refused card) until free cancellation ends: retries stop, staff are alerted, and the
+    // reservation is neither cancelled nor the guest mailed.
+    await db.insert(telegramChannels).values({ code: 'ALERT', chatId: '-100alert' }).onConflictDoNothing();
+    // Seeded directly: the public booking rate limit is used up by now.
+    const [fr] = await db
+      .insert(reservations)
+      .values({
+        reservationCode: 'WBJ-STOP01', branchId, reservedDate: '2026-12-23', slotTime: '18:00:00',
+        reservedAt: new Date('2026-12-23T09:00:00Z'), pax: 12, guestName: 'Stop Guest', guestEmail: 'stop@example.com',
+        guestPhone: '+14155559999', guestCountryCode: 'US', status: 'CONFIRMED', depositStatus: 'CARD_SAVED', depositAmount: '100.00',
+      })
+      .returning();
+    await db.insert(reservationPayments).values({
+      reservationId: fr!.id, provider: 'stripe', orderId: 'seti_stop01', authorizedAmount: '100.00', status: 'CARD_SAVED',
+      savedCustomerId: 'cus_stop01', savedPaymentMethodId: 'pm_stop01',
+    });
+    const fourth = { reservationCode: 'WBJ-STOP01' };
+    clock.set('2026-12-20T14:59:00Z');
+    pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (503)', 503, false);
+    await expect(job()).rejects.toThrow('503');
+    expect((await state(fourth.reservationCode)).r.depositStatus).toBe('CARD_SAVED');
+    clock.set('2026-12-20T15:00:00Z');
+    pay.failNext = new ExternalProviderError('Stripe POST /v1/payment_intents failed (503)', 503, false);
+    expect(await job()).toMatchObject({ held: 0, failed: 1 });
+    s = await state(fourth.reservationCode);
+    expect(s.r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'AUTH_FAILED' });
+    expect(s.pays[0]).toMatchObject({ status: 'FAILED', rawPayload: { holdRetryStopped: true } });
+    expect(await job()).toMatchObject({ held: 0, cancelled: 0 });
+    expect((await state(fourth.reservationCode)).r.status).toBe('CONFIRMED');
+    expect(await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'SAVED_CARD_HOLD_STOPPED'))).toHaveLength(1);
+    const guestMails = (await db.select().from(outboxJobs)).filter((j) => j.reservationId === s.r.id && (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_AUTH_FAILED');
+    expect(guestMails).toHaveLength(0);
     clock.set('2026-12-05T01:00:00Z');
     void branchId;
   });

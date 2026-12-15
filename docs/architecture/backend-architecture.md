@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.31
-**최근작성일:** 2026.12.15 22:22:40
+**버전:** Draft 0.32
+**최근작성일:** 2026.12.16 01:44:15
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -97,6 +97,7 @@ flowchart LR
 1. **부팅 시점 Fail-Fast 검증 (`src/config/env.ts`):**
    - `APP_ENV !== 'prod'`인데 `PAYPAL_ENV === 'live'`이면 프로세스 즉시 종료.
    - `DEV_LOGIN_ENABLED=true`인데 `APP_ENV !== 'local'`이면 부팅 실패.
+   - `APP_ENV === 'prod'`인데 `PAYPAL_ENV !== 'live'`, `TURNSTILE_SECRET_KEY` 없음, `STRIPE_SECRET_KEY` 가 라이브 키(`sk_live_`·제한 키 `rk_live_`)가 아님, `STRIPE_SECRET_KEY` 는 있는데 `STRIPE_WEBHOOK_SECRET` 없음이면 부팅 실패(v0.14.0). `PAYMENT_TEST_EMAILS` 는 오픈 전 실결제 테스트를 위해 prod 에서도 허용하되 부팅 때 `ERROR` 로그와 알림 채널 텔레그램 1건으로 알린다. `PAYMENT_TEST_DEPOSIT_USD` 는 모든 환경에서 양의 정수(달러)만 허용.
    - `APP_ENV === 'prod'`인데 필수 시크릿(`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_API_KEY`, `EMAIL_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`)이 누락되면 부팅 실패(`APP_SECRET`·`MANAGE_TOKEN_SECRET`은 모든 환경에서 32자 이상 필수). 텔레그램 채널 chat ID는 환경변수가 아닌 DB(`telegram_channels`·`branches.telegram_chat_id`) 값이므로 기동 검증 대상이 아니다. 런타임에 `ALERT`가 `NULL`이면 알림 채널 메시지를 태그 유지한 채 `HQ`로 폴백 발송하고, `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
 2. **이메일 가드레일 (`DevGuardEmailAdapter`):**
    - `EMAIL_DRY_RUN=true`이면 Brevo API를 호출하지 않고 Dry-Run(로그·`email_logs` 기록만), `false`이면 제목에 `[DEV]` 접두사를 붙여 실제 발송한다(수신자 허용 목록은 두지 않음 — PR #24 결정, 실발송 점검 시에만 `false`로 잠시 전환).
@@ -337,7 +338,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 - **이벤트 버스 추상화 (`src/infra/events/event-bus.ts`):** 단일 인스턴스 환경에서는 프로세스 내 `EventEmitter`로 경량 동작하며, 향후 다중 인스턴스 수평 확장 시 동일 인터페이스를 **PostgreSQL `LISTEN/NOTIFY`** 백엔드로 교체할 수 있도록 분리한다.
 - **지점 스코프 격리:** 연결 수립 시점에 로그인 관리자의 권한(`ADMIN`은 전 지점, `MANAGER`·`VIEWER`는 `user_branch_permissions` 허용 지점)을 바인딩해 허용된 `branchId`에 속한 이벤트만 스트리밍한다.
 - **경량 무효화(Lightweight Invalidation) 이벤트:** SSE 스트림에는 고객 PII 원본을 싣지 않고 SSE `event` 이름(`RESERVATION_CHANGED`, `PAYMENT_CHANGED`, `NOTIFICATION_CHANGED`, `SLOT_CHANGED`, `USER_APPROVAL_CHANGED` — [reservation-api.md](../api/reservation-api.md) 6.1절)과 `branchId`, `reservationId`, `occurredAt`, `RESERVATION_CHANGED`의 `changeType`(`CREATED` | `UPDATED` | `CANCELLED`) 등 최소 메타데이터만 전달한다. 콘솔은 이벤트를 수신하면 영향받는 쿼리를 재조회하고 `changeType`으로 하이라이트 색상과 "예약 알림" 피드를 갱신한다. 콘솔의 보완 수단은 SSE 자동 재연결·창 포커스 재조회·수동 새로고침뿐이며 주기적 폴링은 두지 않는다.
-- **연결 유지 및 프록시 연동:** 서버는 30초마다 `: keep-alive` 주석 프레임을 전송하고 `req.raw.on('close')` 시 리스너를 즉시 해제한다. 리버스 프록시(Caddy)는 `/api/v1/admin/events` 경로에서 압축 버퍼링을 제외하고 `flush_interval -1`을 적용한다.
+- **연결 유지 및 프록시 연동:** 서버는 30초마다 `: keep-alive` 주석 프레임을 전송하고 `req.raw.on('close')` 시 리스너를 즉시 해제한다. 서버 종료(`app.close()`) 때는 열린 스트림을 서버가 먼저 끝내며(6.1절 종료 순서), 콘솔은 자동 재연결 후 데이터를 다시 불러온다. 리버스 프록시(Caddy)는 `/api/v1/admin/events` 경로에서 압축 버퍼링을 제외하고 `flush_interval -1`을 적용한다.
 
 ---
 
@@ -350,6 +351,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 - 각 배치 잡은 고유 64-bit 락 키(`hashtextextended('job:' || jobName, 0)`)로 **트랜잭션 범위** `pg_try_advisory_xact_lock`을 시도한다. 잡 실행 동안 트랜잭션이 커넥션 1개를 점유하므로 락 획득·해제가 항상 같은 세션에서 일어난다(세션 락 `pg_try_advisory_lock` + 별도 `pg_advisory_unlock` 호출은 풀에서 다른 커넥션에 배정되면 해제에 실패해 락이 누수되므로 사용하지 않는다).
 - 배포 전환 중 일시적으로 컨테이너가 2대 떠 있거나 향후 수평 확장되더라도 락을 획득한 **단 하나의 인스턴스만** 잡을 실행하고, 나머지는 즉시 스킵한다.
 - 잡 종료 시 트랜잭션 커밋·롤백과 함께 락이 자동 해제되며, `SIGTERM` Graceful Shutdown 시 진행 중인 잡의 안전한 종료를 대기한다.
+- **종료 순서 (2026.12.16):** `SIGTERM` → `app.close()` 의 `preClose` 훅이 열린 SSE 스트림(5.5절)을 먼저 끝낸다(끝내지 않으면 `close()` 가 영원히 기다려 스케줄러 정지·DB 종료에 닿지 못하고 Docker 가 강제 종료). 이어 `onClose` 의 `scheduler.stop()` 이 실행 중인 잡(즉시 가승인 `holdSavedCardsNow` 포함)이 끝나기를 기다리고, 대기열에서 아직 시작하지 않은 잡은 건너뛴다. 그다음 DB 풀을 닫고 종료한다. compose 의 `stop_grace_period: 30s` 안에 끝나야 한다([infrastructure.md](./infrastructure.md) 4절).
 - **한 번에 하나씩 실행 (2026.12.14):** 스케줄러는 잡을 대기열에 넣어 순서대로 하나씩 실행한다. 잡마다 락용 커넥션 1개를 잡은 채 실제 작업에 커넥션을 더 쓰기 때문에, 커넥션 풀 크기(10)만큼의 잡이 기동 직후 동시에 시작하면 모든 커넥션이 락에 묶여 서로 영원히 기다린다(잡이 10종이 되면서 실제로 발생). 직렬 실행으로 락용 커넥션은 항상 1개다. 긴 잡이 도는 동안 매분 잡은 그만큼 늦게 시작한다.
 - **실패 경보:** 잡이 예외로 끝나면 알림 채널 `[시스템] 배치 실패`(`telegram_logs.event_type = 'BATCH_JOB_FAILED'`)를 보낸다. 매분 잡의 반복 실패로 인한 폭주를 막기 위해 잡별 1시간에 1회로 제한한다. 사유는 300자까지 싣되, DB 쿼리 실패는 메시지가 SQL 본문이고 실제 원인은 `cause` 에 있으므로 원인을 앞에 둔다.
 

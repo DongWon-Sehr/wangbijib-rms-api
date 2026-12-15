@@ -185,6 +185,27 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
     );
   });
 
+  it('a slow batch skips a later job another batch reclaimed after its lock ran out, and renews each job it runs', async () => {
+    const first = await enqueueOutboxJob(h.db, { jobType: 'PAYPAL_VOID', payload: { n: 1 }, nextAttemptAt: h.clock.now() });
+    h.clock.set(new Date(h.clock.now().getTime() + 1000));
+    const second = await enqueueOutboxJob(h.db, { jobType: 'PAYPAL_VOID', payload: { n: 2 }, nextAttemptAt: h.clock.now() });
+    const ran: string[] = [];
+    const slow: OutboxDeps = {
+      ...deps,
+      paypalJobHandler: async (j) => {
+        ran.push(j.id);
+        if (j.id !== first) return;
+        // The first job outlasts the batch lock and another worker reclaims the second one meanwhile.
+        h.clock.set(new Date(h.clock.now().getTime() + 130_000));
+        await h.db.update(outboxJobs).set({ lockedUntil: new Date(h.clock.now().getTime() + 120_000) }).where(eq(outboxJobs.id, second));
+      },
+    };
+    expect(await processOutboxBatch(slow)).toBe(2);
+    expect(ran).toEqual([first]);
+    expect((await job(first)).status).toBe('DONE');
+    expect((await job(second)).status).toBe('RUNNING');
+  });
+
   it('enqueue is idempotent on request_key (payment-and-deposit-policy.md "request_key 유니크")', async () => {
     const payload = { to: 'x@example.com', subject: 's', html: 'h' };
     await enqueueOutboxJob(h.db, { jobType: 'EMAIL_SEND', payload, requestKey: 'k-1' });

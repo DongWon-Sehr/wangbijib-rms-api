@@ -6,6 +6,8 @@ import { ExternalProviderError } from '../ports/email.port.js';
 import { BrevoEmailAdapter, DevGuardEmailAdapter, FakeEmailAdapter } from './email/brevo.adapter.js';
 import { createAdapters } from './index.js';
 import { FakePaymentAdapter, PayPalPaymentAdapter } from './paypal/paypal.adapter.js';
+import { StripePaymentAdapter } from './stripe/stripe.adapter.js';
+import { AuthorizationNotHeldError } from '../ports/payment.port.js';
 import { DevGuardTelegramAdapter, FakeTelegramAdapter, TelegramBotAdapter } from './telegram/telegram.adapter.js';
 
 type Call = { url: string; init: RequestInit & { headers: Record<string, string> } };
@@ -121,6 +123,37 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
     responses.push(json(201, { purchase_units: [{}] }));
     const err = await providerError(pp.authorizeOrder({ orderId: 'O', requestId: 'r' }));
     expect(err.permanent).toBe(false);
+
+    // PENDING (PayPal review) is no hold: the reservation must not be confirmed on it.
+    responses.push(
+      json(201, {
+        purchase_units: [{ payments: { authorizations: [{ id: 'AUTH-P', status: 'PENDING', amount: { value: '100.00', currency_code: 'USD' } }] } }],
+      }),
+    );
+    const pending = await pp.authorizeOrder({ orderId: 'O2', requestId: 'r2' }).catch((e: unknown) => e);
+    expect(pending).toBeInstanceOf(AuthorizationNotHeldError);
+    expect(pending).toMatchObject({ authorizationId: 'AUTH-P', status: 'PENDING', permanent: true });
+  });
+
+  it('every PayPal, Stripe and Brevo call carries a timeout signal; the abort is not a permanent provider error', async () => {
+    const pp = new PayPalPaymentAdapter('sandbox', 'cid', 'secret');
+    responses.push(token, json(201, { id: 'O1', links: [] }));
+    await pp.createOrder({ amountUsd: 1, referenceId: 'r', description: 'd', requestId: 'q' });
+    const stripe = new StripePaymentAdapter('sk_test_x');
+    responses.push(json(200, {}));
+    await stripe.checkConnection();
+    const brevo = new BrevoEmailAdapter('KEY', 'a@b.com', 'r@b.com');
+    responses.push(json(201, {}));
+    await brevo.sendEmail({ to: 'x@y.z', subject: 's', html: 'h' });
+    expect(calls).toHaveLength(4);
+    for (const c of calls) expect(c.init.signal).toBeInstanceOf(AbortSignal);
+
+    responses.push(() => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    });
+    const timeout = await brevo.sendEmail({ to: 'x@y.z', subject: 's', html: 'h' }).catch((e: unknown) => e);
+    // The outbox retries anything that is not a permanent ExternalProviderError.
+    expect(timeout).not.toBeInstanceOf(ExternalProviderError);
   });
 
   it('voidAuthorization handles 204 No Content', async () => {

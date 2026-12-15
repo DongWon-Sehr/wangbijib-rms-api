@@ -54,6 +54,13 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
     };
   };
 
+  // app.close() waits for open sockets, and a stream never ends on its own: end them so shutdown
+  // reaches scheduler.stop() and the DB close instead of being SIGKILLed (infrastructure.md).
+  const openStreams = new Set<() => void>();
+  app.addHook('preClose', async () => {
+    for (const end of [...openStreams]) end();
+  });
+
   // 6.1 GET /api/v1/admin/events (SSE)
   app.get(
     '/api/v1/admin/events',
@@ -91,6 +98,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       const close = () => {
         if (closed) return;
         closed = true;
+        openStreams.delete(close);
         clearInterval(keepAlive);
         unsubscribe();
         const n = (sseConnections.get(principal.sessionId) ?? 1) - 1;
@@ -131,6 +139,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       }, SSE_KEEPALIVE_MS);
       keepAlive.unref();
 
+      openStreams.add(close);
       req.raw.on('close', close);
     },
   );

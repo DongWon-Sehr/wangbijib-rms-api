@@ -6,6 +6,7 @@ import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
 import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
 import { FakePaymentAdapter } from '../../adapters/paypal/paypal.adapter.js';
+import { ExternalProviderError } from '../../ports/email.port.js';
 import { FakeTelegramAdapter } from '../../adapters/telegram/telegram.adapter.js';
 import { BypassBotProtectionAdapter } from '../../adapters/turnstile/turnstile.adapter.js';
 import { buildApp, type App } from '../../app.js';
@@ -435,6 +436,38 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     expect(plainMove.statusCode).toBe(200);
   });
 
+  it('legacy Squarespace deposit: a change that needs a new deposit is refused with LEGACY_CHANGE_CONTACT_STORE', async () => {
+    const s = await seed({ reservedDate: '2026-12-15', pax: 12 });
+    await db.update(reservations).set({ depositStatus: 'CAPTURED', depositAmount: '100.00' }).where(eq(reservations.id, s.id));
+    await db.insert(reservationPayments).values({
+      reservationId: s.id,
+      provider: 'legacy_squarespace',
+      paymentKind: 'INITIAL',
+      authorizedAmount: '100.00',
+      capturedAmount: '100.00',
+      status: 'CAPTURED',
+    });
+    const grow = await patch(s.token, { version: 1, pax: 22 });
+    expect(grow.statusCode).toBe(409);
+    expect(grow.json().error.code).toBe('LEGACY_CHANGE_CONTACT_STORE');
+    expect((await paymentsOf(s.id)).filter((p) => p.paymentKind === 'INCREMENTAL')).toHaveLength(0);
+    // No new deposit needed: shrinking, moving the date and notes still work.
+    const shrink = await patch(s.token, { version: 1, pax: 10, reservedDate: '2026-12-16', notes: 'legacy ok' });
+    expect(shrink.statusCode).toBe(200);
+    expect(shrink.json().data.requiresAdditionalDeposit).toBe(false);
+    expect(await reservationRow(s.id)).toMatchObject({ pax: 10, depositStatus: 'CAPTURED' });
+    // Guest cancel makes no provider call for it.
+    const before = payment.voidedIds.length + payment.capturedIds.length;
+    const cancel = await app.inject({
+      method: 'POST',
+      url: `/api/v1/public/manage/${s.token}/cancel`,
+      headers: { 'idempotency-key': randomUUID() },
+      payload: {},
+    });
+    expect(cancel.statusCode).toBe(200);
+    expect(payment.voidedIds.length + payment.capturedIds.length).toBe(before);
+  });
+
   it('rejects email changes combined with re-authorization, and maps createOrder failures to 502', async () => {
     const s = await seed({ reservedDate: '2026-12-12', pax: 12, depositUsd: 100 });
     const mixed = await patch(s.token, { version: 1, pax: 22, guestEmail: 'new@example.com' });
@@ -462,7 +495,12 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     expect((await paymentsOf(s.id)).find((p) => p.id === s.paymentId)!.status).toBe('AUTHORIZED');
 
     const b2 = (await patch(s.token, { version: 1, pax: 22 })).json().data;
-    payment.failNext = new Error('INSTRUMENT_DECLINED');
+    // A timeout may have authorized at PayPal anyway: the order stays CREATED so a retry (or the late webhook) settles it.
+    payment.failNext = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    const timedOut = await authorizeAdditional(s.token, b2.paypal.orderId);
+    expect(timedOut.statusCode).toBe(500);
+    expect((await paymentsOf(s.id)).find((p) => p.orderId === b2.paypal.orderId)!.status).toBe('CREATED');
+    payment.failNext = new ExternalProviderError('INSTRUMENT_DECLINED', 422, true);
     const declined = await authorizeAdditional(s.token, b2.paypal.orderId);
     expect(declined.statusCode).toBe(422);
     expect(declined.json().error.code).toBe('PAYMENT_AUTHORIZATION_FAILED');

@@ -92,19 +92,17 @@ describe('BypassBotProtectionAdapter and createAdapters env policy', () => {
       errorCodes: ['turnstile-secret-not-configured'],
     });
 
-    const prodAdapters = createAdapters(
+    // prod without the secret does not boot at all (env.ts).
+    expect(() =>
       loadEnv({
         ...fixtureEnvSource,
         APP_ENV: 'prod',
+        PAYPAL_ENV: 'live',
         PAYPAL_CLIENT_ID: 'c', PAYPAL_CLIENT_SECRET: 'cs', PAYPAL_WEBHOOK_ID: 'wh',
         EMAIL_API_KEY: 'ek',
         EMAIL_WEBHOOK_SECRET: 'whs',
         TELEGRAM_BOT_TOKEN: 'tg',
       }),
-    );
-    expect(await prodAdapters.botProtection.verify('tok')).toEqual({
-      ok: false,
-      errorCodes: ['turnstile-secret-not-configured'],
-    });
+    ).toThrow(/TURNSTILE_SECRET_KEY/);
   });
 });

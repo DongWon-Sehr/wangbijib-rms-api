@@ -3,6 +3,7 @@ import {
   type EmailProviderPort,
   type SendEmailInput,
   type SendEmailResult,
+  PROVIDER_TIMEOUT_MS,
 } from '../../ports/email.port.js';
 
 function parseFromHeader(from: string): { name?: string; email: string } {
@@ -42,6 +43,8 @@ export class BrevoEmailAdapter implements EmailProviderPort {
         htmlContent: input.html,
         ...(input.tags?.length ? { tags: input.tags } : {}),
       }),
+      // Transient on timeout: the outbox retries it.
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
 
     if (!res.ok) {

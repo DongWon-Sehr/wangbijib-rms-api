@@ -42,6 +42,7 @@ import { publicReservationRoutes } from './modules/reservations/routes.js';
 import { publicSlotRoutes } from './modules/slots/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
 import { setMailAssetOrigin } from './modules/notifications/templates.js';
+import { safeErrorText } from './infra/logger/safe-error.js';
 
 export interface AppDeps {
   env: Env;
@@ -95,11 +96,15 @@ export async function buildApp(deps: AppDeps) {
   const paymentTestDeposit = env.PAYMENT_TEST_EMAILS.length
     ? { emails: new Set(env.PAYMENT_TEST_EMAILS), usd: env.PAYMENT_TEST_DEPOSIT_USD }
     : undefined;
-  if (paymentTestDeposit) {
-    // Count only: the emails are PII (payment-and-deposit-policy.md 2.1.1).
-    app.log.warn(
-      `payment test deposit override active for ${paymentTestDeposit.emails.size} email(s) ($${paymentTestDeposit.usd})`,
-    );
+  // Count only: the emails are PII (payment-and-deposit-policy.md 2.1.1).
+  const testDepositNote = paymentTestDeposit
+    ? `payment test deposit override active for ${paymentTestDeposit.emails.size} email(s) ($${paymentTestDeposit.usd})`
+    : null;
+  if (testDepositNote && env.APP_ENV === 'prod') {
+    // Allowed in prod for the pre-opening live $2 test only, so it is loud: clear PAYMENT_TEST_EMAILS after the test.
+    app.log.error(`PROD WARNING: ${testDepositNote}. Clear PAYMENT_TEST_EMAILS after the live payment test.`);
+  } else if (testDepositNote) {
+    app.log.warn(testDepositNote);
   }
 
   const notificationConfig: NotificationRuntimeConfig | undefined = deps.db
@@ -127,6 +132,14 @@ export async function buildApp(deps: AppDeps) {
       }
     : undefined;
 
+  if (testDepositNote && env.APP_ENV === 'prod' && notificationConfig) {
+    void sendSystemAlertTelegram(
+      notificationConfig.outbox,
+      'PAYMENT_TEST_EMAILS_IN_PROD',
+      `[시스템] 운영 서버에 결제 테스트 이메일(PAYMENT_TEST_EMAILS ${paymentTestDeposit!.emails.size}개)이 설정되어 있습니다. 해당 이메일 예약은 보증금이 $${paymentTestDeposit!.usd}로 바뀝니다. 실결제 테스트가 끝나면 비우고 재시작하세요.`,
+    );
+  }
+
   if (deps.db && notificationConfig && (deps.enableScheduler ?? env.NODE_ENV !== 'test')) {
     const db = deps.db;
     const lastAlertAt = new Map<string, number>();
@@ -135,9 +148,7 @@ export async function buildApp(deps: AppDeps) {
       const nowMs = adapters.clock.now().getTime();
       if (nowMs - (lastAlertAt.get(jobName) ?? 0) < 3_600_000) return;
       lastAlertAt.set(jobName, nowMs);
-      // A failed query's message is the whole SQL text; what went wrong is in its cause, so that goes first.
-      const cause = err instanceof Error && err.cause instanceof Error ? `${err.cause.message} — ` : '';
-      const reason = cause + (err instanceof Error ? err.message : String(err));
+      const reason = safeErrorText(err);
       await sendSystemAlertTelegram(
         notificationConfig.outbox,
         'BATCH_JOB_FAILED',
@@ -184,7 +195,7 @@ export async function buildApp(deps: AppDeps) {
     scheduler.register(holdSavedCards, true);
     // A date moved inside the hold window is held at once. Same lock as the batch, so the two never hold one card twice;
     // if the batch is mid-run this is skipped and its next tick picks the card up.
-    notificationConfig.holdSavedCardsNow = () => void scheduler.runWithLeaderLock(holdSavedCards);
+    notificationConfig.holdSavedCardsNow = () => scheduler.runNow(holdSavedCards);
     // Daily jobs (backend-architecture.md 6.2) run hourly + on start: their queries only pick due rows.
     const hourly = (name: string, run: () => Promise<unknown>) =>
       scheduler.register({ name, intervalMs: 3_600_000, run: async () => void (await run()) }, true);
