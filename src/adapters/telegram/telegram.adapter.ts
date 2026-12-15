@@ -5,19 +5,48 @@ import type {
   TelegramNotifierPort,
 } from '../../ports/telegram.port.js';
 
+// Connect-level failures: the request never reached Telegram, so sending again cannot duplicate the message.
+const CONNECT_ERROR_CODES = new Set([
+  'ETIMEDOUT',
+  'ECONNREFUSED',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+// Per attempt (each post() makes its own signal): a normal send takes well under 1 s, connect waits up to 2.5 s per address.
+const REQUEST_TIMEOUT_MS = 5_000;
+const RETRY_DELAY_MS = 1_000;
+
+function isConnectError(err: unknown): boolean {
+  const code = err instanceof Error ? (err.cause as { code?: string } | undefined)?.code : undefined;
+  return err instanceof TypeError && !!code && CONNECT_ERROR_CODES.has(code);
+}
+
 export class TelegramBotAdapter implements TelegramNotifierPort {
-  constructor(private readonly botToken: string) {}
+  constructor(
+    private readonly botToken: string,
+    private readonly retryDelayMs = RETRY_DELAY_MS,
+  ) {}
 
   async sendMessage(input: SendTelegramInput): Promise<SendTelegramResult> {
-    const res = await fetch(`https://api.telegram.org/bot${this.botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: input.chatId,
-        text: input.text,
-        ...(input.parseMode ? { parse_mode: input.parseMode } : {}),
-        disable_web_page_preview: true,
-      }),
+    const post = () =>
+      fetch(`https://api.telegram.org/bot${this.botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: input.chatId,
+          text: input.text,
+          ...(input.parseMode ? { parse_mode: input.parseMode } : {}),
+          disable_web_page_preview: true,
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    // One immediate retry on a connect failure, so a transient one is not turned into a minutes-long outbox backoff.
+    const res = await post().catch(async (err: unknown) => {
+      if (!isConnectError(err)) throw err;
+      await new Promise((r) => setTimeout(r, this.retryDelayMs));
+      return post();
     });
 
     if (!res.ok) {

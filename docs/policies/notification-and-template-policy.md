@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.38
-**최근작성일:** 2026.12.15 09:59:53
+**버전:** Draft 0.39
+**최근작성일:** 2026.12.15 10:28:58
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -111,6 +111,9 @@
 
 - 이메일(Brevo) 또는 텔레그램(Telegram Bot API)의 네트워크 장애, 지연, 일시적 5xx 오류는 **예약 생성·변경·취소·결제 DB 트랜잭션을 절대 롤백하지 않는다.**
 - 모든 외부 알림은 발송 의도를 도메인 변경과 **같은 DB 트랜잭션에서 `outbox_jobs`(`EMAIL_SEND`/`TELEGRAM_SEND`)로 기록** 한 뒤, 커밋 직후 즉시 1회 실행하고 실패·프로세스 중단 건은 `process-outbox` 잡(매 1분)이 지수 백오프(최대 1시간 간격)로 재시도한다(최대 8회, `429`를 제외한 4xx 영구 오류는 즉시 `DEAD`, `DEAD` 시 알림 채널 `[시스템]` 경보). 따라서 서버가 재시작되어도 알림이 유실되지 않는다([data-model.md](../architecture/data-model.md) 3.5절). 예외: 알림 채널(`ALERT`) 경보(`sendSystemAlertTelegram`), 텔레그램 수동 재발송, 이메일 교정 재발송, 직원 수동 발송(`send-template`)은 outbox를 거치지 않고 요청 시점에 1회 직접 발송하며 자동 재시도가 없다(경보·교정 재발송 실패는 `telegram_logs`·`email_logs` 에 `FAILED` 로만 남고, 직원 수동 발송 실패는 `email_logs` 를 남기지 않고 오류를 반환한다).
+- **텔레그램 연결:** 봇 API 호출은 시도마다 5초 제한(연결·전송·응답 포함, 시도마다 새로 잼)을 두고, 연결 단계 실패(`ETIMEDOUT`·`ECONNREFUSED`·`ENETUNREACH`·`EHOSTUNREACH`·`EAI_AGAIN`·`UND_ERR_CONNECT_TIMEOUT`, 요청이 텔레그램에 닿지 않은 경우)만 1초 뒤 같은 자리에서 1회 다시 시도한 뒤 outbox 재시도로 넘긴다. 요청이 텔레그램에 닿았을 수 있는 오류(5초 제한 초과·연결 끊김·응답을 받은 오류)는 중복 발송을 막기 위해 즉시 재시도하지 않고 outbox 백오프로 넘긴다. 따라서 작업 1회의 최대 소요는 약 11초(5초 + 1초 + 5초)다. 서버는 시작 시 Node의 주소 계열 자동 선택(happy eyeballs) 주소당 연결 대기를 기본 250ms에서 2.5초로 늘린다(`net.setDefaultAutoSelectFamilyAttemptTimeout`, 프로세스 전체 적용). 발송 로그의 오류 문구는 `fetch failed (원인 코드)` 처럼 원인 코드를 함께 보여 준다.
+  - **장애 기록 (v0.9.2):** 2026.12.14부터 운영에서 지점·본사 두 채널의 텔레그램 발송이 간헐적으로 `fetch failed (ETIMEDOUT)` 로 실패했다. 원인은 Node 22 `fetch` 의 happy eyeballs 주소당 대기(250ms)와 운영 VM에서 `api.telegram.org`(유럽)까지의 TCP 연결 시간(약 250ms)이 겹친 것이다. 컨테이너에는 IPv6 경로가 없어 다음 주소로도 붙지 못하고 연결이 포기되었다. 메일(Brevo)·Stripe는 수십 ms 안에 연결되어 영향이 없었다. 채팅방 설정과 알림 적재는 원인이 아니었다(HTTP 오류 코드 없음, 작업은 모두 적재됨). 로컬에서 재현했다(기본 250ms: 같은 문구로 실패, 2.5초: 전부 성공). Stripe 배포 즈음에 시작된 이유는 확인하지 못했다(떠 있는 `node:22-alpine` 태그의 Node 변경 또는 경로 변화 추정) — 이후 Node 이미지는 정확한 버전으로 고정한다([infrastructure.md](../architecture/infrastructure.md) 7.1절).
+  - **배포 후 확인:** 콘솔 예약 상세의 텔레그램 발송 로그에 `fetch failed (ETIMEDOUT)` 가 더 나오지 않는지 본다. 읽는 법: `fetch failed (ETIMEDOUT)` 등 연결 오류 = 텔레그램에 닿지 못함(1회 즉시 재시도 후에도 실패, outbox가 다시 보냄) / `The operation was aborted due to timeout`(`TimeoutError`) = 5초 안에 응답이 없음(이미 전송됐을 수 있어 outbox 백오프로만 재시도) / `Telegram error 4xx: …` = 텔레그램이 거절(채팅방 ID·봇 권한 확인, `429` 외 즉시 `DEAD`).
   - **구현:** 예약 알림 메일·텔레그램(`enqueueReservationEventNotifications(tx, …)`)은 고객 셀프(생성·수정·취소)·PayPal 승인(최초·증원 재가승인)·관리자(생성·수정·상태 변경·지점 이동) 흐름 모두 도메인 트랜잭션 안에서 기록하고, 커밋 후 `triggerOutboxImmediate`로 즉시 실행한다. 트랜잭션이 롤백되면 알림 행도 남지 않는다(`transactional-outbox.int.test.ts`). 예외적으로 PayPal 결과 알림(`DEPOSIT_*`, `outbox-handler.ts`)은 PayPal 호출 성공 후 결제 상태 갱신 직후에 기록한다.
 
 ### 3.2 실패 가시성 (`telegram_logs` 전용 테이블 및 `MANAGER` 노출 보장)

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.81
-**최근작성일:** 2026.12.15 09:59:53
+**버전:** Draft 0.82
+**최근작성일:** 2026.12.15 10:28:58
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -167,6 +167,8 @@
 - [x] `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수, `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋
 - [x] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) — `PAX_INCREASE`·`DATE_EXPIRY`·`BOTH`, D-2 이후 날짜 변경 `MODIFY_RESTRICTED_PENALTY_WINDOW`, 인원 축소 원보증금 유지, 확정 시 슬롯·버전·마감 재검증 및 실패 시 새 홀드 Void (`manage-deposit.int.test.ts`)
 - [x] 취소 메일 보증금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, v0.9.1, 마이그레이션 `0019_cancel_mail_reason`): `BOOKING_CANCELLED` 에서 보증금 문단(`[[deposit_notice]]`)을 빼고, 취소와 함께 처리되는 0% `Void` 도 결제사(PayPal·Stripe) 성공 후 `DEPOSIT_VOIDED` 1통 발송(고객 셀프·관리자 취소 공통, 실패·재시도 중에는 미발송). 레거시 이관 예약(`NA`/`VOIDED`, 금액 > 0) 취소 메일의 "가승인 $0 해제" 문구도 함께 해소. 가승인 실패 자동 취소의 사유는 새 변수 `[[cancel_reason]]` 로 표시(배포된 본문은 마이그레이션이 `[[deposit_notice]]` 자리를 바꿈) — `templates.unit.test.ts`, `deposit-actions.int.test.ts`, `manage-deposit.int.test.ts`, `system-mail-templates.int.test.ts`
+- [x] 텔레그램 발송 `fetch failed (ETIMEDOUT)` 수정(2026.12.15, v0.9.2): 2026.12.14부터 운영 두 채널 발송이 간헐 실패. 서버에서 `api.telegram.org` 까지 TCP 연결이 약 250ms 걸리는데 Node의 happy eyeballs 주소당 대기 기본값도 250ms라 연결이 무작위로 끊겼다(메일·Stripe는 무관, 로컬 재현 확인). 서버 시작 시 주소당 대기를 2.5초로 늘리고, 텔레그램 호출에 시도당 5초 제한과 연결 단계 실패 1회 즉시 재시도를 둔다(작업 1회 최대 약 11초) — `adapters.unit.test.ts`. 장애 기록·배포 후 확인 방법은 [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 3.1절
+  - [x] Node 베이스 이미지 고정: `Dockerfile` `node:22-alpine` → `node:22.24.0-alpine3.25`, `.nvmrc`(CI `setup-node`) `22` → `22.24.0` — 올릴 때는 별도 PR로 릴리스 노트 확인([infrastructure.md](../architecture/infrastructure.md) 7.1절)
 - [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, 보증금 결과는 결제사 처리 성공 후 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED` 로 안내(2026.12.15부터 — 이전에는 `BOOKING_CANCELLED` 에 위약금 결과 포함)
 - [x] 고객 셀프 작업 활동 로그(`actorType = GUEST`): 8인 이하 온라인 생성 · 셀프 변경/이메일 수정 · 재가승인 확정 · 셀프 취소 → 콘솔 예약 알림 피드 노출
 - [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
