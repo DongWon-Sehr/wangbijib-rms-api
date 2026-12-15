@@ -187,7 +187,7 @@ describe('mailChangeRows (guest-visible fields only)', () => {
     } as unknown as Parameters<typeof mailChangeRows>[0];
     expect(mailChangeRows(before, { ...before, internalNotes: 'b' })).toEqual([]);
     expect(mailChangeRows(before, { ...before, reservedDate: '2026-12-21', pax: 8, depositAmount: '0.00' })).toEqual([
-      { label: 'Date & Time (KST)', before: 'Dec 20 · 6:30 PM', after: 'Dec 21 · 6:30 PM' },
+      { label: 'Date & Time', before: 'Dec 20 · 6:30 PM', after: 'Dec 21 · 6:30 PM' },
       { label: 'Guests', before: '9', after: '8' },
       { label: 'Deposit', before: '$150 USD', after: '' },
     ]);

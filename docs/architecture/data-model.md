@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.44
-**최근작성일:** 2026.12.15 08:34:30
+**버전:** Draft 0.45
+**최근작성일:** 2026.12.15 15:17:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -351,7 +351,7 @@ erDiagram
 | `name` | `TEXT` | `NOT NULL` | 관리자 이름 (OAuth 프로필명 초기 반영) |
 | `role` | `TEXT` | `NOT NULL DEFAULT 'VIEWER' CHECK (role IN ('ADMIN','MANAGER','VIEWER'))` | 권한 등급 (`ADMIN`: 전체, `MANAGER`: 담당 지점 관리, `VIEWER`: 조회 전용) |
 | `approval_status` | `TEXT` | `NOT NULL DEFAULT 'PENDING' CHECK (approval_status IN ('PENDING','APPROVED','REJECTED','DISABLED'))` | 가입 승인 상태 (`PENDING`: 승인 대기, `APPROVED`: 정상 활성, `REJECTED`: 거절, `DISABLED`: 비활성화) |
-| `is_super_admin` | `BOOLEAN` | `NOT NULL DEFAULT false`, `CONSTRAINT chk_admin_users_super_admin CHECK (NOT is_super_admin OR role = 'ADMIN')` | 슈퍼 관리자 여부 (별도 역할이 아닌 `ADMIN` 위 플래그 — 레거시 CSV 마이그레이션·예약 상세 원본 알림 로그·슈퍼 관리자 부여 전용 권한. `BOOTSTRAP_ADMIN_EMAIL` 계정은 OAuth 로그인과 배포 마이그레이션 `node dist/scripts/migrate.js` 시 자동 `true`, 그 외는 슈퍼 관리자가 콘솔에서 부여. `ADMIN` 강등·`DISABLED` 시 `false`. 마이그레이션 `0009_admin_users_super_admin`) |
+| `is_super_admin` | `BOOLEAN` | `NOT NULL DEFAULT false`, `CONSTRAINT chk_admin_users_super_admin CHECK (NOT is_super_admin OR role = 'ADMIN')` | 슈퍼 관리자 여부 (별도 역할이 아닌 `ADMIN` 위 플래그 — 레거시 CSV 마이그레이션·예약 상세 알림 로그 상세 필드(메일 로그 요약은 모든 관리자, v0.10.1)·슈퍼 관리자 부여 전용 권한. `BOOTSTRAP_ADMIN_EMAIL` 계정은 OAuth 로그인과 배포 마이그레이션 `node dist/scripts/migrate.js` 시 자동 `true`, 그 외는 슈퍼 관리자가 콘솔에서 부여. `ADMIN` 강등·`DISABLED` 시 `false`. 마이그레이션 `0009_admin_users_super_admin`) |
 | `approved_by` | `UUID` | `NULL FK -> admin_users(id) ON DELETE SET NULL` | 승인·거절 처리한 `ADMIN` ID ("처리자", `SYSTEM` 자동 거절은 `NULL`) |
 | `approved_at` | `TIMESTAMPTZ` | `NULL` | 승인 처리 시각 |
 | `rejected_reason` | `TEXT` | `NULL` | 거절 사유 (5자 이상, 내부 전용 — `ADMIN` 사용자 탭에만 노출, 신청자 비노출; 30일 미승인 자동 거절은 `'가입 승인 기한 만료(30일)'`; `REJECTED` 해제 시 `NULL`) |

@@ -15,7 +15,6 @@ import {
   listActivityFeed,
   listNotificationItems,
   markActivityFeedSeen,
-  resendTelegramNotification,
   sendManualTemplateEmail,
 } from './service.js';
 
@@ -267,52 +266,6 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
       const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
       await markActivityFeedSeen(opts.db!, principal, opts.clock);
       return reply.status(204).send(null);
-    },
-  );
-
-  // 6.10 POST /api/v1/admin/reservations/:id/notify/telegram
-  app.post(
-    '/api/v1/admin/reservations/:id/notify/telegram',
-    {
-      schema: {
-        tags: ['Admin Notifications'],
-        summary: 'Manually resend Telegram alert for reservation (60s cooldown)',
-        params: z.object({ id: uuidSchema }),
-        body: z
-          .object({
-            targets: z.array(z.enum(['BRANCH', 'HQ'])).min(1).default(['BRANCH', 'HQ']),
-          })
-          .optional(),
-        response: {
-          200: z.object({
-            data: z.object({
-              reservationId: uuidSchema,
-              telegramStatus: z.enum(['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED']),
-              telegramLastSentAt: z.string().nullable(),
-              results: z.array(
-                z.object({
-                  logId: uuidSchema,
-                  target: z.enum(['BRANCH', 'HQ']),
-                  status: z.enum(['SENT', 'FAILED', 'SKIPPED']),
-                  errorMessage: z.string().nullable(),
-                }),
-              ),
-            }),
-          }),
-        },
-      },
-    },
-    async (req, reply) => {
-      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
-      const data = await resendTelegramNotification(
-        opts.db!,
-        principal,
-        req.params.id,
-        req.body?.targets ?? ['BRANCH', 'HQ'],
-        opts.runtimeConfig!.outbox,
-        opts.consoleOrigin,
-      );
-      return { data };
     },
   );
 

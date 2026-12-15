@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.66
-**최근작성일:** 2026.12.15 13:53:58
+**버전:** Draft 0.67
+**최근작성일:** 2026.12.15 15:17:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -690,7 +690,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **지점 텔레그램 Chat ID(`telegramChatId`) 권한:** `ADMIN` 전용이다. `GET /admin/branches`는 `MANAGER`/`VIEWER` 응답에서 `telegramChatId`를 제외하고, `PATCH /admin/branches/:id` 본문에 `telegramChatId`가 포함된 비 `ADMIN` 요청은 `403 FORBIDDEN`으로 거부한다(7장). 본문은 필드별 Zod 스키마로 검증하며(`googleMapLink`·`googleMapEmbedUrl`은 `https:` URL만, `maxPax` 0~79, `maxAdvanceDays` 1~26 등) 위반 시 `400 VALIDATION_ERROR`.
 - **비공개 메모(`privateNotes`) 권한:** 관리자 등급별 별도 분기 없이 `ADMIN`·`MANAGER`·`VIEWER` 모두 열람 가능하다(`VIEWER`는 읽기 전용, 수정은 `ADMIN`·`MANAGER`만 가능; 고객 및 매장 텔레그램 알림에는 노출하지 않음).
 - **지점 범위 위반:** 할당되지 않은 지점의 리소스에 접근하면 `403 FORBIDDEN_BRANCH`를 반환한다.
-- **슈퍼 관리자:** 별도 역할이 아니라 `role = ADMIN` + `admin_users.is_super_admin = true`인 계정이다(`ADMIN` 권한 전부 + 아래 전용 기능). 전용 기능: 레거시 CSV 마이그레이션(8.6절), 예약 상세의 원본 알림 로그(`emailLogs`/`telegramLogs`, 6.5절), 슈퍼 관리자 권한 부여·회수 및 슈퍼 관리자 계정 변경(8.3절).
+- **슈퍼 관리자:** 별도 역할이 아니라 `role = ADMIN` + `admin_users.is_super_admin = true`인 계정이다(`ADMIN` 권한 전부 + 아래 전용 기능). 전용 기능: 레거시 CSV 마이그레이션(8.6절), 예약 상세 알림 로그의 상세 필드(`emailLogs` 수신 주소·제목·오류 등과 `telegramLogs`, 6.5절 — 메일 로그 요약은 모든 관리자), 슈퍼 관리자 권한 부여·회수 및 슈퍼 관리자 계정 변경(8.3절).
 
 ### 5.3 엔드포인트
 
@@ -761,7 +761,6 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/reservations/:id/transfer` | `MANAGER` | 지점 이동 — 원래 예약 취소(`BRANCH_TRANSFER`) + 대상 지점 새 예약 생성 + 가승인 이전 (원래·대상 지점 모두 권한 필요, `Idempotency-Key` 필수) |
 | `PATCH` | `/admin/reservations/:id/status` | `MANAGER` | 예약 상태 변경 (`CONFIRMED`/`NO_SHOW`/`CANCELLED`) — 취소·노쇼 보증금 처리(`depositAction`: `VOID` \| `CAPTURE_50` \| `CAPTURE_100`)는 이 엔드포인트로만 수행 |
 | `POST` | `/admin/reservations/:id/read` | `VIEWER` | 로그인 사용자 개인 예약 읽음(`isRead = true`) 멱등 처리 (`reservation_reads`, `VIEWER` 이상 전원 허용) |
-| `POST` | `/admin/reservations/:id/notify/telegram` | `MANAGER` | 해당 예약의 지점·본사 예약 채널 텔레그램 알림 수동 재발송 (`telegram_logs` 기준 60초 쿨다운, `internalNotes` 포함 · `privateNotes` 제외) |
 | `POST` | `/admin/reservations/:id/deposit/void` | `MANAGER` | PayPal 보증금 가승인 홀드 수동 즉시 해제 (`Void` — 현장 요청 시 즉시 해제, 정상 방문 미처리 건은 방문일 +2일 자동 `Void`, 예약 상태는 `CONFIRMED` 유지) |
 | `POST` | `/admin/reservations/:id/deposit/retry` | `MANAGER` | 재시도 한도를 넘겨 `DEAD`가 된 해당 예약의 PayPal outbox 작업을 다시 대기열에 넣기 |
 | `POST` | `/admin/reservations/:id/deposit/refund` | `MANAGER` | 승인 완료(`CAPTURED`) 보증금 사후 수동 환불 (`Refund` — 100% 전액 / 50% 부분 환불 선택, 이중 확인 및 사유 필수) |
@@ -782,7 +781,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **발행 이벤트 (Invalidation Signal, PII 미포함):**
   - `RESERVATION_CHANGED`: 예약 생성·수정·상태 변경·취소·만료. payload에 `changeType: CREATED | UPDATED | CANCELLED`를 포함해 콘솔 하이라이트 색상(신규 초록·변경 주황·취소 빨강)과 "예약 알림" 피드 갱신에 사용한다. 지점 이동은 원래 예약(`CANCELLED`)·새 예약(`CREATED`) 2건을 각각 발행한다.
   - `PAYMENT_CHANGED`: 보증금 가승인·증원 재가승인(교체)·해제(`Void`)·승인(`Capture`)·환불(`Refund`)·만료
-  - `NOTIFICATION_CHANGED`: 이메일 바운스·교정, 텔레그램 발송 실패·재발송
+  - `NOTIFICATION_CHANGED`: 이메일 바운스·교정, 텔레그램 발송 실패
   - `SLOT_CHANGED`: 지점 영업시간·공휴일 일요일 영업시간 적용 여부·슬롯 목록(기본 정원)·일자별 슬롯 오버라이드·공휴일(`public_holidays`) 변경·동기화
   - `USER_APPROVAL_CHANGED`: 신규 직원 가입 신청(`PENDING`)·승인·거절 (`ADMIN` 전용 전달)
 - **콘솔 동기화:** 콘솔은 이벤트 수신 시 영향받는 쿼리를 다시 조회한다. SSE 자동 재연결, 창 포커스 시 재조회(`refetchOnWindowFocus`), 수동 새로고침 버튼으로 보완하며 주기적 폴링은 두지 않는다.
@@ -1177,7 +1176,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   }
 }
 ```
-- **원본 알림 로그는 슈퍼 관리자 전용:** `emailLogs[]`/`telegramLogs[]`는 슈퍼 관리자(`isSuperAdmin`, 5.2절)에게만 채워 반환하고, 그 외 관리자에게는 둘 다 `[]`를 반환한다. 대신 모든 관리자에게 요약 필드를 준다 — `lastEmailSentAt`(최신 메일 로그 `sentAt`, 없으면 `null`), `lastTelegramSentAt`(최신 텔레그램 로그 `sentAt`, 없으면 `null`), `branchTelegramChannelUnset`(최신 `BRANCH` 타깃 텔레그램 로그 상태가 `SKIPPED`이면 `true`). 콘솔은 슈퍼 관리자에게 알림 로그 타임라인 전체를, 그 외에는 "최근 메일 발송 / 최근 텔레그램 발송" 시각(KST, 없으면 `—`)만 표시하며 지점 채널 미설정 안내는 `branchTelegramChannelUnset`으로 판단한다. 생성·수정·상태 변경·지점 이동 응답의 상세 객체도 같은 규칙을 따른다.
+- **알림 로그 노출 (v0.10.1):** 슈퍼 관리자(`isSuperAdmin`, 5.2절)는 `emailLogs[]`/`telegramLogs[]` 전체 필드를 받는다. 그 외 관리자(`ADMIN`·`MANAGER`·`VIEWER`)는 `emailLogs[]` 를 요약 필드 `id`·`templateId`·`systemTemplateCode`·`status`·`sentAt`·`bouncedAt`·`createdAt` 만 받고, 상세 필드 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 는 서버가 응답에서 뺀다(스키마상 선택 필드, 키 자체가 없음). `telegramLogs[]` 는 그 외 관리자에게 `[]` 다. 또 모든 관리자에게 요약 필드를 준다 — `lastEmailSentAt`(최신 메일 로그 `sentAt`, 없으면 `null`), `lastTelegramSentAt`(최신 텔레그램 로그 `sentAt`, 없으면 `null`), `branchTelegramChannelUnset`(최신 `BRANCH` 타깃 텔레그램 로그 상태가 `SKIPPED`이면 `true`). 콘솔은 슈퍼 관리자에게 알림 로그 타임라인 전체(수신 주소·제목·오류 포함)를, 그 외에는 메일 발송 요약 목록(메일 종류·상태·시각)과 "최근 메일 발송 / 최근 텔레그램 발송" 시각(없으면 `—`)을 표시하며 지점 채널 미설정 안내는 `branchTelegramChannelUnset`으로 판단한다. 생성·수정·상태 변경·지점 이동 응답의 상세 객체도 같은 규칙을 따른다.
 - `suggestedEmail`: 현재 `guestEmail`의 도메인 오타 교정 제안(없으면 `null`).
 - `totalAuthorizedAmountUsd`: 단일 활성 `AUTHORIZED` 결제 건의 `authorizedAmountUsd` (예약당 활성 가승인은 최대 1건).
 - `transferredFrom` / `transferredTo`: 지점 이동 연결 예약 요약 `{ "id", "reservationCode", "branchId", "branchNameKo" }` (새 예약은 `transferredFrom`, 이동된 원래 예약은 `transferredTo`, 해당 없으면 `null`). 콘솔은 "이전 예약 WBJ-… / 이동된 예약 WBJ-…" 링크로 표시한다.
@@ -1190,7 +1189,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - `payments[].refundId`: PayPal 환불 ID(`reservation_payments.refund_id`, 미환불 시 `null`).
 - `payments[].paypalFeeUsd` / `payments[].netAmountUsd`: PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 결제 수수료(지점 부담) 및 본사 계정 순수령액(`capturedAmountUsd - paypalFeeUsd`, 본사→지점 정산 기준액). `Capture` 이전(`AUTHORIZED`·`VOIDED` 등)에는 `null`을 반환한다.
 - `payments[].refundedFeeUsd`: 환불 시 PayPal이 돌려준 결제 수수료 누적액(환불 응답·`PAYMENT.CAPTURE.REFUNDED`의 `seller_payable_breakdown.paypal_fee`). 최종 부담 수수료 = `paypalFeeUsd - refundedFeeUsd`, 환불 후 정산액 = `netAmountUsd - refundedAmountUsd + refundedFeeUsd`. 미환불 또는 PayPal 미보고 시 `null`.
-- `telegramStatus` / `telegramLastSentAt` / `emailBounceStatus`: 6.4절과 동일하게 로그에서 계산한 파생 값. `telegramLogs[]`는 `telegram_logs` 테이블의 타깃별(`BRANCH` / `HQ` / `ALERT`) 발송 이력(`ALERT` 로그는 `telegramStatus` 산출·수동 재발송 대상에서 제외).
+- `telegramStatus` / `telegramLastSentAt` / `emailBounceStatus`: 6.4절과 동일하게 로그에서 계산한 파생 값. `telegramLogs[]`는 `telegram_logs` 테이블의 타깃별(`BRANCH` / `HQ` / `ALERT`) 발송 이력(`ALERT` 로그는 `telegramStatus` 산출에서 제외).
 
 ### 6.5.1 `POST /admin/reservations` (관리자 수동 예약 생성)
 전화·현장 문의, 80인 이상 대형 단체 등 온라인 접수가 불가능한 예약을 콘솔에서 직접 입력한다([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.1절).
@@ -1383,35 +1382,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - **동일한 `Idempotency-Key` 요청이 아직 처리 중(in-flight):** **`409 IDEMPOTENCY_IN_PROGRESS`** 를 반환한다.
   - **상이한 요청(신규 키)의 상태 충돌:** 대상 결제 건에 같은 처리가 이미 완료되었으면(예: `VOIDED` 건에 `void`, `REFUNDED`/`PARTIALLY_REFUNDED` 건에 `refund`) **`409 CONFLICT`** (`details.reason: "ALREADY_PROCESSED"`), 허용되지 않는 상태 전이면(예: `CAPTURED` 건에 `void`, `VOIDED`/`EXPIRED` 건에 승인) **`409 CONFLICT`** (`details.reason: "INVALID_DEPOSIT_STATE"`)를 반환한다(10절, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 6.2절). 같은 결제 건의 outbox 작업이 이미 대기·재시도 중이면 새 작업을 만들지 않고 현재 처리 상태를 반환한다.
 
-### 6.10 `POST /admin/reservations/:id/notify/telegram`
-예약의 매장 텔레그램 채널 및 본사 예약 채널 알림을 수동 재발송하고 결과를 `telegram_logs`에 기록한다. `internalNotes`는 포함하되 `privateNotes`는 제외한다.
-- **60초 쿨다운 (`telegram_logs` 기준):** `telegram_logs`에서 동일 예약의 직전 발송 시도로부터 60초 이내 재요청 시 `429 RATE_LIMITED`(`details.retryAfter`에 남은 초, `Retry-After` 헤더 없음)를 반환한다.
-- **`MANAGER` 실패 확인:** `MANAGER`는 권한 내 지점 예약의 `telegramStatus`(`PARTIAL_FAILED`/`FAILED`)와 `telegramLogs[]`의 상세 실패 사유를 알림 항목·예약 상세에서 확인하고 재발송할 수 있다.
-
-**Request** (선택)
-```json
-{
-  "targets": ["BRANCH", "HQ"]
-}
-```
-- `targets`: `Array<"BRANCH" | "HQ">` (생략 시 기본 `["BRANCH", "HQ"]`). 알림 채널(`ALERT`)은 수동 재발송 대상이 아니다.
-- **지점 채널 미설정 (`telegram_chat_id` 없음):** `targets`를 `["BRANCH"]`만으로 명시하면 보낼 대상이 없으므로 `400 VALIDATION_ERROR`를 반환한다. 다른 대상이 함께 포함되면(기본값 포함) `BRANCH`는 `SKIPPED`로 기록하고 나머지 대상만 발송한다.
-
-**Response `200 OK`**
-```json
-{
-  "data": {
-    "reservationId": "33333333-3333-4333-8333-333333333301",
-    "telegramStatus": "PARTIAL_FAILED",
-    "telegramLastSentAt": "2026-12-23T09:05:00.000Z",
-    "results": [
-      { "logId": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a103", "target": "BRANCH", "status": "FAILED", "errorMessage": "Forbidden: bot was kicked from the group chat" },
-      { "logId": "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a104", "target": "HQ", "status": "SENT", "errorMessage": null }
-    ]
-  }
-}
-```
-- **주요 에러:** `400 VALIDATION_ERROR` (허용 외 target, 지점 채널 미설정 상태에서 `["BRANCH"]`만 지정), `403 FORBIDDEN_BRANCH`, `429 RATE_LIMITED`
+### 6.10 ~~`POST /admin/reservations/:id/notify/telegram`~~ (v0.10.1 삭제)
+텔레그램은 자동 발송만 한다(outbox `TELEGRAM_SEND`, 실패는 `process-outbox` 잡이 재시도). 콘솔의 수동 재발송 버튼과 이 엔드포인트는 v0.10.1 에서 삭제했고 호출하면 `404` 다. 발송 결과는 예약 상세 `telegramLogs[]`·`telegramStatus` 로 확인한다. 이전에 남은 `telegram_logs.event_type = TELEGRAM_RESEND`·`activity_logs.action = TELEGRAM_RESEND` 행은 과거 기록으로만 남는다.
 
 ### 6.11 `POST /admin/reservations/:id/email/correct-and-resend`
 바운스 또는 도메인 오타(`gmial.com` 등) 이메일을 교정하고 확인 메일을 재발송한다.
@@ -1706,7 +1678,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
       "code": "VISIT_REMINDER",
       "id": "6f1c2c1e-8a0b-4d4e-9d4b-2f7a1d3e5c90",
       "name": "방문 전날 리마인더",
-      "description": "방문 전날 10:00 KST부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. ...",
+      "description": "방문 전날 10:00부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. ...",
       "subject": "[Wangbijib] See You Tomorrow! Reservation Reminder ([[reservation_code]])",
       "bodyHtml": "<h2 ...>See You Tomorrow</h2>\n<p ...>Dear [[customer_name]], ...</p>\n<table ...>...<tr data-if=\"notes\">...</tr></tbody></table>\n<p data-if=\"manage_url\" ...><a href=\"[[manage_url]]\" ...>Manage / Modify Reservation</a></p>",
       "isActive": true,
@@ -1781,7 +1753,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 **표준 `action` Enum** (정본: [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 4.4절):
 - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE`, `RESERVATION_TRANSFER`
 - 결제·보증금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`, `PAYMENT_RECONCILE`
-- 알림·이메일·템플릿: `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND`, `TELEGRAM_RESEND`, `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
+- 알림·이메일·템플릿: `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND`, `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
 - 지점·슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
 - 계정·보안·배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`
 - 이관: `LEGACY_RESERVATION_IMPORT` (성공 `SUCCESS`, 실패 `FAILURE`)
@@ -1958,7 +1930,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 > **매장 직원 텔레그램 자동 알림 (Outbound Bot API):** 백엔드에서 Telegram Bot API(`sendMessage`)로 매장·본사 직원 채널에 비동기 자동 발송하고 모든 시도를 `telegram_logs`에 기록한다.
 > - **예약 이벤트 (신규 확정·변경·취소·정상 보증금 해제·승인):** 해당 지점 채널(`branches.telegram_chat_id`) + 본사 예약 채널(`telegram_channels.HQ`) **2곳 동시 발송** (지점 채널 미설정 시 예약 채널 단독 발송)
 > - **조치 필요 경보:** 본사 알림 채널(`telegram_channels.ALERT`, 미설정 시 예약 채널 폴백)로 `[업무]`(이메일 바운스·가입 승인 대기·승인 거절·환불 실행 등) / `[시스템]`(outbox `DEAD`·PG-DB 불일치·배치 실패·가승인 만료 이상 등) 태그를 붙여 발송 — 정본: [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2·2절
-> - 알림 발송 실패가 예약 트랜잭션을 롤백하지 않으며, 실패 시 `telegram_logs`(→ 파생 `telegramStatus`) 및 `activity_logs`에 기록 후 콘솔에서 `POST /admin/reservations/:id/notify/telegram`으로 재발송할 수 있다.
+> - 알림 발송 실패가 예약 트랜잭션을 롤백하지 않으며, 실패 시 `telegram_logs`(→ 파생 `telegramStatus`) 및 `activity_logs`에 기록하고 `process-outbox` 잡이 재시도한다(텔레그램 수동 재발송은 v0.10.1 에서 삭제).
 
 ### 9.1 `POST /api/v1/webhooks/paypal`
 처리 대상 이벤트 (구독 필수: `CHECKOUT.ORDER.APPROVED` 및 아래 `PAYMENT.*` 이벤트; 해당 `reservation_payments` 행을 갱신한 뒤 예약의 단일 활성 결제 건 상태에 따라 `reservations.deposit_status`를 동기화하며, 증원 재가승인(교체)으로 이미 대체된 기존 결제 건의 이벤트는 그 행만 갱신하고 예약 상태는 바꾸지 않음):
@@ -2039,7 +2011,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `IDEMPOTENCY_IN_PROGRESS` | `409` | 동일 `Idempotency-Key` 최초 요청이 아직 처리 중(in-flight) |
 | `CONFLICT` | `409` | 이미 취소·만료된 예약 변경·지점 이동(`CONFIRMED` 아님), 보증금 처리(6.7절 `depositAction`·6.9절) 신규 키 호출 시 대상 결제 건에 같은 Void/Refund가 이미 완료(`details.reason = "ALREADY_PROCESSED"`) 또는 허용되지 않는 보증금 상태 전이(`details.reason = "INVALID_DEPOSIT_STATE"`), 허용되지 않은 관리자 계정 상태 전이(`details.reason = "INVALID_ACCOUNT_STATE"`) |
 | `PAYMENT_AUTHORIZATION_FAILED` | `422` | PayPal 카드 가승인 거절 또는 결제 금액 불일치 |
-| `RATE_LIMITED` | `429` | IP·세션·엔드포인트별 호출 한도 또는 `telegram_logs` 기준 텔레그램 재발송 60초 쿨다운 초과 (Rate Limit 초과는 `Retry-After` 헤더 + `details.retryAfterSeconds`, 텔레그램 쿨다운은 `details.retryAfter`, SSE 연결 초과는 `details.maxConnections`) |
+| `RATE_LIMITED` | `429` | IP·세션·엔드포인트별 호출 한도 초과 (Rate Limit 초과는 `Retry-After` 헤더 + `details.retryAfterSeconds`, SSE 연결 초과는 `details.maxConnections`) |
 | `INTERNAL_ERROR` | `500` | 예기치 못한 서버 내부 오류 |
 | `HOLIDAY_SYNC_FAILED` | `502` | 공휴일 수동 동기화(`POST /admin/holidays/sync`) 중 공공데이터포털 특일정보 API 호출 실패 (기존 `public_holidays` 행 변경 없음) |
 | `OAUTH_NOT_CONFIGURED` / `OAUTH_USERINFO_FAILED` | `502` | OAuth 제공자 미설정 또는 프로필 조회 실패 |
@@ -2072,6 +2044,5 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `POST /public/manage/lookup` | 5 req / 15분 (IP 및 예약번호 기준) | Cloudflare Turnstile + 불일치 시 동일 `404 RESERVATION_LOOKUP_FAILED` |
 | `GET /admin/auth/oauth/:provider/start` | 30 req / 5분 | `redirectUri` `.env` 화이트리스트 검증 |
 | `POST /admin/auth/google`, `POST /admin/auth/kakao` | 20 req / 15분 | OAuth `state`·`redirectUri` 검증 |
-| `POST /admin/reservations/:id/notify/telegram` | 예약당 1 req / 60초 쿨다운 (`telegram_logs` 기준) | Admin 세션 + RBAC |
 | `GET /admin/events` | 세션당 동시 SSE 연결 **5개** (초과 시 `429 RATE_LIMITED`, `details.maxConnections`) | Admin 세션 + 지점 스코프 필터링 |
 | `/api/v1/admin/*` | 300 req / 1분 (세션 쿠키 기준, 세션 없는 요청은 IP 기준; 초과 시 `429 RATE_LIMITED` + `Retry-After`) | Google·Kakao OAuth + RBAC |

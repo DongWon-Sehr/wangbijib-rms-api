@@ -1,4 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
 import { ValidationError } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
@@ -36,6 +37,11 @@ import {
   reservationIdParamsSchema,
 } from './schemas.js';
 
+type EmailLog = Pick<
+  z.infer<typeof adminReservationDetailResponseSchema>['data']['emailLogs'][number],
+  'id' | 'templateId' | 'systemTemplateCode' | 'status' | 'sentAt' | 'bouncedAt' | 'createdAt'
+>;
+
 export interface AdminReservationRoutesOptions {
   db?: Db;
   clock: ClockPort;
@@ -70,9 +76,23 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
     };
   };
 
-  // Mail/Telegram delivery logs are for the super admin only; others get the last-sent timestamps.
-  const forViewer = <T extends { emailLogs: unknown[]; telegramLogs: unknown[] }>(principal: AdminPrincipal, d: T): T =>
-    isSuperAdmin(principal) ? d : { ...d, emailLogs: [], telegramLogs: [] };
+  // Every role sees a mail log summary; recipient, subject, provider ids, errors and Telegram logs are super admin only.
+  const forViewer = <T extends { emailLogs: EmailLog[]; telegramLogs: unknown[] }>(principal: AdminPrincipal, d: T) =>
+    isSuperAdmin(principal)
+      ? d
+      : {
+          ...d,
+          emailLogs: d.emailLogs.map(({ id, templateId, systemTemplateCode, status, sentAt, bouncedAt, createdAt }) => ({
+            id,
+            templateId,
+            systemTemplateCode,
+            status,
+            sentAt,
+            bouncedAt,
+            createdAt,
+          })),
+          telegramLogs: [],
+        };
 
   app.get(
     '/api/v1/admin/calendar',
