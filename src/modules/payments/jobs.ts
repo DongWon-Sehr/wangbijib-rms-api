@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, lte, ne, notInArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, lte, ne, notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
@@ -306,7 +306,8 @@ export async function holdSavedCardsJob(
     });
   }
 
-  // Hold refused and not paid again by the end of the free-cancellation period: cancel, free of charge.
+  // Hold refused (or a legacy deposit never paid) and not paid by the end of the free-cancellation period: cancel,
+  // free of charge.
   const unpaid = await db
     .select({ reservation: reservations, branch: branches })
     .from(reservations)
@@ -314,7 +315,9 @@ export async function holdSavedCardsJob(
     .where(
       and(
         eq(reservations.status, 'CONFIRMED'),
-        eq(reservations.depositStatus, 'AUTH_FAILED'),
+        inArray(reservations.depositStatus, ['AUTH_FAILED', 'LEGACY_PENDING']),
+        // A legacy row is cancelled only if the guest got the payment-link mail; the rest are staff's (data-model.md 8.2).
+        sql`(${reservations.depositStatus} <> 'LEGACY_PENDING' OR EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-pending:' || ${reservations.id}))`,
         // A hold stopped for a provider error (stopSavedCardHold) is staff's to handle, not the guest's fault.
         sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.raw_payload->>'holdRetryStopped' = 'true')`,
       ),
@@ -322,11 +325,12 @@ export async function holdSavedCardsJob(
   let cancelled = 0;
   for (const { reservation: r, branch } of unpaid) {
     if (depositRetryDeadline(r.reservedDate).getTime() > now.getTime()) continue;
+    const legacy = r.depositStatus === 'LEGACY_PENDING';
     const done = await db.transaction(async (tx) => {
       const [res] = await tx
         .update(reservations)
-        .set({ status: 'CANCELLED', cancelReason: 'DEPOSIT_AUTH_FAILED', cancelledAt: now, version: r.version + 1, updatedAt: now })
-        .where(and(eq(reservations.id, r.id), eq(reservations.status, 'CONFIRMED'), eq(reservations.depositStatus, 'AUTH_FAILED')))
+        .set({ status: 'CANCELLED', cancelReason: legacy ? 'DEPOSIT_UNPAID' : 'DEPOSIT_AUTH_FAILED', cancelledAt: now, version: r.version + 1, updatedAt: now })
+        .where(and(eq(reservations.id, r.id), eq(reservations.status, 'CONFIRMED'), eq(reservations.depositStatus, r.depositStatus)))
         .returning();
       if (!res) return false;
       // A checkout the guest opened but never finished must not confirm a cancelled reservation.
@@ -341,14 +345,18 @@ export async function holdSavedCardsJob(
         targetId: r.id,
         targetSummary: `${r.reservationCode} / ${r.guestName} (${r.pax})`,
         changes: { status: { before: 'CONFIRMED', after: 'CANCELLED' } },
-        details: 'Deposit hold was refused and not paid again before free cancellation ended',
+        details: legacy
+          ? 'Legacy reservation deposit was not paid before free cancellation ended'
+          : 'Deposit hold was refused and not paid again before free cancellation ended',
       });
       await enqueueReservationEventNotifications(tx, notifications, {
         reservation: res,
         branch,
         emailTemplate: 'BOOKING_CANCELLED',
         telegramTag: '[취소]',
-        extraTelegramLine: '보증금 가승인 실패 후 기한(방문 3일 전 23:59)까지 재결제가 없어 자동 취소했습니다.',
+        extraTelegramLine: legacy
+          ? '레거시 예약 보증금이 기한(방문 3일 전 23:59)까지 결제되지 않아 자동 취소했습니다.'
+          : '보증금 가승인 실패 후 기한(방문 3일 전 23:59)까지 재결제가 없어 자동 취소했습니다.',
         penaltyRate: 0,
         penaltyAmountUsd: 0,
         releaseAmountUsd: 0,

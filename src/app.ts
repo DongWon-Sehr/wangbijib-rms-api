@@ -34,7 +34,7 @@ import {
 } from './modules/system/jobs.js';
 import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
 import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob, holdSavedCardsJob } from './modules/payments/jobs.js';
-import { sendVisitRemindersJob } from './modules/notifications/visit-reminder.js';
+import { sendLegacyDepositRemindersJob, sendVisitRemindersJob } from './modules/notifications/visit-reminder.js';
 import { createPayPalOutboxHandler } from './modules/payments/outbox-handler.js';
 import { paymentRoutes } from './modules/payments/routes.js';
 import { publicManageRoutes } from './modules/reservations/manage-routes.js';
@@ -204,6 +204,7 @@ export async function buildApp(deps: AppDeps) {
     hourly('anonymize-old-pii', () => anonymizeOldPiiJob(db, adapters.clock));
     hourly('purge-abandoned-holds', () => purgeAbandonedHoldsJob(db, adapters.clock, app.log));
     hourly('send-visit-reminders', () => sendVisitRemindersJob(db, notificationConfig));
+    hourly('send-legacy-deposit-reminders', () => sendLegacyDepositRemindersJob(db, notificationConfig));
     hourly('sync-public-holidays', () =>
       syncPublicHolidaysJob(db, env.DATA_GO_KR_SERVICE_KEY, adapters.clock, eventBus),
     );
@@ -300,6 +301,7 @@ export async function buildApp(deps: AppDeps) {
     consoleOrigin: env.CONSOLE_ORIGIN,
     bookingOrigin: env.BOOKING_ORIGIN,
     ...(env.DATA_GO_KR_SERVICE_KEY ? { dataGoKrServiceKey: env.DATA_GO_KR_SERVICE_KEY } : {}),
+    ...(notificationConfig ? { notifications: notificationConfig } : {}),
   });
 
   return app;

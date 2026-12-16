@@ -169,6 +169,13 @@
       "when": 1797350250455,
       "tag": "0023_notification_dismissals",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797377839525,
+      "tag": "0024_legacy_pending_deposit",
+      "breakpoints": true
     }
   ]
 }

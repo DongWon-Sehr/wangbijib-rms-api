@@ -82,6 +82,13 @@ const activeAuthorization = (payments: LoadedReservation['payments']) =>
 const savedCardPayment = (payments: LoadedReservation['payments']) =>
   activeAuthorization(payments) ? null : (payments.find((p) => p.status === 'CARD_SAVED') ?? null);
 
+// Deposit owed but not held: a refused saved-card hold, or a legacy deposit never paid. Paid from the manage page
+// before depositRetryDeadline, else auto-cancelled (payment-and-deposit-policy.md 3.6).
+const awaitsDeposit = (depositStatus: string) => depositStatus === 'AUTH_FAILED' || depositStatus === 'LEGACY_PENDING';
+// A legacy deposit can be paid online only until the deadline; after it (or with no mail sent) staff call the guest.
+const canPayOwedDeposit = (r: { depositStatus: string; reservedDate: string }, now: Date) =>
+  r.depositStatus === 'AUTH_FAILED' || (r.depositStatus === 'LEGACY_PENDING' && now < depositRetryDeadline(r.reservedDate));
+
 const reservationSummary = (r: { reservationCode: string; guestName: string; pax: number }) =>
   `${r.reservationCode} / ${r.guestName} (${r.pax})`;
 
@@ -126,7 +133,7 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
     depositHoldAt: savedCard ? savedCardHoldAt(r.reservedDate).toISOString() : null,
     depositRetryDeadline:
-      isConfirmed && r.depositStatus === 'AUTH_FAILED' ? depositRetryDeadline(r.reservedDate).toISOString() : null,
+      isConfirmed && canPayOwedDeposit(r, now) ? depositRetryDeadline(r.reservedDate).toISOString() : null,
     depositHoldAmountUsd: savedCard ? Number(savedCard.authorizedAmount) : null,
     payments: payments.map((p) => ({
       id: p.id,
@@ -263,7 +270,9 @@ export async function patchManageReservation(
       active?.expiresAt != null &&
       kstDateTimeToUtc(addDaysYmd(nextDate, 2), '04:00') > active.expiresAt;
     // The hold on the saved card was refused: any request from the manage page opens a new checkout (policy 3.6).
-    const retryDeposit = r.depositStatus === 'AUTH_FAILED' && !active && nextDepositUsd > 0;
+    const retryDeposit = canPayOwedDeposit(r, now) && !active && nextDepositUsd > 0;
+    // Down to a party that needs no deposit (8 or fewer): nothing is owed any more, so no auto-cancel either.
+    const depositDropped = awaitsDeposit(r.depositStatus) && !active && nextDepositUsd === 0;
     const reauthorizationReason: ReauthorizationReason | null = retryDeposit
       ? 'DEPOSIT_RETRY'
       : paxReauth && dateReauth
@@ -356,6 +365,7 @@ export async function patchManageReservation(
         notes: nextNotes,
         guestEmail: emailChanged ? normalizedNewEmail : r.guestEmail,
         ...(savedCard ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
+        ...(depositDropped ? { depositStatus: 'NA' as const, depositAmount: '0.00' } : {}),
         manageTokenVersion: nextTokenVersion,
         version: r.version + 1,
         updatedAt: now,

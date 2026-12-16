@@ -51,6 +51,8 @@ export const DEPOSIT_STATUSES = [
   'TRANSFERRED',
   'CARD_SAVED',
   'AUTH_FAILED',
+  // Imported from the old site with the deposit never paid: paid on the manage page like AUTH_FAILED (data-model.md 8.2).
+  'LEGACY_PENDING',
 ] as const;
 export type DepositStatus = (typeof DEPOSIT_STATUSES)[number];
 
@@ -104,7 +106,7 @@ export const reservations = pgTable(
     ),
     check(
       'chk_reservations_deposit_status',
-      sql`${t.depositStatus} IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED')`,
+      sql`${t.depositStatus} IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED','LEGACY_PENDING')`,
     ),
     check('chk_reservations_deposit_amount', sql`${t.depositAmount} >= 0`),
     check(

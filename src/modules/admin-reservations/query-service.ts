@@ -3,6 +3,7 @@ import { isVisitDone, VISIT_DONE_AFTER_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
+  DEPOSIT_STATUSES,
   DISPLAY_STATUSES,
   emailLogs,
   outboxJobs,
@@ -268,18 +269,7 @@ export async function listAdminReservations(
 
   conditions.push(buildStatusFilter(query.status, DISPLAY_STATUSES, new Date()));
 
-  const depositStatuses = parseCsvEnum<DepositStatus>(query.depositStatus, [
-    'NA',
-    'PENDING',
-    'AUTHORIZED',
-    'CAPTURED',
-    'VOIDED',
-    'EXPIRED',
-    'PARTIALLY_REFUNDED',
-    'REFUNDED',
-    'CAPTURE_DECLINED',
-    'TRANSFERRED',
-  ]);
+  const depositStatuses = parseCsvEnum<DepositStatus>(query.depositStatus, DEPOSIT_STATUSES);
   if (depositStatuses.length) conditions.push(inArray(reservations.depositStatus, depositStatuses));
 
   const trimmedSearch = query.search?.trim();

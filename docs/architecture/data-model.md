@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.48
-**최근작성일:** 2026.12.16 01:41:43
+**버전:** Draft 0.49
+**최근작성일:** 2026.12.16 08:52:03
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -193,7 +193,7 @@ erDiagram
 | `private_notes` | `TEXT` | `NULL` | 본사/관리자 전용 비공개 메모 |
 | `search_text` | `TEXT` | `GENERATED ALWAYS AS (reservation_code \|\| ' ' \|\| guest_name \|\| ' ' \|\| guest_email \|\| ' ' \|\| guest_phone \|\| ' ' \|\| COALESCE(notes, '') \|\| ' ' \|\| COALESCE(internal_notes, '') \|\| ' ' \|\| COALESCE(private_notes, '')) STORED` | 관리자 콘솔 통합 키워드 부분 검색(`ILIKE`)용 자동 생성 컬럼 (단일 `pg_trgm` GIN 인덱스 대상) |
 | `status` | `TEXT` | `NOT NULL CHECK (status IN ('PENDING_PAYMENT','CONFIRMED','NO_SHOW','CANCELLED','EXPIRED'))` | 예약 상태 ( **방문 마킹 `VISITED` 없음** — `reserved_at + 10분` ~ `reserved_date + 1일`(KST) 구간에서만 노쇼 수동 마킹(구간 밖 `409 NO_SHOW_WINDOW_INVALID`), +2일 미처리 보증금은 정상 방문 판단 자동 `Void`; 10분 결제 TTL 만료는 `EXPIRED`로 분리. 콘솔의 `방문완료` 는 저장하지 않는 표시 상태 — `CONFIRMED` 이고 `reserved_at + 10분 <= NOW()`, 관리자 API `displayStatus`) |
-| `deposit_status` | `TEXT` | `NOT NULL DEFAULT 'NA' CHECK (deposit_status IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED'))` | 단체 보증금 상태 (`CARD_SAVED`: Stripe 카드만 저장, 방문 3일 전 가승인 예정 / `AUTH_FAILED`: 저장 카드 가승인 실패 — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절) (결제 요약 캐시; 50% 사후 부분 환불 시 `PARTIALLY_REFUNDED`, 100% 전액 환불 시 `REFUNDED`, 위약금 승인이 카드사·PayPal에 거절되어 한 건도 승인되지 못하면 `CAPTURE_DECLINED`, 관리자 지점 이동으로 활성 가승인을 새 예약으로 옮긴 원래 예약은 `TRANSFERRED` — 승인·정산·보증금 통계 제외) |
+| `deposit_status` | `TEXT` | `NOT NULL DEFAULT 'NA' CHECK (deposit_status IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED','LEGACY_PENDING'))` | 단체 보증금 상태 (`CARD_SAVED`: Stripe 카드만 저장, 방문 3일 전 가승인 예정 / `AUTH_FAILED`: 저장 카드 가승인 실패 — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절 / `LEGACY_PENDING`: 보증금을 내지 않은 9인 이상 레거시 이관 예약, 마이그레이션 `0024_legacy_pending_deposit` — 8.2절) (결제 요약 캐시; 50% 사후 부분 환불 시 `PARTIALLY_REFUNDED`, 100% 전액 환불 시 `REFUNDED`, 위약금 승인이 카드사·PayPal에 거절되어 한 건도 승인되지 못하면 `CAPTURE_DECLINED`, 관리자 지점 이동으로 활성 가승인을 새 예약으로 옮긴 원래 예약은 `TRANSFERRED` — 승인·정산·보증금 통계 제외) |
 | `deposit_amount` | `NUMERIC(10,2)` | `NOT NULL DEFAULT 0 CHECK (deposit_amount >= 0)` | 산출된 총 보증금 금액 요약 캐시 (USD 기준, 단일 활성 가승인 금액과 같음, API에서 `totalAuthorizedAmountUsd` 등으로 노출; 통화 코드는 `reservation_payments.currency`에서 관리; 증원 재가승인(교체) 성공 시 새 전체 보증금액으로 갱신, 인원 축소 시 감액 없이 원액 유지) |
 | `manage_token_version` | `INTEGER` | `NOT NULL DEFAULT 1` | 비회원 관리 링크 토큰 버전. 토큰은 저장하지 않고 `HMAC(MANAGE_TOKEN_SECRET, id:version)`으로 매번 재계산하며, 관리자 이메일 교정·고객 셀프 이메일 수정·1년 PII 마스킹 시 `+1` 하여 기존 링크를 무효화(링크 재발송·예약 조회는 버전 유지) ([security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 3절) |
 | `created_by_admin_id` | `UUID` | `NULL FK -> admin_users(id) ON DELETE SET NULL` | 관리자 콘솔에서 직접 생성한 예약(전화·대형 단체 등)의 생성자. 고객 온라인 예약·이관 데이터는 `NULL` |
@@ -201,7 +201,7 @@ erDiagram
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 낙관적 락(Optimistic Locking) 버전 — 동시 수정/상태 변경 충돌 방지 |
 | `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·보증금 정책 버전 (예: `"2026-12-v1"`; 관리자 생성 예약은 `NULL`) |
 | `policy_agreed_at` | `TIMESTAMPTZ` | `NULL` | 고객 정책 동의 시각 |
-| `cancel_reason` | `TEXT` | `NULL` | 예약 취소 사유 (고객 셀프 취소 또는 관리자 취소 시 기록). 관리자 지점 이동의 원래 예약은 예약어 `'BRANCH_TRANSFER'`(취소율 분자·분모 제외). 보증금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소한 예약은 `'DEPOSIT_AUTH_FAILED'` |
+| `cancel_reason` | `TEXT` | `NULL` | 예약 취소 사유 (고객 셀프 취소 또는 관리자 취소 시 기록). 관리자 지점 이동의 원래 예약은 예약어 `'BRANCH_TRANSFER'`(취소율 분자·분모 제외). 보증금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소한 예약은 `'DEPOSIT_AUTH_FAILED'`, 보증금을 내지 않은 레거시 예약(`LEGACY_PENDING`)이 기한까지 결제하지 않아 취소된 예약은 `'DEPOSIT_UNPAID'` |
 | `transferred_from_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 생성된 새 예약에서 원래 예약을 가리킴 (그 외 `NULL`) |
 | `transferred_to_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 취소된 원래 예약에서 새 예약을 가리킴 (그 외 `NULL`) |
 | `cancelled_at` | `TIMESTAMPTZ` | `NULL` | 예약 취소 처리 시각 |
@@ -336,7 +336,7 @@ erDiagram
 
 #### `mail_templates` — 직원 수동 메일 템플릿
 
-자동 발송 메일 12종(`DEPOSIT_HOLD_PLACED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제하지 않는다. `is_active = false` 면 그 자동 메일을 발송하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
+자동 발송 메일 13종(`LEGACY_DEPOSIT_PENDING`·`DEPOSIT_HOLD_PLACED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제하지 않는다. `is_active = false` 면 그 자동 메일을 발송하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
@@ -789,13 +789,17 @@ WHERE branch_id = $1
 | 원본 `deposit_status` | 방문일(`reserved_date`, KST) | 신규 `reservations.deposit_status` | `reservation_payments` 이관 |
 |---|---|---|---|
 | `n/a` (또는 공백) | - | `NA` | 생성 안 함 |
-| `pending` | - | `NA` | 생성 안 함 (실제 결제가 이루어진 적 없음) |
+| `pending` | - | 9인 이상 확정 예약은 `LEGACY_PENDING`(아래 규칙), 그 밖은 `NA` | 생성 안 함 (실제 결제가 이루어진 적 없음) |
 | `confirm` | 실행일 당일 또는 이후 | `CAPTURED` | `provider = 'legacy_squarespace'`, `payment_kind = 'INITIAL'`, `status = 'CAPTURED'`, `authorized_amount = captured_amount = deposit_amount`(파싱 값, 원화 의심 건은 8.3절 환산 USD), `captured_at` = 예약 접수 시각(`created_at`), `refunded_amount`·`paypal_fee`·`net_amount` = `NULL`, `penalty_rate = 0` 레코드 1건 생성 (PG 식별자 `NULL`) |
 | `confirm` | 실행일 이전 | `VOIDED` | 위와 같되 `status = 'VOIDED'`, `captured_amount`·`captured_at` = `NULL` |
 | `refund` | - | `VOIDED` | 실행일 이전 `confirm` 과 동일 레코드 1건 생성 |
 
 - **이미 이관된 예약의 보증금 정정 (재업로드):** 이 규칙 이전의 이관은 `confirm` 을 모두 `VOIDED` 로 적재했다. 같은 CSV 를 다시 올리면(`preview` 후 `apply`) 다음을 **모두** 만족하는 행만 고친다: ① 예약이 이미 있음(레거시 `id` = `reservations.id`), ② DB 의 방문일(`reserved_date`)이 실행일(KST) 당일 또는 이후, ③ CSV `deposit_status = confirm`, ④ 예약 `deposit_status = 'VOIDED'` 이고 `legacy_squarespace` 결제 건이 `VOIDED`. 결제 건은 `status = 'CAPTURED'`, `captured_amount = authorized_amount`, `captured_at` = 예약 접수 시각, 예약은 `deposit_status = 'CAPTURED'`(`updated_at` 갱신)만 바꾸고 이관 뒤 콘솔에서 고친 이름·인원·메모·상태·`version` 은 건드리지 않는다. 결과는 `depositCorrections`(예약 ID·예약번호·지점·방문일·금액)와 정보용 `pastVisitDepositConfirm`(방문일이 지난 `confirm` 건수, 변경 없음)으로 보고한다(API 8.6절).
 - **이관 표시 (`private_notes`):** 이관된 모든 예약은 비공개 메모 첫 줄이 `[이관] 레거시 예약` 이다(문자열은 `migrate-legacy-lib.ts` `LEGACY_PRIVATE_NOTE_MARKER` 한 곳). 신규 적재는 원문 `private_notes` 가 비어 있으면 표시 줄만, 있으면 표시 줄 + 줄바꿈 + 원문을 쓴다. 같은 CSV 재업로드 시 이미 있는 예약(레거시 `id` = `reservations.id`) 중 현재 `private_notes` 에 표시 줄과 똑같은 줄이 없는 행만 표시 줄을 맨 앞에 붙이고(이관 뒤 콘솔에서 고친 메모 포함, 기존 내용 유지), `private_notes`·`updated_at` 외 컬럼과 `version` 은 건드리지 않는다. 이미 표시된 행은 그대로라 다시 올려도 추가되지 않는다. 결과는 `privateNoteMarkers`(예약 ID·예약번호)로 보고한다(API 8.6절).
+- **보증금 미결제 레거시 예약 (`LEGACY_PENDING`, v0.16.0):** 레거시 `deposit_status = pending` 은 고객이 Squarespace 보증금을 내지 않은 예약이다. 새 규칙으로 보증금이 필요한 인원(9인 이상, `calcDepositUsd(pax) > 0`)이고 예약 상태가 `CONFIRMED` 인 행은 `N/A`(보증금 불필요)로 두지 않고 `deposit_status = 'LEGACY_PENDING'`(콘솔 `레거시 대기`, 필터 `대기` 묶음), `deposit_amount = calcDepositUsd(pax)` 로 바꾼다. 신규 적재 행과 이미 이관된 행 모두 같은 규칙이며, 같은 CSV 재업로드(`preview` 후 `apply`)로 다음을 **모두** 만족하는 행만 고친다: ① CSV `deposit_status = pending`, ② 예약 `CONFIRMED` 이고 `deposit_status = 'NA'`, ③ `private_notes` 에 이관 표시 줄(같은 실행에서 표시 줄이 먼저 붙음), ④ 결제 건(`reservation_payments`)이 하나도 없음, ⑤ DB 의 현재 인원(콘솔 수정 포함)이 9인 이상. `deposit_status`·`deposit_amount`·`updated_at` 만 바꾸고 `version` 은 그대로이며, 바뀐 행은 더 이상 `NA` 가 아니라 다시 올려도 바뀌거나 메일이 다시 가지 않는다.
+  - **결제 기한 전 + 이메일 있음:** 고객에게 `LEGACY_DEPOSIT_PENDING` 결제 링크 메일 1통(outbox `request_key = legacy-deposit-pending:<예약 ID>`, 텔레그램 없음). 고객은 관리 화면에서 `AUTH_FAILED` 와 같은 재결제 흐름(`DEPOSIT_RETRY`)으로 보증금을 낸 뒤 신규 예약과 같이 `AUTHORIZED`/`CARD_SAVED` 로 진행한다. 결제 기한(`depositRetryDeadline`, 방문 2일 전 00:00 KST) 전날 10:00 KST 부터 리마인더 1통, 기한까지 결제가 없으면 `hold-saved-cards` 가 자동 취소(`cancel_reason = 'DEPOSIT_UNPAID'`) — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절. 결과 `legacyDepositPending`(예약 ID·예약번호·지점·방문일·보증금·`existing`).
+  - **결제 기한이 지남(방문 3일 이내) · 방문일이 지남 · 이메일 없음:** `LEGACY_PENDING` 으로만 표시하고 메일을 보내지 않는다. 자동 취소는 결제 링크 메일을 보낸 예약만 대상이라 이 행들은 취소되지 않고, 기한이 지나면 관리 화면에 결제 버튼 대신 매장 문의 안내가 나온다 — 직원이 전화로 처리한다. 결과 `legacyDepositManual`(사유 `PAST_VISIT`·`DEADLINE_PASSED`·`NO_EMAIL`).
+  - 8인 이하 `pending`, 취소(`cancel`) 예약의 `pending` 은 종전대로 `NA`. 메일 발송이 필요해 콘솔 업로드에서만 적용되고 CLI(`migrate-legacy.ts`)는 `NA` 로 적재한다(이후 콘솔 재업로드로 보정). 감사 로그 `LEGACY_RESERVATION_IMPORT` 에 `legacyDepositPending`·`legacyDepositManual` 건수와 ID.
 - **PG·배치·알림 제외:** 이관 결제 건은 PG 식별자(`order_id`·`authorization_id`·`capture_id`·`refund_id`)가 없고 `AUTHORIZED`·`CARD_SAVED`·`AUTH_FAILED`·`CREATED` 가 되지 않으므로 자동 해제·저장 카드 가승인·결제 대기 만료 배치와 PayPal·Stripe 웹훅 대상이 아니다. PG 환불(`deposit/refund`)은 `409 LEGACY_REFUND_MANUAL` 로 거부하고, `legacy-refunded` 는 PG 호출·고객 메일·텔레그램 없이 기록만 한다(환불 안내 메일은 직원이 `send-template` 으로 직접 발송).
 
 > 통계(`/analytics`) 보증금 승인·정산 집계(`captured_amount`·`net_amount` 기준)는 `provider = 'legacy_squarespace'` 건을 명시적으로 제외한다([reservation-api.md](../api/reservation-api.md) 8.5절). 이관 `CAPTURED` 건은 PG 를 거치지 않은 돈이므로 집계에 넣지 않는다.
