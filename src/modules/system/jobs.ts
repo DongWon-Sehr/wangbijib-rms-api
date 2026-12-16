@@ -20,6 +20,7 @@ import { syncPublicHolidaysFromApi } from '../admin-ops/service.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { sendSystemAlertTelegram } from '../notifications/outbox.js';
 import { consoleUserApprovalLine, escapeHtml } from '../notifications/templates.js';
+import type { Tx } from '../reservations/repo.js';
 import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
 
 // Daily maintenance jobs (backend-architecture.md 6.2). Every job selects "due and not yet processed"
@@ -153,6 +154,60 @@ export function maskKeys(value: unknown, keys: Set<string>): unknown {
   return value;
 }
 
+// Masks guest PII in the audit rows of these reservations (and their payments); the rows themselves stay.
+export async function maskReservationActivityLogs(
+  tx: Tx,
+  rows: { id: string; guestName: string }[],
+  paymentIds: string[],
+): Promise<void> {
+  if (!rows.length) return;
+  const ids = rows.map((r) => r.id);
+  for (const r of rows) {
+    // Summaries may embed the guest name.
+    if (r.guestName && r.guestName !== MASKED) {
+      await tx
+        .update(activityLogs)
+        .set({ targetSummary: sql`replace(${activityLogs.targetSummary}, ${r.guestName}, ${MASKED})` })
+        .where(and(eq(activityLogs.targetType, 'RESERVATION'), eq(activityLogs.targetId, r.id)));
+    }
+  }
+  const logs = await tx
+    .select({ id: activityLogs.id, changesJson: activityLogs.changesJson })
+    .from(activityLogs)
+    .where(and(eq(activityLogs.targetType, 'RESERVATION'), inArray(activityLogs.targetId, ids)));
+  for (const l of logs) {
+    const masked = maskKeys(l.changesJson, PII_KEYS) as Record<string, unknown>;
+    if (JSON.stringify(masked) !== JSON.stringify(l.changesJson)) {
+      await tx.update(activityLogs).set({ changesJson: masked }).where(eq(activityLogs.id, l.id));
+    }
+  }
+  // Guest-acted rows carry the guest's own email, name and IP (reservation and payment targets).
+  await tx
+    .update(activityLogs)
+    .set({ actorEmail: MASKED_EMAIL, actorName: MASKED, ip: null })
+    .where(
+      and(
+        eq(activityLogs.actorType, 'GUEST'),
+        or(
+          and(eq(activityLogs.targetType, 'RESERVATION'), inArray(activityLogs.targetId, ids)),
+          paymentIds.length
+            ? and(eq(activityLogs.targetType, 'PAYMENT'), inArray(activityLogs.targetId, paymentIds))
+            : undefined,
+        ),
+      ),
+    );
+}
+
+// Hard-deletes reservations and their rows: outbox_jobs has no FK; email_logs would be SET NULL and keep orphan PII;
+// reservation_payments is ON DELETE RESTRICT; telegram_logs and reservation_reads cascade. Callers check money first.
+export async function deleteReservationRows(tx: Tx, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await tx.delete(outboxJobs).where(inArray(outboxJobs.reservationId, ids));
+  await tx.delete(emailLogs).where(inArray(emailLogs.reservationId, ids));
+  await tx.delete(reservationPayments).where(inArray(reservationPayments.reservationId, ids));
+  await tx.delete(reservations).where(inArray(reservations.id, ids));
+}
+
 // anonymize-old-pii (security-rbac-and-privacy-policy.md 4.2): visits older than 1 year (KST).
 export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 500) {
   const now = clock.now();
@@ -184,47 +239,19 @@ export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 5
         .set({ recipientEmail: MASKED_EMAIL })
         .where(inArray(emailLogs.reservationId, ids));
       for (const r of due) {
-        // Subjects and summaries may embed the guest name.
+        // Subjects may embed the guest name.
         if (r.guestName && r.guestName !== MASKED) {
           await tx
             .update(emailLogs)
             .set({ subject: sql`replace(${emailLogs.subject}, ${r.guestName}, ${MASKED})` })
             .where(eq(emailLogs.reservationId, r.id));
-          await tx
-            .update(activityLogs)
-            .set({ targetSummary: sql`replace(${activityLogs.targetSummary}, ${r.guestName}, ${MASKED})` })
-            .where(and(eq(activityLogs.targetType, 'RESERVATION'), eq(activityLogs.targetId, r.id)));
-        }
-      }
-      const logs = await tx
-        .select({ id: activityLogs.id, changesJson: activityLogs.changesJson })
-        .from(activityLogs)
-        .where(and(eq(activityLogs.targetType, 'RESERVATION'), inArray(activityLogs.targetId, ids)));
-      for (const l of logs) {
-        const masked = maskKeys(l.changesJson, PII_KEYS) as Record<string, unknown>;
-        if (JSON.stringify(masked) !== JSON.stringify(l.changesJson)) {
-          await tx.update(activityLogs).set({ changesJson: masked }).where(eq(activityLogs.id, l.id));
         }
       }
       const pays = await tx
         .select({ id: reservationPayments.id, rawPayload: reservationPayments.rawPayload })
         .from(reservationPayments)
         .where(inArray(reservationPayments.reservationId, ids));
-      // Guest-acted rows carry the guest's own email, name and IP (reservation and payment targets).
-      await tx
-        .update(activityLogs)
-        .set({ actorEmail: MASKED_EMAIL, actorName: MASKED, ip: null })
-        .where(
-          and(
-            eq(activityLogs.actorType, 'GUEST'),
-            or(
-              and(eq(activityLogs.targetType, 'RESERVATION'), inArray(activityLogs.targetId, ids)),
-              pays.length
-                ? and(eq(activityLogs.targetType, 'PAYMENT'), inArray(activityLogs.targetId, pays.map((p) => p.id)))
-                : undefined,
-            ),
-          ),
-        );
+      await maskReservationActivityLogs(tx, due, pays.map((p) => p.id));
       for (const p of pays) {
         if (!p.rawPayload) continue;
         await tx
@@ -310,14 +337,8 @@ export async function purgeAbandonedHoldsJob(
       .limit(batchSize);
     if (!due.length) break;
     const ids = due.map((r) => r.id);
-    await db.transaction(async (tx) => {
-      // outbox_jobs has no FK; email_logs would be SET NULL and keep orphan PII. telegram_logs and
-      // reservation_reads cascade. reservation_payments (ON DELETE RESTRICT) are unpaid CREATED/EXPIRED orders.
-      await tx.delete(outboxJobs).where(inArray(outboxJobs.reservationId, ids));
-      await tx.delete(emailLogs).where(inArray(emailLogs.reservationId, ids));
-      await tx.delete(reservationPayments).where(inArray(reservationPayments.reservationId, ids));
-      await tx.delete(reservations).where(inArray(reservations.id, ids));
-    });
+    // reservation_payments here are unpaid CREATED/EXPIRED orders.
+    await db.transaction((tx) => deleteReservationRows(tx, ids));
     total += ids.length;
     if (due.length < batchSize) break;
   }
