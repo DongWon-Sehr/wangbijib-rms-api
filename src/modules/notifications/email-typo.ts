@@ -40,6 +40,28 @@ export function damerauLevenshtein(a: string, b: string): number {
   return dp[m]![n]!;
 }
 
+const REGION_NAMES = new Intl.DisplayNames(['en'], { type: 'region' });
+
+function isCountryCode(code: string): boolean {
+  try {
+    const name = REGION_NAMES.of(code.toUpperCase());
+    return !!name && name !== code.toUpperCase() && name !== 'Unknown Region';
+  } catch {
+    return false;
+  }
+}
+
+// yahoo.com.hk vs yahoo.com.tw: same domain under another real country code is not a typo.
+function isOtherCountryVariant(domain: string, canonical: string): boolean {
+  const a = domain.split('.');
+  const b = canonical.split('.');
+  const lastA = a.pop()!;
+  const lastB = b.pop()!;
+  return (
+    a.join('.') === b.join('.') && lastA.length === 2 && lastB.length === 2 && isCountryCode(lastA)
+  );
+}
+
 export function suggestEmailCorrection(email: string): string | null {
   const trimmed = email.trim().toLowerCase();
   const at = trimmed.lastIndexOf('@');
@@ -54,6 +76,7 @@ export function suggestEmailCorrection(email: string): string | null {
 
   let best: { domain: string; dist: number } | null = null;
   for (const canonical of CANONICAL_DOMAINS) {
+    if (isOtherCountryVariant(domain, canonical)) continue;
     const dist = damerauLevenshtein(domain, canonical);
     if (dist <= 2 && (!best || dist < best.dist)) {
       best = { domain: canonical, dist };
