@@ -136,7 +136,7 @@ export async function buildApp(deps: AppDeps) {
     void sendSystemAlertTelegram(
       notificationConfig.outbox,
       'PAYMENT_TEST_EMAILS_IN_PROD',
-      `[시스템] 운영 서버에 결제 테스트 이메일(PAYMENT_TEST_EMAILS ${paymentTestDeposit!.emails.size}개)이 설정되어 있습니다. 해당 이메일 예약은 보증금이 $${paymentTestDeposit!.usd}로 바뀝니다. 실결제 테스트가 끝나면 비우고 재시작하세요.`,
+      `[시스템] 운영 서버에 결제 테스트 이메일(PAYMENT_TEST_EMAILS ${paymentTestDeposit!.emails.size}개)이 설정되어 있습니다. 해당 이메일 예약은 예약금이 $${paymentTestDeposit!.usd}로 바뀝니다. 실결제 테스트가 끝나면 비우고 재시작하세요.`,
     );
   }
 

@@ -13,7 +13,8 @@ import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { ExternalProviderError } from '../../ports/email.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { sendSystemAlertTelegram, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
-import { DEPOSIT_STATUS_KO } from '../notifications/templates.js';
+import { DEPOSIT_STATUS_KO, depositTelegramTitle } from '../notifications/templates.js';
+import { formatKstDate } from '../slots/policy.js';
 import {
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
@@ -46,7 +47,7 @@ export function createPayPalOutboxHandler(
         .where(eq(reservations.id, job.reservationId))
         .limit(1);
       if (!row) return;
-      // The "- 보증금:" status line already shows 승인/부분 승인/가승인 취소; refunds add the amount.
+      // The "- 예약금:" status line already shows 매입/부분 매입/환불; refunds add the amount.
       const line = notice === 'DEPOSIT_REFUNDED' ? `환불 $${(amounts.releaseAmountUsd ?? 0).toFixed(2)}` : null;
       await enqueueReservationEventNotifications(db, cfg, {
         ...row,
@@ -54,7 +55,13 @@ export function createPayPalOutboxHandler(
         ...amounts,
         // Late-approval void: customer mail + [업무] alert only; refund: no HQ (ALERT [업무] instead).
         sendTelegram: notice !== 'PAYMENT_EXPIRED_VOIDED',
-        telegramTag: '[보증금]',
+        telegramTitle: depositTelegramTitle(
+          notice,
+          row.reservation.status,
+          row.reservation.reservedDate,
+          formatKstDate(clock.now()),
+          amounts.penaltyRate,
+        ),
         telegramTargets: notice === 'DEPOSIT_REFUNDED' ? ['BRANCH'] : ['BRANCH', 'HQ'],
         extraTelegramLine: line,
       });
@@ -244,7 +251,7 @@ export function createPayPalOutboxHandler(
           await sendSystemAlertTelegram(
             alertDeps,
             'CAPTURE_DECLINED',
-            `[업무] 보증금 승인 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(db, job.reservationId)}\n금액: $${amountUsd.toFixed(2)} USD`,
+            `[업무] 예약금 매입 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(db, job.reservationId)}\n금액: $${amountUsd.toFixed(2)} USD`,
             undefined,
             job.reservationId,
           );
@@ -342,7 +349,7 @@ export function createPayPalOutboxHandler(
         await sendSystemAlertTelegram(
           alertDeps,
           'DEPOSIT_REFUNDED',
-          `[업무] 보증금 환불 완료\n예약: ${await reservationLabel(db, job.reservationId)}\n환불액: $${res.refundedAmountUsd.toFixed(2)} USD (${DEPOSIT_STATUS_KO[nextStatus] ?? nextStatus})`,
+          `[업무] 예약금 환불 완료\n예약: ${await reservationLabel(db, job.reservationId)}\n환불액: $${res.refundedAmountUsd.toFixed(2)} USD (${DEPOSIT_STATUS_KO[nextStatus] ?? nextStatus})`,
           undefined,
           job.reservationId,
         );

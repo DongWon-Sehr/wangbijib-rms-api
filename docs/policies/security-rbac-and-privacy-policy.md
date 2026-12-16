@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.38
-**최근작성일:** 2026.12.16 17:00:37
+**버전:** Draft 0.39
+**최근작성일:** 2026.12.17 01:09:32
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -81,24 +81,24 @@
 | **GNB 알림(Bell)** | `GET /admin/notifications/counts`, `GET /admin/notifications/items` | 전 지점 | 할당 지점 | 할당 지점 | 조회 전용, 할당 지점 예약만 집계 |
 | **예약 상세 알림 로그** | `GET /admin/reservations/:id`의 `emailLogs`/`telegramLogs` | 메일 로그 요약 전 지점, 상세·텔레그램 로그는 **슈퍼 관리자 전용** | 메일 로그 요약만 | 메일 로그 요약만 | 메일 로그 요약 = `id`·`templateId`·`systemTemplateCode`·`status`·`sentAt`·`bouncedAt`·`createdAt`(v0.10.1), 상세 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 와 `telegramLogs` 는 슈퍼 관리자만(그 외 키 없음·빈 배열). 또 `lastEmailSentAt`·`lastTelegramSentAt`·`branchTelegramChannelUnset` 요약만 제공 |
 | **실시간 이벤트 구독 (SSE)** | `GET /api/v1/admin/events` | 전 지점 | 할당 지점 | 할당 지점 | 활성 세션 쿠키 필수, `branchIds` 스코프 필터링, 세션 무효화·`DISABLED` 시 즉시 종료 |
-| **예약 수동 생성** | `POST /admin/reservations` (전화·현장·80인+ 대형 단체 예약 입력) | 전 지점 | 할당 지점 | **불가** (`403`) | 즉시 `CONFIRMED`, 보증금 미적용, `policy_version = NULL`, 정원·`maxPax` 초과는 `allowOverbooking` + `reason` 필수(최대 100인) |
-| **예약 수정 / 상태** | 일시·인원·연락처·상태(`NO_SHOW`/`CANCELLED`) 변경 | 전 지점 | 할당 지점 | **불가** (`403`) | 취소·노쇼 보증금 처리는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로만 수행(`NO_SHOW`는 항상 `CAPTURE_100`); `AUTHORIZED` 0~2일 전 취소 시 `VOID` / `CAPTURE_50` / `CAPTURE_100` 예외 선택(`reason` 필수)은 `MANAGER` 이상 허용; `NO_SHOW` 마킹은 방문 시각 +10분 ~ 방문일 D+1(KST) 사이만 허용; `NO_SHOW` → `CONFIRMED` 노쇼 복구와 `CANCELLED` → `CONFIRMED` 취소 복구(지점 이동 취소 제외, 슬롯 재검증)는 `ADMIN` 전용·`reason` 필수 |
+| **예약 수동 생성** | `POST /admin/reservations` (전화·현장·80인+ 대형 단체 예약 입력) | 전 지점 | 할당 지점 | **불가** (`403`) | 즉시 `CONFIRMED`, 예약금 미적용, `policy_version = NULL`, 정원·`maxPax` 초과는 `allowOverbooking` + `reason` 필수(최대 100인) |
+| **예약 수정 / 상태** | 일시·인원·연락처·상태(`NO_SHOW`/`CANCELLED`) 변경 | 전 지점 | 할당 지점 | **불가** (`403`) | 취소·노쇼 예약금 처리는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로만 수행(`NO_SHOW`는 항상 `CAPTURE_100`); `AUTHORIZED` 0~2일 전 취소 시 `VOID` / `CAPTURE_50` / `CAPTURE_100` 예외 선택(`reason` 필수)은 `MANAGER` 이상 허용; `NO_SHOW` 마킹은 방문 시각 +10분 ~ 방문일 D+1(KST) 사이만 허용; `NO_SHOW` → `CONFIRMED` 노쇼 복구와 `CANCELLED` → `CONFIRMED` 취소 복구(지점 이동 취소 제외, 슬롯 재검증)는 `ADMIN` 전용·`reason` 필수 |
 | **예약 지점 이동** | `POST /admin/reservations/:id/transfer` (원래 예약 취소 + 대상 지점 새 예약 생성) | 전 지점 | **원래 지점과 대상 지점 모두 할당된 경우만** | **불가** (`403`) | 한쪽 지점만 권한이면 `403 FORBIDDEN_BRANCH`. `reason`(5자 이상)·`Idempotency-Key` 필수, 가승인은 새 예약으로 이전(`Void` 없음), 감사 로그 `RESERVATION_TRANSFER`. `PATCH /admin/reservations/:id`로는 지점 변경 불가 |
-| **예약 삭제** | `DELETE /admin/reservations/:id` (테스트 예약 등 영구 삭제, 통계에서도 빠짐) | 전 지점 | **불가** (`403`) | **불가** (`403`) | 가승인·저장 카드·받은 보증금이 남았거나 결제 진행 중이면 `409 CONFLICT`(먼저 취소·환불), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 증빙 ID·금액 포함), 기존 감사 로그는 PII 마스킹 후 보관 ([reservation-api.md](../api/reservation-api.md) 6.13절) |
+| **예약 삭제** | `DELETE /admin/reservations/:id` (테스트 예약 등 영구 삭제, 통계에서도 빠짐) | 전 지점 | **불가** (`403`) | **불가** (`403`) | 가승인·저장 카드·받은 예약금이 남았거나 결제 진행 중이면 `409 CONFLICT`(먼저 취소·환불), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 증빙 ID·금액 포함), 기존 감사 로그는 PII 마스킹 후 보관 ([reservation-api.md](../api/reservation-api.md) 6.13절) |
 | **개인 읽음 처리** | `POST /admin/reservations/:id/read`, `POST /admin/reservations/read-all`(본인이 볼 수 있는 안 읽은 예약 전체) | 허용 | 허용 | **허용 (본인 시점 한정)** | `reservation_reads(user_id, reservation_id, read_at)` 개인별 독립 저장 |
 | **예약 알림 피드** | `GET /admin/notifications/activity`, 헤더 알림 숨김·전체 비우기(`DELETE /admin/notifications/{items,activity}/:id`, `POST .../{items,activity}/clear`) | 전 지점 | 할당 지점 | **허용 (본인 시점 한정)** | 할당 지점 예약 활동만 노출, 읽음 표시는 본인 `reservation_reads` 기준(v0.18.0), 숨김·비우기는 본인 `notification_dismissals`·`*_cleared_at`만 기록(원본 로그·사용자·예약 미삭제, 다른 관리자 화면 불변) |
 | **`notes` (고객 요청)** | 고객 요청 원문 열람 / 수정 | **열람만 (수정 불가)** | **열람만 (수정 불가)** | **열람만 (수정 불가)** | 고객 원문 보존 원칙 |
 | **`internal_notes` / `private_notes`** | 직원 공유 메모 / 내부 전용 비공개 메모 | 열람 · 수정 | 열람 · 수정 | **열람만 (읽기 전용)** | **`private_notes`는 관리자 간 열람 분기 없음** |
-| **보증금 해제 / 노쇼 승인** | `POST .../deposit/void` (정상 방문 해제, 또는 해제·승인 작업이 `DEAD` 로 남은 `CANCELLED`·`NO_SHOW` 홀드 해제 — 예약 상태 유지), `.../capture` (`NO_SHOW` 승인 작업 `DEAD` 후 100% 다시 승인) | 전 지점 | 할당 지점 | **불가** | `Idempotency-Key` 필수. 실패(`DEAD`) 작업은 이 버튼을 다시 눌러 재실행(별도 재시도 API 없음). 취소·노쇼 승인 자체는 상태 변경(`depositAction`)으로만 |
-| **보증금 환불** | `POST .../deposit/refund` (승인 완료 건 100% / 50% 사후 수동 환불) | 전 지점 | 할당 지점 | **불가** | `refundRate` (`100` \| `50`) 명시 선택 + 이중 확인 + `reason` 사유 필수 + 감사 로그 + 알림 채널 `[업무]` 알림 |
-| **레거시 보증금 환불 기록** | `POST .../deposit/legacy-refunded` (Squarespace 에서 직접 환불한 이관 `CAPTURED` 건을 `REFUNDED` 로 기록) | 전 지점 | **불가** | **불가** | `Idempotency-Key` 필수, PG 호출·고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_REFUND` |
-| **레거시 보증금 결제 기록** | `POST .../deposit/legacy-paid` (`LEGACY_PENDING` 고객이 이전 Squarespace 링크로 낸 보증금을 `legacy_squarespace` `CAPTURED` 로 기록) | 전 지점 | **불가** | **불가** | `Idempotency-Key` 필수, PG 호출·고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_PAID` |
+| **예약금 해제 / 노쇼 승인** | `POST .../deposit/void` (정상 방문 해제, 또는 해제·승인 작업이 `DEAD` 로 남은 `CANCELLED`·`NO_SHOW` 홀드 해제 — 예약 상태 유지), `.../capture` (`NO_SHOW` 승인 작업 `DEAD` 후 100% 다시 승인) | 전 지점 | 할당 지점 | **불가** | `Idempotency-Key` 필수. 실패(`DEAD`) 작업은 이 버튼을 다시 눌러 재실행(별도 재시도 API 없음). 취소·노쇼 승인 자체는 상태 변경(`depositAction`)으로만 |
+| **예약금 환불** | `POST .../deposit/refund` (승인 완료 건 100% / 50% 사후 수동 환불) | 전 지점 | 할당 지점 | **불가** | `refundRate` (`100` \| `50`) 명시 선택 + 이중 확인 + `reason` 사유 필수 + 감사 로그 + 알림 채널 `[업무]` 알림 |
+| **레거시 예약금 환불 기록** | `POST .../deposit/legacy-refunded` (Squarespace 에서 직접 환불한 이관 `CAPTURED` 건을 `REFUNDED` 로 기록) | 전 지점 | **불가** | **불가** | `Idempotency-Key` 필수, PG 호출·고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_REFUND` |
+| **레거시 예약금 결제 기록** | `POST .../deposit/legacy-paid` (`LEGACY_PENDING` 고객이 이전 Squarespace 링크로 낸 예약금을 `legacy_squarespace` `CAPTURED` 로 기록) | 전 지점 | **불가** | **불가** | `Idempotency-Key` 필수, PG 호출·고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_PAID` |
 | **알림 / 메일 발송** | 오타 교정 재발송, 수동 메일 발송 (`send-template`) — 텔레그램은 자동 발송만(수동 재발송 v0.10.1 삭제) | 전 지점 | 할당 지점 | **불가** | 수동 발송은 DB 수동 템플릿(`templateId`) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
 | **지점 관리** | 지점 생성 (`POST /admin/branches`) | **전용** | **불가** | **불가** | - |
 | **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고 |
 | **지점 텔레그램 채널 ID** | `branches.telegram_chat_id` 조회·수정 (`GET /admin/branches`의 `telegramChatId`, `PATCH /admin/branches/:id`의 `telegramChatId`) | **전용** | **불가** | **불가** | DB가 단일 기준(지점별 환경변수 없음). `MANAGER`/`VIEWER` 응답에서는 `telegramChatId` 필드 생략, 비 `ADMIN`이 `telegramChatId`를 보내면 `403 FORBIDDEN`. 초기값은 gitignore 대상 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재하며, 이후 변경은 `ADMIN`이 콘솔(지점 설정 또는 설정 "텔레그램" 탭)에서 수행(미설정 지점은 본사 예약 채널 단독 발송) |
 | **결제 연동 (PG 선택)** | 결제사(PayPal·Stripe) 켜기·끄기 (`GET /admin/payment-providers`, `PATCH /admin/payment-providers/:code`) — API 키는 서버 환경변수에만 두고 화면·DB 에 저장하지 않음 | 조회·수정 | **불가** | **불가** | 켤 때 실제 연동 확인 통과 필수, 마지막 1곳은 끌 수 없음, 감사 로그 `PAYMENT_PROVIDER_UPDATE` |
-| **예약 건의 결제사 표시** | 예약 상세 보증금 정보의 결제사(`payments[].provider`: PayPal·Stripe) — 정산·결제사 문의용 | 조회 | **불가** (`null`) | **불가** (`null`) | 직원은 보증금 상태만 보면 되므로 서버가 값을 내려 주지 않음 |
+| **예약 건의 결제사 표시** | 예약 상세 예약금 정보의 결제사(`payments[].provider`: PayPal·Stripe) — 정산·결제사 문의용 | 조회 | **불가** (`null`) | **불가** (`null`) | 직원은 예약금 상태만 보면 되므로 서버가 값을 내려 주지 않음 |
 | **예약 사이트 표시 옵션** | 전 지점 지도 켜기·끄기 (`PATCH /admin/site-settings`) | 수정 | **불가** | **불가** | 조회는 인증 없는 `GET /public/site-settings` |
 | **본사 텔레그램 채널 ID** | `telegram_channels`(`HQ` 예약 채널·`ALERT` 알림 채널) 조회·수정 (`GET /admin/telegram-channels`, `PATCH /admin/telegram-channels/:code`) | **전용** | **불가** | **불가** | 환경변수 없이 DB가 단일 기준. 초기값은 시드 파일에서 `NULL`일 때만 적재. 수정 시 감사 로그 `TELEGRAM_CHANNEL_UPDATE`(`target_type = 'TELEGRAM'`) |
 | **슬롯 목록 / 정원 / 오버라이드** | `slot_defaults`(지점 슬롯 목록, `PUT /admin/slots/defaults?branchId=` 전체 교체), `slot_overrides` 조회·저장 | 전 지점 | 할당 지점 | 조회만 | 전역 시간대 마스터 없음. 콘솔 "선택 지점에 일괄 적용"은 지점별 `PUT` 호출(지점마다 권한 검사) |
@@ -128,7 +128,7 @@
 
 ### 2.3 `VIEWER` 읽기 전용 원칙 (개인 읽음 처리 예외)
 
-- `VIEWER` 역할은 모든 공유 도메인 데이터(예약·슬롯·보증금·이메일·텔레그램·템플릿·사용자)를 변경하는 상태 변경 API(`POST`/`PATCH`/`PUT`/`DELETE`)를 호출할 수 없으며, 각 라우트의 최소 역할 검사(`MANAGER` 이상 또는 `ADMIN`)가 `403 FORBIDDEN`으로 차단한다.
+- `VIEWER` 역할은 모든 공유 도메인 데이터(예약·슬롯·예약금·이메일·텔레그램·템플릿·사용자)를 변경하는 상태 변경 API(`POST`/`PATCH`/`PUT`/`DELETE`)를 호출할 수 없으며, 각 라우트의 최소 역할 검사(`MANAGER` 이상 또는 `ADMIN`)가 `403 FORBIDDEN`으로 차단한다.
 - **예외 — 개인별 읽음 처리 (`POST /admin/reservations/:id/read`, 전체 읽음 `POST /admin/reservations/read-all`):** 읽음 상태는 전역 공유 플래그가 아니라 사용자별 개인 테이블 **`reservation_reads(user_id, reservation_id, read_at)`** 로 독립 관리되므로, **`VIEWER`도 할당 지점 예약에 한해 본인 시점의 읽음 마킹을 수행할 수 있다.** 이는 다른 관리자의 미확인 표시나 공유 예약 데이터에 영향을 주지 않는다. 헤더 예약 알림의 읽음 표시·배지도 이 본인 읽음 기록을 따른다(v0.18.0, 별도 피드 확인 API 삭제). DB를 바꾸지 않는 메일 템플릿 미리보기(`POST /admin/mail-templates/preview`)와 본인 계정 작업(`PATCH /admin/auth/me`, `POST /admin/auth/logout`)도 `VIEWER`에게 허용한다.
 
 ---
@@ -182,7 +182,7 @@
 ### 4.1 수집 최소화 및 동의 증빙
 
 - **수집 항목 최소화:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone` 3종과 선택 입력 `notes`만 수집한다. 신용카드 번호·CVC 등 민감 결제정보는 PayPal JS SDK(Stripe 는 Stripe.js)가 직접 처리하며 당사 서버·DB를 통과하거나 저장되지 않는다. 결제사가 알려 주는 카드 브랜드와 끝 4자리(`reservation_payments.card_brand`·`card_last4`)만 보관하고, Stripe 에 저장한 카드는 더 쓸 일이 없어지면 Stripe 에서 삭제한다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절).
-- **약관 및 개인정보 수집·이용 동의 증빙:** 예약 생성(`POST /public/reservations`) 시 이용약관·보증금 정책·개인정보처리방침 동의를 필수로 검증하고, DB `reservations` 테이블에 **`policy_version`** (API 필드 `policyVersion`, 형식 예: `"2026-12-v1"`)과 **`policy_agreed_at`** (`TIMESTAMPTZ`)을 영구 증빙으로 저장한다. 관리자 수동 생성 예약(`POST /admin/reservations`)은 고객 온라인 동의 절차가 없으므로 두 컬럼을 `NULL`로 둔다.
+- **약관 및 개인정보 수집·이용 동의 증빙:** 예약 생성(`POST /public/reservations`) 시 이용약관·예약금 정책·개인정보처리방침 동의를 필수로 검증하고, DB `reservations` 테이블에 **`policy_version`** (API 필드 `policyVersion`, 형식 예: `"2026-12-v1"`)과 **`policy_agreed_at`** (`TIMESTAMPTZ`)을 영구 증빙으로 저장한다. 관리자 수동 생성 예약(`POST /admin/reservations`)은 고객 온라인 동의 절차가 없으므로 두 컬럼을 `NULL`로 둔다.
 
 ### 4.2 1년 자동 비식별화 배치 정책
 
@@ -215,7 +215,7 @@
 - **표준 `target_type` Enum:**
   `RESERVATION` | `PAYMENT` | `BRANCH` | `SLOT_DEFAULT` | `SLOT_OVERRIDE` | `MAIL_TEMPLATE` | `ADMIN_USER` | `TELEGRAM` | `HOLIDAY` | `SYSTEM_BATCH`
 - **표준 `action` Enum** (다른 문서는 이 목록의 이름만 사용한다):
-  - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE` (`purge-abandoned-holds` 배치가 30일 지난 미결제 임시 점유를 삭제한 실행 1회당 1건, `actor_type = SYSTEM`, 건수만), `RESERVATION_TRANSFER` (지점 이동 — 원래·새 예약 양쪽에 기록, `changes_json`에 지점·일시·인원 전후 값과 연결 예약 ID), `RESERVATION_DELETE` (`ADMIN` 예약 삭제, `changes_json` = 예약번호·지점·일시·인원·상태·보증금 상태·결제 증빙, 고객 PII 없음)
+  - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE` (`purge-abandoned-holds` 배치가 30일 지난 미결제 임시 점유를 삭제한 실행 1회당 1건, `actor_type = SYSTEM`, 건수만), `RESERVATION_TRANSFER` (지점 이동 — 원래·새 예약 양쪽에 기록, `changes_json`에 지점·일시·인원 전후 값과 연결 예약 ID), `RESERVATION_DELETE` (`ADMIN` 예약 삭제, `changes_json` = 예약번호·지점·일시·인원·상태·예약금 상태·결제 증빙, 고객 PII 없음)
   - 결제: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_LEGACY_PAID`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`
   - 알림/메일: `EMAIL_BOUNCE` (Brevo 반송 Webhook, `actor_type = WEBHOOK`, `details` = 반송 사유; 전달 완료 이벤트는 `email_logs`에만), `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND` (고객 관리 링크 재발송 — 메일이 실제 대기열에 들어간 경우만, `actor_type = GUEST`, `target_type = 'RESERVATION'`), `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
   - 운영/슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
@@ -247,7 +247,7 @@
 | **`APP_SECRET` 및 `TRUST_PROXY`** | - `APP_SECRET`: 최소 32바이트 이상 암호학적 랜덤 키 (쿠키/OAuth `state` 서명 및 예약 세션 토큰(`X-Booking-Session`) HMAC 서명용, `prod`/`dev` 분리). 미설정 시 부팅 실패.<br>- `TRUST_PROXY`: Caddy 리버스 프록시 뒤인 서버(`prod`/`dev`)는 `true`, 로컬은 `false`로 명시적으로 설정하여 클라이언트의 `X-Forwarded-For` 헤더 스푸핑 및 Rate Limit 우회를 차단 |
 | **Pino 구조화 로그 PII 레닥션** | `pino` 로거의 `redact` 옵션으로 다음 경로(camelCase·snake_case 모두)를: `req.headers.authorization`, `req.headers.cookie`, `req.headers["x-booking-session"]`, `res.headers["set-cookie"]`, `*.guestEmail`, `*.guest_email`, `*.guestPhone`, `*.guest_phone`, `*.guestName`, `*.guest_name`, `*.email`, `*.phone`, `*.manageToken`, `*.manage_token`, `*.turnstileToken`, `*.turnstile_token`, `*.token`, `*.password`, `*.secret`, `*.apiKey`, `*.api_key` — 자동 `[REDACTED]` 처리하여 평문 PII·토큰이 컨테이너 로그 파일에 남지 않도록 강제. 요청 로그의 `req.url`에 들어 있는 관리 토큰(`/public/manage/:token/...`)도 직렬화 시 `[REDACTED]`로 치환한다 |
 | **DB 오류 메시지 PII 차단 (v0.14.0)** | 실패한 쿼리 오류(Drizzle `DrizzleQueryError`)는 메시지에 SQL 과 바인딩 값(고객 이름·이메일·전화번호)을, `params` 필드에 같은 값을 담는다. 오류를 밖으로 내보내는 모든 곳 — 500 오류 로그·배치 오류 로그·outbox 즉시 처리 오류 로그(`safeErrorLog`), 배치 실패 텔레그램 경보·outbox `last_error`·메일/텔레그램 로그 오류(`safeErrorText`, `src/infra/logger/safe-error.ts`) — 는 이 오류를 `Database query failed (<Postgres 코드>: <Postgres 메시지>)` 로만 바꿔 기록한다(Postgres `detail` 도 제외, 값이 담길 수 있어서). 그 밖의 오류는 메시지·원인 코드·스택을 그대로 둔다 |
-| **실카드 테스트 보증금 오버라이드 (`PAYMENT_TEST_EMAILS`)** | 목록의 게스트 이메일로 9인 이상 예약 시 보증금이 `PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`)로 낮아진다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 2.1.1절). 게스트 이메일은 검증하지 않으므로 값이 설정된 동안에는 목록의 이메일을 아는 누구나 테스트 금액으로 예약할 수 있다. 운영 실결제 검증 시간에만 설정하고 그 외에는 **반드시 빈 값** 으로 둔다. 값이 있으면 부팅 시 `WARN`(이메일 수만, 주소는 기록하지 않음)을 남긴다 |
+| **실카드 테스트 예약금 오버라이드 (`PAYMENT_TEST_EMAILS`)** | 목록의 게스트 이메일로 9인 이상 예약 시 예약금이 `PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`)로 낮아진다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 2.1.1절). 게스트 이메일은 검증하지 않으므로 값이 설정된 동안에는 목록의 이메일을 아는 누구나 테스트 금액으로 예약할 수 있다. 운영 실결제 검증 시간에만 설정하고 그 외에는 **반드시 빈 값** 으로 둔다. 값이 있으면 부팅 시 `WARN`(이메일 수만, 주소는 기록하지 않음)을 남긴다 |
 | **운영 `/openapi.json` 차단** | `APP_ENV === 'prod'` 환경에서는 `/openapi.json` 및 OpenAPI 문서 UI 라우트를 등록하지 않음(`404 NOT_FOUND`)으로써 내부 API 스키마 노출을 차단. (`local`·`dev` 환경에서만 계약 생성·검증용으로 활성화) |
 | **개발용 로그인 (`DEV_LOGIN_ENABLED`)** | `POST /admin/auth/dev-login`(OAuth 없는 QA/E2E 로그인)은 `APP_ENV = local`이면서 `DEV_LOGIN_ENABLED = true`일 때만 라우트를 등록한다. `local` 외 환경에서 `true`면 부팅 실패. |
 | **CI/CD 배포 접속 (Tailscale 사설망)** | OCI VM의 SSH 포트(`22/tcp`)는 공용 인터넷(`0.0.0.0/0`)에 개방하지 않는다. GitHub Actions 배포 파이프라인은 **Tailscale OAuth client** (태그 `tag:ci-prod` / `tag:ci-dev`)로 사설망에 임시 합류한 뒤, VM의 Tailscale IP로 **일반 SSH(배포 전용 키)** 접속해 이미지를 풀·배포한다. ACL은 `ci-prod`→`prod-vm:22`, `ci-dev`→`dev-vm:22`만 허용한다. (`prod`/`dev` GitHub Environments 분리, 서버 `.env` 권한 `chmod 600`) |

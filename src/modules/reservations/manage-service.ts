@@ -416,7 +416,7 @@ export async function patchManageReservation(
         reservation: updated,
         branch: b,
         emailTemplate: emailChanged ? 'BOOKING_CONFIRMED' : 'BOOKING_MODIFIED',
-        telegramTag: '[변경]',
+        telegramTitle: '예약 변경',
         sendTelegram: nonEmailChanged,
         previous: r,
       });
@@ -670,7 +670,7 @@ export async function cancelManageReservation(
             reservation: updated,
             branch: b,
             emailTemplate: 'BOOKING_CANCELLED',
-            telegramTag: '[취소]',
+            telegramTitle: '예약 취소',
             penaltyRate,
             penaltyAmountUsd: capturedAmountUsd,
             releaseAmountUsd: releasedAmountUsd,

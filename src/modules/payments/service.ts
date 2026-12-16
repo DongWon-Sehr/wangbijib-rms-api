@@ -268,7 +268,7 @@ export async function authorizePublicReservation(
       reservation: updatedRes!,
       branch: row.branch,
       emailTemplate: 'BOOKING_CONFIRMED',
-      telegramTag: '[신규]',
+      telegramTitle: '신규 예약',
     });
 
     return updatedRes;
@@ -629,7 +629,7 @@ export async function authorizeAdditionalPublicReservation(
         reservation: updatedRes,
         branch: b,
         emailTemplate: 'BOOKING_MODIFIED',
-        telegramTag: '[변경]',
+        telegramTitle: '예약 변경',
         previous: r,
       });
 
@@ -713,7 +713,7 @@ async function alertAuthorizationNotHeld(
   await sendSystemAlertTelegram(
     deps.notifications.outbox,
     'PAYMENT_AUTH_NOT_HELD',
-    `[시스템] 보증금 가승인 상태 이상 (${err.status})\n예약번호: ${reservation.reservationCode}\nAuthorization ID: ${err.authorizationId}\n예약은 확정되지 않았습니다. 나중에 승인되면 자동으로 취소(void)됩니다.`,
+    `[시스템] 예약금 가승인 상태 이상 (${err.status})\n예약번호: ${reservation.reservationCode}\nAuthorization ID: ${err.authorizationId}\n예약은 확정되지 않았습니다. 나중에 승인되면 자동으로 취소(void)됩니다.`,
     undefined,
     reservation.id,
   );
@@ -1198,7 +1198,7 @@ async function handleCaptureDeniedWebhook(
   await sendSystemAlertTelegram(
     deps.notifications.outbox,
     'CAPTURE_DECLINED',
-    `[업무] 보증금 승인 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(deps.db, payment.reservationId)}\n금액: $${Number(payment.authorizedAmount).toFixed(2)} USD`,
+    `[업무] 예약금 매입 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(deps.db, payment.reservationId)}\n금액: $${Number(payment.authorizedAmount).toFixed(2)} USD`,
     undefined,
     payment.reservationId,
   );

@@ -201,7 +201,8 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     (await jobs(reservationId))
       .filter((j) => j.jobType === 'TELEGRAM_SEND')
       .map((j) => j.payloadJson as { targetType: string; text: string })
-      .filter((p) => p.text.includes('[보증금]'));
+      // Deposit results: "[지점] 이벤트 / 예약금…" or a deposit-only title; plain status messages have neither.
+      .filter((p) => / \/ |\] (예약금|가승인)/.test(p.text.split('\n')[0]!));
 
   it('admin cancel at D-3+ defaults to VOID: payment voided, DEPOSIT_VOIDED after the void', async () => {
     const r = await seedDeposit('2026-12-10');
@@ -230,7 +231,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(log).toBeTruthy();
   });
 
-  it('admin cancel at D-2 defaults to CAPTURE_50 (LATE_CANCEL_50) and sends DEPOSIT_CAPTURED + [보증금]', async () => {
+  it('admin cancel at D-2 defaults to CAPTURE_50 (LATE_CANCEL_50) and sends DEPOSIT_CAPTURED + deposit telegram', async () => {
     const r = await seedDeposit('2026-12-07');
     const res = await changeStatus(r.id, { status: 'CANCELLED' });
     expect(res.statusCode).toBe(200);
@@ -248,7 +249,8 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED']);
     const tg = await depositTelegrams(r.id);
     expect(tg.map((t) => t.targetType).sort()).toEqual(['BRANCH', 'HQ']);
-    expect(tg[0]!.text).toContain('- 보증금: 부분 승인 ($200.00 중 $100.00)');
+    expect(tg[0]!.text).toContain('] 예약 취소 / 예약금 50% 매입');
+    expect(tg[0]!.text).toContain('- 예약금: 부분 매입 ($200.00 중 $100.00)');
     const [log] = await db
       .select()
       .from(activityLogs)
@@ -389,9 +391,9 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
       .from(telegramLogs)
       .where(eq(telegramLogs.eventType, 'CAPTURE_DECLINED'));
     expect(alerts.length).toBeGreaterThanOrEqual(1);
-    const text = telegram.sent.map((m) => m.text).find((t) => t.includes('승인 거절'))!;
+    const text = telegram.sent.map((m) => m.text).find((t) => t.includes('[업무] 예약금 매입 거절'))!;
     expect(text).toMatch(/예약: WBJ-DEP\d{3} \(/);
-    expect(text).not.toMatch(/CAPTURE|매입/);
+    expect(text).not.toMatch(/CAPTURE/);
   });
 
   it('visit void via /deposit/void sends DEPOSIT_VOIDED; repeat with new key is 409 ALREADY_PROCESSED', async () => {

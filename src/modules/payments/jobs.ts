@@ -250,7 +250,7 @@ export async function holdSavedCardsJob(
             reservation: res,
             branch: row.branch,
             emailTemplate: 'DEPOSIT_AUTH_FAILED',
-            telegramTag: '[보증금]',
+            telegramTitle: '예약금 가승인 실패',
             telegramTargets: ['BRANCH', 'HQ'],
             extraTelegramLine: '저장된 카드로 가승인하지 못했습니다. 고객에게 다시 결제해 달라는 메일을 보냈습니다. 방문 3일 전 23:59까지 재결제가 없으면 자동 취소됩니다.',
           });
@@ -281,7 +281,15 @@ export async function holdSavedCardsJob(
         .set({ depositStatus: 'AUTHORIZED', updatedAt: now })
         .where(eq(reservations.id, r.id))
         .returning();
-      if (res) await enqueueReservationEventNotifications(tx, notifications, { reservation: res, branch: row.branch, emailTemplate: 'DEPOSIT_HOLD_PLACED' });
+      if (res) {
+        await enqueueReservationEventNotifications(tx, notifications, {
+          reservation: res,
+          branch: row.branch,
+          emailTemplate: 'DEPOSIT_HOLD_PLACED',
+          telegramTitle: '예약금 가승인',
+          telegramTargets: ['BRANCH', 'HQ'],
+        });
+      }
       await writeActivityLog(tx, {
         actorType: 'SYSTEM',
         action: 'PAYMENT_AUTHORIZE',
@@ -353,10 +361,10 @@ export async function holdSavedCardsJob(
         reservation: res,
         branch,
         emailTemplate: 'BOOKING_CANCELLED',
-        telegramTag: '[취소]',
+        telegramTitle: '예약 취소',
         extraTelegramLine: legacy
-          ? '레거시 예약 보증금이 기한(방문 3일 전 23:59)까지 결제되지 않아 자동 취소했습니다.'
-          : '보증금 가승인 실패 후 기한(방문 3일 전 23:59)까지 재결제가 없어 자동 취소했습니다.',
+          ? '레거시 예약금이 기한(방문 3일 전 23:59)까지 결제되지 않아 자동 취소했습니다.'
+          : '예약금 가승인 실패 후 기한(방문 3일 전 23:59)까지 재결제가 없어 자동 취소했습니다.',
         penaltyRate: 0,
         penaltyAmountUsd: 0,
         releaseAmountUsd: 0,
@@ -425,7 +433,7 @@ async function stopSavedCardHold(
   await sendSystemAlertTelegram(
     notifications.outbox,
     'SAVED_CARD_HOLD_STOPPED',
-    `[업무] 저장 카드 보증금 가승인 재시도 중단\n예약번호: ${r.reservationCode}\n금액: $${amountUsd.toFixed(2)} USD\n사유: ${reason.slice(0, 300)}\n무료 취소 기한까지 결제사 오류로 가승인하지 못했습니다. 예약은 보증금 없이 유지되며 자동 취소되지 않습니다. 고객에게 연락해 주세요.`,
+    `[업무] 저장 카드 예약금 가승인 재시도 중단\n예약번호: ${r.reservationCode}\n금액: $${amountUsd.toFixed(2)} USD\n사유: ${reason.slice(0, 300)}\n무료 취소 기한까지 결제사 오류로 가승인하지 못했습니다. 예약은 예약금 없이 유지되며 자동 취소되지 않습니다. 고객에게 연락해 주세요.`,
     undefined,
     r.id,
   );
