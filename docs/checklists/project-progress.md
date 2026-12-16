@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.67  
-**최근작성일:** 2026.12.16 17:00:37
+**버전:** Draft 0.68  
+**최근작성일:** 2026.12.17 01:09:32
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -16,7 +16,7 @@
 
 | 이름 | 무엇인가 | 사용자 | 주소 (운영) |
 |---|---|---|---|
-| **api** (`wangbijib-rms-api`) | 예약·보증금·알림을 처리하고 데이터를 저장하는 **서버**. 아래 두 화면이 모두 이 서버를 통해 동작한다 | (화면 뒤에서 동작) | `api.<도메인>` |
+| **api** (`wangbijib-rms-api`) | 예약·예약금·알림을 처리하고 데이터를 저장하는 **서버**. 아래 두 화면이 모두 이 서버를 통해 동작한다 | (화면 뒤에서 동작) | `api.<도메인>` |
 | **booking** (`wangbijib-rms-booking`) | 고객이 지점·날짜·인원을 골라 **예약하고, 예약을 조회·변경·취소하는 화면** (현재 Elfsight 예약 폼을 대체) | 고객 | `booking.<도메인>` |
 | **console** (`wangbijib-rms-console`) | 직원이 **예약을 확인·관리하고 지점·슬롯·알림 등을 설정하는 관리자 화면** (현재 구글 시트 기반 어드민을 대체) | 매장·본사 직원 | `admin.<도메인>` |
 
@@ -31,7 +31,7 @@
 | 외부 세팅 (계정·서버·키) | `███████░░░` 69% | 5.5 / 8 |
 
 - **계산 방법:** 개발은 1절 표에서 각 레포가 해야 하는 단계 칸(➖ 제외)을 1로 세고 ✅ 칸 수를 나눈 값이다. 외부 세팅은 3절 표의 영역별로 ✅ = 1, 🔄 = 0.5로 센다.
-- **참고:** 단계마다 작업량이 달라 실제 소요 시간과 비례하지 않는다. 0단계(뼈대·배포)는 작고, 1·4단계(예약·보증금)가 가장 크다.
+- **참고:** 단계마다 작업량이 달라 실제 소요 시간과 비례하지 않는다. 0단계(뼈대·배포)는 작고, 1·4단계(예약·예약금)가 가장 크다.
 
 상태 표기: ✅ 완료 · 🔄 진행 중 · ⬜ 대기 · ➖ 해당 없음
 
@@ -42,10 +42,10 @@
 | 단계 | 내용 | api | booking | console | 비고 |
 |---|---|:---:|:---:|:---:|---|
 | 0 | 뼈대 · 로컬 실행 · 배포 경로 | ✅ | ✅ | ✅ | api·booking·console 모두 `dev` 자동 배포 완료 (`dev-api` · `dev-booking` · `dev-admin`) |
-| 1 | 고객 예약 (보증금 없는 8인 이하) | ✅ | ✅ | ➖ | api 2026.12.04 완료. booking 2026.12.05 실스택 QA 통과(예약·조회·관리 링크·변경·취소, [QA 결과](dev-checklist.md)) — dev 실제 브라우저 확인은 수동 체크리스트 |
+| 1 | 고객 예약 (예약금 없는 8인 이하) | ✅ | ✅ | ➖ | api 2026.12.04 완료. booking 2026.12.05 실스택 QA 통과(예약·조회·관리 링크·변경·취소, [QA 결과](dev-checklist.md)) — dev 실제 브라우저 확인은 수동 체크리스트 |
 | 2 | 관리자 로그인 · 예약 관리 | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 |
-| 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | ✅ | 메일·텔레그램·SSE·딥링크 `/reservations/:id` 실스택 QA 통과(2026.12.05). 텔레그램은 쉬운 한국어 문장(보증금 `가승인 $100.00` · `부분 승인 ($200.00 중 $100.00)` 등, 연락처 마스킹, `예약 상세보기` 링크) |
-| 4 | 9인 이상 보증금 (PayPal) | 🔄 | 🔄 | 🔄 | 코드 완료. Fake 실스택 QA 통과, dev Sandbox 실카드 가승인·콘솔 50% 부분 승인(`WBJ-ETNSQ4`)·Webhook 수신 확인(2026.12.05). 직원용 보증금 표기: 가승인 / 부분 승인 / 승인 / 가승인 취소 / 승인 거절, 수동 환불 후 부분 환불 / 전액 환불. 남음: Sandbox [해제] Void·수동 환불 확인(5절) |
+| 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | ✅ | 메일·텔레그램·SSE·딥링크 `/reservations/:id` 실스택 QA 통과(2026.12.05). 텔레그램은 쉬운 한국어 문장(예약금 `가승인 $100.00` · `부분 승인 ($200.00 중 $100.00)` 등, 연락처 마스킹, `예약 상세보기` 링크) |
+| 4 | 9인 이상 예약금 (PayPal) | 🔄 | 🔄 | 🔄 | 코드 완료. Fake 실스택 QA 통과, dev Sandbox 실카드 가승인·콘솔 50% 부분 승인(`WBJ-ETNSQ4`)·Webhook 수신 확인(2026.12.05). 직원용 예약금 표기: 가승인 / 부분 승인 / 승인 / 가승인 취소 / 승인 거절, 수동 환불 후 부분 환불 / 전액 환불. 남음: Sandbox [해제] Void·수동 환불 확인(5절) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | 🔄 | 🔄 | 3개 레포 첫 운영 배포 완료(2026.12.07, api #76 · booking #37 · console #48), 두 번째 릴리스 api #78 · console #50. api 호스트 스크립트·레거시 이관(CLI·콘솔 업로드) 작성 완료 — 남음: prod 서버 타이머 설치·R2 실업로드, 실제 CSV 이관, 운영 도메인 전환(Elfsight 교체) |
 | 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-24, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
@@ -53,14 +53,14 @@
 **최근 작업 (2026.12.16)**
 
 - ✅ 공휴일 항상 일요일 영업시간 (api 0.21.0 · console 0.24.0, 마이그레이션 `0025_branches_drop_holiday_sunday`, 2026.12.16): 지점별 "공휴일 일요일 영업시간 적용" 옵션 삭제 — 공휴일에는 전 지점이 일요일 영업시간을 따르고, 다르게 운영하는 날은 슬롯 관리 날짜 지정 오버라이드로 설정
-- ✅ 레거시 대기 보증금 Squarespace 결제 기록 (api 0.20.0 · console 0.23.0, api #159 · 릴리스 #160, console #126 · 릴리스 #127, dev·운영 반영 2026.12.16): 레거시 대기(`LEGACY_PENDING`) 고객이 이전 Squarespace 결제 링크로 보증금을 낸 경우 `ADMIN` 이 전환기 박스 `[Squarespace 결제 확인]` 으로 받은 금액을 기록 — 보증금 `환불 필요` 로 바뀌고 리마인더·자동 취소·시스템 알림 미결제에서 빠짐, 이후 `[Squarespace 환불처리]`·`[환불 완료 처리]`
-- ✅ 헤더 `시스템 알림` 보증금 미결제 (api 0.19.0 · console 0.21.0, api #157 · 릴리스 #158, dev·운영 반영 2026.12.16): 헤더 `이슈 알림` 을 `시스템 알림` 으로 이름 변경, 보증금 미결제 예약(레거시 대기·가승인 실패)을 항목으로 표시 — 고객이 아직 결제할 수 있으면 기한과 `미결제 시 자동 취소`, 아니면 `직원 연락 필요`. 클릭하면 예약 상세. 결제·취소·방문일이 지나면 자동으로 빠짐. 가입 승인 대기는 승인할 수 있는 `ADMIN` 에게만
+- ✅ 레거시 대기 예약금 Squarespace 결제 기록 (api 0.20.0 · console 0.23.0, api #159 · 릴리스 #160, console #126 · 릴리스 #127, dev·운영 반영 2026.12.16): 레거시 대기(`LEGACY_PENDING`) 고객이 이전 Squarespace 결제 링크로 예약금을 낸 경우 `ADMIN` 이 전환기 박스 `[Squarespace 결제 확인]` 으로 받은 금액을 기록 — 예약금 `환불 필요` 로 바뀌고 리마인더·자동 취소·시스템 알림 미결제에서 빠짐, 이후 `[Squarespace 환불처리]`·`[환불 완료 처리]`
+- ✅ 헤더 `시스템 알림` 예약금 미결제 (api 0.19.0 · console 0.21.0, api #157 · 릴리스 #158, dev·운영 반영 2026.12.16): 헤더 `이슈 알림` 을 `시스템 알림` 으로 이름 변경, 예약금 미결제 예약(레거시 대기·가승인 실패)을 항목으로 표시 — 고객이 아직 결제할 수 있으면 기한과 `미결제 시 자동 취소`, 아니면 `직원 연락 필요`. 클릭하면 예약 상세. 결제·취소·방문일이 지나면 자동으로 빠짐. 가입 승인 대기는 승인할 수 있는 `ADMIN` 에게만
 - ✅ 헤더 `예약 알림` 읽음 동기화 (api 0.18.0 · console 0.20.0, api #155 · 릴리스 #156, dev·운영 반영 2026.12.16): 예약을 열거나 `전체 읽음` 하면 `예약 알림` 배지가 줄고 그 항목이 읽음(흐리게, 점 없음)으로 표시 — 읽음 기준은 본인 예약 읽음 기록, 이미 읽은 예약도 새 변경이 생기면 다시 안 읽음. 패널을 여는 것만으로는 배지가 사라지지 않음. 20건 초과는 `20+`(탭 제목 `(20+)`)
-- ✅ 예약 삭제 (api 0.17.0 · console 0.19.0, api #153 · 릴리스 #154, dev·운영 반영 2026.12.16): `ADMIN` 이 상세 Danger Zone 의 `[예약 삭제]`(예약번호 입력 확인)로 테스트 예약 등을 영구 삭제 — 목록·캘린더·통계에서 빠짐. 가승인·저장 카드·받은 보증금이 남았거나 결제 진행 중이면 거부(먼저 취소·환불), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`
+- ✅ 예약 삭제 (api 0.17.0 · console 0.19.0, api #153 · 릴리스 #154, dev·운영 반영 2026.12.16): `ADMIN` 이 상세 Danger Zone 의 `[예약 삭제]`(예약번호 입력 확인)로 테스트 예약 등을 영구 삭제 — 목록·캘린더·통계에서 빠짐. 가승인·저장 카드·받은 예약금이 남았거나 결제 진행 중이면 거부(먼저 취소·환불), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`
 - ✅ 이메일 오타 추천 국가 코드 예외 (api 0.16.2 · booking 0.10.1, api #152 · 릴리스 #154, dev·운영 반영 2026.12.16): 마지막 라벨만 다르고 둘 다 2글자면 입력 쪽 라벨을 `Intl.DisplayNames` 국가 목록으로 확인 — 실제 국가 코드(`yahoo.com.hk`·`yahoo.com.sg`·`yahoo.co.uk`)는 제안 없음, 없는 코드(`yahoo.com.tq`)는 `yahoo.com.tw` 제안
 - ✅ 방문 전날 리마인더 대상 축소 (api 0.16.1, #150 · 릴리스 #151, dev·운영 반영 2026.12.16): 방문 전날에 잡거나 방문일을 내일로 바꾼 예약은 `VISIT_REMINDER` 를 보내지 않음(확정·변경 메일을 막 받았으므로) — 방문 2일 전 이전에 잡은 예약만 발송
 - ✅ 미열람 `NEW` 배지·`전체 읽음` (api 0.15.0 · console 0.17.0, dev·운영 반영 2026.12.16): 콘솔 예약 목록의 안 읽음 표시를 레거시 `N` 모양 `NEW` 배지(예약번호 오른쪽, 데스크톱·모바일)로 바꾸고, `[전체 읽음]` 버튼 + API `POST /admin/reservations/read-all`(본인 읽음만, 지점 범위)
-- ✅ 오픈 전 점검 수정 (api #144, api 0.14.0, 운영 반영 2026.12.16): 레거시(Squarespace) 보증금 예약의 재가승인 필요 변경 차단(`409 LEGACY_CHANGE_CONTACT_STORE`), 처리 중 실패한 웹훅의 재전송 재처리(PayPal·Stripe·Brevo), 만료 후 도착한 Stripe 홀드 즉시 해제, 재가승인 일시 오류 시 `FAILED` 대신 `CREATED` 유지 + 지연 승인 안전망에 `FAILED` 포함, PayPal·Stripe·Brevo 호출 15초 제한·outbox 작업별 점유 갱신, DB 오류의 고객 정보가 로그·경보·`last_error` 로 나가지 않게 함(S-23), 운영 부팅 가드(`PAYPAL_ENV=live`·Turnstile·Stripe 라이브 키·웹훅 비밀값, `PAYMENT_TEST_EMAILS` 는 경보만), PayPal 가승인 `PENDING` 은 확정하지 않음, `PAYMENT_TEST_DEPOSIT_USD` 정수만, 저장 카드 가승인이 제공사 오류로 무료 취소 기한까지 실패하면 재시도 중단·직원 경보, 관리자 라우트 지점 범위 재점검(S-24, 누락 없음)
+- ✅ 오픈 전 점검 수정 (api #144, api 0.14.0, 운영 반영 2026.12.16): 레거시(Squarespace) 예약금 예약의 재가승인 필요 변경 차단(`409 LEGACY_CHANGE_CONTACT_STORE`), 처리 중 실패한 웹훅의 재전송 재처리(PayPal·Stripe·Brevo), 만료 후 도착한 Stripe 홀드 즉시 해제, 재가승인 일시 오류 시 `FAILED` 대신 `CREATED` 유지 + 지연 승인 안전망에 `FAILED` 포함, PayPal·Stripe·Brevo 호출 15초 제한·outbox 작업별 점유 갱신, DB 오류의 고객 정보가 로그·경보·`last_error` 로 나가지 않게 함(S-23), 운영 부팅 가드(`PAYPAL_ENV=live`·Turnstile·Stripe 라이브 키·웹훅 비밀값, `PAYMENT_TEST_EMAILS` 는 경보만), PayPal 가승인 `PENDING` 은 확정하지 않음, `PAYMENT_TEST_DEPOSIT_USD` 정수만, 저장 카드 가승인이 제공사 오류로 무료 취소 기한까지 실패하면 재시도 중단·직원 경보, 관리자 라우트 지점 범위 재점검(S-24, 누락 없음)
 
 **최근 작업 (2026.12.08)**
 
@@ -68,15 +68,15 @@
 
 **최근 작업 (2026.12.16)**
 
-- ✅ 보증금 미결제 레거시 예약 `레거시 대기` (api 0.16.0 · console 0.18.0 · booking 0.10.0, dev·운영 반영 2026.12.16): 이관 CSV `deposit_status = pending` 인 9인 이상 확정 예약을 `N/A` 대신 `LEGACY_PENDING` 으로 — 기한 전이면 결제 링크 메일·전날 리마인더·예약 사이트 관리 화면 결제(5개 언어)·기한 미결제 자동 취소, 기한·방문일이 지났거나 이메일이 없으면 메일·자동 취소 없이 직원 연락. 재업로드로 기존 이관 건 보정. 콘솔 보증금 필터 6묶음(`N/A`·`대기`·`가승인`·`승인 거절`·`환불`·`매입`). 남음: 운영 CSV 재업로드
+- ✅ 예약금 미결제 레거시 예약 `레거시 대기` (api 0.16.0 · console 0.18.0 · booking 0.10.0, dev·운영 반영 2026.12.16): 이관 CSV `deposit_status = pending` 인 9인 이상 확정 예약을 `N/A` 대신 `LEGACY_PENDING` 으로 — 기한 전이면 결제 링크 메일·전날 리마인더·예약 사이트 관리 화면 결제(5개 언어)·기한 미결제 자동 취소, 기한·방문일이 지났거나 이메일이 없으면 메일·자동 취소 없이 직원 연락. 재업로드로 기존 이관 건 보정. 콘솔 예약금 필터 6묶음(`N/A`·`대기`·`가승인`·`승인 거절`·`환불`·`매입`). 남음: 운영 CSV 재업로드
 
 **최근 작업 (2026.12.07)**
 
 - ✅ booking Step 3·4 화면 개선 (booking #42 · #43 · #44 · #46 · #47 → `dev`, booking #49 → prod): Step 4 PayPal 로그인 버튼 제거(`fundingSource: 'card'`), 카드 폼이 펼쳐지면 국기 옆 `카드 발급 국가` 안내 표시(국가 기본값이 접속 IP로 잡히는 혼동 방지), 안내 뱃지·`남은 시간` 칸을 연한 호박색으로 변경, Step 3 제출 버튼은 Turnstile 토큰을 받은 뒤 활성화(대기 중 `보안 확인 중...`)·제출 중 전체 화면 로딩 안내, Step 4 카드 폼의 PayPal `Pay` 버튼을 숨기고 브랜드색 자체 결제 버튼으로 제출(`submitCardForm()`, 샌드박스에서 승인까지 확인), 결제 버튼 문구 `Place a $100 USD Hold`. PayPal 한국 판매자 계정은 한국 내 구매자(카드·계정) 결제가 정책상 막혀 있어 운영 `$2` 검증은 해외 카드로 해야 한다
 - ✅ 첫 운영 배포: 3개 레포 `dev` → `main` 릴리스(api #76 · booking #37 · console #48) — prod `/health` 정상
 - ✅ 자동 메일 편집·전날 리마인더 (api #77 · console #49 → `dev`, api #78 · console #50 → prod): 자동 메일 10종 콘솔 편집(`ADMIN`, DB 단일 소스 `mail_templates.system_code` — 초기 문구는 시드 JSON, 배포 시 없는 행만 자동 삽입), 방문 전날 10:00 KST 리마인더 `VISIT_REMINDER`(매시 잡 `send-visit-reminders`), 직원 템플릿 `지점 변경 문의`는 `seed.js` 로 dev·prod 각 1회 추가 완료(환경별 메일 템플릿 11개) — console 편집기(Jodit, 프리셋 블록·표 행/열·제목 배지, 표 행 `값 없으면 숨김` 토글 + `숨김` 표시, placeholder 겹침 수정)
-- ✅ 레거시 보증금 정정 (api #139 · console 0.13.0, 운영 릴리스 api #140, 2026.12.15): 이관 `confirm` 중 방문 예정 건은 `CAPTURED`(Squarespace 미환불), 재업로드로 기존 이관 건 정정, 직원이 Squarespace 환불 후 `deposit/legacy-refunded`(`ADMIN`)로 `REFUNDED` 기록. 보증금 `[재시도]` 버튼·`deposit/retry` 삭제 — 실패(`DEAD`) 작업은 원래 버튼(`보증금 환불`·새 `노쇼 위약금 승인`(`deposit/capture`)·`환불`)으로 다시 처리(PayPal·Stripe 공통, 취소·노쇼 예약 포함). 남음: 운영 CSV 재업로드
-- ✅ 콘솔 `방문완료` 표시 (api #141 · console #98, 운영 릴리스 api #142 · console #99, api 0.12.0 · console 0.14.0): 방문 시각 + 10분(노쇼 처리 시작과 같은 시각)이 지난 `CONFIRMED` 예약을 콘솔에 `방문완료` 로 표시 — DB 상태·배치·보증금 흐름은 그대로. 관리자 API `displayStatus`(`VISITED`) 와 `status` 필터 `VISITED`(필터 `CONFIRMED` 는 방문 전 확정만).
+- ✅ 레거시 예약금 정정 (api #139 · console 0.13.0, 운영 릴리스 api #140, 2026.12.15): 이관 `confirm` 중 방문 예정 건은 `CAPTURED`(Squarespace 미환불), 재업로드로 기존 이관 건 정정, 직원이 Squarespace 환불 후 `deposit/legacy-refunded`(`ADMIN`)로 `REFUNDED` 기록. 예약금 `[재시도]` 버튼·`deposit/retry` 삭제 — 실패(`DEAD`) 작업은 원래 버튼(`예약금 환불`·새 `노쇼 위약금 승인`(`deposit/capture`)·`환불`)으로 다시 처리(PayPal·Stripe 공통, 취소·노쇼 예약 포함). 남음: 운영 CSV 재업로드
+- ✅ 콘솔 `방문완료` 표시 (api #141 · console #98, 운영 릴리스 api #142 · console #99, api 0.12.0 · console 0.14.0): 방문 시각 + 10분(노쇼 처리 시작과 같은 시각)이 지난 `CONFIRMED` 예약을 콘솔에 `방문완료` 로 표시 — DB 상태·배치·예약금 흐름은 그대로. 관리자 API `displayStatus`(`VISITED`) 와 `status` 필터 `VISITED`(필터 `CONFIRMED` 는 방문 전 확정만).
 - ✅ 고객 조회·재발송 상태 제한 (api #141 · booking #94, 운영 릴리스 api #142 · booking #95, api 0.12.0 · booking 0.8.1): 같은 "방문 시각 + 10분" 규칙으로 재발송은 방문 전 확정만(없으면 `예약 정보가 없습니다`), 조회는 방문 전 확정·취소만, 결제 대기는 "약 10분 뒤 새 예약" 안내(`409 RESERVATION_PAYMENT_INCOMPLETE`).
 - 🔄 레거시 예약 이관 표시 (api 0.13.0, dev·운영 반영 2026.12.16): 모든 이관 예약의 비공개 메모 첫 줄 `[이관] 레거시 예약` — 신규 적재는 표시 줄 + 원문, 같은 CSV 재업로드는 표시가 없는 기존 예약에만 한 번 추가(콘솔 수정 메모 유지), 미리보기 `privateNoteMarkers`. 남음: 콘솔 미리보기 건수 표시, 운영 CSV 재업로드
 - ✅ 헤더 알림 숨김·전체 비우기 (api 0.13.0 · console 0.15.0, dev·운영 반영 2026.12.16): `예약 알림`·`이슈 알림` 팝오버의 항목별 숨김과 `전체 비우기` — 관리자 본인에게만 적용(원본 데이터 유지), 배지 수도 함께 줄고 새 알림은 다시 표시
@@ -84,23 +84,23 @@
 
 **최근 작업 (2026.12.06)**
 
-- ✅ 환불 수수료 표시·보증금 버튼 정리 (api `feat/refund-fee` · console `feat/deposit-actions-danger-zone`, `dev` 배포): api 환불 시 PayPal이 돌려준 수수료 저장(`refunded_fee`, 마이그레이션 `0010`)·통계 순정산액 반영, PayPal 승인·환불 `Prefer: return=representation` — console 보증금 해제·환불 버튼을 Danger Zone으로 이동(보증금 패널은 보기 전용), 환불 건에 반환 수수료·최종 부담 수수료·환불 후 정산액 표시
+- ✅ 환불 수수료 표시·예약금 버튼 정리 (api `feat/refund-fee` · console `feat/deposit-actions-danger-zone`, `dev` 배포): api 환불 시 PayPal이 돌려준 수수료 저장(`refunded_fee`, 마이그레이션 `0010`)·통계 순정산액 반영, PayPal 승인·환불 `Prefer: return=representation` — console 예약금 해제·환불 버튼을 Danger Zone으로 이동(예약금 패널은 보기 전용), 환불 건에 반환 수수료·최종 부담 수수료·환불 후 정산액 표시
 - ✅ 날짜·시각 표기 통일 (`dev` 배포): booking 모든 시각 12시간제 `6:30 PM`(언어 무관)·날짜 월 이름 `Wed, Dec 9`, 상단 시계 칩 "Current time Mon, Dec 7, 3:30 AM"(분 바뀌면 즉시 갱신), 지점 변경 안내 "예약 지점은 변경할 수 없습니다. 취소 후 새로 예약" — api 메일 `[[reservation_date]]` `Dec 3`(레거시 형식)·`[[reservation_time]]` `6:30 PM` — console 메일 템플릿 변수 버튼 영문 변수 이름 표시. 저장·API는 `YYYY-MM-DD`·`HH:mm` 그대로
 
 - ✅ booking UI 피드백 (`feat/kst-wording`, booking #35, `dev` 배포): 모든 화면 상단 "한국 표준시(서울) 기준 · 현재 HH:mm" 안내 + 시각 뒤 `KST` 제거, 단체 D-2 날짜 변경 불가 안내 간결화, 지점 변경(취소 후 재예약) 안내 일반·단체 공통 강조
 - ✅ 중복 의심 그룹 보기 (api #73 · console #46, `dev` 머지·배포): api `GET /admin/reservations/duplicate-groups`(이메일·전화번호로 이어지는 예약 묶음, 겹치는 값 표시) — console `중복 의심` 칩 기본 `그룹 보기`(그룹 카드·겹치는 값 강조, 클릭 시 상세) / `목록 보기` 전환
 - ✅ 메일 템플릿 설정 화면 개선 (api #72 · console #45, `dev` 머지): api 초안 미리보기 `POST /admin/mail-templates/preview`(샘플 고객·실제 지점, 발송·저장 없음) — console 템플릿 목록·편집기(수정·활성 토글·삭제 확인), 변수 그룹 삽입 버튼, 실시간 미리보기(빈 `sandbox` iframe), 대체 지점 변수 사용 시 `requiresAltBranch` 자동 체크
-- ✅ (api #70 · console #43, dev·prod 배포) api 콘솔 레거시 예약 CSV 업로드 `POST /admin/migration/reservations`(`preview`/`apply`, 슈퍼 관리자 전용, `me.isSuperAdmin`, CSV 메모리 전용·로그 미기록) + 10분 단위가 아닌 시각 정시 보정(`corrected`, CLI 공통) + 원화 보증금 실행일 기준 환율 USD 환산(`krwPerUsd`, 메모 기록, 환율 없는 적용 `400 LEGACY_KRW_RATE_REQUIRED`) + `pax` 전화번호 형식 행 인원 입력(`paxNeedsInput`/`paxOverrides`, `400 LEGACY_PAX_INPUT_REQUIRED`) — console 마이그레이션 메뉴(환율·인원 입력 포함)
+- ✅ (api #70 · console #43, dev·prod 배포) api 콘솔 레거시 예약 CSV 업로드 `POST /admin/migration/reservations`(`preview`/`apply`, 슈퍼 관리자 전용, `me.isSuperAdmin`, CSV 메모리 전용·로그 미기록) + 10분 단위가 아닌 시각 정시 보정(`corrected`, CLI 공통) + 원화 예약금 실행일 기준 환율 USD 환산(`krwPerUsd`, 메모 기록, 환율 없는 적용 `400 LEGACY_KRW_RATE_REQUIRED`) + `pax` 전화번호 형식 행 인원 입력(`paxNeedsInput`/`paxOverrides`, `400 LEGACY_PAX_INPUT_REQUIRED`) — console 마이그레이션 메뉴(환율·인원 입력 포함)
 - ✅ booking UI 언어 추가 ja·zh-Hans·zh-Hant (booking #34, dev·prod 배포)
 - ✅ 통계·이슈 알림 정리 (api #70 · console #43, dev·prod 배포): 예약율 제거, 국가별 상위 5개국 색상 통일·표 더보기, 천 단위 쉼표, 이슈 알림 `방문 임박` 제거
 - ✅ 감사 로그 범위 보강 (api #70, dev·prod 배포): 추가·수정·삭제 전부 기록 원칙, 레거시 이관 `apply` 실패 `FAILURE` 기록·성공 요약(`target_summary`), `RESERVATION_PURGE`(미결제 홀드 삭제 배치), `EMAIL_BOUNCE`(Brevo 반송 Webhook)
 - ✅ 슈퍼 관리자·상태 변경 정리 (api #70 · console #43, dev·prod 배포): api `admin_users.is_super_admin` 저장 플래그(마이그레이션 `0009`, 부트스트랩 자동 부여·콘솔 부여/회수·마지막 슈퍼 관리자 보호), 예약 상세 원본 알림 로그 슈퍼 관리자 전용(그 외 최근 메일·텔레그램 발송 시각만), 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN`, 슬롯 재검증, `[취소 복구]`), 본인 이름 변경 `PATCH /admin/auth/me`, 텔레그램 콘솔 링크 규칙(`consoleLinkLine`)·예약 연결 경보 링크 — console Danger Zone 상태 변경 확인 대화상자, 사용자 탭 `SUPER ADMIN` 부여, 계정 설정 `/account`, 좌측 사이드바 GNB
 - ✅ console UI 피드백 (console #43, dev·prod 배포): 공통 `Select`·상태 배지·다중 선택 필터(`전체 해제`·0개 선택 시 결과 없음), 목록 기본 필터, 새로고침·텔레그램 컬럼 제거, 캘린더 조회 전용(일간 오버라이드 수정·월간 `점유` 배지 제거)
-- ✅ api `feat/payment-test-deposit`: 운영 실카드 소액 검증용 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(목록 이메일 9인+ 보증금 `$2`, 노쇼 `$2`·D-2 50% `$1` 승인) — booking·console은 서버 금액을 그대로 표시해 변경 없음
-- ✅ api #94 · 릴리스 #95: 노쇼 마킹 구간을 방문일 D+1 23:59 KST까지로 단축, 정상 방문 보증금 자동 `Void`를 방문일 +2일 `00:00 KST` 이후 매시간 배치로 변경(날짜 연기 재가승인 판정도 `+2일` 기준) — console(`fix/no-show-window`: 노쇼 버튼·재승인 사전 경고·안내 문구)·booking #53(재가승인 사전 안내 판정·5개 언어 안내 문구)도 같은 기준으로 수정
+- ✅ api `feat/payment-test-deposit`: 운영 실카드 소액 검증용 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(목록 이메일 9인+ 예약금 `$2`, 노쇼 `$2`·D-2 50% `$1` 승인) — booking·console은 서버 금액을 그대로 표시해 변경 없음
+- ✅ api #94 · 릴리스 #95: 노쇼 마킹 구간을 방문일 D+1 23:59 KST까지로 단축, 정상 방문 예약금 자동 `Void`를 방문일 +2일 `00:00 KST` 이후 매시간 배치로 변경(날짜 연기 재가승인 판정도 `+2일` 기준) — console(`fix/no-show-window`: 노쇼 버튼·재승인 사전 경고·안내 문구)·booking #53(재가승인 사전 안내 판정·5개 언어 안내 문구)도 같은 기준으로 수정
 - ✅ 앱 버전 표기 (api #96 · 릴리스 #97, console #56 · 릴리스 #57): api `package.json` `version` 단일 관리 + `GET /health` 의 `version` 응답, console 로고 옆 `v<버전>` 표기(툴팁에 api 버전) — 두 저장소 `AGENTS.md` "앱 버전" 규칙 추가
 - ✅ 마스킹 카드 표시 + 저장 카드 삭제(2026.12.15, api 0.9.0·console 0.10.0): 카드 브랜드·끝 4자리만 보관해 콘솔에 표시, 정산이 끝난 Stripe 저장 카드는 배치가 삭제 — api #127 · console #85, 운영 반영 2026.12.15
-- ✅ 취소 메일 보증금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, api 0.9.1, 마이그레이션 `0019_cancel_mail_reason`): 취소 메일에서 보증금 문단을 빼고, 취소와 함께 하는 0% 해제도 결제사 성공 후 `DEPOSIT_VOIDED` 발송(고객·관리자 취소 공통). 이관 예약 취소 메일의 "가승인 $0 해제" 문구 해소, 가승인 실패 자동 취소 사유는 `[[cancel_reason]]` — 운영 반영 2026.12.15
+- ✅ 취소 메일 예약금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, api 0.9.1, 마이그레이션 `0019_cancel_mail_reason`): 취소 메일에서 예약금 문단을 빼고, 취소와 함께 하는 0% 해제도 결제사 성공 후 `DEPOSIT_VOIDED` 발송(고객·관리자 취소 공통). 이관 예약 취소 메일의 "가승인 $0 해제" 문구 해소, 가승인 실패 자동 취소 사유는 `[[cancel_reason]]` — 운영 반영 2026.12.15
 - ✅ 변경 알림 전·후 비교 + 완료 화면 관리 토큰(2026.12.15, api 0.10.0, `feat/change-diff-notice`, 마이그레이션 `0020_change_mail_summary`): `[변경]` 텔레그램은 바뀐 줄만 취소선(`<s>이전</s> → 새 값`)과 `변경 항목` 줄, 변경 메일은 `[[change_summary]]` 표; 예약 완료 응답에 메일 링크와 같은 `manageToken` — console 0.11.1 변수 칩(`change_summary`)·booking 0.7.0 완료 화면 `/r/:token` 연결과 함께 운영 반영 2026.12.15
 - ✅ 변경 메일 상세 표 헤더(2026.12.15, api 0.10.1, `feat/change-mail-details-header`, 마이그레이션 `0021_change_mail_details_header`·`0022_mail_drop_kst`): `BOOKING_MODIFIED` 예약 상세 표에 `Updated reservation` 헤더 행(`What changed` 와 같은 스타일), 고객 메일 `KST` 표기 제거, 텔레그램 수동 재발송 API 삭제(콘솔 0.12.0 과 함께 배포), 메일 발송 로그 요약을 모든 역할에 공개 — console 0.12.0 · booking 0.8.0 과 함께 운영 반영 2026.12.15
 - ✅ 텔레그램 지연·미도착 수정(2026.12.15, api 0.9.2): 운영 발송 실패 `fetch failed (ETIMEDOUT)` 의 원인은 텔레그램 서버까지의 연결 시간(약 250ms)이 Node 기본 연결 시도 제한(250ms)과 겹친 것. 제한을 2.5초로 늘리고 텔레그램 요청은 시도당 5초 제한, 연결 실패는 1회 즉시 재시도, Node 이미지 `node:22.24.0-alpine3.25` 고정 — 운영 반영 2026.12.15
@@ -109,7 +109,7 @@
 - 🔄 결제사 선택(2026.12.14, api·console·booking `feat/payment-providers`): PayPal·Stripe 를 콘솔에서 켜고 끄기(연동 확인 후, 이후 한 번에 한 곳만 켜짐) — 코드·테스트 완료, Stripe 운영 키·웹훅 설정 후 2026.12.14 운영에서 켬. 운영 실카드로 카드 저장·날짜 변경·자동 가승인·가승인 완료 메일·즉시 가승인·고객 취소 50% 부분 승인 확인. 남은 확인: 환불, Stripe 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인
 - ✅ 문서 점검에서 나온 코드 문제 수정(2026.12.14, api `fix/audit-findings`): 기본 슬롯 저장 시 날짜 오버라이드 보존, PayPal `422` 결제수단 거절 `CAPTURE_DECLINED` 기록, `prod` PayPal 키 필수, 메일 템플릿 HTML 허용 목록 정리, 1년 비식별화에 고객 수행 로그 포함
 - ✅ 문서 전면 점검(2026.12.14, api #98 · console #58 · booking #53): 세 저장소 문서를 현재 코드와 대조해 어긋난 내용 정리(api `docs/sync-with-code`, console `fix/no-show-window`, booking #53) — 만들지 않은 기능은 "구현 예정"으로 표시
-- ✅ 통계 탭 분리(api #99/#100 · console #59/#60/#61/#62): console 통계 메뉴를 `예약 보증금`(`/analytics/deposits`)·`해외 카드 결제`(`/analytics/card-payments`) 탭으로 나누고, 카드 결제 탭은 임시로 Apps Script 페이지를 `iframe` 으로 표시 — api `GET /admin/analytics/card-payments` 가 삽입 가능 여부를 확인하고 안 되면 콘솔이 500 공통 화면 표시(직접 구현 전 임시)
+- ✅ 통계 탭 분리(api #99/#100 · console #59/#60/#61/#62): console 통계 메뉴를 `예약금`(`/analytics/deposits`)·`해외 카드 결제`(`/analytics/card-payments`) 탭으로 나누고, 카드 결제 탭은 임시로 Apps Script 페이지를 `iframe` 으로 표시 — api `GET /admin/analytics/card-payments` 가 삽입 가능 여부를 확인하고 안 되면 콘솔이 500 공통 화면 표시(직접 구현 전 임시)
 - ✅ booking #29 (Step 2~4 공용 하단 선택 바 `SelectionBar`, 입력칸 검증 스타일, 고객 문구 `Charged`·`Released (not charged)`, Step 4 제목에서 PayPal 제거) · #30 (결제 시간 만료 → Step 2 슬롯 재확인·입력 정보 유지, 단계 이동 시 맨 위로 스크롤) — `dev` 머지·배포 완료
 - ✅ booking #31 (Step 4 위약금 동의 전 PayPal 버튼 비활성·클릭 시 안내, PayPal 카드 폼 z-index, 결제 완료 직후 깜빡임 수정, 공용 `CopyButton`·복사 토스트, Step 4·재가승인 화면 간소화, Step 1~3 가독성, 탭 잔여 수 제거, 홀드 재사용·이탈 해제 연동) — `dev` 머지·배포 완료
 - ✅ api #65 (결제 단계 재제출 시 같은 홀드 재사용 `resumePendingToken`, 이탈 해제 `POST /public/reservations/:code/release`, 30일 후 미결제 홀드 삭제 `purge-abandoned-holds`, 가승인 경합 가드) — `dev` 머지·배포 완료

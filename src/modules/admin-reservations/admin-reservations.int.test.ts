@@ -745,7 +745,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(mails).toEqual(['BOOKING_CONFIRMED', 'BOOKING_CANCELLED', 'BOOKING_CONFIRMED']);
     const restoreTg = jobs.filter((j) => j.jobType === 'TELEGRAM_SEND' && (j.payloadJson as { eventType: string }).eventType === 'BOOKING_RESTORED');
     expect(restoreTg.length).toBeGreaterThan(0);
-    expect((restoreTg[0]!.payloadJson as { text: string }).text).toContain('[취소 복구]');
+    expect((restoreTg[0]!.payloadJson as { text: string }).text).toContain('] 취소 복구');
   });
 
   it('keeps one upcoming reservation per guest on restore, phone edit and email correction', async () => {
@@ -861,7 +861,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     let tg = telegrams(jobs);
     expect(tg.map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
     expect(tg.every((j) => j.p.eventType === 'BOOKING_CONFIRMED')).toBe(true);
-    expect(tg[0]!.p.text).toContain('[신규]');
+    expect(tg[0]!.p.text).toContain('] 신규 예약');
     expect(tg[0]!.p.text).toContain(`${env.CONSOLE_ORIGIN.replace(/\/$/, '')}/reservations/${id}`);
 
     // Idempotent replay does not enqueue again
@@ -938,7 +938,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(paxChange.statusCode).toBe(200);
     jobs = await jobsFor(id);
     expect(emails(jobs)).toEqual(['BOOKING_CONFIRMED', 'BOOKING_MODIFIED', 'BOOKING_MODIFIED']);
-    tg = telegrams(jobs).filter((j) => j.p.text!.includes('[변경]'));
+    tg = telegrams(jobs).filter((j) => j.p.text!.includes('] 예약 변경'));
     expect(tg.map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
     expect(tg[0]!.p.text).toContain('- 변경 항목: 인원');
     expect(tg[0]!.p.text).toContain('- 인원: <s>4명</s> → 5명');
@@ -969,7 +969,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       chatId: '-100jongno',
       eventType: 'BOOKING_TRANSFERRED',
     });
-    expect(oldJobs[0]!.p.text).toContain('[취소]');
+    expect(oldJobs[0]!.p.text).toContain('] 예약 취소');
     expect(oldJobs[0]!.p.text).toContain('으로 이동');
     const newJobs = await jobsFor(newId);
     expect(emails(newJobs)).toEqual(['BOOKING_TRANSFERRED']);
@@ -977,10 +977,10 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(newTg).toHaveLength(2);
     const branchTg = newTg.find((j) => j.p.targetType === 'BRANCH')!;
     expect(branchTg.p.chatId).toBe('-100central');
-    expect(branchTg.p.text).toContain('[신규]');
+    expect(branchTg.p.text).toContain('] 신규 예약');
     expect(branchTg.p.text).toContain('에서 이동');
     const hqTg = newTg.find((j) => j.p.targetType === 'HQ')!;
-    expect(hqTg.p.text).toContain('[지점 이동]');
+    expect(hqTg.p.text).toContain('] 지점 이동');
     expect(hqTg.p.text).toContain(created.json().data.reservationCode);
     expect(hqTg.p.text).toContain(`/reservations/${newId}`);
 
@@ -995,7 +995,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     const cancelJobs = (await jobsFor(newId)).slice(3);
     expect(emails(cancelJobs)).toEqual(['BOOKING_CANCELLED']);
     expect(telegrams(cancelJobs).map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
-    expect(telegrams(cancelJobs)[0]!.p.text).toContain('[취소]');
+    expect(telegrams(cancelJobs)[0]!.p.text).toContain('] 예약 취소');
 
     // No-show -> [노쇼] to BRANCH + HQ, no customer mail
     const ns = await app.inject({
@@ -1018,6 +1018,6 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(emails(nsJobs)).toEqual([]);
     expect(telegrams(nsJobs).map((j) => j.p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
     expect(telegrams(nsJobs).every((j) => j.p.eventType === 'BOOKING_NO_SHOW')).toBe(true);
-    expect(telegrams(nsJobs)[0]!.p.text).toContain('[노쇼]');
+    expect(telegrams(nsJobs)[0]!.p.text).toContain('] 노쇼');
   }, 30_000); // many sequential requests; default 5s is tight under full-suite load
 });

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.37
-**최근작성일:** 2026.12.16 01:44:15
+**버전:** Draft 0.38
+**최근작성일:** 2026.12.17 01:09:32
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -13,7 +13,7 @@
 ## 1. 외부 심사 · 인증 연동
 
 - [x] **메일 로고 주소 (2026.12.14)** — api 서버 `.env` 의 `API_BASE_URL`(필수, `/api/v1` 포함 — dev `https://dev-api.…/api/v1`, prod `https://api.…/api/v1`, 콘솔·예약 사이트의 `VITE_API_BASE_URL` 과 같은 값). dev·prod 설정 완료.
-- [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 보증금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`, `setup_intent.succeeded` (Stripe 제한 키를 쓰면 `Customers`·`SetupIntents`·`PaymentIntents` Write, `Payment Methods` Read 권한 필요)) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증 — *(2026.12.15 기준: ①~④ 운영 완료 — 웹훅은 prod·dev 엔드포인트에 이벤트 등록, 운영 예약 사이트에 라이브 공개 키 반영 확인, 2026.12.14 운영에서 켜고 실카드로 카드 저장·날짜 변경·자동 가승인·가승인 완료 메일·즉시 가승인·고객 취소 50% 부분 승인 확인. ⑤ 테스트 모드 선검증 기록은 없음. 남은 확인: 환불, 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인 — [dev-checklist.md](dev-checklist.md) 5절)*
+- [ ] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 예약금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`, `setup_intent.succeeded` (Stripe 제한 키를 쓰면 `Customers`·`SetupIntents`·`PaymentIntents` Write, `Payment Methods` Read 권한 필요)) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증 — *(2026.12.15 기준: ①~④ 운영 완료 — 웹훅은 prod·dev 엔드포인트에 이벤트 등록, 운영 예약 사이트에 라이브 공개 키 반영 확인, 2026.12.14 운영에서 켜고 실카드로 카드 저장·날짜 변경·자동 가승인·가승인 완료 메일·즉시 가승인·고객 취소 50% 부분 승인 확인. ⑤ 테스트 모드 선검증 기록은 없음. 남은 확인: 환불, 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인 — [dev-checklist.md](dev-checklist.md) 5절)*
 - [x] **PayPal Business 계정 확인 및 앱 생성** *(2026.12.02 완료)*
   - 기존 실운영 비즈니스 계정 확인 (KYC 제한 없음, 기존 연동 앱 유지)
   - `웹사이트 기본 설정` → `PayPal 계정 선택사항(PayPal account optional)`: **켬(On)** 확인
@@ -128,16 +128,16 @@
 
 - [x] **예약 기간 · 마감 · 타겟 고객 정책 확정** *(2026.12.02 완료)*
   - 외국인(해외 고객) 전용 서비스 확정 (국내 고객은 캐치테이블·네이버예약 별도 운영 → 국내 카드 분기 제외)
-  - 최대 사전 예약 기간 `max_advance_days = 21`(3주) 확정 → PayPal 29일 만료 대비 8일 여유 확보 (보증금 예약 날짜 연기가 만료 범위를 넘을 때만 카드 재승인)
+  - 최대 사전 예약 기간 `max_advance_days = 21`(3주) 확정 → PayPal 29일 만료 대비 8일 여유 확보 (예약금 예약 날짜 연기가 만료 범위를 넘을 때만 카드 재승인)
   - 마감 기준 확정: 신규 예약 `booking_cutoff_hours = 6`(방문 6시간 전) / 고객 셀프 변경 `modify_cutoff_minutes = 30`(30분 전) / 고객 셀프 취소 `cancel_cutoff_minutes = 1`(1분 전)
   - 슬롯 단위 확정: **10분 단위 슬롯·기본 정원 1팀** (지점별 `slot_defaults`, `capacity` 기본 `1`)
 - [ ] **지점별 운영 규칙 최종 검수**
   - 지점별 `maxPax`, 브레이크타임, 프로모션 문구 최종 확인
 - [ ] **약관 · 개인정보처리방침 문구 확정 (영문 / 국문)**
-  - 최소 개인정보 수집 고지, 보관·파기 기간(방문 1년 후 비식별화), 지각 자동 취소 없음(매장이 방문 시각 10분 후 ~ D+1(KST) 구간에서만 노쇼 수동 마킹) 및 노쇼 보증금 청구 동의
+  - 최소 개인정보 수집 고지, 보관·파기 기간(방문 1년 후 비식별화), 지각 자동 취소 없음(매장이 방문 시각 10분 후 ~ D+1(KST) 구간에서만 노쇼 수동 마킹) 및 노쇼 예약금 청구 동의
 - [ ] **전환(컷오버) 및 레거시 종료 (Phase 5)**
   - 매장 직원 대상 신규 콘솔(`admin.`) 안내 및 Google/Kakao 가입 승인 테스트
-  - [ ] 오픈 전 직원 역할별 권한 브리핑 — 레거시 어드민은 서버에서 권한을 강제하지 않았으므로, 신규 콘솔에서 할 수 있는 일·없는 일을 역할별로 안내 (`VIEWER` 읽기 전용, `MANAGER` 할당 지점만, 보증금 환불 등 금전 처리·사용자 관리 제한)
+  - [ ] 오픈 전 직원 역할별 권한 브리핑 — 레거시 어드민은 서버에서 권한을 강제하지 않았으므로, 신규 콘솔에서 할 수 있는 일·없는 일을 역할별로 안내 (`VIEWER` 읽기 전용, `MANAGER` 할당 지점만, 예약금 환불 등 금전 처리·사용자 관리 제한)
   - [ ] 마이그레이션 드라이런 대조 리포트 확인 — Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 이관되지 않은 행(`Group Reservation` 행, 지점명 불일치 행 등) 출력 → 추가 이관 여부 운영자 판단 ([data-model.md](../architecture/data-model.md) 8.3절)
   - [ ] 마이그레이션 드라이런 `deposit_amount` 분포 확인 — 원화 의심 값(예: `>= 1000`) 수동 검토 후 정제
   - [ ] 예약 시트: `reservation` 시트 CSV를 내려받아 콘솔 **마이그레이션** 메뉴(슈퍼 관리자로 로그인 — `BOOTSTRAP_ADMIN_EMAIL` 계정은 로그인·배포 마이그레이션 시 자동 부여, 그 외는 콘솔 사용자 관리에서 부여)에서 업로드 → **미리보기** 리포트(거부 행·시각 보정 `corrected`·원화 의심) 확인 → **적재** → 같은 파일 재업로드 시 `inserted 0` 확인 → 내려받은 CSV는 PC에서 삭제(서버에는 남지 않음) ([reservation-api.md](../api/reservation-api.md) 8.6절)
@@ -145,10 +145,10 @@
   - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
   - [ ] *(오픈 전)* Cloudflare Turnstile 위젯 허용 호스트에서 `127.0.0.1` 제거 (로컬 UI 검토용으로 2026.12.06 추가, 운영·dev 위젯 공용) — `localhost`는 로컬 개발용으로 유지 여부를 함께 판단
-  - [ ] **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — `PAYMENT_TEST_EMAILS` 오버라이드로 보증금을 `$2`로 낮춰 본인 실제 카드로 진행한다(실제 청구 최대 `$2` + PayPal 수수료, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절). 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
+  - [ ] **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — `PAYMENT_TEST_EMAILS` 오버라이드로 예약금을 `$2`로 낮춰 본인 실제 카드로 진행한다(실제 청구 최대 `$2` + PayPal 수수료, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절). 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
     1. 준비: 서버 `<배포 경로>/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `PROD WARNING: payment test deposit override active for 1 email(s)` ERROR 와 알림 채널 텔레그램 `[시스템] 운영 서버에 결제 테스트 이메일…` 수신 확인(v0.14.0 부터 운영은 `PAYPAL_ENV=live`·`TURNSTILE_SECRET_KEY` 가 없으면 부팅하지 않고, `PAYMENT_TEST_DEPOSIT_USD` 는 정수만)
     2. 노쇼 100% 승인 (청구 $2): 그 이메일로 9인 예약 생성 → 4단계 결제 금액 `$2` 확인 → PayPal 승인 → 예약 확정·카드 홀드 $2 확인 → 방문 시각 10분 후 콘솔에서 노쇼 확정 → `$2` 승인(`승인` 표시)·`DEPOSIT_CAPTURED` 메일·웹훅 `PAYMENT.CAPTURE.COMPLETED` 수신 확인
-    3. D-2 취소 50% 부분 승인 → 환불 (청구 $1 후 환불): 같은 이메일로 방문 2일 전 날짜의 9인 예약 → 결제 → 콘솔 `[예약 취소 + 보증금 처리]` → `부분 승인 (50%)` → 카드에 $1 청구·`부분 승인 ($2.00 중 $1.00)` 표시·메일·웹훅 확인 → `[보증금 환불]` 100% → `전액 환불` 표시·환불 메일·카드 환불 확인
+    3. D-2 취소 50% 부분 승인 → 환불 (청구 $1 후 환불): 같은 이메일로 방문 2일 전 날짜의 9인 예약 → 결제 → 콘솔 `[예약 취소 + 예약금 처리]` → `부분 승인 (50%)` → 카드에 $1 청구·`부분 승인 ($2.00 중 $1.00)` 표시·메일·웹훅 확인 → `[예약금 환불]` 100% → `전액 환불` 표시·환불 메일·카드 환불 확인
     4. 결제 시간 초과 (비용 $0, 선택): 4단계에서 10분 카운트다운이 끝날 때까지 기다린 뒤 만료 화면 확인 → 카드에 홀드가 생기지 않았는지 확인
     5. 정리: 콘솔 활동 로그·PayPal 거래 내역·지점 정산액(`netAmountUsd`)이 서로 맞는지 확인하고, 테스트 예약은 취소/노쇼 상태로 남긴다(삭제하지 않음)
     6. **(필수, 고객 오픈 전)** `PAYMENT_TEST_EMAILS=`를 비우고 API 재시작 → 부팅 ERROR 로그·텔레그램 경보가 더는 나오지 않는지 확인 → 다른 이메일로 9인 예약 4단계까지 진행해 `$100`이 표시되는지 확인(결제하지 않고 이탈). 게스트 이메일은 검증되지 않으므로 값이 남아 있으면 그 이메일을 아는 누구나 `$2`로 예약할 수 있다.

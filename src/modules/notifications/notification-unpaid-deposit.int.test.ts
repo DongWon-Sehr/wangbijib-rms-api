@@ -82,11 +82,11 @@ describe('bell unpaidDeposits', () => {
     expect(got[`deposit:${legacyMailed.id}`]).toMatchObject({
       category: 'unpaidDeposits',
       reservationId: legacyMailed.id,
-      summary: '보증금 미결제 — WBJ-UD0001 (Guest1) · 기한 01/07 23:59 · 미결제 시 자동 취소',
+      summary: '예약금 미결제 — WBJ-UD0001 (Guest1) · 기한 01/07 23:59 · 미결제 시 자동 취소',
     });
-    expect(got[`deposit:${refused.id}`]!.summary).toBe('보증금 미결제 — WBJ-UD0002 (Guest2) · 기한 01/07 23:59 · 미결제 시 자동 취소');
+    expect(got[`deposit:${refused.id}`]!.summary).toBe('예약금 미결제 — WBJ-UD0002 (Guest2) · 기한 01/07 23:59 · 미결제 시 자동 취소');
     for (const r of [legacyManual, stopped, lateLegacy]) {
-      expect(got[`deposit:${r.id}`]!.summary).toBe(`보증금 미결제 — ${r.reservationCode} (${r.guestName}) · 직원 연락 필요`);
+      expect(got[`deposit:${r.id}`]!.summary).toBe(`예약금 미결제 — ${r.reservationCode} (${r.guestName}) · 직원 연락 필요`);
     }
     expect((await call(manager, 'GET', '/counts')).json().data.counts.unpaidDeposits).toBe(5);
 

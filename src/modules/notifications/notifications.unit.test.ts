@@ -47,7 +47,7 @@ describe('Stage 3 notification unit logic', () => {
 
   it('formats Telegram message with internalNotes but never privateNotes or manageUrl', () => {
     const text = formatReservationTelegramText({
-      tag: '[신규]',
+      title: '신규 예약',
       branchNameKo: '왕비집 종로점',
       reservationCode: 'WBJ-8K3P2M',
       reservedDate: '2026-12-25',
@@ -60,21 +60,21 @@ describe('Stage 3 notification unit logic', () => {
       internalNotes: 'VIP guest',
     });
     expect(text.split('\n').slice(0, 3)).toEqual([
-      '🟢 [신규] 종로점 예약알림',
+      '🟢 [종로점] 신규 예약',
       '- 예약번호: WBJ-8K3P2M',
       '- 방문일: 2026-12-25 (금) 7:00 PM',
     ]);
     expect(text).toContain('- 연락처: +1******1234');
     expect(text).toContain('- 관리자메모:\nVIP guest');
     expect(text).not.toContain('KST');
-    expect(text).not.toContain('보증금');
+    expect(text).not.toContain('예약금');
     expect(text).not.toContain('+14155551234');
     expect(text).not.toContain('/r/');
   });
 
   it('shows the deposit line only for group bookings, escapes HTML and renders the console link text', () => {
     const base = {
-      tag: '[변경]' as const,
+      title: '예약 변경' as const,
       branchNameKo: '왕비집 명동점',
       reservationCode: 'WBJ-AAAAAA',
       reservedDate: '2026-12-07',
@@ -85,7 +85,7 @@ describe('Stage 3 notification unit logic', () => {
       consoleUrl: 'https://console.example.com/reservations?a=1&b="2"',
     };
     const eight = formatReservationTelegramText({ ...base, pax: 8, depositStatus: 'NA' });
-    expect(eight).not.toContain('보증금');
+    expect(eight).not.toContain('예약금');
     expect(eight).toContain('- 방문일: 2026-12-07 (월) 6:30 PM');
     expect(eight).toContain('- 이름: Tom &lt;b&gt;&amp;&lt;/b&gt;');
     expect(eight).toContain('&lt;script&gt;x&lt;/script&gt;');
@@ -95,13 +95,14 @@ describe('Stage 3 notification unit logic', () => {
     );
 
     const nine = formatReservationTelegramText({ ...base, pax: 9, depositStatus: 'AUTHORIZED', depositAmountUsd: 100 });
-    expect(nine).toContain('- 보증금: 가승인 $100.00');
+    expect(nine).toContain('- 예약금: 가승인 $100.00');
     const dep = (depositStatus: string, capturedAmountUsd?: number) =>
       formatReservationTelegramText({ ...base, pax: 9, depositStatus, depositAmountUsd: 100, capturedAmountUsd });
-    expect(dep('CAPTURED', 50)).toContain('- 보증금: 부분 승인 ($100.00 중 $50.00)');
-    expect(dep('CAPTURED', 100)).toContain('- 보증금: 승인 $100.00');
-    for (const s of ['VOIDED', 'EXPIRED', 'TRANSFERRED']) expect(dep(s)).toContain('- 보증금: 가승인 취소');
-    expect(dep('CAPTURE_DECLINED')).toContain('- 보증금: 승인 거절');
+    expect(dep('CAPTURED', 50)).toContain('- 예약금: 부분 매입 ($100.00 중 $50.00)');
+    expect(dep('CAPTURED', 100)).toContain('- 예약금: 매입 $100.00');
+    for (const s of ['VOIDED', 'EXPIRED']) expect(dep(s)).toContain('- 예약금: 환불');
+    expect(dep('TRANSFERRED')).toContain('- 예약금: 가승인 취소');
+    expect(dep('CAPTURE_DECLINED')).toContain('- 예약금: 매입 거절');
 
     const noLink = formatReservationTelegramText({
       ...base,
