@@ -4,6 +4,7 @@ import type { Db } from '../../infra/db/client.js';
 import {
   branches,
   isStaffVisibleStatus,
+  outboxJobs,
   reservationPayments,
   reservations,
 } from '../../infra/db/schema/index.js';
@@ -952,6 +953,80 @@ export async function adminMarkLegacyRefunded(
       details: reason ?? 'Legacy Squarespace deposit refunded outside the system',
     });
     return { reservationId, paymentId: pay.id, refundAmountUsd: Number(amount), depositProcessing: 'COMPLETED' as const };
+  });
+}
+
+// POST /admin/reservations/:id/deposit/legacy-paid: a LEGACY_PENDING guest paid on the old Squarespace link instead.
+// Records it like an imported paid legacy deposit (CAPTURED, 환불 필요) so the reminder and auto-cancel stop; same
+// as legacy-refunded: no PG call, no guest mail or telegram.
+export async function adminMarkLegacyPaid(db: Db, principal: AdminPrincipal, reservationId: string, amountUsd: number, now: Date) {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(reservations).where(eq(reservations.id, reservationId)).limit(1).for('update');
+    if (!row) throw new NotFoundError('Reservation not found.');
+    assertBranchAccess(principal, row.branchId);
+    if (row.status !== 'CONFIRMED' || row.depositStatus !== 'LEGACY_PENDING') {
+      throw new DomainError(409, 'LEGACY_PAID_NOT_ALLOWED', 'Only a confirmed reservation awaiting a legacy deposit can be marked as paid.', {
+        status: row.status,
+        depositStatus: row.depositStatus,
+      });
+    }
+    // A checkout the guest opened on the new site (or a hold it placed) would take the deposit a second time.
+    const [active] = await tx
+      .select({ id: reservationPayments.id })
+      .from(reservationPayments)
+      .where(
+        and(
+          eq(reservationPayments.reservationId, reservationId),
+          sql`(${reservationPayments.status} IN ('AUTHORIZED','CARD_SAVED') OR (${reservationPayments.status} = 'CREATED' AND (${reservationPayments.pendingExpiresAt} IS NULL OR ${reservationPayments.pendingExpiresAt} > ${now.toISOString()}::timestamptz)))`,
+        ),
+      )
+      .limit(1);
+    if (active) {
+      throw new DomainError(409, 'LEGACY_PAID_CHECKOUT_ACTIVE', 'The guest has an open checkout or hold on the new site.', { paymentId: active.id });
+    }
+    const amount = amountUsd.toFixed(2);
+    // Same fields as the importer's paid legacy row (migrate-legacy-lib.ts).
+    const [pay] = await tx
+      .insert(reservationPayments)
+      .values({
+        reservationId,
+        provider: 'legacy_squarespace',
+        paymentKind: 'INITIAL',
+        status: 'CAPTURED',
+        authorizedAmount: amount,
+        capturedAmount: amount,
+        capturedAt: now,
+        penaltyRate: 0,
+      })
+      .returning({ id: reservationPayments.id });
+    await tx
+      .update(reservations)
+      .set({ depositStatus: 'CAPTURED', depositAmount: amount, version: row.version + 1, updatedAt: now })
+      .where(eq(reservations.id, reservationId));
+    // Payment-link mail or reminder not sent yet: drop it (no CANCELLED status; DONE + reason, never sent).
+    await tx
+      .update(outboxJobs)
+      .set({ status: 'DONE', lastError: 'Cancelled: legacy deposit paid on Squarespace', updatedAt: now })
+      .where(
+        and(
+          eq(outboxJobs.reservationId, reservationId),
+          eq(outboxJobs.status, 'PENDING'),
+          sql`(${outboxJobs.requestKey} = ${`legacy-deposit-pending:${reservationId}`} OR ${outboxJobs.requestKey} LIKE ${`legacy-deposit-reminder:${reservationId}:%`})`,
+        ),
+      );
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: 'PAYMENT_LEGACY_PAID',
+      targetType: 'PAYMENT',
+      targetId: pay!.id,
+      targetSummary: `${row.reservationCode} / $${amount} USD (legacy_squarespace)`,
+      changes: { depositStatus: { before: 'LEGACY_PENDING', after: 'CAPTURED' }, capturedAmount: Number(amount) },
+      details: 'Legacy deposit paid on the old Squarespace link',
+    });
+    return { reservationId, paymentId: pay!.id, capturedAmountUsd: Number(amount), depositStatus: 'CAPTURED' as const };
   });
 }
 

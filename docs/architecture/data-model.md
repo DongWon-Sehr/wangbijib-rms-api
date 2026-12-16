@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.52
-**최근작성일:** 2026.12.16 13:34:29
+**버전:** Draft 0.53
+**최근작성일:** 2026.12.16 16:38:29
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -799,6 +799,7 @@ WHERE branch_id = $1
 - **보증금 미결제 레거시 예약 (`LEGACY_PENDING`, v0.16.0):** 레거시 `deposit_status = pending` 은 고객이 Squarespace 보증금을 내지 않은 예약이다. 새 규칙으로 보증금이 필요한 인원(9인 이상, `calcDepositUsd(pax) > 0`)이고 예약 상태가 `CONFIRMED` 인 행은 `N/A`(보증금 불필요)로 두지 않고 `deposit_status = 'LEGACY_PENDING'`(콘솔 `레거시 대기`, 필터 `대기` 묶음), `deposit_amount = calcDepositUsd(pax)` 로 바꾼다. 신규 적재 행과 이미 이관된 행 모두 같은 규칙이며, 같은 CSV 재업로드(`preview` 후 `apply`)로 다음을 **모두** 만족하는 행만 고친다: ① CSV `deposit_status = pending`, ② 예약 `CONFIRMED` 이고 `deposit_status = 'NA'`, ③ `private_notes` 에 이관 표시 줄(같은 실행에서 표시 줄이 먼저 붙음), ④ 결제 건(`reservation_payments`)이 하나도 없음, ⑤ DB 의 현재 인원(콘솔 수정 포함)이 9인 이상. `deposit_status`·`deposit_amount`·`updated_at` 만 바꾸고 `version` 은 그대로이며, 바뀐 행은 더 이상 `NA` 가 아니라 다시 올려도 바뀌거나 메일이 다시 가지 않는다.
   - **결제 기한 전 + 이메일 있음:** 고객에게 `LEGACY_DEPOSIT_PENDING` 결제 링크 메일 1통(outbox `request_key = legacy-deposit-pending:<예약 ID>`, 텔레그램 없음). 고객은 관리 화면에서 `AUTH_FAILED` 와 같은 재결제 흐름(`DEPOSIT_RETRY`)으로 보증금을 낸 뒤 신규 예약과 같이 `AUTHORIZED`/`CARD_SAVED` 로 진행한다. 결제 기한(`depositRetryDeadline`, 방문 2일 전 00:00 KST) 전날 10:00 KST 부터 리마인더 1통, 기한까지 결제가 없으면 `hold-saved-cards` 가 자동 취소(`cancel_reason = 'DEPOSIT_UNPAID'`) — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절. 결과 `legacyDepositPending`(예약 ID·예약번호·지점·방문일·보증금·`existing`).
   - **결제 기한이 지남(방문 3일 이내) · 방문일이 지남 · 이메일 없음:** `LEGACY_PENDING` 으로만 표시하고 메일을 보내지 않는다. 자동 취소는 결제 링크 메일을 보낸 예약만 대상이라 이 행들은 취소되지 않고, 기한이 지나면 관리 화면에 결제 버튼 대신 매장 문의 안내가 나온다 — 직원이 전화로 처리한다. 결과 `legacyDepositManual`(사유 `PAST_VISIT`·`DEADLINE_PASSED`·`NO_EMAIL`).
+  - **이전 Squarespace 링크로 결제한 경우 (v0.20.0):** 고객이 새 사이트 대신 이전 결제 링크로 보증금을 냈으면 `ADMIN` 이 `POST /admin/reservations/:id/deposit/legacy-paid`(받은 금액 `amountUsd`)로 기록한다. 예약 `CONFIRMED`·`LEGACY_PENDING` 이고 미만료 `CREATED`·`AUTHORIZED`·`CARD_SAVED` 결제 건이 없을 때만, 한 트랜잭션에서 이관 적재와 같은 모양의 결제 건(`provider = 'legacy_squarespace'`, `payment_kind = 'INITIAL'`, `status = 'CAPTURED'`, `authorized_amount = captured_amount = amountUsd`, `captured_at = NOW()`, `penalty_rate = 0`, `currency = 'USD'`)을 넣고 예약 `deposit_status = 'CAPTURED'`·`deposit_amount = amountUsd`·`version + 1`. 아직 `PENDING` 인 결제 링크(`legacy-deposit-pending:<예약 ID>`)·리마인더(`legacy-deposit-reminder:<예약 ID>:<방문일>`) 메일 outbox 작업은 `DONE`(`last_error` 에 취소 사유)으로 닫아 발송하지 않는다. 이후 `LEGACY_PENDING` 이 아니므로 리마인더·자동 취소·시스템 알림 대상이 아니고, 위 `confirm` 이관 건과 같이 `legacy-refunded` 로 환불을 기록한다. 감사 로그 `PAYMENT_LEGACY_PAID`.
   - 8인 이하 `pending`, 취소(`cancel`) 예약의 `pending` 은 종전대로 `NA`. 메일 발송이 필요해 콘솔 업로드에서만 적용되고 CLI(`migrate-legacy.ts`)는 `NA` 로 적재한다(이후 콘솔 재업로드로 보정). 감사 로그 `LEGACY_RESERVATION_IMPORT` 에 `legacyDepositPending`·`legacyDepositManual` 건수와 ID.
 - **PG·배치·알림 제외:** 이관 결제 건은 PG 식별자(`order_id`·`authorization_id`·`capture_id`·`refund_id`)가 없고 `AUTHORIZED`·`CARD_SAVED`·`AUTH_FAILED`·`CREATED` 가 되지 않으므로 자동 해제·저장 카드 가승인·결제 대기 만료 배치와 PayPal·Stripe 웹훅 대상이 아니다. PG 환불(`deposit/refund`)은 `409 LEGACY_REFUND_MANUAL` 로 거부하고, `legacy-refunded` 는 PG 호출·고객 메일·텔레그램 없이 기록만 한다(환불 안내 메일은 직원이 `send-template` 으로 직접 발송).
 

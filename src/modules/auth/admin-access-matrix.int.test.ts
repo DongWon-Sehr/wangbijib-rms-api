@@ -100,6 +100,7 @@ const ROUTES: Record<string, RouteSpec> = {
     payload: () => ({ refundRate: 100, reason: 'matrix test' }),
   },
   'POST /api/v1/admin/reservations/{id}/deposit/legacy-refunded': { min: 'ADMIN', doc: '레거시 보증금 환불 기록', params: rid, payload: () => ({}) },
+  'POST /api/v1/admin/reservations/{id}/deposit/legacy-paid': { min: 'ADMIN', doc: '레거시 보증금 결제 기록', params: rid, payload: () => ({ amountUsd: 100 }) },
   'GET /api/v1/admin/branches': { min: 'VIEWER', doc: '지점 정책 (조회)' },
   'PATCH /api/v1/admin/branches/{id}': {
     min: 'MANAGER',
