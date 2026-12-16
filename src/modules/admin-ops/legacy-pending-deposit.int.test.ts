@@ -224,4 +224,69 @@ describe('legacy pending deposits', () => {
     const legacyRows = await h.db.select().from(reservations).where(and(inArray(reservations.id, [id(2), id(3)]), eq(reservations.status, 'CONFIRMED')));
     expect(legacyRows).toHaveLength(2); // NA rows untouched
   });
+
+  it('paid on the old Squarespace link: ADMIN records it, reminder and auto-cancel stop, refund flow applies', async () => {
+    h.clock.set(new Date().toISOString());
+    const base = {
+      branchId: BRANCH, slotTime: '18:00:00', pax: 10, guestName: 'Paid Old', guestPhone: '+14155550000', guestCountryCode: 'US',
+      status: 'CONFIRMED' as const, depositStatus: 'LEGACY_PENDING' as const, depositAmount: '100.00', privateNotes: LEGACY_PRIVATE_NOTE_MARKER,
+    };
+    const at = (ymd: string) => new Date(`${ymd}T18:00:00+09:00`);
+    await h.db.insert(reservations).values([
+      { ...base, id: id(20), reservationCode: 'WBJ-PAID20', reservedDate: day(70), reservedAt: at(day(70)), guestEmail: 'p20@example.com' },
+      { ...base, id: id(21), reservationCode: 'WBJ-PAID21', reservedDate: day(71), reservedAt: at(day(71)), guestEmail: 'p21@example.com' },
+    ]);
+    // Payment-link mail still queued: it must never go out once the deposit is recorded.
+    await h.db.insert(outboxJobs).values({ jobType: 'EMAIL_SEND', reservationId: id(20), payloadJson: {}, requestKey: `legacy-deposit-pending:${id(20)}`, nextAttemptAt: at(day(80)) });
+    // id(21): the guest has an open checkout on the new site.
+    await h.db.insert(reservationPayments).values({ reservationId: id(21), provider: 'paypal', authorizedAmount: '100.00', status: 'CREATED', pendingExpiresAt: new Date(Date.now() + 600_000) });
+
+    const managerCookie = await sessionCookie(h, await createAdmin(h, 'MANAGER', [BRANCH]));
+    const paid = (n: number, payload: unknown, cookie = superCookie) =>
+      h.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/reservations/${id(n)}/deposit/legacy-paid`,
+        headers: { cookie, origin: CONSOLE_ORIGIN, 'idempotency-key': randomUUID() },
+        payload: payload as Record<string, unknown>,
+      });
+    expect((await paid(20, { amountUsd: 120 }, managerCookie)).statusCode).toBe(403);
+    expect((await paid(20, { amountUsd: 0 })).statusCode).toBe(400);
+    expect((await paid(2, { amountUsd: 100 })).json().error.code).toBe('LEGACY_PAID_NOT_ALLOWED'); // NA
+    const busy = await paid(21, { amountUsd: 100 });
+    expect([busy.statusCode, busy.json().error.code]).toEqual([409, 'LEGACY_PAID_CHECKOUT_ACTIVE']);
+
+    const ok = await paid(20, { amountUsd: 120 });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().data).toMatchObject({ reservationId: id(20), capturedAmountUsd: 120, depositStatus: 'CAPTURED' });
+    expect(await res(20)).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CAPTURED', depositAmount: '120.00', version: 2 });
+    const [pay] = await h.db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, id(20)));
+    expect(pay).toMatchObject({ provider: 'legacy_squarespace', paymentKind: 'INITIAL', status: 'CAPTURED', authorizedAmount: '120.00', capturedAmount: '120.00', currency: 'USD', penaltyRate: 0 });
+    const [job] = await h.db.select().from(outboxJobs).where(eq(outboxJobs.requestKey, `legacy-deposit-pending:${id(20)}`));
+    expect(job).toMatchObject({ status: 'DONE', lastError: expect.stringContaining('Cancelled') });
+    const [log] = await h.db.select().from(activityLogs).where(eq(activityLogs.action, 'PAYMENT_LEGACY_PAID'));
+    expect(log).toMatchObject({ targetId: pay!.id, targetSummary: 'WBJ-PAID20 / $120.00 USD (legacy_squarespace)' });
+    expect(JSON.stringify(log)).not.toContain('p20@example.com');
+    expect((await paid(20, { amountUsd: 120 })).json().error.code).toBe('LEGACY_PAID_NOT_ALLOWED'); // already recorded
+
+    // No reminder (D-4 10:00) and no auto-cancel (D-2 00:00) any more; the bell drops it.
+    h.clock.set(new Date(`${day(66)}T10:00:00+09:00`).toISOString());
+    expect(await sendLegacyDepositRemindersJob(h.db, cfg)).toEqual({ sent: 0 });
+    h.clock.set(new Date(`${day(68)}T00:00:00+09:00`).toISOString());
+    await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
+    expect(await res(20)).toMatchObject({ status: 'CONFIRMED', depositStatus: 'CAPTURED' });
+    h.clock.set(new Date().toISOString());
+    const bell = (await h.app.inject({ method: 'GET', url: '/api/v1/admin/notifications/items?category=unpaidDeposits', headers: { cookie: superCookie } })).json().data.items as { id: string }[];
+    expect(bell.map((i) => i.id)).not.toContain(`deposit:${id(20)}`);
+    expect(bell.map((i) => i.id)).toContain(`deposit:${id(21)}`);
+
+    // From here it is an ordinary imported legacy deposit: 환불 완료 처리 works.
+    const refunded = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/reservations/${id(20)}/deposit/legacy-refunded`,
+      headers: { cookie: superCookie, origin: CONSOLE_ORIGIN, 'idempotency-key': randomUUID() },
+      payload: {},
+    });
+    expect(refunded.json().data).toMatchObject({ paymentId: pay!.id, refundAmountUsd: 120 });
+    expect((await res(20)).depositStatus).toBe('REFUNDED');
+  });
 });
