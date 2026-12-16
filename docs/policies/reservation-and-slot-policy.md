@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.24  
-**최근작성일:** 2026.12.16 17:00:37  
+**버전:** Draft 0.25  
+**최근작성일:** 2026.12.17 01:09:32
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -28,23 +28,23 @@
 
 | 상태 (`status`) | 의미 | 슬롯 점유 | 불변 조건 및 비고 |
 |---|---|---|---|
-| `PENDING_PAYMENT` | 9인 이상 단체 예약 생성 후 PayPal 보증금 가승인 대기 | 유효 TTL 내 점유 (`pending_expires_at > NOW()`) | `pending_expires_at IS NOT NULL` 필수 (생성 시각 + 10분) |
+| `PENDING_PAYMENT` | 9인 이상 단체 예약 생성 후 PayPal 예약금 가승인 대기 | 유효 TTL 내 점유 (`pending_expires_at > NOW()`) | `pending_expires_at IS NOT NULL` 필수 (생성 시각 + 10분) |
 | `CONFIRMED` | 예약 확정 (1~8인 즉시 확정, 9인 이상 가승인 완료) | 점유 | `pending_expires_at IS NULL`. **정상 방문 시에도 `CONFIRMED` 유지** |
-| `NO_SHOW` | 미방문(노쇼) 확정 | 미점유(과거 집계 대상) | 매장이 수동으로만 마킹. 9인 이상은 보증금 승인(`Capture`) 연계 가능 |
+| `NO_SHOW` | 미방문(노쇼) 확정 | 미점유(과거 집계 대상) | 매장이 수동으로만 마킹. 9인 이상은 예약금 승인(`Capture`) 연계 가능 |
 | `CANCELLED` | 고객 셀프 취소, 관리자 취소 또는 관리자 지점 이동(`cancel_reason = 'BRANCH_TRANSFER'`)의 원래 예약 | 미점유 | 확정 이후 취소된 건만 해당 (`EXPIRED`와 분리). 지점 이동 원래 예약은 취소율에서 제외(7.2절) |
 | `EXPIRED` | 9인 이상 결제 대기 10분 TTL 만료 또는 고객 이탈 해제 | 미점유 | 미결제 만료 전용 상태. 취소율(`cancelRate`) 모수에서 제외. 가승인 이력이 없으면 30일 후 삭제(2.4절) |
 
 > **직원 콘솔 노출 범위 (확정된 예약만):**
 > - 직원 콘솔은 한 번이라도 `CONFIRMED` 가 된 예약(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 보여 준다. 결제 대기 임시 점유(`PENDING_PAYMENT`)와 결제 미완료·카드 실패·이탈로 끝난 예약(`EXPIRED`)은 예약 목록·검색·캘린더·상세·알림(Bell)·반송 메일 목록에 나타나지 않고, DB와 시스템 로그(감사 로그·결제 이력·Webhook 로그)에만 남는다. 상세·수정·상태 변경·지점 이동·읽음 API는 해당 ID에 `404 NOT_FOUND` 를 반환한다([reservation-api.md](../api/reservation-api.md) 6장).
-> - 예약 상태 `EXPIRED` 는 "확정된 적 없음"을 뜻하며 보증금 상태 `deposit_status = 'EXPIRED'`(가승인 만료)와 다르다.
+> - 예약 상태 `EXPIRED` 는 "확정된 적 없음"을 뜻하며 예약금 상태 `deposit_status = 'EXPIRED'`(가승인 만료)와 다르다.
 > - 만료 직후 행은 삭제하지 않는다(결제 로그·Webhook 지연 승인 안전망이 이 행을 참조). 가승인이 한 번도 성사되지 않은 `EXPIRED` 행만 30일 후 정리 배치가 삭제한다(2.4절). 따라서 잔여 정원(콘솔 일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택)은 미만료 결제 대기 건을 계속 차감하며, 캘린더 집계의 `bookedTeams`(월간 `점유` 배지, 주간 슬롯 헤더)는 확정 예약만 센다.
 
 > **방문 여부(`VISITED`) 미도입 원칙 (Implicit Visited):**
 > - 매장 현장의 반복적인 체크인 마킹 부담을 없애기 위해 **정상 방문한 예약은 별도 상태를 변경하지 않고 `CONFIRMED`를 유지** 한다.
-> - 보증금(`AUTHORIZED`)을 보유한 예약이 정상 방문한 경우(추후 인원을 8인 이하로 축소한 예약 포함)에도 예약 상태는 `CONFIRMED`를 유지한다. 노쇼가 처리되지 않으면 기본적으로 방문일 +2일(`00:00 KST` 이후 매시간 실행) 자동 릴리즈 배치가 활성 가승인을 전액 `Void`해 `deposit_status = 'VOIDED'`로 전환하며, 고객 요청 시 직원이 콘솔 `[보증금 해제(Void)]`(`POST /admin/reservations/:id/deposit/void`)로 즉시 해제할 수도 있다.
+> - 예약금(`AUTHORIZED`)을 보유한 예약이 정상 방문한 경우(추후 인원을 8인 이하로 축소한 예약 포함)에도 예약 상태는 `CONFIRMED`를 유지한다. 노쇼가 처리되지 않으면 기본적으로 방문일 +2일(`00:00 KST` 이후 매시간 실행) 자동 릴리즈 배치가 활성 가승인을 전액 `Void`해 `deposit_status = 'VOIDED'`로 전환하며, 고객 요청 시 직원이 콘솔 `[예약금 해제(Void)]`(`POST /admin/reservations/:id/deposit/void`)로 즉시 해제할 수도 있다.
 > - **노쇼가 발생한 예약만 관리자가 수동으로 `NO_SHOW` 마킹** 한다.
 > - 방문 시각이 경과한(`reserved_at <= NOW()`) `CONFIRMED` 예약은 통계 산출 및 개인정보 보존 관점에서 **방문 완료로 간주(Implicit Visited)** 한다.
-> - **콘솔 표시 `방문완료` (v0.12.0, 표시 전용):** 방문 시각 + 10분(노쇼 처리 가능 시작 시각과 같음, `VISIT_DONE_AFTER_MS`)이 지난 `CONFIRMED` 예약은 콘솔에 `방문완료` 로 표시하고 상태 필터에서도 따로 고른다(관리자 API `displayStatus = 'VISITED'`, `status` 필터 `VISITED`; 필터 `CONFIRMED` 는 방문 전 확정만). DB 상태는 `CONFIRMED` 그대로라 배치·마이그레이션이 없고, 노쇼 확정·취소·보증금 처리도 지금과 같다(처리하면 `NO_SHOW`·`CANCELLED` 로 표시).
+> - **콘솔 표시 `방문완료` (v0.12.0, 표시 전용):** 방문 시각 + 10분(노쇼 처리 가능 시작 시각과 같음, `VISIT_DONE_AFTER_MS`)이 지난 `CONFIRMED` 예약은 콘솔에 `방문완료` 로 표시하고 상태 필터에서도 따로 고른다(관리자 API `displayStatus = 'VISITED'`, `status` 필터 `VISITED`; 필터 `CONFIRMED` 는 방문 전 확정만). DB 상태는 `CONFIRMED` 그대로라 배치·마이그레이션이 없고, 노쇼 확정·취소·예약금 처리도 지금과 같다(처리하면 `NO_SHOW`·`CANCELLED` 로 표시).
 
 ### 2.2 허용 / 금지 상태 전이 매트릭스
 
@@ -53,9 +53,9 @@
 | From \ To | `PENDING_PAYMENT` | `CONFIRMED` | `NO_SHOW` | `CANCELLED` | `EXPIRED` |
 |---|:---:|:---:|:---:|:---:|:---:|
 | **`PENDING_PAYMENT`** | - | **허용** <br>(10분 내 PayPal `authorize` 성공) | 금지 | 금지<br>*(미결제 이탈은 `EXPIRED` 사용)* | **허용** <br>(10분 TTL 경과 배치·만료 감지 또는 고객 이탈 해제 `POST /public/reservations/:code/release`) |
-| **`CONFIRMED`** | 금지 | - | **허용** <br>(관리자 수동 마킹, **서버 강제:** `reserved_at + 10분 <= NOW()` 이고 `today_kst <= reserved_date + 1일`인 경우만 — 위반 시 `409 NO_SHOW_WINDOW_INVALID`) | **허용** <br>(고객 셀프 취소 또는 관리자 취소 — 보증금 `AUTHORIZED` 보유 시 단일 활성 가승인에 KST D-Day 4단계 위약금: D-3 이전 `Void` / D-2 `50% Partial Capture` / D-1·당일 `100% Full Capture`, 관리자는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로 `VOID`/`CAPTURE_50`/`CAPTURE_100` 명시 선택. `NO_SHOW` 전환은 항상 `CAPTURE_100`) | 금지 |
+| **`CONFIRMED`** | 금지 | - | **허용** <br>(관리자 수동 마킹, **서버 강제:** `reserved_at + 10분 <= NOW()` 이고 `today_kst <= reserved_date + 1일`인 경우만 — 위반 시 `409 NO_SHOW_WINDOW_INVALID`) | **허용** <br>(고객 셀프 취소 또는 관리자 취소 — 예약금 `AUTHORIZED` 보유 시 단일 활성 가승인에 KST D-Day 4단계 위약금: D-3 이전 `Void` / D-2 `50% Partial Capture` / D-1·당일 `100% Full Capture`, 관리자는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로 `VOID`/`CAPTURE_50`/`CAPTURE_100` 명시 선택. `NO_SHOW` 전환은 항상 `CAPTURE_100`) | 금지 |
 | **`NO_SHOW`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 노쇼 복구 시, 사유 필수·감사 로그 기록) | - | 금지 | 금지 |
-| **`CANCELLED`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 취소 복구 시, 사유 필수·감사 로그 기록. 지점 이동으로 취소된 예약은 `409 CONFLICT`(`TRANSFERRED`). 신규 관리자 예약처럼 슬롯 재검증 — 지난 슬롯 `400`, 휴무 `409 BRANCH_CLOSED`, 영업시간 외·브레이크타임·없는 시각·정원 초과 `409 SLOT_FULL`, 오버부킹 옵션 없음. `cancelled_at`·`cancel_reason` 초기화, 취소 시 정리된 보증금은 재가승인하지 않음. 고객 `BOOKING_CONFIRMED` 메일 + 텔레그램 `[취소 복구]`) | 금지 | - | 금지 |
+| **`CANCELLED`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 취소 복구 시, 사유 필수·감사 로그 기록. 지점 이동으로 취소된 예약은 `409 CONFLICT`(`TRANSFERRED`). 신규 관리자 예약처럼 슬롯 재검증 — 지난 슬롯 `400`, 휴무 `409 BRANCH_CLOSED`, 영업시간 외·브레이크타임·없는 시각·정원 초과 `409 SLOT_FULL`, 오버부킹 옵션 없음. `cancelled_at`·`cancel_reason` 초기화, 취소 시 정리된 예약금은 재가승인하지 않음. 고객 `BOOKING_CONFIRMED` 메일 + 텔레그램 `[취소 복구]`) | 금지 | - | 금지 |
 | **`EXPIRED`** | 금지 | 금지<br>*(종료 상태 — 재예약 필요)* | 금지 | 금지 | - |
 
 ### 2.3 10분 TTL 만료(`EXPIRED`) 처리 규칙
@@ -82,17 +82,17 @@
 | 정책 항목 | 설정 컬럼 (지점별 기본값) | 기준 값 | 적용 대상 및 상세 규칙 |
 |---|---|---|---|
 | **신규 예약 마감** | `branches.booking_cutoff_hours` | **6시간 전** | 현재 시각(KST) 기준 `NOW() <= reserved_at - INTERVAL '6 hours'`인 슬롯만 신규 예약 가능. 고객이 날짜/시간을 변경할 때 **새로 선택하는 대상 슬롯(`new_reserved_at`)에도 동일 적용** (`NOW() + 6 hours` 이후만 가능, **마감 우회 방지** ) |
-| **고객 셀프 변경 마감** | `branches.modify_cutoff_minutes` | **30분 전** | 고객이 기존 예약을 셀프 변경(요청사항·인원 증감·일시)할 수 있는 한계는 **기존 `reserved_at` 30분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '30 minutes'`). 보증금 구간 상승 증원은 증원 재가승인(교체 — 새 인원 기준 보증금 전액 가승인 후 기존 가승인 해제)으로 셀프 가능, 인원 축소는 원래 가승인을 유지한 채 D-2 이후에도 허용. 단, 보증금(`AUTHORIZED`) 예약의 D-2 이후 **날짜 변경(연기)** 은 아래 우회 차단 규칙 적용 |
-| **고객 셀프 취소 마감** | `branches.cancel_cutoff_minutes` | **1분 전** | 고객이 기존 예약을 셀프 취소할 수 있는 한계는 **기존 `reserved_at` 1분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '1 minute'`). 보증금(`AUTHORIZED`) 예약 취소 시 KST 달력 일수(`daysUntilVisit = reserved_date_kst - today_kst`) 기준 원래 총 가승인액에 4단계 위약금 정책(D-3 이전 0% `Void` / D-2 50% `Partial Capture` / D-1·당일 100% `Full Capture`) 적용 |
+| **고객 셀프 변경 마감** | `branches.modify_cutoff_minutes` | **30분 전** | 고객이 기존 예약을 셀프 변경(요청사항·인원 증감·일시)할 수 있는 한계는 **기존 `reserved_at` 30분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '30 minutes'`). 예약금 구간 상승 증원은 증원 재가승인(교체 — 새 인원 기준 예약금 전액 가승인 후 기존 가승인 해제)으로 셀프 가능, 인원 축소는 원래 가승인을 유지한 채 D-2 이후에도 허용. 단, 예약금(`AUTHORIZED`) 예약의 D-2 이후 **날짜 변경(연기)** 은 아래 우회 차단 규칙 적용 |
+| **고객 셀프 취소 마감** | `branches.cancel_cutoff_minutes` | **1분 전** | 고객이 기존 예약을 셀프 취소할 수 있는 한계는 **기존 `reserved_at` 1분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '1 minute'`). 예약금(`AUTHORIZED`) 예약 취소 시 KST 달력 일수(`daysUntilVisit = reserved_date_kst - today_kst`) 기준 원래 총 가승인액에 4단계 위약금 정책(D-3 이전 0% `Void` / D-2 50% `Partial Capture` / D-1·당일 100% `Full Capture`) 적용 |
 | **최대 사전 예약 일수** | `branches.max_advance_days` | **21일 (3주)** | 전 인원(1~79인) 통일. KST 오늘 자정 기준 `reserved_date <= today_kst + 21 days` (`CHECK 1..26` — 승인일 기준 29일 만료 안에 방문일+D+1 노쇼 승인 구간이 들어가도록 상한 26일) |
-| **보증금 예약 위약금 구간 날짜 연기 차단** | 정책 규칙 (`daysUntilVisit <= 2`, KST) | **D-2 00:00 KST 이후** | 보증금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간에 진입하면 **고객 셀프 날짜 변경(연기)을 차단** (`409 MODIFY_RESTRICTED_PENALTY_WINDOW`). 인원 축소는 보증금 감액·자동 `Void` 없이 원래 가승인이 그대로 유지되어 우회가 불가능하므로 D-2 이후에도 변경 마감(30분 전)까지 허용되며, 동일 날짜 내 시간 변경(새 슬롯 6시간 전 충족 시)·요청사항(`notes`) 수정·인원 증가(구간 상승 시 증원 재가승인(교체))도 허용. 날짜 연기는 매장 직접 문의(`wangbijib@gmail.com`) 안내 *(D-3 이전 `daysUntilVisit >= 3`에는 날짜 변경 허용)* |
-| **보증금 예약 날짜 연기 재가승인 기준** | 활성 `reservation_payments.expires_at` | **(새 방문일 + 2일) 04:00 KST <= 활성 홀드 만료** | D-3 이전(`daysUntilVisit >= 3`) 보증금(`AUTHORIZED`) 보유 예약의 날짜 연기는 `(new reserved_date + 2일) 04:00 KST <= expires_at`(매시간 자동 `Void` 배치 여유 4시간 포함 — 노쇼 처리 D+0~D+1와 D+2 자동 `Void`가 만료 전에 끝남)이면 그대로 반영하고, 초과하면 고객 셀프 변경은 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 재가승인(교체) 후 반영(인원 축소 시 감액 없음), 관리자 변경은 `409 REAUTHORIZATION_REQUIRED`. 새 가승인은 29일 만료 기간을 새로 시작한다 |
-| **지각 / 노쇼 기준** | 운영 약관 기준 | **10분 지각** | 예약 시각으로부터 **10분 이상 미도착** 시 매장 현장 판단으로 `NO_SHOW` 마킹(및 보증금 원래 총 가승인액 100% `Full Capture`) 가능. 마킹 가능 구간은 **방문 시각 +10분 ~ 방문일 D+1 23:59 KST** 로 서버가 강제하며(`409 NO_SHOW_WINDOW_INVALID`), D+2 `00:00 KST` 이후 매시간 실행되는 자동 `Void` 배치와 겹치지 않는다 |
+| **예약금 예약 위약금 구간 날짜 연기 차단** | 정책 규칙 (`daysUntilVisit <= 2`, KST) | **D-2 00:00 KST 이후** | 예약금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간에 진입하면 **고객 셀프 날짜 변경(연기)을 차단** (`409 MODIFY_RESTRICTED_PENALTY_WINDOW`). 인원 축소는 예약금 감액·자동 `Void` 없이 원래 가승인이 그대로 유지되어 우회가 불가능하므로 D-2 이후에도 변경 마감(30분 전)까지 허용되며, 동일 날짜 내 시간 변경(새 슬롯 6시간 전 충족 시)·요청사항(`notes`) 수정·인원 증가(구간 상승 시 증원 재가승인(교체))도 허용. 날짜 연기는 매장 직접 문의(`wangbijib@gmail.com`) 안내 *(D-3 이전 `daysUntilVisit >= 3`에는 날짜 변경 허용)* |
+| **예약금 예약 날짜 연기 재가승인 기준** | 활성 `reservation_payments.expires_at` | **(새 방문일 + 2일) 04:00 KST <= 활성 홀드 만료** | D-3 이전(`daysUntilVisit >= 3`) 예약금(`AUTHORIZED`) 보유 예약의 날짜 연기는 `(new reserved_date + 2일) 04:00 KST <= expires_at`(매시간 자동 `Void` 배치 여유 4시간 포함 — 노쇼 처리 D+0~D+1와 D+2 자동 `Void`가 만료 전에 끝남)이면 그대로 반영하고, 초과하면 고객 셀프 변경은 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 재가승인(교체) 후 반영(인원 축소 시 감액 없음), 관리자 변경은 `409 REAUTHORIZATION_REQUIRED`. 새 가승인은 29일 만료 기간을 새로 시작한다 |
+| **지각 / 노쇼 기준** | 운영 약관 기준 | **10분 지각** | 예약 시각으로부터 **10분 이상 미도착** 시 매장 현장 판단으로 `NO_SHOW` 마킹(및 예약금 원래 총 가승인액 100% `Full Capture`) 가능. 마킹 가능 구간은 **방문 시각 +10분 ~ 방문일 D+1 23:59 KST** 로 서버가 강제하며(`409 NO_SHOW_WINDOW_INVALID`), D+2 `00:00 KST` 이후 매시간 실행되는 자동 `Void` 배치와 겹치지 않는다 |
 
 > **마감 기준 및 우회 방지 예시 (18:00 예약 기준):**
 > - **변경 마감(`17:30`까지) / 취소 마감(`17:59`까지):** 18:00 예약 고객은 **17:30(방문 30분 전)** 까지 셀프 변경이 가능하고, **17:59(방문 1분 전)** 까지 셀프 취소가 가능하다.
-> - **17:30 접속 시:** 요청사항(`notes`) 수정, 인원 축소(보증금 예약도 원래 가승인을 유지한 채 변경 가능), 인원 증가(구간 상승 시 증원 재가승인(교체)) 등은 가능하지만(보증금 예약의 D-2 이후 날짜 연기는 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`로 차단), 당일 19:00 슬롯으로 시간을 변경하는 것은 새로 선택하는 대상 슬롯의 신규 예약 마감(`6시간 전`) 규칙을 위반하므로 `409 CUTOFF_EXCEEDED`로 차단한다.
-> - **17:40 접속 시:** 변경 마감(`17:30`)이 경과하여 모든 셀프 변경은 불가(`409 CUTOFF_EXCEEDED`)하지만, 취소 마감(`17:59`) 이전이므로 셀프 취소는 가능하다(보증금 예약 당일 취소 시 원래 총 가승인액 기준 위약금 100% `Full Capture` 적용).
+> - **17:30 접속 시:** 요청사항(`notes`) 수정, 인원 축소(예약금 예약도 원래 가승인을 유지한 채 변경 가능), 인원 증가(구간 상승 시 증원 재가승인(교체)) 등은 가능하지만(예약금 예약의 D-2 이후 날짜 연기는 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`로 차단), 당일 19:00 슬롯으로 시간을 변경하는 것은 새로 선택하는 대상 슬롯의 신규 예약 마감(`6시간 전`) 규칙을 위반하므로 `409 CUTOFF_EXCEEDED`로 차단한다.
+> - **17:40 접속 시:** 변경 마감(`17:30`)이 경과하여 모든 셀프 변경은 불가(`409 CUTOFF_EXCEEDED`)하지만, 취소 마감(`17:59`) 이전이므로 셀프 취소는 가능하다(예약금 예약 당일 취소 시 원래 총 가승인액 기준 위약금 100% `Full Capture` 적용).
 
 ### 3.2 인원 상한 정책
 
@@ -165,7 +165,7 @@
 
 1. **자동 취소 금지:** 이미 `CONFIRMED` 또는 유효 `PENDING_PAYMENT` 예약이 존재하는 슬롯을 `0`(임시 마감)으로 변경하더라도 **기존 예약은 절대 자동 취소하지 않는다.**
 2. **신규 접수만 차단:** 잔여 정원은 `MAX(0, effective_capacity - active_count)`로 계산한다. `active_count > effective_capacity` 상태(초과 점유)가 되더라도 추가 예약만 `FULL`/`CLOSED`로 차단된다.
-3. **콘솔 경고 및 수동 후속 조치:** 임시 마감 저장 시 기존 활성 예약이 존재하면 콘솔에 영향 건수 경고를 표시한다. 실제 매장 휴무로 고객 취소가 불가피한 경우, 직원이 해당 예약 목록에서 고객에게 안내 후 개별 취소(매장 귀책 예외이므로 D-2~당일이어도 9인+ 보증금 `VOID` 위약금 면제 선택 가능, 사유 필수) 또는 대체 지점 안내 템플릿 메일을 발송한다.
+3. **콘솔 경고 및 수동 후속 조치:** 임시 마감 저장 시 기존 활성 예약이 존재하면 콘솔에 영향 건수 경고를 표시한다. 실제 매장 휴무로 고객 취소가 불가피한 경우, 직원이 해당 예약 목록에서 고객에게 안내 후 개별 취소(매장 귀책 예외이므로 D-2~당일이어도 9인+ 예약금 `VOID` 위약금 면제 선택 가능, 사유 필수) 또는 대체 지점 안내 템플릿 메일을 발송한다.
 
 ---
 
@@ -203,9 +203,9 @@ SELECT pg_advisory_xact_lock(
 |---|---|---|
 | **허용 예약 상태** | `CONFIRMED`만 가능 | `CONFIRMED`·`NO_SHOW`·`CANCELLED` 모두 수정 가능(상태 제한 없음, 결제 대기·`EXPIRED`는 `404`). 상태 복구(`NO_SHOW`·`CANCELLED` → `CONFIRMED`)는 `ADMIN` 전용 `PATCH .../status` |
 | **마감 시간 제약** | 기존 방문 30분 전까지 + 새 일시는 6시간 전 이후 & 21일 이내 *(셀프 취소는 기존 방문 1분 전까지)* | **마감 경과 후에도 예외 수정 가능** (현장 대응 목적) |
-| **지점 변경** | 불가. 기본 안내는 "다른 지점으로 변경하려면 기존 예약을 취소한 뒤 새로 예약". 단, 지금 취소하면 위약금이 발생하는 경우(`cancellationPreview.penaltyAmountUsd > 0`)에는 매장 이메일(`wangbijib@gmail.com`) 문의를 안내하고 직원이 지점 이동(5.3.2절, 위약금 없음)으로 처리한다. 보증금 예약의 새 방문일이 활성 가승인 만료 범위를 넘으면 지점 이동도 `409 REAUTHORIZATION_REQUIRED`로 막힌다 | **`PATCH`로는 불가** (`branchId`는 수정 필드가 아님). 전용 지점 이동 API `POST /admin/reservations/:id/transfer`로만 처리 — 원래 예약 취소 + 대상 지점 새 예약 생성(5.3.2절) |
-| **방문 일시 변경** | D-3 이전(`daysUntilVisit >= 3`) 일시 변경 가능. 보증금 `AUTHORIZED` 예약은 `(new reserved_date + 2일) 04:00 KST <= 활성 가승인 expires_at`이면 그대로 변경, 초과하면 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 **재가승인(교체)** 후 반영(`requiresAdditionalDeposit: true`, `reauthorizationReason: "DATE_EXPIRY"`/`"BOTH"`, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 5절). **D-2 이후(`daysUntilVisit <= 2`) 보증금(`AUTHORIZED`) 보유 예약은 날짜 변경(연기)만 차단(`409 MODIFY_RESTRICTED_PENALTY_WINDOW`)**, 동일 날짜 내 시간 변경(6시간 전 충족)은 허용 | 가능. 단, `AUTHORIZED` 보유 건의 새 일시가 `(new reserved_date + 2일) 04:00 KST > 활성 가승인 expires_at`이면 관리자는 카드를 새로 승인받을 수 없으므로 `409 REAUTHORIZATION_REQUIRED`로 거절(고객이 관리 링크에서 직접 변경·재승인하도록 안내) |
-| **인원(`pax`) 변경** | 지점 `max_pax` 및 79인 이내(관리자가 상한을 넘겨 만든 예약은 상한 이하로 줄이는 변경만 가능하며, 인원을 그대로 둔 일시 변경도 `400 MAX_PAX_EXCEEDED`로 거부), 변경 마감(30분 전)까지 허용.<br>- **구간 상승(8인 이하→9인+ 및 9인+→상위 구간):** `/r/:token`에서 **새 인원 기준 보증금 전액(`newDepositAmountUsd = calcDeposit(newPax)`)을 새 PayPal 주문으로 가승인(증원 재가승인(교체))** 하여 셀프 증원 가능. 승인 확정 시 기존 가승인은 `PAYPAL_VOID` outbox로 해제(카드사 반영 3~7영업일, 일시적으로 홀드 2건이 보일 수 있음 안내). 승인 전 기존 예약 유지, 이탈·10분 TTL 초과 시 기존 예약·기존 가승인 원형 유지.<br>- **인원 축소(9인+ 구간 내 축소 및 9인+→8인 이하 축소 모두):** **보증금 감액·자동 `Void` 없이 원래 가승인 총액 그대로 유지** 하므로 D-2 이후에도 변경 마감(30분 전)까지 허용 | 지점 `max_pax` 및 79인 이내(`allowOverbooking` 없이 초과 시 `400 MAX_PAX_EXCEEDED`, `allowOverbooking: true` + `reason` 시 허용, 최대 100인). 인원 축소 시 원래 가승인 유지. 보증금 구간 상승 시 고객 관리 링크(`/r/:token`)에서 셀프 증원 재가승인(교체) 안내 |
+| **지점 변경** | 불가. 기본 안내는 "다른 지점으로 변경하려면 기존 예약을 취소한 뒤 새로 예약". 단, 지금 취소하면 위약금이 발생하는 경우(`cancellationPreview.penaltyAmountUsd > 0`)에는 매장 이메일(`wangbijib@gmail.com`) 문의를 안내하고 직원이 지점 이동(5.3.2절, 위약금 없음)으로 처리한다. 예약금 예약의 새 방문일이 활성 가승인 만료 범위를 넘으면 지점 이동도 `409 REAUTHORIZATION_REQUIRED`로 막힌다 | **`PATCH`로는 불가** (`branchId`는 수정 필드가 아님). 전용 지점 이동 API `POST /admin/reservations/:id/transfer`로만 처리 — 원래 예약 취소 + 대상 지점 새 예약 생성(5.3.2절) |
+| **방문 일시 변경** | D-3 이전(`daysUntilVisit >= 3`) 일시 변경 가능. 예약금 `AUTHORIZED` 예약은 `(new reserved_date + 2일) 04:00 KST <= 활성 가승인 expires_at`이면 그대로 변경, 초과하면 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 **재가승인(교체)** 후 반영(`requiresAdditionalDeposit: true`, `reauthorizationReason: "DATE_EXPIRY"`/`"BOTH"`, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 5절). **D-2 이후(`daysUntilVisit <= 2`) 예약금(`AUTHORIZED`) 보유 예약은 날짜 변경(연기)만 차단(`409 MODIFY_RESTRICTED_PENALTY_WINDOW`)**, 동일 날짜 내 시간 변경(6시간 전 충족)은 허용 | 가능. 단, `AUTHORIZED` 보유 건의 새 일시가 `(new reserved_date + 2일) 04:00 KST > 활성 가승인 expires_at`이면 관리자는 카드를 새로 승인받을 수 없으므로 `409 REAUTHORIZATION_REQUIRED`로 거절(고객이 관리 링크에서 직접 변경·재승인하도록 안내) |
+| **인원(`pax`) 변경** | 지점 `max_pax` 및 79인 이내(관리자가 상한을 넘겨 만든 예약은 상한 이하로 줄이는 변경만 가능하며, 인원을 그대로 둔 일시 변경도 `400 MAX_PAX_EXCEEDED`로 거부), 변경 마감(30분 전)까지 허용.<br>- **구간 상승(8인 이하→9인+ 및 9인+→상위 구간):** `/r/:token`에서 **새 인원 기준 예약금 전액(`newDepositAmountUsd = calcDeposit(newPax)`)을 새 PayPal 주문으로 가승인(증원 재가승인(교체))** 하여 셀프 증원 가능. 승인 확정 시 기존 가승인은 `PAYPAL_VOID` outbox로 해제(카드사 반영 3~7영업일, 일시적으로 홀드 2건이 보일 수 있음 안내). 승인 전 기존 예약 유지, 이탈·10분 TTL 초과 시 기존 예약·기존 가승인 원형 유지.<br>- **인원 축소(9인+ 구간 내 축소 및 9인+→8인 이하 축소 모두):** **예약금 감액·자동 `Void` 없이 원래 가승인 총액 그대로 유지** 하므로 D-2 이후에도 변경 마감(30분 전)까지 허용 | 지점 `max_pax` 및 79인 이내(`allowOverbooking` 없이 초과 시 `400 MAX_PAX_EXCEEDED`, `allowOverbooking: true` + `reason` 시 허용, 최대 100인). 인원 축소 시 원래 가승인 유지. 예약금 구간 상승 시 고객 관리 링크(`/r/:token`)에서 셀프 증원 재가승인(교체) 안내 |
 | **고객 정보 (성명·전화·이메일)** | **이메일만 수정 가능** (`guestEmail`, 방문 시각 전까지 — 30분 변경 마감 미적용, 성명·전화는 불가). 변경 시 정규화·검증 → `guest_email` 갱신(바운스 상태는 `email_logs`에서 조회 시 산출되므로 별도 갱신 없음), **`manage_token_version + 1`** (기존 관리 링크 무효화), 새 주소로 새 관리 링크가 담긴 `BOOKING_CONFIRMED` 발송, 감사 로그 `RESERVATION_UPDATE`(행위자 `GUEST`, `changes.guestEmail`). 응답의 새 `manageToken`으로 클라이언트가 `/r/:newToken`으로 교체 | 성명·전화 수정 가능. 이메일 교정은 전용 `correct-and-resend` API 권장(`manage_token_version + 1`로 기존 관리 링크 무효화 연계) |
 | **고객 요청사항 (`notes`)** | 수정 가능 | **읽기 전용 (수정 불가)** — 고객 원문 보존 원칙 |
 | **직원 메모 (`internal_notes` / `private_notes`)** | 비노출 / 불가 | 수정 가능 (`ADMIN`/`MANAGER`, `VIEWER`는 읽기 전용) |
@@ -219,7 +219,7 @@ SELECT pg_advisory_xact_lock(
 - **상태:** 즉시 `CONFIRMED`로 생성하며 `created_by_admin_id`에 생성자를 기록한다.
 - **마감·사전예약 기간:** 고객용 신규 마감(6시간 전)·21일 제한을 적용하지 않는다. 과거 일시는 불가.
 - **정원·인원:** 기본적으로 슬롯 정원과 지점 `max_pax`를 검증하며, 초과가 필요하면 `allowOverbooking: true` + `reason` 필수(최대 100인, 감사 로그 기록).
-- **보증금:** 관리자 생성 예약은 인원과 무관하게 PayPal 보증금을 적용하지 않는다(`deposit_status = 'NA'`). 보증금이 필요하면 고객에게 온라인 예약을 안내한다.
+- **예약금:** 관리자 생성 예약은 인원과 무관하게 PayPal 예약금을 적용하지 않는다(`deposit_status = 'NA'`). 예약금이 필요하면 고객에게 온라인 예약을 안내한다.
 - **약관 동의:** 고객의 온라인 동의 절차가 없으므로 `policy_version`, `policy_agreed_at`은 `NULL`로 둔다.
 - **알림:** `guestEmail`로 확정 메일(관리 링크 포함)을 발송하고, 지점·본사 예약 채널 텔레그램에 신규 예약 알림을 보낸다.
 - **고객당 활성 예약 1건 제한 적용:** 5.6절과 같이 동일 고객(정규화 이메일 또는 E.164 전화번호)의 방문 예정 활성 예약이 있으면 `409 ACTIVE_RESERVATION_EXISTS` 로 거부한다. 고객 생성과 달리 결제 대기(`PENDING_PAYMENT`) 건도 차단 대상이며 만료시키지 않는다. 콘솔은 기존 예약을 수정하도록 안내한다.
@@ -230,7 +230,7 @@ SELECT pg_advisory_xact_lock(
 
 - **권한:** `ADMIN`(전 지점), `MANAGER`는 **원래 지점과 대상 지점 모두** 권한 보유 시만(`403 FORBIDDEN_BRANCH`). `VIEWER` 불가.
 - **대상:** `CONFIRMED` 예약만(그 외 `409 CONFLICT`). 요청에 `targetBranchId`(원래 지점과 달라야 함), 선택 `reservedDate`·`slotTime`·`pax`(생략 시 원래 값), `allowOverbooking`, **`reason` 필수(5자 이상)**, `version`, 헤더 `Idempotency-Key` 필수.
-- **마감·기간:** 관리자 경로이므로 고객용 마감(6시간/30분)·21일 제한은 적용하지 않는다(과거 일시 불가). 단, 보증금(`AUTHORIZED`) 예약의 새 방문일이 `(new reserved_date + 2일) 04:00 KST > 활성 가승인 expires_at`이면 **`409 REAUTHORIZATION_REQUIRED`** (3.1절 재가승인 기준과 동일).
+- **마감·기간:** 관리자 경로이므로 고객용 마감(6시간/30분)·21일 제한은 적용하지 않는다(과거 일시 불가). 단, 예약금(`AUTHORIZED`) 예약의 새 방문일이 `(new reserved_date + 2일) 04:00 KST > 활성 가승인 expires_at`이면 **`409 REAUTHORIZATION_REQUIRED`** (3.1절 재가승인 기준과 동일).
 - **단일 트랜잭션 처리:** 원래·새 슬롯 키 2개를 정렬 순서로 advisory lock(5.1절 2-락) 획득 후,
   1. 원래 예약 → `status = 'CANCELLED'`, `cancel_reason = 'BRANCH_TRANSFER'` (위약금 없음, PayPal 호출 없음)
   2. 대상 지점에 새 예약 생성 — 새 `reservation_code`, `CONFIRMED`, `created_by_admin_id = 행위자`, 고객 정보·`notes`·`internal_notes`·`private_notes`·약관 동의 필드(`policy_version`, `policy_agreed_at`) 복사, `manage_token_version = 1`(새 관리 링크). 슬롯 정원·`max_pax` 검증(초과 시 `allowOverbooking` + 사유)
@@ -300,6 +300,6 @@ SELECT pg_advisory_xact_lock(
 2. **과거 이관 데이터 자연 구분 원칙:** 기존 Google Sheets에서 PostgreSQL로 1회 이관한 과거 예약 레코드는 별도의 읽기 전용 플래그나 특수 차단 분기 없이 **방문일(`reserved_date`) 기준으로 자연스럽게 과거 이력으로 구분** 된다.
 3. **열람·통계·비식별화 일괄 적용:** 이관된 과거 예약 레코드는 관리자 콘솔 과거 이력 검색·열람 및 기간 통계 조회에 포함되며, 개인정보보호법 준수를 위한 **1년 경과 자동 비식별화 배치** 는 일반 예약과 동일하게 적용한다.
 4. **이관 예약 예약번호:** 이관 예약도 신규 형식(`WBJ-` + 6자리, 예: `WBJ-A3F9KX`)의 무작위 예약번호를 새로 부여한다(기존 id에서 파생하지 않음). 이관 예약 중 활성 예정 예약은 5.6절 1건 제한 계산에 포함된다.
-5. **레거시 예약 상태 매핑:** 레거시 `pending` → `CONFIRMED`(레거시 `pending`은 결제 대기가 아니라 "카카오톡으로 직원 공유 전" 상태였음), `confirm` → `CONFIRMED`, `cancel` → `CANCELLED`로 이관한다. 레거시 보증금 대기 건을 `EXPIRED`로 바꾸는 규칙은 두지 않는다.
-6. **레거시 보증금 이관:** 레거시 보증금은 모두 방문 시 환불되었으므로 해제(Released)로 이관한다 — 보증금이 있던 예약(레거시 `deposit_status` `confirm`/`refund`)은 `deposit_status = 'VOIDED'`, `n/a`·공란·`pending`(결제 이력 없음)은 `'NA'`. 상세 규칙은 [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7절을 따른다. 레거시 노쇼는 직원 메모(`notes`/`internal_notes`)에만 남아 있으므로 위약금 데이터는 이관하지 않는다.
+5. **레거시 예약 상태 매핑:** 레거시 `pending` → `CONFIRMED`(레거시 `pending`은 결제 대기가 아니라 "카카오톡으로 직원 공유 전" 상태였음), `confirm` → `CONFIRMED`, `cancel` → `CANCELLED`로 이관한다. 레거시 예약금 대기 건을 `EXPIRED`로 바꾸는 규칙은 두지 않는다.
+6. **레거시 예약금 이관:** 레거시 예약금은 모두 방문 시 환불되었으므로 해제(Released)로 이관한다 — 예약금이 있던 예약(레거시 `deposit_status` `confirm`/`refund`)은 `deposit_status = 'VOIDED'`, `n/a`·공란·`pending`(결제 이력 없음)은 `'NA'`. 상세 규칙은 [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7절을 따른다. 레거시 노쇼는 직원 메모(`notes`/`internal_notes`)에만 남아 있으므로 위약금 데이터는 이관하지 않는다.
 7. **레거시 감사 로그:** 이관된 `activity_logs`는 원래의 `action`/`target_type` 이름을 그대로 유지한다. 신규 서비스 오픈일 이전 행은 레거시 기록이며 표준 목록([security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md) 4.4절)에 없는 이름을 사용할 수 있다.

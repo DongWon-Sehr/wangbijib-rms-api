@@ -302,7 +302,7 @@ const presetRow = (label: string, value: string, dataIf?: string) =>
 
 export const MAIL_TEMPLATE_PRESETS = {
   reservation_details: {
-    name: '예약 상세 표 (값이 없는 보증금·주소·요청사항 행은 발송 시 숨김)',
+    name: '예약 상세 표 (값이 없는 예약금·주소·요청사항 행은 발송 시 숨김)',
     html: `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;border:1px solid #e7e2da;border-radius:10px;border-collapse:separate;"><tbody>${[
       presetRow('Reservation Code', '<strong>[[reservation_code]]</strong>'),
       presetRow('Branch', '[[branch_name_en]]'),
@@ -346,7 +346,7 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   BOOKING_CANCELLED: {
     name: '예약 취소',
-    description: '고객 또는 직원이 예약을 취소했을 때, 보증금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소했을 때 발송합니다. 보증금 결과(해제·청구)는 적지 않고 결제사 처리 성공 후 보증금 메일로 따로 안내합니다. [[cancel_reason]]은 시스템 자동 취소일 때만 취소 사유로 채워집니다.',
+    description: '고객 또는 직원이 예약을 취소했을 때, 예약금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소했을 때 발송합니다. 예약금 결과(해제·청구)는 적지 않고 결제사 처리 성공 후 예약금 메일로 따로 안내합니다. [[cancel_reason]]은 시스템 자동 취소일 때만 취소 사유로 채워집니다.',
     variables: [...BASE_VARS, 'cancel_reason'],
   },
   BOOKING_TRANSFERRED: {
@@ -365,18 +365,18 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
     variables: BASE_VARS,
   },
   DEPOSIT_VOIDED: {
-    name: '보증금 가승인 해제',
-    description: '보증금 가승인을 전액 해제했을 때(방문 후 자동 해제, 직원 해제 등) 발송합니다.',
+    name: '예약금 가승인 해제',
+    description: '예약금 가승인을 전액 해제했을 때(방문 후 자동 해제, 직원 해제 등) 발송합니다.',
     variables: BASE_VARS,
   },
   DEPOSIT_CAPTURED: {
     name: '취소 수수료 청구',
-    description: '취소·노쇼로 보증금 일부 또는 전액을 청구했을 때 발송합니다. [[deposit_notice]]는 일부만 청구해 나머지를 해제했을 때 채워집니다.',
+    description: '취소·노쇼로 예약금 일부 또는 전액을 청구했을 때 발송합니다. [[deposit_notice]]는 일부만 청구해 나머지를 해제했을 때 채워집니다.',
     variables: [...BASE_VARS, 'deposit_notice'],
   },
   DEPOSIT_REFUNDED: {
-    name: '보증금 환불',
-    description: '청구된 보증금을 환불했을 때 발송합니다.',
+    name: '예약금 환불',
+    description: '청구된 예약금을 환불했을 때 발송합니다.',
     variables: BASE_VARS,
   },
   PAYMENT_EXPIRED_VOIDED: {
@@ -385,18 +385,18 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
     variables: BASE_VARS,
   },
   DEPOSIT_AUTH_FAILED: {
-    name: '보증금 가승인 실패',
-    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인을 걸었는데 카드사가 거절했을 때 발송합니다(Stripe 결제 건만 해당). 예약은 유지되며, 방문 3일 전 23:59까지 예약 관리 화면에서 카드를 다시 입력하지 않으면 예약이 자동 취소된다고 안내합니다.',
+    name: '예약금 가승인 실패',
+    description: '예약 때 저장한 카드로 방문 3일 전에 예약금 가승인을 걸었는데 카드사가 거절했을 때 발송합니다(Stripe 결제 건만 해당). 예약은 유지되며, 방문 3일 전 23:59까지 예약 관리 화면에서 카드를 다시 입력하지 않으면 예약이 자동 취소된다고 안내합니다.',
     variables: BASE_VARS,
   },
   DEPOSIT_HOLD_PLACED: {
-    name: '보증금 가승인 완료',
-    description: '예약 때 저장한 카드로 방문 3일 전에 보증금 가승인이 걸렸을 때 발송합니다(Stripe 카드 저장 건만 해당). 예약할 때 바로 가승인된 건에는 보내지 않습니다.',
+    name: '예약금 가승인 완료',
+    description: '예약 때 저장한 카드로 방문 3일 전에 예약금 가승인이 걸렸을 때 발송합니다(Stripe 카드 저장 건만 해당). 예약할 때 바로 가승인된 건에는 보내지 않습니다.',
     variables: BASE_VARS,
   },
   LEGACY_DEPOSIT_PENDING: {
-    name: '레거시 예약 보증금 결제 요청',
-    description: '이전 홈페이지에서 받은 9인 이상 예약 중 보증금을 아직 결제하지 않은 예약(레거시 대기)을 가져올 때 1회, 결제 기한(방문 3일 전 23:59) 전날 10:00 KST부터 리마인더로 1회 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 결제 기한 일시로 채워집니다.',
+    name: '레거시 예약금 결제 요청',
+    description: '이전 홈페이지에서 받은 9인 이상 예약 중 예약금을 아직 결제하지 않은 예약(레거시 대기)을 가져올 때 1회, 결제 기한(방문 3일 전 23:59) 전날 10:00 KST부터 리마인더로 1회 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 결제 기한 일시로 채워집니다.',
     variables: [...BASE_VARS, 'deposit_notice'],
   },
 };
@@ -448,8 +448,26 @@ export function renderSystemEmail(
   return { subject, html: wrapBrandEmailHtml(subject, body, c.logoUrl) };
 }
 
+// Header title of a reservation Telegram message: "{emoji} [{지점}] {title}".
+export type TelegramTitle =
+  | '신규 예약'
+  | '예약 변경'
+  | '예약 취소'
+  | '노쇼'
+  | '지점 이동'
+  | '취소 복구'
+  | '예약금 가승인'
+  | '예약금 가승인 실패'
+  | '예약금 100% 환불'
+  | '방문완료 / 예약금 100% 환불'
+  | `노쇼 / 가승인 ${50 | 100}% 매입`
+  | '예약 취소 / 예약금 100% 환불'
+  | `예약 취소 / 예약금 ${50 | 100}% 매입`
+  | `예약금 ${50 | 100}% 매입`
+  | '예약금 환불';
+
 export interface TelegramReservationMessageInput {
-  tag: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[취소 복구]';
+  title: TelegramTitle;
   branchNameKo: string;
   reservationCode: string;
   reservedDate: string;
@@ -473,41 +491,65 @@ export type TelegramPreviousValues = Pick<
   'reservedDate' | 'slotTime' | 'pax' | 'guestName' | 'guestPhone' | 'depositStatus' | 'depositAmountUsd' | 'notes' | 'internalNotes'
 >;
 
-const TAG_EMOJI: Record<TelegramReservationMessageInput['tag'], string> = {
-  '[신규]': '🟢',
-  '[변경]': '🟡',
-  '[취소]': '🔴',
-  '[노쇼]': '⚫',
-  '[지점 이동]': '🔵',
-  '[보증금]': '💳',
-  '[취소 복구]': '🟢',
+// Keyed by the event part of the title (before " / "), so "예약 취소 / 예약금 50% 매입" is 🔴 like "예약 취소".
+// Anything else is a deposit-only message (💳).
+const TITLE_EMOJI: Record<string, string> = {
+  '신규 예약': '🟢',
+  '취소 복구': '🟢',
+  '예약 변경': '🟡',
+  '예약 취소': '🔴',
+  '노쇼': '⚫',
+  '지점 이동': '🔵',
+  '방문완료': '✅',
+  '예약금 가승인 실패': '⚠️',
 };
 
-// Staff-facing Korean deposit labels: no DB enums; every no-charge ending is just '가승인 취소'.
+// Title of the deposit-result message, from what the outbox did and the reservation's state.
+// Follows the status message (예약 취소 / 노쇼) once the provider call is done; the title says why.
+export function depositTelegramTitle(
+  notice: 'DEPOSIT_VOIDED' | 'DEPOSIT_CAPTURED' | 'DEPOSIT_REFUNDED' | 'PAYMENT_EXPIRED_VOIDED',
+  status: string,
+  reservedDate: string,
+  todayKst: string,
+  penaltyRate?: number,
+): TelegramTitle {
+  if (notice === 'DEPOSIT_REFUNDED') return '예약금 환불';
+  if (notice === 'DEPOSIT_CAPTURED') {
+    const rate = penaltyRate === 50 ? 50 : 100;
+    if (status === 'NO_SHOW') return `노쇼 / 가승인 ${rate}% 매입`;
+    return status === 'CANCELLED' ? `예약 취소 / 예약금 ${rate}% 매입` : `예약금 ${rate}% 매입`;
+  }
+  if (status === 'CANCELLED') return '예약 취소 / 예약금 100% 환불';
+  // The D+2 auto void (and a staff release after the visit day) runs on a CONFIRMED booking whose day has passed.
+  return reservedDate < todayKst ? '방문완료 / 예약금 100% 환불' : '예약금 100% 환불';
+}
+
+// Staff-facing Korean deposit labels: no DB enums. A charge is '매입', a hold released without charge is '환불';
+// a hold moved to the new reservation by a branch transfer stays '가승인 취소' (nothing went back to the guest).
 export const DEPOSIT_STATUS_KO: Record<string, string> = {
   PENDING: '결제 대기',
   AUTHORIZED: '가승인',
-  CAPTURED: '승인',
-  VOIDED: '가승인 취소',
-  EXPIRED: '가승인 취소',
+  CAPTURED: '매입',
+  VOIDED: '환불',
+  EXPIRED: '환불',
   TRANSFERRED: '가승인 취소',
   PARTIALLY_REFUNDED: '부분 환불',
   REFUNDED: '전액 환불',
-  CAPTURE_DECLINED: '승인 거절',
+  CAPTURE_DECLINED: '매입 거절',
   CARD_SAVED: '카드 등록 (방문 3일 전 가승인 예정)',
   AUTH_FAILED: '가승인 실패',
   LEGACY_PENDING: '레거시 대기',
 };
 
-// "가승인 $100.00" / "부분 승인 ($100.00 중 $50.00)" / "승인 $100.00" / "가승인 취소" / "승인 거절".
+// "가승인 $100.00" / "부분 매입 ($100.00 중 $50.00)" / "매입 $100.00" / "환불" / "매입 거절".
 export function depositStatusKo(status: string, depositUsd?: number, capturedUsd?: number | null): string {
   const usd = (n: number) => `$${n.toFixed(2)}`;
   if (status === 'AUTHORIZED' && depositUsd) return `가승인 ${usd(depositUsd)}`;
   if (status === 'CARD_SAVED' && depositUsd) return `카드 등록 (방문 3일 전 ${usd(depositUsd)} 가승인 예정)`;
   if (status === 'CAPTURED' && capturedUsd != null) {
     return depositUsd && capturedUsd < depositUsd
-      ? `부분 승인 (${usd(depositUsd)} 중 ${usd(capturedUsd)})`
-      : `승인 ${usd(capturedUsd)}`;
+      ? `부분 매입 (${usd(depositUsd)} 중 ${usd(capturedUsd)})`
+      : `매입 ${usd(capturedUsd)}`;
   }
   return DEPOSIT_STATUS_KO[status] ?? status;
 }
@@ -537,7 +579,7 @@ export function formatKoVisitDateTime(reservedDate: string, slotTime: string): s
 // Never includes privateNotes or customer manageUrl (notification-and-template-policy.md 2).
 export function formatReservationTelegramText(input: TelegramReservationMessageInput): string {
   const shortBranch = input.branchNameKo.replace('왕비집', '').trim() || input.branchNameKo;
-  const emoji = TAG_EMOJI[input.tag] ?? 'ℹ️';
+  const emoji = TITLE_EMOJI[input.title.split(' / ')[0]!] ?? '💳';
   const prev = input.previous;
   const changed: string[] = [];
   // Compares what the line shows (formatted, masked), so only visibly different values are marked.
@@ -549,7 +591,7 @@ export function formatReservationTelegramText(input: TelegramReservationMessageI
   // Deposit only exists for 9+ group bookings; 'NA' means no deposit, so its line is omitted (unless it just changed).
   const depositText = (status: string, usd?: number) => (status === 'NA' ? '' : depositStatusKo(status, usd, input.capturedAmountUsd));
   const lines = [
-    `${emoji} ${escapeHtml(input.tag)} ${escapeHtml(shortBranch)} 예약알림`,
+    `${emoji} [${escapeHtml(shortBranch)}] ${escapeHtml(input.title)}`,
     `- 예약번호: ${escapeHtml(input.reservationCode)}`,
     `- 방문일: ${show('방문일', formatKoVisitDateTime(input.reservedDate, input.slotTime), prev && formatKoVisitDateTime(prev.reservedDate, prev.slotTime))}`,
     `- 이름: ${show('이름', input.guestName, prev?.guestName)}`,
@@ -558,7 +600,7 @@ export function formatReservationTelegramText(input: TelegramReservationMessageI
   ];
   const deposit = depositText(input.depositStatus, input.depositAmountUsd);
   const prevDeposit = prev && depositText(prev.depositStatus, prev.depositAmountUsd);
-  if (deposit || prevDeposit) lines.push(`- 보증금: ${show('보증금', deposit, prevDeposit)}`);
+  if (deposit || prevDeposit) lines.push(`- 예약금: ${show('예약금', deposit, prevDeposit)}`);
   if (input.extraLine) lines.push(`- ${escapeHtml(input.extraLine)}`);
   const memo = (label: string, now?: string | null, before?: string | null) => {
     if (now || (prev && before)) lines.push(`- ${label}:\n${show(label, now ?? '', prev && (before ?? ''), '\n→ ')}`);

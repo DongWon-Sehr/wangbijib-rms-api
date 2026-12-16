@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.99
-**최근작성일:** 2026.12.16 17:00:37
+**버전:** Draft 0.100
+**최근작성일:** 2026.12.17 01:09:32
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,10 +20,10 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신은 api 0.21.0 · console 0.24.0 · booking 0.10.1(운영 반영 2026.12.16). Stripe(두 번째 보증금 결제사)는 2026.12.14 운영에서 켰다(운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). 2026.12.15 운영 반영된 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · 0.9.1(#129, 마이그레이션 `0019`) · 0.9.2(#130) · 0.9.3 · console 0.10.0(#85) · 0.11.0(#87) · booking 문서 #83 · 0.6.3(#85) · api 0.10.1(#137, 마이그레이션 `0021`·`0022`) · api 0.11.0(#139, 릴리스 #140) · console 0.12.0 · console 0.13.0 · booking 0.8.0(버전별 내용은 [CHANGELOG.md](../CHANGELOG.md)). 1~5단계 api 코드는 남은 일 없음 — 마지막 항목인 4절 취소 메일 보증금 안내 시점 변경(2026.12.08 결정)은 2026.12.15 구현(v0.9.1, 마이그레이션 `0019_cancel_mail_reason`), 운영 반영 2026.12.15. 화면 쪽 남은 일은 각 레포 체크리스트(console: 해외 카드 통계 직접 구현, booking: Squarespace 전환). 그 밖에는 사용자 작업(PayPal Sandbox Void·수동 환불 확인, Stripe 환불·대시보드 직접 승인/환불·3-D Secure·노쇼 승인 확인, prod 백업 타이머·복구 검증, BIMI, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(Squarespace 링크 교체·Elfsight 제거)이다.
+- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신은 api 0.21.0 · console 0.24.0 · booking 0.10.1(운영 반영 2026.12.16). Stripe(두 번째 예약금 결제사)는 2026.12.14 운영에서 켰다(운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). 2026.12.15 운영 반영된 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · 0.9.1(#129, 마이그레이션 `0019`) · 0.9.2(#130) · 0.9.3 · console 0.10.0(#85) · 0.11.0(#87) · booking 문서 #83 · 0.6.3(#85) · api 0.10.1(#137, 마이그레이션 `0021`·`0022`) · api 0.11.0(#139, 릴리스 #140) · console 0.12.0 · console 0.13.0 · booking 0.8.0(버전별 내용은 [CHANGELOG.md](../CHANGELOG.md)). 1~5단계 api 코드는 남은 일 없음 — 마지막 항목인 4절 취소 메일 예약금 안내 시점 변경(2026.12.08 결정)은 2026.12.15 구현(v0.9.1, 마이그레이션 `0019_cancel_mail_reason`), 운영 반영 2026.12.15. 화면 쪽 남은 일은 각 레포 체크리스트(console: 해외 카드 통계 직접 구현, booking: Squarespace 전환). 그 밖에는 사용자 작업(PayPal Sandbox Void·수동 환불 확인, Stripe 환불·대시보드 직접 승인/환불·3-D Secure·노쇼 승인 확인, prod 백업 타이머·복구 검증, BIMI, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(Squarespace 링크 교체·Elfsight 제거)이다.
 - **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200·0.21.0, 마이그레이션은 배포 때마다 적용 — 저장소·dev·운영 모두 `0000`~`0025`(`0024_legacy_pending_deposit` 는 v0.16.0, `0025_branches_drop_holiday_sunday` 는 v0.21.0, 운영 반영 2026.12.16)). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송(로컬 실행 API 는 `[LOCAL]`).
 - **프론트 dev 현황:**
-  - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 보증금 스텝바 추가).
+  - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 예약금 스텝바 추가).
   - `console`: `https://dev-admin.wangbijib-restaurant.com` 운영 중(응답 확인 2026.12.15). Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
 - **prod 서버:** 첫 `main` 릴리스 완료(2026.12.07, api #76 — 이후 릴리스 #78 ~ #160, 2026.12.16 운영 반영으로 `https://api.wangbijib-restaurant.com/health` 0.21.0). prod `<배포 경로>/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록의 현재 상태는 [setup-checklist.md](setup-checklist.md) 기준으로 확인한다.
 - **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DATABASE_URL=postgresql://…@localhost:5432/…`. 로컬 API 의 배치 작업은 기동 시와 watch 재시작마다 실행되므로, Drizzle 스키마를 고친 뒤 `pnpm db:generate`/`pnpm db:migrate` 전이면 테이블 전체 열을 조회하는 작업(`auto-void-visited-deposits` `src/modules/payments/jobs.ts:103`, `hold-saved-cards` 같은 파일 `:180`)이 실패해 `[LOCAL]` 경보를 보낸다 — 서버 문제가 아니다. 생성·마이그레이션을 하거나, 스키마를 고치는 동안 로컬 API 를 멈춰 둔다.
@@ -32,15 +32,15 @@
 - **열린 결정·후속 메모:**
   - ESLint 미도입(설계 문서에 없음) — 필요 시 CI `lint` 단계와 함께 추가.
   - Swagger UI(`/docs`) 미도입 — `/openapi.json`만 제공.
-  - [x] **즉시 처리 아웃박스 범위 한정 (해결):** 고객 셀프 취소·직원 보증금 처리·재시도 직후의 즉시 처리(`processOutboxBatch`)가 전역 대기 작업 중 오래된 N건만 집어, 대기 작업이 밀리면 해당 건의 PayPal Void/Capture가 처리되지 않고 `RETRYING`으로 남던 문제를 해당 예약·결제 건으로 범위를 한정해 수정했다(`manage-deposit.int.test.ts` "D-3 23:59 KST -> 0% Void"가 전체 실행 시에만 실패하던 원인).
-  - 보증금 처리 공용 헬퍼 `src/modules/payments/deposit-actions.ts`: `enqueueDepositVoid` · `enqueueDepositCapture` · `enqueueDepositAction`(VOID/CAPTURE_50/CAPTURE_100 → 취소 메일용 위약금·해제 금액 반환) · `findActiveAuthorizedPayment` · `runDepositOutbox`(즉시 실행 후 `COMPLETED`/`RETRYING`) · `assertWithinAuthorizationValidity`(`409 REAUTHORIZATION_REQUIRED`) · `defaultDepositAction`. 셀프 취소·수정 구현 시 재사용한다. Outbox payload의 `notify`(`DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`PAYMENT_EXPIRED_VOIDED`)로 PayPal 성공 후 결과 메일·텔레그램을 보낸다.
+  - [x] **즉시 처리 아웃박스 범위 한정 (해결):** 고객 셀프 취소·직원 예약금 처리·재시도 직후의 즉시 처리(`processOutboxBatch`)가 전역 대기 작업 중 오래된 N건만 집어, 대기 작업이 밀리면 해당 건의 PayPal Void/Capture가 처리되지 않고 `RETRYING`으로 남던 문제를 해당 예약·결제 건으로 범위를 한정해 수정했다(`manage-deposit.int.test.ts` "D-3 23:59 KST -> 0% Void"가 전체 실행 시에만 실패하던 원인).
+  - 예약금 처리 공용 헬퍼 `src/modules/payments/deposit-actions.ts`: `enqueueDepositVoid` · `enqueueDepositCapture` · `enqueueDepositAction`(VOID/CAPTURE_50/CAPTURE_100 → 취소 메일용 위약금·해제 금액 반환) · `findActiveAuthorizedPayment` · `runDepositOutbox`(즉시 실행 후 `COMPLETED`/`RETRYING`) · `assertWithinAuthorizationValidity`(`409 REAUTHORIZATION_REQUIRED`) · `defaultDepositAction`. 셀프 취소·수정 구현 시 재사용한다. Outbox payload의 `notify`(`DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`PAYMENT_EXPIRED_VOIDED`)로 PayPal 성공 후 결과 메일·텔레그램을 보낸다.
   - **PayPal Sandbox 실검증:** 가승인·50% 부분 승인(`final_capture`)·Webhook 수신은 dev에서 확인 완료. 남음: 콘솔 [해제] Void(`WBJ-KPWHWS` 홀드)와 수동 환불(`/deposit/refund`, `seller_receivable_breakdown` 수수료·`PAYMENT.CAPTURE.REFUNDED` 수신) 확인.
   - ~~`console` 후속 (`Idempotency-Key` 필수·`depositAction` UI)~~ — 해결(console #19).
-  - **다음 세션 우선 구현 대상 (4단계 승인·보증금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
+  - **다음 세션 우선 구현 대상 (4단계 승인·예약금 처리 · 3단계 관리자 알림 · 4단계 셀프 관리 잔여 · 테스트 보강):**
     - ~~승인(Capture) 미연동~~ — 해결: 상태 변경 `depositAction`(생략 시 KST D-Day 기본값, `NO_SHOW`는 항상 `CAPTURE_100`)이 같은 트랜잭션에서 `PAYPAL_VOID`/`PAYPAL_CAPTURE`(`capture:{paymentId}`)를 기록하고 즉시 실행, 응답 `depositProcessing`. 승인 후 환불까지 통합 테스트로 검증.
-    - ~~관리자 취소·노쇼 예약의 보증금 미해제~~ — 해결: 취소·노쇼 전환 시 `depositAction` 기본값이 항상 적용되어 `AUTHORIZED` 보증금이 남지 않는다(자동 Void 배치 대상 확장 불필요).
+    - ~~관리자 취소·노쇼 예약의 예약금 미해제~~ — 해결: 취소·노쇼 전환 시 `depositAction` 기본값이 항상 적용되어 `AUTHORIZED` 예약금이 남지 않는다(자동 Void 배치 대상 확장 불필요).
     - ~~관리자 작업 알림 누락~~ — 해결: 관리자 생성·수정·취소·노쇼·지점 이동이 `command-service.ts`에서 도메인 트랜잭션 안에서 고객 메일 + 지점/본사 텔레그램 Outbox를 생성한다(고객 셀프·PayPal 승인 흐름 포함 전 흐름 트랜잭셔널 아웃박스, 커밋 후 즉시 실행 — `transactional-outbox.int.test.ts`)(`admin-reservations.int.test.ts`에서 경로별 `outbox_jobs` 검증). 텔레그램 `예약 상세보기` 링크는 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>`(console #14 딥링크 라우트).
-    - `manage-service.ts`: 9인+ 셀프 수정(`feat/manage-group-modify`)과 보증금 보유 셀프 취소(`feat/manage-deposit-cancel` — KST 달력 일수 0%/50%/100%, 공용 `enqueueDepositAction`, `depositProcessing`) 모두 구현 완료. `501 NOT_IMPLEMENTED` 경로 없음.
+    - `manage-service.ts`: 9인+ 셀프 수정(`feat/manage-group-modify`)과 예약금 보유 셀프 취소(`feat/manage-deposit-cancel` — KST 달력 일수 0%/50%/100%, 공용 `enqueueDepositAction`, `depositProcessing`) 모두 구현 완료. `501 NOT_IMPLEMENTED` 경로 없음.
     - ~~`booking` 관리 링크 직접 진입 `422 TURNSTILE_FAILED`·9인+ 재가승인 모달~~ — 해결(booking #11 · #15).
     - ~~테스트 보강~~ — 해결(api #43 · #49, 실스택 Live 스위트 booking #19 · console #29).
   - **테스트로 확인한 버그 — 모두 해결(`fix/test-found-bugs`, `it.fails`/`it.todo` → `it`):**
@@ -54,7 +54,7 @@
   - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 CSV를 아직 받지 못해 합성 CSV로만 검증했으므로, 수령 후 드라이런 리포트로 날짜 표시 형식(로캘)·`Responses` 컬럼 위치를 먼저 확인한다(data-model.md 8.4절).
   - **prod `.env` 필수값 추가:** `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않는다(Brevo 바운스 Webhook 시크릿 헤더 검증). dev 서버는 이미 설정되어 있다. `DEV_LOGIN_ENABLED`는 로컬 QA·E2E 전용이며 `dev`·`prod`에서 켜면 부팅 실패(README 7절).
   - ~~공휴일 동기화 보완 필요~~ — 해결: 원본에서 사라진 `API` 행은 `is_active = false`, 다시 나타나면 재활성화. 관리자가 `API` 행 `is_active`를 바꾸면 `public_holidays.admin_override = true`(마이그레이션 `0006`)로 이후 동기화가 유지한다. `resultCode !== "00"`이면 기존 행을 건드리지 않고 실패, 페이지네이션(`totalCount`) 처리. 동기화 응답 `{ syncedCount, deactivatedCount }`, 목록에 `adminOverride` 추가(`jobs.int.test.ts`).
-  - **예약 상세 결제 작업 상태 · 텔레그램 실패 필터:** `GET /admin/reservations/:id`에 `depositJobs[]`(보증금 `PAYPAL_*` outbox 작업의 `jobType`·`status`(`DEAD` 포함)·`attempts`·`nextAttemptAt`·`lastError`, 최신순), `GET /admin/reservations`에 `telegramStatus` 콤마 다중 필터(행 `telegramStatus`와 같은 파생 규칙) 추가(`admin-reservations.int.test.ts`) — console #24 반영.
+  - **예약 상세 결제 작업 상태 · 텔레그램 실패 필터:** `GET /admin/reservations/:id`에 `depositJobs[]`(예약금 `PAYPAL_*` outbox 작업의 `jobType`·`status`(`DEAD` 포함)·`attempts`·`nextAttemptAt`·`lastError`, 최신순), `GET /admin/reservations`에 `telegramStatus` 콤마 다중 필터(행 `telegramStatus`와 같은 파생 규칙) 추가(`admin-reservations.int.test.ts`) — console #24 반영.
   - **월간 캘린더 유효 수용량:** `GET /admin/calendar?view=month`가 범위 내 모든 날짜 × 권한 지점을 반환하고(예약 없는 날 포함), `slotCapacity`를 `GET /admin/slots/effective`와 같은 공용 계산(`src/modules/slots/effective.ts` — 영업시간·공휴일·오버라이드·기본 슬롯)으로 채운다(`admin-ops-users-analytics.int.test.ts`: 오버라이드·휴무일·공휴일·예약 없는 날) — console #31 반영.
   - **`telegramStatus` 로그 없음 판정:** 로그가 없으면 `TELEGRAM_SEND` outbox 작업 유무로 판정 — 작업 없음 `SKIPPED`(채널 미설정은 정상), 작업 생성 1분 이내 `PENDING`, 이후 `FAILED`. 기존 구현은 1분 뒤 무조건 `SKIPPED`라 처리되지 않은 발송이 실패로 드러나지 않았다. 마이그레이션 `0007`(`idx_outbox_jobs_reservation`) 추가(`notifications.unit.test.ts`, `admin-reservations.int.test.ts`).
   - **알림 로그 오류 전문:** `email_logs`·`telegram_logs.error_message`와 `outbox_jobs.last_error`가 500자 절단 대신 제공사 응답 본문 전체(8KB 상한, `…[truncated N chars]`)를 저장한다. 예약 상세 `emailLogs[]`에 `providerMessageId` 추가, `emailLogs[]`·`telegramLogs[]` OpenAPI 스키마 명시 — console #24 반영.
@@ -66,10 +66,10 @@
 | 단계 | 내용 | 레포 순서 |
 |---|---|---|
 | 0 | 뼈대 · 로컬 실행 · dev 서버 배포 경로 | api |
-| 1 | 고객 예약 (보증금 없는 8인 이하) | api → booking |
+| 1 | 고객 예약 (예약금 없는 8인 이하) | api → booking |
 | 2 | 관리자 로그인 · 예약 관리 | api → console |
 | 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | api → console |
-| 4 | 9인 이상 보증금 (PayPal) | api → booking → console |
+| 4 | 9인 이상 예약금 (PayPal) | api → booking → console |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | api → console |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 전체 |
 
@@ -104,14 +104,14 @@
 - [x] dev 서버 `<배포 경로>/.env` 작성(`.env.example` 순서), 시드 실행(지점 9·영업시간 63·슬롯 522·채널 ID), `https://dev-api.<도메인>/health` 200 확인 *(2026.12.04)*
 - [x] UptimeRobot dev `/health` Monitor 등록 (5분 간격, 이메일 알림, 웹 화면 오류로 API `newMonitor`로 등록) *(2026.12.04)* — prod는 첫 운영 배포 후
 
-## 1. 고객 예약 (보증금 없는 8인 이하)
+## 1. 고객 예약 (예약금 없는 8인 이하)
 
 - [x] `GET /public/branches` (4.1절)
 - [x] `POST /public/booking-session` — Turnstile 검증, `X-Booking-Session` 발급 (4.1.1절)
 - [x] `GET /public/branches/:slug/availability` — 슬롯·정원·마감·공휴일 반영 (4.2절)
 - [x] `POST /public/reservations` — Advisory Lock 동시성, 영문 이름 검증, 고객당 1건 제한 (4.3절)
 - [x] 관리 링크 HMAC 토큰, `GET /public/manage/:token` (4.5절)
-- [x] `PATCH /public/manage/:token` — 변경 마감·슬롯 재검증 (4.6절, 보증금 재승인은 4단계)
+- [x] `PATCH /public/manage/:token` — 변경 마감·슬롯 재검증 (4.6절, 예약금 재승인은 4단계)
 - [x] `POST /public/manage/:token/cancel` — `Idempotency-Key` (4.8절, 1.5절)
 - [x] `POST /public/manage/resend-link`, `POST /public/manage/lookup` (4.9·4.10절)
 - [x] 고객 조회·재발송 상태 제한(v0.12.0, 방문 시각 + 10분 = `isVisitDone`, 콘솔 `방문완료` 와 같은 규칙): 재발송은 방문 전 `CONFIRMED` 만(없으면 메일 없이 `404 RESERVATION_LOOKUP_FAILED`), 조회는 방문 전 `CONFIRMED`·`CANCELLED` 만 `200` — 방문이 지난 예약·`NO_SHOW`·`EXPIRED` 는 불일치와 같은 `404`, `PENDING_PAYMENT` 는 `409 RESERVATION_PAYMENT_INCOMPLETE`(`public-manage.int.test.ts` 상태별·+10분 경계·메일 미발송)
@@ -127,14 +127,14 @@
 - [x] 예약 상세·수정(`PATCH`, `allowOverbooking` + `reason`), 관리자 예약 생성
 - [x] 상태 변경(취소·노쇼 마킹·복구), 개인 읽음 상태(`reservation_reads`)
 - [x] 전체 읽음 `POST /admin/reservations/read-all` — 본인 읽음만, 지점 범위(`branchIds` 선택)·직원 노출 상태만, `markedCount` 응답, `VIEWER` 허용(2.3 예외). 구현·테스트(`admin-reservations.int.test.ts` 다른 관리자 읽음 상태 불변, `admin-access-matrix.int.test.ts` 역할·지점 범위) 완료 — v0.15.0, console 0.17.0 과 함께 dev·prod 배포 2026.12.16
-- [x] 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN` 전용·`reason` 필수, 지점 이동 취소 `409 TRANSFERRED`, 슬롯 재검증 `BRANCH_CLOSED`/`SLOT_FULL`, `cancelled_at`·`cancel_reason` 초기화, 보증금 재가승인 없음, `BOOKING_CONFIRMED` 메일 + 텔레그램 `[취소 복구]`) — api #70, dev·prod 배포
+- [x] 취소 복구 `CANCELLED` → `CONFIRMED`(`ADMIN` 전용·`reason` 필수, 지점 이동 취소 `409 TRANSFERRED`, 슬롯 재검증 `BRANCH_CLOSED`/`SLOT_FULL`, `cancelled_at`·`cancel_reason` 초기화, 예약금 재가승인 없음, `BOOKING_CONFIRMED` 메일 + 텔레그램 `[취소 복구]`) — api #70, dev·prod 배포
 - [x] 슈퍼 관리자 저장 플래그 `admin_users.is_super_admin`(마이그레이션 `0009_admin_users_super_admin`, 체크 `chk_admin_users_super_admin`) — `BOOTSTRAP_ADMIN_EMAIL` 로그인·`migrate.js` 자동 부여, `PATCH /admin/users/:id` `isSuperAdmin`(`403 FORBIDDEN_SUPER_ADMIN_ONLY`, `409 LAST_SUPER_ADMIN_PROTECTED`), 예약 상세 원본 알림 로그 슈퍼 관리자 전용 + `lastEmailSentAt`·`lastTelegramSentAt`·`branchTelegramChannelUnset` — api #70, dev·prod 배포
 - [x] 본인 이름 변경 `PATCH /admin/auth/me`(`name` 1~50자, `USER_UPDATE`) — api #70, dev·prod 배포
 - [x] 지점 이동(`POST /admin/reservations/:id/transfer`)
 - [x] 예약 삭제 `DELETE /admin/reservations/:id`(v0.17.0, `ADMIN`, api #153 · 릴리스 #154, dev·운영 반영 2026.12.16) — 테스트 예약 영구 삭제로 목록·캘린더·통계에서 제외. 한 트랜잭션에서 결제 건·`outbox_jobs`·`email_logs`·`telegram_logs`·`reservation_reads` 삭제, 지점 이동 상대 예약의 연결만 해제. 가승인·저장 카드·`VOID_PENDING`·`CAPTURED`·`PARTIALLY_REFUNDED`·결제 진행 중 `CREATED` 는 `409 CONFLICT`(`reason`), 결제 작업 진행 중 `409 DEPOSIT_JOB_IN_PROGRESS`, `PENDING_PAYMENT`·`EXPIRED` 는 `404`. 감사 로그 `RESERVATION_DELETE`(PII 없음, 결제 증빙 포함), 기존 감사 로그 PII 마스킹, 메일·텔레그램 없음. 테스트 `delete-reservation.int.test.ts`·`admin-access-matrix.int.test.ts`
 - [x] 개인정보 마스킹
 - [x] 직원 화면 노출 범위: 한 번이라도 `CONFIRMED` 가 된 예약(`STAFF_VISIBLE_STATUSES` = `CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 목록·검색·캘린더·중복 의심·Bell·반송 목록·통계에 노출, `PENDING_PAYMENT`·`EXPIRED`는 `status` 필터에서 무시하고 상세·수정·상태 변경·이동·읽음은 `404`, 관리자 취소는 `CONFIRMED`만. 캘린더 `bookedTeams`는 확정만, `GET /admin/slots/effective`는 임시 점유 계속 차감(reservation-api.md 6장) — 구현·테스트(`payments.int.test.ts`) 완료, api #64 · console #39 dev·prod 배포
-- [x] 콘솔 `방문완료` 표시(v0.12.0, 표시 전용): 관리자 목록·상세·캘린더 칩·중복 그룹 응답에 `displayStatus`(`CONFIRMED`·`VISITED`·`NO_SHOW`·`CANCELLED`, `VISITED` = `CONFIRMED` 이고 `reserved_at + 10분 <= 지금`), 목록·캘린더 `status` 필터에 `VISITED` 추가 — `CONFIRMED` 는 방문 전 확정만, 둘 다 주면 DB `CONFIRMED` 전체. 10분은 노쇼 처리 시작과 같은 상수 `VISIT_DONE_AFTER_MS`. DB 상태·배치·보증금 흐름 변경 없음(`admin-reservations.int.test.ts` 경계 9분·11분, 캘린더 정확히 +10분)
+- [x] 콘솔 `방문완료` 표시(v0.12.0, 표시 전용): 관리자 목록·상세·캘린더 칩·중복 그룹 응답에 `displayStatus`(`CONFIRMED`·`VISITED`·`NO_SHOW`·`CANCELLED`, `VISITED` = `CONFIRMED` 이고 `reserved_at + 10분 <= 지금`), 목록·캘린더 `status` 필터에 `VISITED` 추가 — `CONFIRMED` 는 방문 전 확정만, 둘 다 주면 DB `CONFIRMED` 전체. 10분은 노쇼 처리 시작과 같은 상수 `VISIT_DONE_AFTER_MS`. DB 상태·배치·예약금 흐름 변경 없음(`admin-reservations.int.test.ts` 경계 9분·11분, 캘린더 정확히 +10분)
 - [x] 중복 의심 판정 수정: 방문 예정(오늘 KST 이후) `CONFIRMED` 끼리만, 마스킹 행·빈 이메일/전화 제외, `duplicatesOnly`·`duplicateCount`는 날짜 범위 무시 (레거시 이관 후 과거 재방문·빈 전화번호로 491건이 잡히던 문제, 로컬 기준 6건) — `admin-reservations.int.test.ts` ([reservation-api.md](../api/reservation-api.md) 6.4절)
 - [x] `openapi.json` 갱신 → console 2단계 착수
 
@@ -160,33 +160,33 @@
 - [x] 변경 알림 전·후 비교(2026.12.15, v0.10.0, 마이그레이션 `0020_change_mail_summary` — 운영 반영 2026.12.15): `[변경]` 텔레그램(지점방·본사방)은 바뀐 줄만 `<s>이전</s> → 새 값` + 제목 아래 `- 변경 항목:` 줄(관리자 수정의 `변경 내역:` 줄 대체), 변경 메일 `BOOKING_MODIFIED` 는 새 변수 `[[change_summary]]`(바뀐 고객 노출 항목만 취소선 표) — `templates.unit.test.ts`, `notifications.unit.test.ts`, `admin-reservations.int.test.ts`. 콘솔 변수 칩 목록에 `change_summary`(계산 문단·본문 전용) 추가는 console 0.11.1
 - [ ] 발신자 프로필 사진(BIMI) — DMARC `p=quarantine` 이상, SVG Tiny PS 로고, `default._bimi` TXT, Gmail·Apple Mail은 VMC/CMC (setup-checklist, 사용자 작업)
 
-## 4. 9인 이상 보증금 (PayPal)
+## 4. 9인 이상 예약금 (PayPal)
 
 - [x] PayPal Adapter (Orders v2 `AUTHORIZE`), 10분 TTL ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md))
 - [x] `POST /public/reservations/:code/paypal/authorize` (4.4절)
-- [x] 재승인 `authorize-additional` — 증원·날짜 연기, `MAX(새 보증금, 현재 가승인액)`, 기존 건 `VOID_PENDING` → `VOIDED` (4.7절)
-- [x] 관리자 보증금 Void(`/deposit/void`), `details.reason` (6.7·6.9절)
-- [x] 관리자 보증금 승인: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 50% 부분 승인 확인(`WBJ-ETNSQ4`)
-- [x] 관리자 보증금 환불 (Fake 어댑터로 승인 → 환불 검증) — Sandbox 수동 환불 확인은 사용자 작업
+- [x] 재승인 `authorize-additional` — 증원·날짜 연기, `MAX(새 예약금, 현재 가승인액)`, 기존 건 `VOID_PENDING` → `VOIDED` (4.7절)
+- [x] 관리자 예약금 Void(`/deposit/void`), `details.reason` (6.7·6.9절)
+- [x] 관리자 예약금 승인: `PAYPAL_CAPTURE` Outbox 생성 + 상태 변경 `depositAction` 연동 (노쇼·늦은 취소 위약금) — Sandbox 50% 부분 승인 확인(`WBJ-ETNSQ4`)
+- [x] 관리자 예약금 환불 (Fake 어댑터로 승인 → 환불 검증) — Sandbox 수동 환불 확인은 사용자 작업
 - [x] 환불 수수료 기록 (`feat/refund-fee`, `dev` 배포): PayPal 승인·환불 호출 `Prefer: return=representation`, 환불 응답·`PAYMENT.CAPTURE.REFUNDED`의 돌려받은 수수료 → `reservation_payments.refunded_fee`(마이그레이션 `0010`), 관리자 상세 `payments[].refundedFeeUsd`, 통계 순정산액 `net - (refunded - refunded_fee)` — 운영 실카드 소액 테스트로 실제 반환 수수료 확인 필요
 - [x] 메일 날짜·시각 변수 영문 표기 (`feat/refund-fee`, `dev` 배포): `[[reservation_date]]` `Dec 3`(레거시 형식), `[[reservation_time]]` `6:30 PM` — 시스템 메일 `When` 줄·추가 예약 목록·템플릿 미리보기 공통, 저장·API는 `YYYY-MM-DD`·`HH:mm` 유지
 - [x] 실카드 소액 테스트 오버라이드 `PAYMENT_TEST_EMAILS`·`PAYMENT_TEST_DEPOSIT_USD`(기본 `$2`, 9인+ 생성·홀드 재사용·증원 재가승인에 적용, 부팅 `WARN`) — `test-deposit.int.test.ts`(노쇼 `$2`·D-2 50% `$1`·증원 시 유지). 운영 검증 후 반드시 비움 ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절)
-- [x] 보증금 결과 알림 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`DEPOSIT_REFUNDED` 메일 + 텔레그램 `[보증금]`, 지연 승인 `PAYMENT_EXPIRED_VOIDED` + `[업무]`
+- [x] 예약금 결과 알림 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED`/`DEPOSIT_REFUNDED` 메일 + 텔레그램 `[예약금]`, 지연 승인 `PAYMENT_EXPIRED_VOIDED` + `[업무]`
 - [x] 지점 이동 시 활성 가승인 행 새 예약으로 이전 + 대기 `INCREMENTAL` 만료, 관리자 일시 변경·이동 `409 REAUTHORIZATION_REQUIRED`
 - [x] `deposit/void`·`capture`·`refund` `Idempotency-Key` 필수(`retry` 는 v0.11.0 에서 삭제), `ALREADY_PROCESSED`/`INVALID_DEPOSIT_STATE`, `paypal/authorize` 15회/10분 · `authorize-additional` 30회/5분 레이트 리밋
-- [x] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) — `PAX_INCREASE`·`DATE_EXPIRY`·`BOTH`, D-2 이후 날짜 변경 `MODIFY_RESTRICTED_PENALTY_WINDOW`, 인원 축소 원보증금 유지, 확정 시 슬롯·버전·마감 재검증 및 실패 시 새 홀드 Void (`manage-deposit.int.test.ts`)
-- [x] 취소 메일 보증금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, v0.9.1, 마이그레이션 `0019_cancel_mail_reason`): `BOOKING_CANCELLED` 에서 보증금 문단(`[[deposit_notice]]`)을 빼고, 취소와 함께 처리되는 0% `Void` 도 결제사(PayPal·Stripe) 성공 후 `DEPOSIT_VOIDED` 1통 발송(고객 셀프·관리자 취소 공통, 실패·재시도 중에는 미발송). 레거시 이관 예약(`NA`/`VOIDED`, 금액 > 0) 취소 메일의 "가승인 $0 해제" 문구도 함께 해소. 가승인 실패 자동 취소의 사유는 새 변수 `[[cancel_reason]]` 로 표시(배포된 본문은 마이그레이션이 `[[deposit_notice]]` 자리를 바꿈) — `templates.unit.test.ts`, `deposit-actions.int.test.ts`, `manage-deposit.int.test.ts`, `system-mail-templates.int.test.ts`
+- [x] 9인+ 셀프 수정(`INCREMENTAL`/재가승인) — `PAX_INCREASE`·`DATE_EXPIRY`·`BOTH`, D-2 이후 날짜 변경 `MODIFY_RESTRICTED_PENALTY_WINDOW`, 인원 축소 원예약금 유지, 확정 시 슬롯·버전·마감 재검증 및 실패 시 새 홀드 Void (`manage-deposit.int.test.ts`)
+- [x] 취소 메일 예약금 안내 시점 변경(2026.12.08 결정 → 2026.12.15 구현, v0.9.1, 마이그레이션 `0019_cancel_mail_reason`): `BOOKING_CANCELLED` 에서 예약금 문단(`[[deposit_notice]]`)을 빼고, 취소와 함께 처리되는 0% `Void` 도 결제사(PayPal·Stripe) 성공 후 `DEPOSIT_VOIDED` 1통 발송(고객 셀프·관리자 취소 공통, 실패·재시도 중에는 미발송). 레거시 이관 예약(`NA`/`VOIDED`, 금액 > 0) 취소 메일의 "가승인 $0 해제" 문구도 함께 해소. 가승인 실패 자동 취소의 사유는 새 변수 `[[cancel_reason]]` 로 표시(배포된 본문은 마이그레이션이 `[[deposit_notice]]` 자리를 바꿈) — `templates.unit.test.ts`, `deposit-actions.int.test.ts`, `manage-deposit.int.test.ts`, `system-mail-templates.int.test.ts`
 - [x] 텔레그램 발송 `fetch failed (ETIMEDOUT)` 수정(2026.12.15, v0.9.2): 2026.12.14부터 운영 두 채널 발송이 간헐 실패. 서버에서 `api.telegram.org` 까지 TCP 연결이 약 250ms 걸리는데 Node의 happy eyeballs 주소당 대기 기본값도 250ms라 연결이 무작위로 끊겼다(메일·Stripe는 무관, 로컬 재현 확인). 서버 시작 시 주소당 대기를 2.5초로 늘리고, 텔레그램 호출에 시도당 5초 제한과 연결 단계 실패 1회 즉시 재시도를 둔다(작업 1회 최대 약 11초) — `adapters.unit.test.ts`. 장애 기록·배포 후 확인 방법은 [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 3.1절
   - [x] Node 베이스 이미지 고정: `Dockerfile` `node:22-alpine` → `node:22.24.0-alpine3.25`, `.nvmrc`(CI `setup-node`) `22` → `22.24.0` — 올릴 때는 별도 PR로 릴리스 노트 확인([infrastructure.md](../architecture/infrastructure.md) 7.1절)
-- [x] 보증금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, 보증금 결과는 결제사 처리 성공 후 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED` 로 안내(2026.12.15부터 — 이전에는 `BOOKING_CANCELLED` 에 위약금 결과 포함)
+- [x] 예약금 보유 셀프 취소(위약금 0% Void / 50% Partial Capture / 100% Full Capture, KST 경계·멱등성·마감·PayPal 실패 `RETRYING` 테스트) — `cancellationPreview`와 동일 계산, 예약금 결과는 결제사 처리 성공 후 `DEPOSIT_VOIDED`/`DEPOSIT_CAPTURED` 로 안내(2026.12.15부터 — 이전에는 `BOOKING_CANCELLED` 에 위약금 결과 포함)
 - [x] 고객 셀프 작업 활동 로그(`actorType = GUEST`): 8인 이하 온라인 생성 · 셀프 변경/이메일 수정 · 재가승인 확정 · 셀프 취소 → 콘솔 예약 알림 피드 노출
 - [x] 헤더 알림 숨김·전체 비우기(v0.13.0): `DELETE /admin/notifications/items/:id`·`POST .../items/clear`·`DELETE /admin/notifications/activity/:id`·`POST .../activity/clear` — 본인만(`notification_dismissals`, `admin_users.notification_items_cleared_at`·`activity_feed_cleared_at`, 마이그레이션 `0023_notification_dismissals`), 원본 데이터 유지, 목록·배지 모두 반영, 숨긴 뒤 새로 발생하면 다시 노출, 가입 승인 대기는 알림만 숨김 — `notification-dismiss.int.test.ts`
 - [x] 공휴일 항상 일요일 영업시간(v0.21.0, 마이그레이션 `0025_branches_drop_holiday_sunday`, 2026.12.16): 지점별 `holidayUsesSundayHours` 옵션·`branches.holiday_uses_sunday_hours` 열 삭제, 활성 공휴일이면 전 지점 일요일 행으로 평가(`slots/policy.ts`·`reservations/policy.ts`·`slots/effective.ts`·`admin-reservations/command-service.ts`). 예외는 `slot_overrides`. `PATCH /admin/branches` 에 옛 필드가 와도 무시(`admin-ops.int.test.ts`), `slots/policy.test.ts`·`reservations/policy.test.ts`
 - [x] 레거시 대기 Squarespace 결제 기록(v0.20.0, api #159 · 릴리스 #160, dev·운영 반영 2026.12.16): `POST /admin/reservations/:id/deposit/legacy-paid`(`ADMIN`, `amountUsd`) — 확정·`LEGACY_PENDING`·진행 중 결제/가승인 없음만, `legacy_squarespace` `CAPTURED` 건 추가·예약 `CAPTURED`·대기 중 결제 링크/리마인더 메일 취소, 감사 로그 `PAYMENT_LEGACY_PAID`. `legacy-pending-deposit.int.test.ts`(정상·리마인더/자동 취소/시스템 알림 제외·이후 `legacy-refunded`·`409`·`MANAGER` `403`), `admin-access-matrix`
-- [x] 시스템 알림 보증금 미결제(v0.19.0, api #157 · 릴리스 #158, dev·운영 반영 2026.12.16): `GET /admin/notifications/items`·`counts` 에 `unpaidDeposits`(`deposit:<예약 ID>`) — `LEGACY_PENDING`·`AUTH_FAILED` 방문 예정 확정 예약, 자동 취소 잡 규칙(기한 전 + 레거시는 결제 링크 메일 작업 있음 + 재시도 중단 아님)이면 `기한 … · 미결제 시 자동 취소`, 아니면 `직원 연락 필요`. `pendingApprovalUsers` 는 승인 라우트와 같은 `hasRole(role, 'ADMIN')`. 콘솔 표기 `이슈 알림` → `시스템 알림`(console 0.21.0)
+- [x] 시스템 알림 예약금 미결제(v0.19.0, api #157 · 릴리스 #158, dev·운영 반영 2026.12.16): `GET /admin/notifications/items`·`counts` 에 `unpaidDeposits`(`deposit:<예약 ID>`) — `LEGACY_PENDING`·`AUTH_FAILED` 방문 예정 확정 예약, 자동 취소 잡 규칙(기한 전 + 레거시는 결제 링크 메일 작업 있음 + 재시도 중단 아님)이면 `기한 … · 미결제 시 자동 취소`, 아니면 `직원 연락 필요`. `pendingApprovalUsers` 는 승인 라우트와 같은 `hasRole(role, 'ADMIN')`. 콘솔 표기 `이슈 알림` → `시스템 알림`(console 0.21.0)
 - [x] 예약 알림 읽음 = 예약 읽음(v0.18.0, api #155 · 릴리스 #156, dev·운영 반영 2026.12.16): `GET /admin/notifications/activity` 항목별 `isRead`(본인 `reservation_reads.read_at >= created_at`, 본인 변경·열 수 없는 항목은 읽음), `unreadCount` 별도 집계(숨김·비우기·지점 범위 적용, 21 상한 = `20+`), 지점 범위를 `limit` 전 SQL 로, `POST /admin/reservations/:id/read`·`read-all` 은 기존 행도 `read_at = NOW()`(DB 시계), `POST /admin/notifications/activity/seen` 삭제(`activity_feed_seen_at` 컬럼은 미사용으로 남김) — `activity-read-sync.int.test.ts`·`notification-dismiss.int.test.ts`
   - [x] 콘솔: 두 팝오버의 항목별 ✕ · `전체 비우기` (console 0.15.0)
-- [x] 관리자 취소·노쇼 예약의 보증금 해제 (`depositAction` 기본값 적용)
+- [x] 관리자 취소·노쇼 예약의 예약금 해제 (`depositAction` 기본값 적용)
 - [x] 방문일 +2일 자동 Void 등 정기 배치 (backend-architecture 6.2절)
 - [x] 정기 배치 9종 완비(`purge-abandoned-holds`·`send-visit-reminders` 추가 — 아래 결제 대기 홀드 항목, 방문 전날 리마인더): `cleanup-expired-sessions`(+만료 `idempotency_keys`), `purge-rejected-users`(7일 리마인더·30일 자동 거절·90일 마스킹 삭제), `anonymize-old-pii`(1년), `sync-public-holidays`(월 1회 자동), 만료 배치 `version + 1`·`INCREMENTAL` 만료 감사 로그, 리더 락 누수 수정(트랜잭션 범위 락), 배치 실패 `[시스템]` 경보, 관리자 가입 대기 `[업무]` 알림
 - [x] 결제 대기 홀드 수명주기(api #65 · booking #31, dev·prod 배포): ① 생성 응답 `pendingToken`(HMAC) + 재제출 `resumePendingToken`으로 같은 홀드 재사용(같은 예약번호·주문·TTL, 날짜·시간·인원 변경 시 본인 홀드 제외 정원 재검사, 금액 변경 시 주문 교체 → 이전 주문 authorize `409 PAYMENT_ORDER_SUPERSEDED`), ② `POST /public/reservations/:code/release` 이탈 즉시 해제(멱등 `204`, 확정 `409 RESERVATION_ALREADY_CONFIRMED`, SSE `CANCELLED`, 15회/10분), ③ `purge-abandoned-holds` 배치(가승인 이력 없는 `EXPIRED` 30일 후 삭제, Pino 로그), ④ authorize 진행 중 해제·TTL 만료 경합 방어(조건부 확정, 0행이면 새 가승인 `PAYPAL_VOID` + `409 PAYMENT_TTL_EXPIRED`, `authorize-additional` 동일) — `pending-hold.int.test.ts` (api 4.3.1·4.3.2절)
@@ -220,7 +220,7 @@
 - [x] 배치 스케줄러 직렬 실행(2026.12.14): 작업마다 잠금용 DB 연결을 하나 잡고 일하는 데 하나를 더 쓰므로, 연결 수(10)만큼의 작업이 기동 시 동시에 시작하면 서로 기다려 API 가 멈춘다 — 한 번에 하나씩 실행하도록 변경(`scheduler.ts`). 배치 실패 경보는 원인(`cause`)을 SQL 본문보다 앞에 표시
 - [ ] Stripe 실제 연동 검증(구현 완료, 2026.12.14 운영에서 켬): 운영 실카드로 확인 완료(2026.12.14) — 카드 저장(방문 3일보다 먼 예약), 날짜 변경, 배치의 저장 카드 자동 가승인, 가승인 완료 메일, 즉시 가승인(방문 2일 전 예약), 고객 취소 50% 부분 승인($1 승인 · $1 해제). 남은 확인: 환불, Stripe 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
-- [x] 보증금 승인 거절을 500이 아닌 `422 PAYMENT_AUTHORIZATION_FAILED` 로 응답(2026.12.14): 결제사가 승인되지 않은 주문이라고 답한 경우(카드 미입력·거절) (`payments.int.test.ts`)
+- [x] 예약금 승인 거절을 500이 아닌 `422 PAYMENT_AUTHORIZATION_FAILED` 로 응답(2026.12.14): 결제사가 승인되지 않은 주문이라고 답한 경우(카드 미입력·거절) (`payments.int.test.ts`)
 - [x] 예약 사이트 표시 옵션(2026.12.14): `site_settings`(마이그레이션 `0013`), `GET /public/site-settings`, `PATCH /admin/site-settings`(`ADMIN`), 활동 로그 (`payment-providers.int.test.ts`, 권한 매트릭스)
 - [x] 결제사 한 번에 한 곳(2026.12.14): 켜면 다른 결제사는 같은 트랜잭션에서 꺼짐(감사 로그 2건), 켜진 한 곳은 끌 수 없음, 마이그레이션 `0014`(둘 다 켜진 환경은 PayPal 유지) (`payment-providers.int.test.ts`)
 - [x] 해외 카드 결제 통계 임시 연결 `GET /admin/analytics/card-payments`: 외부(Apps Script) 페이지 주소 + 삽입 가능 여부(`available`) 확인 — 직접 구현 시 삭제 (`external-report.unit.test.ts`)
@@ -233,19 +233,19 @@
 - [x] 호스트 스크립트: `ops/backup-db.sh`, `ops/restore-db.sh`, `ops/check-host.sh`, `ops/install-systemd.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절) — CI `shellcheck`, `src/scripts/ops-host-scripts.int.test.ts`(백업 → 임시 컨테이너 복원 행 수 비교, 실패 경보, 디스크·재시작 경보)
   - [ ] *(블로커 — prod 서버)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
 - [x] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8.4절) — `pnpm migrate:legacy --dry-run|--apply`, `prod` compose `migration` 서비스, 합성 CSV 테스트
-  - [x] 레거시 보증금 매핑 정정(v0.11.0): `confirm` = Squarespace 보증금 미환불, `refund` = 환불 완료. 방문일이 실행일(KST) 이후인 `confirm` 은 `CAPTURED`, 지난 방문 `confirm`·`refund` 는 `VOIDED`. 이미 이관된 예약은 같은 CSV 재업로드로 4조건(기존 예약·방문일 오늘 이후·CSV `confirm`·예약과 레거시 결제 건 모두 `VOIDED`) 충족 건만 `CAPTURED` 로 정정(미리보기 `depositCorrections`·`pastVisitDepositConfirm`). `POST /admin/reservations/:id/deposit/legacy-refunded`(`ADMIN`, PG·메일·텔레그램 없음, `409 LEGACY_REFUND_NOT_ALLOWED`), PG 환불은 레거시 건 `409 LEGACY_REFUND_MANUAL`. 배치(자동 해제·저장 카드·결제 대기 만료) 미대상 확인 — `legacy-deposit.int.test.ts` ([data-model.md](../architecture/data-model.md) 8.2절, [reservation-api.md](../api/reservation-api.md) 6.9·8.6절)
-  - [x] 보증금 실패 작업은 원래 버튼으로 다시 처리(v0.11.0): `POST .../deposit/retry`·`adminRetryDeposit` 삭제. 원래 버튼(`deposit/void`·`refund`·새 `deposit/capture`)을 다시 누르면 같은 `request_key` 의 `DEAD` 작업이 `PENDING` 으로 되살아나 새 제공사 키로 재실행(첫 시도부터 상태 조회). `void` 는 `CONFIRMED`·`CANCELLED`·`NO_SHOW` + `AUTHORIZED`, `capture` 는 `NO_SHOW` + `AUTHORIZED` 100%, 처리 중 작업이 있으면 `409 DEPOSIT_JOB_IN_PROGRESS`, `depositJobs[]` 최근 갱신순(첫 항목 = 현재 작업). 배치는 되살리지 않음. PayPal·Stripe 양쪽 `deposit-dead-rerun.int.test.ts` ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 6.4절, [reservation-api.md](../api/reservation-api.md) 6.9절)
+  - [x] 레거시 예약금 매핑 정정(v0.11.0): `confirm` = Squarespace 예약금 미환불, `refund` = 환불 완료. 방문일이 실행일(KST) 이후인 `confirm` 은 `CAPTURED`, 지난 방문 `confirm`·`refund` 는 `VOIDED`. 이미 이관된 예약은 같은 CSV 재업로드로 4조건(기존 예약·방문일 오늘 이후·CSV `confirm`·예약과 레거시 결제 건 모두 `VOIDED`) 충족 건만 `CAPTURED` 로 정정(미리보기 `depositCorrections`·`pastVisitDepositConfirm`). `POST /admin/reservations/:id/deposit/legacy-refunded`(`ADMIN`, PG·메일·텔레그램 없음, `409 LEGACY_REFUND_NOT_ALLOWED`), PG 환불은 레거시 건 `409 LEGACY_REFUND_MANUAL`. 배치(자동 해제·저장 카드·결제 대기 만료) 미대상 확인 — `legacy-deposit.int.test.ts` ([data-model.md](../architecture/data-model.md) 8.2절, [reservation-api.md](../api/reservation-api.md) 6.9·8.6절)
+  - [x] 예약금 실패 작업은 원래 버튼으로 다시 처리(v0.11.0): `POST .../deposit/retry`·`adminRetryDeposit` 삭제. 원래 버튼(`deposit/void`·`refund`·새 `deposit/capture`)을 다시 누르면 같은 `request_key` 의 `DEAD` 작업이 `PENDING` 으로 되살아나 새 제공사 키로 재실행(첫 시도부터 상태 조회). `void` 는 `CONFIRMED`·`CANCELLED`·`NO_SHOW` + `AUTHORIZED`, `capture` 는 `NO_SHOW` + `AUTHORIZED` 100%, 처리 중 작업이 있으면 `409 DEPOSIT_JOB_IN_PROGRESS`, `depositJobs[]` 최근 갱신순(첫 항목 = 현재 작업). 배치는 되살리지 않음. PayPal·Stripe 양쪽 `deposit-dead-rerun.int.test.ts` ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 6.4절, [reservation-api.md](../api/reservation-api.md) 6.9절)
   - [x] 이관 표시(v0.13.0): 모든 이관 예약의 `private_notes` 첫 줄 `[이관] 레거시 예약`(`LEGACY_PRIVATE_NOTE_MARKER`). 신규 적재는 표시 줄 + 원문, 같은 CSV 재업로드는 표시 줄이 없는 기존 예약에만 맨 앞에 추가(콘솔 수정 메모 유지, `version` 그대로, 한 번만). 미리보기 `privateNoteMarkers`(`{ id, reservationCode }[]`), 감사 로그 `privateNoteMarked`·`privateNoteMarkedIds` — `legacy-import.int.test.ts`
   - [x] 콘솔: 마이그레이션 미리보기에 `privateNoteMarkers` 건수 표시 (console 0.15.0)
-  - [x] 보증금 미결제 레거시 예약 `레거시 대기`(v0.16.0, dev·운영 반영 2026.12.16): `deposit_status` 새 값 `LEGACY_PENDING`(마이그레이션 `0024_legacy_pending_deposit`), CSV `pending` + 9인 이상 확정 예약을 신규 적재·재업로드 보정(DB `NA`·이관 표시·결제 건 없음) 모두 `LEGACY_PENDING`. 기한 전 + 이메일 → `LEGACY_DEPOSIT_PENDING` 메일 1회(새 자동 메일, 시드로 자동 추가)·전날 10:00 KST 리마인더 1회(`send-legacy-deposit-reminders`)·관리 화면 `DEPOSIT_RETRY` 결제·기한 미결제 자동 취소(`DEPOSIT_UNPAID`). 기한·방문일 지남·이메일 없음 → 메일·자동 취소 없이 표시만(`legacyDepositManual`). 8인 이하로 줄이면 `NA`(고객·직원). 관리자 목록 `depositStatus` 필터가 모든 값 허용(`CARD_SAVED`·`AUTH_FAILED` 포함) — `legacy-pending-deposit.int.test.ts`
-  - [ ] 운영: 배포 후 콘솔 마이그레이션에서 현재 CSV 재업로드(`preview` 로 `레거시 대기` 건수·직원 연락 대상 확인 → `apply`), 자동 메일 `레거시 예약 보증금 결제 요청` 문구 확인
+  - [x] 예약금 미결제 레거시 예약 `레거시 대기`(v0.16.0, dev·운영 반영 2026.12.16): `deposit_status` 새 값 `LEGACY_PENDING`(마이그레이션 `0024_legacy_pending_deposit`), CSV `pending` + 9인 이상 확정 예약을 신규 적재·재업로드 보정(DB `NA`·이관 표시·결제 건 없음) 모두 `LEGACY_PENDING`. 기한 전 + 이메일 → `LEGACY_DEPOSIT_PENDING` 메일 1회(새 자동 메일, 시드로 자동 추가)·전날 10:00 KST 리마인더 1회(`send-legacy-deposit-reminders`)·관리 화면 `DEPOSIT_RETRY` 결제·기한 미결제 자동 취소(`DEPOSIT_UNPAID`). 기한·방문일 지남·이메일 없음 → 메일·자동 취소 없이 표시만(`legacyDepositManual`). 8인 이하로 줄이면 `NA`(고객·직원). 관리자 목록 `depositStatus` 필터가 모든 값 허용(`CARD_SAVED`·`AUTH_FAILED` 포함) — `legacy-pending-deposit.int.test.ts`
+  - [ ] 운영: 배포 후 콘솔 마이그레이션에서 현재 CSV 재업로드(`preview` 로 `레거시 대기` 건수·직원 연락 대상 확인 → `apply`), 자동 메일 `레거시 예약금 결제 요청` 문구 확인
   - [ ] 운영: 콘솔 마이그레이션 메뉴에서 같은 CSV 로 `preview` → 정정·이관 표시 대상 확인 → `apply` (콘솔 화면은 console 레포)
   - [ ] *(블로커 — 실제 CSV)* 레거시 시트 CSV 수령 후 로컬(또는 dev) 드라이런으로 날짜 로캘·컬럼·거부 행 확인 → 필요 시 파서 보완 → `prod`에서 `docker compose run --rm migration --dry-run` → `--apply`
   - [x] 콘솔 레거시 예약 CSV 업로드 API `POST /admin/migration/reservations`(`preview` 롤백 / `apply` 커밋, 슈퍼 관리자(`is_super_admin`) 전용, `GET /admin/auth/me` `isSuperAdmin`, 필수 컬럼 누락 `400 LEGACY_CSV_MISSING_COLUMNS`, CSV 메모리 전용·로그 미기록, DB 오류 `422 LEGACY_IMPORT_FAILED`, 감사 로그 `LEGACY_RESERVATION_IMPORT` 건수만) — CLI와 같은 `importReservations` 함수. 10분 단위가 아닌 시각은 정시로 보정해 `corrected`로 보고(CLI 공통, 기존 거부 규칙 대체) ([reservation-api.md](../api/reservation-api.md) 8.6절, [data-model.md](../architecture/data-model.md) 8.4절) — api #70 · console #43, dev·prod 배포
   - [x] 통계 예약율 제거 — `bookingRate`·`slotCapacity`·`totalSlotCapacity` 응답 삭제(유효 슬롯 조회 제거), `trend` 빈 구간 0 포함
   - [x] 이슈 알림 `upcomingVisits`(24시간 내 방문 예정) 제거 — counts·items·OpenAPI (텔레그램 자동 알림으로 대체)
   - [x] 감사 로그 범위 보강: 이관 `apply` 실패 `FAILURE` 기록(오류 코드·세부값만)·성공 `target_summary`, `RESERVATION_PURGE`(미결제 홀드 삭제 배치, 건수만), `EMAIL_BOUNCE`(Brevo 반송 Webhook) + 통합 테스트
-  - [x] 원화 보증금 USD 환산: `deposit_amount >= 1000` 건은 실행일 기준 환율 1개(`krwPerUsd`, CLI `--krw-per-usd`)로 `round(krw / rate, 2)` 변환해 `deposit_amount`·이관 결제 `authorized_amount`에 저장, `internal_notes`에 `[이관] 예약금 원화 … (YYYY-MM-DD 기준 환율 …)` 줄 추가(신규 적재 시만). 환율 없는 미리보기는 `krwRateRequired: true` + 원문 금액, 환율 없는 `apply`는 `400 LEGACY_KRW_RATE_REQUIRED`(`details.count`, CLI 오류 종료). 리포트 `krwSuspects[].usd`·`krwConverted`, `depositAmounts`는 변환 후 기준 ([data-model.md](../architecture/data-model.md) 8.3절) — api #70, dev·prod 배포
+  - [x] 원화 예약금 USD 환산: `deposit_amount >= 1000` 건은 실행일 기준 환율 1개(`krwPerUsd`, CLI `--krw-per-usd`)로 `round(krw / rate, 2)` 변환해 `deposit_amount`·이관 결제 `authorized_amount`에 저장, `internal_notes`에 `[이관] 예약금 원화 … (YYYY-MM-DD 기준 환율 …)` 줄 추가(신규 적재 시만). 환율 없는 미리보기는 `krwRateRequired: true` + 원문 금액, 환율 없는 `apply`는 `400 LEGACY_KRW_RATE_REQUIRED`(`details.count`, CLI 오류 종료). 리포트 `krwSuspects[].usd`·`krwConverted`, `depositAmounts`는 변환 후 기준 ([data-model.md](../architecture/data-model.md) 8.3절) — api #70, dev·prod 배포
   - [x] `pax` 전화번호 형식 값(숫자 7자리 이상): 거부 대신 `paxNeedsInput` 보고 → `paxOverrides[id]`(정수 1~100)로 인원 입력 후 적재, 원본 값은 빈 `guest_phone`으로 이동(있으면 유지) + 메모 줄. 미입력 `apply`는 `400 LEGACY_PAX_INPUT_REQUIRED`(`details.ids`). 콘솔 전용 — CLI는 종전대로 거부 — api #70 · console #43, dev·prod 배포
 - [x] prod 서버 `<배포 경로>/.env` 작성, 시드, `main` 배포 *(첫 운영 릴리스 2026.12.07 api #76, 직원 템플릿 시드 prod 실행 — 3절, 2026.12.16 운영 반영으로 `/health` 0.21.0)*
   - [ ] prod 백업 타이머 확인 — 위 호스트 스크립트 블로커 항목(`install-systemd.sh --env prod`, R2 실업로드)과 함께 확인
@@ -269,8 +269,8 @@
 | 지점 목록·워크인 전용 카드 비활성 | ✅ | ✅ | — |
 | 2단계 진입 Turnstile → 예약 세션 → 슬롯 조회 | ✅ | ⛔ | dev 헤드리스 Chromium에는 대화형 챌린지("Verify you are human")가 떠 자동 통과 불가 — 봇 차단 정상 동작. 위조 토큰 `400 TURNSTILE_FAILED`, 세션 없는 조회 `401 BOOKING_SESSION_REQUIRED` 확인 |
 | 8인 이하 예약 → 확정 → `/manage/find` 조회 → 새 컨텍스트 `/r/:token` → 일시·인원·요청사항 변경 → 이메일 변경(토큰 회전) → 취소 | ✅ | 수동 | Step 2 가용성 캐시 재조회 버그 → booking #18 |
-| 9인+ 가승인(스텁) → 보증금 카드 → 증원 재가승인 모달($100→$200) | ✅ | 수동 | 재시작 후 첫 9인+ `502` (Fake ID 중복) → api #51 |
-| 보증금 셀프 취소 D+5 Void 0% / D+2 50% / D+1 100% (`reservation_payments`·`outbox_jobs` 확인) | ✅ | 수동 | 해제 후 "가승인 금액 $0" 표시 → booking #21 |
+| 9인+ 가승인(스텁) → 예약금 카드 → 증원 재가승인 모달($100→$200) | ✅ | 수동 | 재시작 후 첫 9인+ `502` (Fake ID 중복) → api #51 |
+| 예약금 셀프 취소 D+5 Void 0% / D+2 50% / D+1 100% (`reservation_payments`·`outbox_jobs` 확인) | ✅ | 수동 | 해제 후 "가승인 금액 $0" 표시 → booking #21 |
 | 날짜 연기 재가승인(`DATE_EXPIRY`) | ⛔ | 수동 | Fake 홀드 29일 > 예약 가능 21일이라 로컬 재현 불가(목 E2E로 검증) |
 | 오류: `SLOT_FULL`·`ACTIVE_RESERVATION_EXISTS`·6시간 마감 `CUTOFF_EXCEEDED`·잘못된 토큰·조회 6회차 `429` | ✅ | 잘못된 토큰 ✅ | — |
 | ko/en 전환, 모달 ESC·포커스 복귀, 모바일·데스크톱 | ✅ | ✅(페이지 렌더) | — |
@@ -315,12 +315,12 @@
    - 기대: 가승인 $200, 이전 $100 홀드 Void(Sandbox 대시보드), "두 건의 홀드가 잠시 보일 수 있음" 안내.
 6. **날짜 연기 재가승인(`DATE_EXPIRY`):** 가승인 만료(29일)를 넘는 날짜는 21일 예약 범위 안에서 만들기 어렵다 — 가능할 때(오래된 홀드) 확인.
    - 기대: 저장 전 재승인 안내, 승인 후 새 29일 홀드.
-7. **보증금 셀프 취소 3구간:** D+5 예약 취소(0% Void), D+2 예약 취소(50% 부분 승인), D+1 예약 취소(100% 승인).
+7. **예약금 셀프 취소 3구간:** D+5 예약 취소(0% Void), D+2 예약 취소(50% 부분 승인), D+1 예약 취소(100% 승인).
    - 기대: 취소 모달의 위약금 미리보기와 결과 금액 일치, Sandbox 대시보드 Void/Capture 금액 일치, 승인 시 `DEPOSIT_CAPTURED` 메일.
 8. **콘솔 로그인:** dev-admin에서 딥링크(`/reservations/<id>`)를 먼저 연 뒤 Google 로그인, 로그아웃 후 Kakao 로그인.
    - 기대: 로그인 후 원래 딥링크로 복귀, 미승인 신규 계정은 `/pending`, 거절·비활성 계정은 `/denied`.
-9. **콘솔 보증금 처리(Sandbox):** 9인+ 예약에서 노쇼(100% 승인) → 50% 환불, 다른 예약은 늦은 취소 50% 승인, 또 다른 예약은 방문 처리 Void, 지점 이동.
-   - 기대: Sandbox 대시보드 Capture·Refund·Void 금액 일치, 고객 `/r/:token` 배지 반영(`Charged`·`Partially Refunded`·`Hold Released`·이동), 메일·텔레그램 `[보증금]` 수신.
+9. **콘솔 예약금 처리(Sandbox):** 9인+ 예약에서 노쇼(100% 승인) → 50% 환불, 다른 예약은 늦은 취소 50% 승인, 또 다른 예약은 방문 처리 Void, 지점 이동.
+   - 기대: Sandbox 대시보드 Capture·Refund·Void 금액 일치, 고객 `/r/:token` 배지 반영(`Charged`·`Partially Refunded`·`Hold Released`·이동), 메일·텔레그램 `[예약금]` 수신.
 10. **텔레그램:** 설정 → 텔레그램 HQ·ALERT·지점 Chat ID 확인 → 예약 생성·수정·취소 → 상세에서 재발송.
     - 기대: 채널별 `[신규]`·`[변경]`·`[취소]` 메시지, "예약 상세보기" 링크가 dev-admin 딥링크로 열림, 재발송 쿨다운.
 11. **공휴일 동기화:** 설정 → 공휴일 → "지금 동기화"(올해·내년).
@@ -382,12 +382,12 @@
 
 확인 결과 이상 없음: 모든 관리자 라우트가 `authenticateAdminRequest`(Origin/Referer CSRF 검사 + 세션 + 역할)를 거치고 예약·결제·알림·운영 서비스가 `assertBranchAccess`로 지점 범위를 검사함, 세션 토큰 SHA-256 저장·`HttpOnly`·`Secure`·`SameSite=Lax`, 관리 토큰 HMAC-SHA256 + `timingSafeEqual`, `redirectUri` 완전 일치, 메일·텔레그램 템플릿 변수 HTML 이스케이프, `sql.raw` 미사용(Drizzle 파라미터 바인딩), CORS 명시 허용 목록, prod `/openapi.json` 미등록, Docker 비루트·API/DB 호스트 포트 미개방, 배포 텔레그램 알림은 커밋 메시지를 `env`로 받아 HTML 이스케이프(셸 인젝션 없음), console `returnTo`는 동일 출처 경로만 허용.
 
-2차 점검 (2026.12.05, 기능 PR `api` #39~#45 · `booking` #15~#16 · `console` #17~#20 머지 후): 기준선 이후 변경분을 재점검했다. 신규 라우트 없음, 보증금 void·refund·retry에 `Idempotency-Key` 적용(#36), 공개 PayPal 승인 경로 Rate Limit 추가, `dev-login`은 `APP_ENV=local` + `DEV_LOGIN_ENABLED` 이중 조건(env 검증이 비 local에서 부팅 거부), booking 재가승인 상태는 `sessionStorage`(탭 한정, 시크릿 없음), 프론트 신규 XSS 싱크 없음, 레거시 이관 fixture는 합성 데이터(실 개인정보 없음). 3개 레포 `pnpm audit --prod` 0건, 남은 dev 의존성 권고는 S-17. 잔여 권장 작업: S-16 배포 호스트 키 고정, S-18 Dependabot 활성화(소유자 설정).
+2차 점검 (2026.12.05, 기능 PR `api` #39~#45 · `booking` #15~#16 · `console` #17~#20 머지 후): 기준선 이후 변경분을 재점검했다. 신규 라우트 없음, 예약금 void·refund·retry에 `Idempotency-Key` 적용(#36), 공개 PayPal 승인 경로 Rate Limit 추가, `dev-login`은 `APP_ENV=local` + `DEV_LOGIN_ENABLED` 이중 조건(env 검증이 비 local에서 부팅 거부), booking 재가승인 상태는 `sessionStorage`(탭 한정, 시크릿 없음), 프론트 신규 XSS 싱크 없음, 레거시 이관 fixture는 합성 데이터(실 개인정보 없음). 3개 레포 `pnpm audit --prod` 0건, 남은 dev 의존성 권고는 S-17. 잔여 권장 작업: S-16 배포 호스트 키 고정, S-18 Dependabot 활성화(소유자 설정).
 
 3차 점검 (2026.12.05, `api` #48~#57 · `console` #21~#35 · `booking` #17~#23 머지 후): 새 High·Medium 없음, 코드 수정 없음(Low·정보 S-19~S-22만 기록). 확인한 항목:
 - **권한:** 관리자 라우트 신규 없음. `admin-access-matrix.int.test.ts`가 OpenAPI의 모든 `/api/v1/admin/*` 라우트와 `ROUTES` 표를 대조(누락·잔여 0)하고 CSRF·역할·지점 IDOR를 검사. 새 필드·필터(`depositJobs`·`depositAmountUsd`·`depositCapturedAmountUsd`·`depositExpiresAt`·`telegramStatus`)는 기존 지점 범위 쿼리 안에서만 계산되고, 월간 캘린더 유효 수용량(`loadEffectiveSlots`)은 `resolveAllowedBranchFilter` 결과 지점과 범위 상한(월 42일·`slots/effective` 42일·통계 366일)으로 제한.
 - **입력 검증:** `telegramStatus` CSV는 enum 화이트리스트, 관리자 고객명 영문 규칙(api #52), 공휴일 동기화 `resultCode` 검사 후 트랜잭션 반영, 502 응답에 서비스 키 미포함.
-- **텔레그램·메일 HTML:** 예약 알림(`formatReservationTelegramText`)·가입 승인 대기·7일 리마인더 모두 값마다 `escapeHtml`, 링크는 `sanitizeHttpsUrl`(따옴표 이스케이프·`https:` 한정, 승인 페이지 링크는 `https://` 원점만), 연락처는 `maskPhone`. 보증금 한글 상태(가승인·부분 승인·승인·가승인 취소·승인 거절·부분 환불·전액 환불)도 이스케이프 후 삽입. 메일 템플릿 변수·제목(`<title>`) 이스케이프 유지.
+- **텔레그램·메일 HTML:** 예약 알림(`formatReservationTelegramText`)·가입 승인 대기·7일 리마인더 모두 값마다 `escapeHtml`, 링크는 `sanitizeHttpsUrl`(따옴표 이스케이프·`https:` 한정, 승인 페이지 링크는 `https://` 원점만), 연락처는 `maskPhone`. 예약금 한글 상태(가승인·부분 승인·승인·가승인 취소·승인 거절·부분 환불·전액 환불)도 이스케이프 후 삽입. 메일 템플릿 변수·제목(`<title>`) 이스케이프 유지.
 - **GitHub Actions:** 3개 레포 `deploy.yml` 텔레그램 알림은 PR 제목·커밋 메시지를 `env`·`gh api` 결과 변수로만 받고(`run:`에 `${{ github.event.* }}` 직접 보간 없음), PR 번호는 숫자만 허용, 제목은 HTML 이스케이프 후 `printf` 인자로 전달. `pull_request_target`·`workflow_run` 없음.
 - **비운영 가드:** `DevGuardTelegramAdapter`가 `TELEGRAM_CHAT_ID_TEST` 미설정 시 운영 chat 폴백 없이 스킵(api #49), `dev-login`은 `APP_ENV=local` + `DEV_LOGIN_ENABLED` 이중 조건(비 local 부팅 거부).
 - **돈 처리:** `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수 유지, 상태 변경 `depositAction`은 낙관적 잠금(`version`)과 같은 트랜잭션의 Outbox로 기록(api #48 트랜잭셔널 아웃박스).

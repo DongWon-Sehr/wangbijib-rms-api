@@ -46,6 +46,7 @@ import {
   changedRows,
   formatDateEn,
   formatReservationTelegramText,
+  type TelegramTitle,
   formatTime12,
   renderSystemEmail,
   renderVariables,
@@ -121,7 +122,7 @@ export async function enqueueReservationEventNotifications(
     reservation: typeof reservations.$inferSelect;
     branch: typeof branches.$inferSelect;
     emailTemplate?: SystemEmailTemplateCode;
-    telegramTag?: '[신규]' | '[변경]' | '[취소]' | '[노쇼]' | '[지점 이동]' | '[보증금]' | '[취소 복구]';
+    telegramTitle?: TelegramTitle;
     extraTelegramLine?: string | null;
     sendTelegram?: boolean;
     telegramTargets?: Array<'BRANCH' | 'HQ'>;
@@ -186,9 +187,9 @@ export async function enqueueReservationEventNotifications(
     });
   }
 
-  if (input.sendTelegram !== false && input.telegramTag) {
+  if (input.sendTelegram !== false && input.telegramTitle) {
     const text = formatReservationTelegramText({
-      tag: input.telegramTag,
+      title: input.telegramTitle,
       branchNameKo: branch.nameI18n.ko,
       reservationCode: reservation.reservationCode,
       reservedDate: reservation.reservedDate,
@@ -405,8 +406,8 @@ async function collectNotificationItems(
               branchId: res.branchId,
               branchNameKo: bName,
               summary: guestPays
-                ? `보증금 미결제 — ${res.reservationCode} (${res.guestName}) · 기한 ${due.slice(5, 7)}/${due.slice(8, 10)} ${due.slice(11, 16)} · 미결제 시 자동 취소`
-                : `보증금 미결제 — ${res.reservationCode} (${res.guestName}) · 직원 연락 필요`,
+                ? `예약금 미결제 — ${res.reservationCode} (${res.guestName}) · 기한 ${due.slice(5, 7)}/${due.slice(8, 10)} ${due.slice(11, 16)} · 미결제 시 자동 취소`
+                : `예약금 미결제 — ${res.reservationCode} (${res.guestName}) · 직원 연락 필요`,
               // When it became unpaid: the refused hold, the payment-link mail, else the legacy import (last update).
               occurredAt: (pay?.at ?? legacyMailAt.get(res.id) ?? res.updatedAt).toISOString(),
             });

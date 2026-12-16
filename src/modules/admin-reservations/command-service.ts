@@ -297,7 +297,7 @@ export async function createAdminReservation(
 
     await notifyReservation(tx, notifications, inserted.id, {
       emailTemplate: 'BOOKING_CONFIRMED',
-      telegramTag: '[신규]',
+      telegramTitle: '신규 예약',
     });
     return inserted.id;
   });
@@ -493,7 +493,7 @@ export async function updateAdminReservation(
     if (customerVisible) {
       await notifyReservation(tx, notifications, reservationId, {
         emailTemplate: 'BOOKING_MODIFIED',
-        telegramTag: '[변경]',
+        telegramTitle: '예약 변경',
         sendTelegram: ['reservedDate', 'slotTime', 'pax'].some((k) => k in changes),
         previous: existing,
       });
@@ -700,20 +700,20 @@ export async function changeAdminReservationStatus(
     if (body.status === 'CANCELLED') {
       await notifyReservation(tx, notifications, existing.id, {
         emailTemplate: 'BOOKING_CANCELLED',
-        telegramTag: '[취소]',
+        telegramTitle: '예약 취소',
         ...(depositResult ? depositResult.amounts : {}),
       });
     } else if (existing.status === 'CANCELLED') {
       // Customer already got a cancellation mail: tell them the booking is back.
       await notifyReservation(tx, notifications, existing.id, {
         emailTemplate: 'BOOKING_CONFIRMED',
-        telegramTag: '[취소 복구]',
+        telegramTitle: '취소 복구',
         telegramEventType: 'BOOKING_RESTORED',
       });
     } else if (body.status === 'NO_SHOW') {
       // No customer mail for no-show itself (deposit capture mail is separate); staff channels only.
       await notifyReservation(tx, notifications, existing.id, {
-        telegramTag: '[노쇼]',
+        telegramTitle: '노쇼',
         telegramEventType: 'BOOKING_NO_SHOW',
       });
     }
@@ -934,13 +934,13 @@ export async function transferAdminReservation(
       sendTelegram: false,
     });
     await notifyReservation(tx, notifications, existing.id, {
-      telegramTag: '[취소]',
+      telegramTitle: '예약 취소',
       telegramTargets: ['BRANCH'],
       telegramEventType,
       extraTelegramLine: `사유: ${to}으로 이동`,
     });
     await notifyReservation(tx, notifications, created.id, {
-      telegramTag: '[신규]',
+      telegramTitle: '신규 예약',
       telegramTargets: ['BRANCH'],
       telegramEventType,
       extraTelegramLine: `${from}에서 이동`,
@@ -957,7 +957,7 @@ export async function transferAdminReservation(
       ...(diff.pax.before !== diff.pax.after ? [`인원 ${diff.pax.before} → ${diff.pax.after}`] : []),
     ];
     await notifyReservation(tx, notifications, created.id, {
-      telegramTag: '[지점 이동]',
+      telegramTitle: '지점 이동',
       telegramTargets: ['HQ'],
       telegramEventType,
       extraTelegramLine: `변경 내역: ${hqChanges.join(', ')}`,

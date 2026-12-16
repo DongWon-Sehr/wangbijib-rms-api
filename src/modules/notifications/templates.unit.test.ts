@@ -8,6 +8,7 @@ import {
   consoleUserApprovalLine,
   escapeHtml,
   formatDateEn,
+  depositTelegramTitle,
   formatReservationTelegramText,
   formatTime12,
   MAIL_TEMPLATE_PRESETS,
@@ -160,7 +161,7 @@ describe('manual template variables (policy 5 치환 변수)', () => {
 describe('Telegram reservation text (policy 3 예약 텔레그램 메시지 포맷: parse_mode=HTML)', () => {
   it('escapes hostile guest input', () => {
     const text = formatReservationTelegramText({
-      tag: '[신규]',
+      title: '신규 예약',
       branchNameKo: '왕비집 <b>종로</b>',
       reservationCode: 'WBJ-ABC234',
       reservedDate: '2026-12-26',
@@ -176,7 +177,41 @@ describe('Telegram reservation text (policy 3 예약 텔레그램 메시지 포�
     expect(text).not.toContain('<script>');
     expect(text).not.toContain('<b>종로</b>');
     expect(text).not.toContain('javascript:');
-    expect(text).not.toContain('보증금'); // NA → line omitted
+    expect(text).not.toContain('예약금'); // NA → line omitted
+  });
+});
+
+describe('depositTelegramTitle (deposit result Telegram title)', () => {
+  it('names why the deposit ended', () => {
+    const t = (n: Parameters<typeof depositTelegramTitle>[0], status: string, rate?: number) =>
+      depositTelegramTitle(n, status, '2026-12-15', '2026-12-17', rate);
+    expect(t('DEPOSIT_VOIDED', 'CONFIRMED')).toBe('방문완료 / 예약금 100% 환불');
+    expect(depositTelegramTitle('DEPOSIT_VOIDED', 'CONFIRMED', '2026-12-20', '2026-12-17')).toBe('예약금 100% 환불');
+    expect(t('DEPOSIT_VOIDED', 'CANCELLED')).toBe('예약 취소 / 예약금 100% 환불');
+    expect(t('DEPOSIT_CAPTURED', 'NO_SHOW', 100)).toBe('노쇼 / 가승인 100% 매입');
+    expect(t('DEPOSIT_CAPTURED', 'CANCELLED', 50)).toBe('예약 취소 / 예약금 50% 매입');
+    expect(t('DEPOSIT_CAPTURED', 'CANCELLED', 100)).toBe('예약 취소 / 예약금 100% 매입');
+    expect(t('DEPOSIT_REFUNDED', 'CANCELLED')).toBe('예약금 환불');
+  });
+
+  it('picks the emoji from the event before " / "', () => {
+    const head = (title: Parameters<typeof formatReservationTelegramText>[0]['title']) =>
+      formatReservationTelegramText({
+        title,
+        branchNameKo: '왕비집 종로점',
+        reservationCode: 'WBJ-ABC234',
+        reservedDate: '2026-12-15',
+        slotTime: '20:40',
+        pax: 13,
+        guestName: 'A',
+        guestPhone: '+821012345678',
+        depositStatus: 'VOIDED',
+      }).split('\n')[0];
+    expect(head('방문완료 / 예약금 100% 환불')).toBe('✅ [종로점] 방문완료 / 예약금 100% 환불');
+    expect(head('예약 취소 / 예약금 50% 매입')).toBe('🔴 [종로점] 예약 취소 / 예약금 50% 매입');
+    expect(head('노쇼 / 가승인 100% 매입')).toBe('⚫ [종로점] 노쇼 / 가승인 100% 매입');
+    expect(head('예약금 가승인 실패')).toBe('⚠️ [종로점] 예약금 가승인 실패');
+    expect(head('예약금 환불')).toBe('💳 [종로점] 예약금 환불');
   });
 });
 
@@ -281,9 +316,9 @@ describe('PAYMENT_EXPIRED_VOIDED must not read like a confirmation', () => {
   });
 });
 
-describe('change diff ([변경] Telegram strike-through, mail [[change_summary]])', () => {
+describe('change diff (예약 변경 Telegram strike-through, mail [[change_summary]])', () => {
   const tg = {
-    tag: '[변경]' as const,
+    title: '예약 변경' as const,
     branchNameKo: '왕비집 종로점',
     reservationCode: 'WBJ-ABC234',
     reservedDate: '2026-12-21',
@@ -297,11 +332,11 @@ describe('change diff ([변경] Telegram strike-through, mail [[change_summary]]
 
   it('marks only changed lines and lists them under the header', () => {
     const text = formatReservationTelegramText({ ...tg, previous: prev });
-    expect(text.split('\n').slice(0, 2)).toEqual(['🟡 [변경] 종로점 예약알림', '- 변경 항목: 방문일, 인원']);
+    expect(text.split('\n').slice(0, 2)).toEqual(['🟡 [종로점] 예약 변경', '- 변경 항목: 방문일, 인원']);
     expect(text).toContain('- 방문일: <s>2026-12-20 (일) 6:30 PM</s> → 2026-12-21 (월) 6:30 PM');
     expect(text).toContain('- 인원: <s>4명</s> → 6명');
     expect(text).toContain('- 이름: Alice Kim');
-    expect(text).not.toContain('보증금');
+    expect(text).not.toContain('예약금');
   });
 
   it('unchanged or no previous: same text as before, no 변경 항목 line', () => {
@@ -323,8 +358,8 @@ describe('change diff ([변경] Telegram strike-through, mail [[change_summary]]
     expect(text).not.toContain('<script>');
     expect(text).toContain('- 이름: <s>&lt;i&gt;old&lt;/i&gt;</s> → &lt;script&gt;');
     expect(text).toContain('- 고객메모:\n<s>(없음)</s>\n→ new &lt;b&gt;');
-    expect(text).toContain('- 보증금: <s>(없음)</s> → 가승인 $100.00');
-    expect(text).toContain('- 변경 항목: 이름, 보증금, 고객메모');
+    expect(text).toContain('- 예약금: <s>(없음)</s> → 가승인 $100.00');
+    expect(text).toContain('- 변경 항목: 이름, 예약금, 고객메모');
   });
 
   it('mail [[change_summary]]: escaped table, old value struck through, empty when nothing changed', () => {

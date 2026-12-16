@@ -2,10 +2,10 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.35
-**최근작성일:** 2026.12.16 17:00:37
+**버전:** Draft 0.36
+**최근작성일:** 2026.12.17 01:09:32
 **상위 문서:** [README.md](../../README.md)  
-**관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
+**관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
 ---
 
@@ -117,7 +117,7 @@ src/
 ├── server.ts                    # 엔트리포인트 (env 검증, listen, Graceful Shutdown)
 ├── config/
 │   ├── env.ts                   # Zod 환경변수 스키마 검증 및 Fail-Fast 가드
-│   ├── constants.ts             # 정책 상수 (보증금 구간, TTL 10분, 최대 79인 등)
+│   ├── constants.ts             # 정책 상수 (예약금 구간, TTL 10분, 최대 79인 등)
 │   └── fixture-env.ts           # 테스트·OpenAPI 추출용 고정 env
 ├── infra/
 │   ├── db/
@@ -187,7 +187,7 @@ src/
 |---|---|---|
 | `routes.ts` | Fastify 라우트 등록, Zod 요청/응답 스키마 바인딩, 권한 가드 부착 | `schemas.ts`, `service.ts` |
 | `schemas.ts` | Zod 입력/출력 DTO 및 OpenAPI 메타데이터 | `zod` |
-| `policy.ts` | **순수 도메인 정책 함수** (보증금 산정, 마감 시각 판별, 슬롯 유효 정원, 상태 전이 규칙 등) | 순수 TS만 (DB/HTTP/Port 의존 금지) |
+| `policy.ts` | **순수 도메인 정책 함수** (예약금 산정, 마감 시각 판별, 슬롯 유효 정원, 상태 전이 규칙 등) | 순수 TS만 (DB/HTTP/Port 의존 금지) |
 | `service.ts` | 유스케이스 오케스트레이션, 트랜잭션 경계 제어, 타 모듈 Service 및 Outbound Port 호출 | `policy.ts`, `repo.ts`, 타 모듈 공개 `service`, `ports/*` |
 | `repo.ts` | 해당 모듈 소유 테이블에 대한 Drizzle 쿼리 및 락 획득 | `infra/db`, `infra/lock` |
 
@@ -196,7 +196,7 @@ src/
 1. **타 모듈 테이블 직접 쓰기 금지:** 각 테이블은 정확히 하나의 소유 모듈을 가진다. 예를 들어 `reservations` 모듈이 `reservation_payments`나 `activity_logs`에 직접 `INSERT`/`UPDATE`하지 않고, `paymentsService`·`auditService`의 공개 메서드를 호출한다(단, 원자성이 필요한 경우 호출자가 연 Drizzle `tx` 객체를 인자로 전달해 동일 트랜잭션에 참여시킨다).
 2. **읽기 전용 크로스-모듈 쿼리 허용 범위:** `admin-ops` 모듈의 통계 집계(`GET /admin/analytics/overview`)나 `admin-reservations` 모듈의 관리자 예약 목록(`query-service.ts`) 복합 필터·조인은 성능상 별도 Read Repository에서 타 모듈 테이블을 **읽기 전용(`SELECT`)** 으로 조인하는 것을 허용한다.
 3. **순환 참조 금지:** `notifications`·`audit`는 하위 지원 모듈로 두어 역방향 의존을 막는다. 별도 `webhooks` 모듈은 두지 않고 Webhook 라우트를 해당 도메인 모듈에 둔다(PayPal은 `payments/routes.ts`, Brevo는 `notifications/routes.ts`). 각 라우트는 자기 모듈 서비스를 단방향 호출한다.
-4. **순수 도메인 정책 분리:** 날짜/시각 계산, 보증금 구간, 상태 전이 가능 여부는 반드시 `policy.ts` 순수 함수로 추출해 DB 없이 단위 테스트가 가능하도록 유지한다.
+4. **순수 도메인 정책 분리:** 날짜/시각 계산, 예약금 구간, 상태 전이 가능 여부는 반드시 `policy.ts` 순수 함수로 추출해 DB 없이 단위 테스트가 가능하도록 유지한다.
 
 ---
 
@@ -369,7 +369,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 | `anonymize-old-pii` | 매일 `03:30 KST` | `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '1 year' AND anonymized_at IS NULL`인 예약(이관 과거 데이터 포함) 마스킹(`guest_name='MASKED'`, `guest_email='masked@deleted.local'`, `guest_phone=''`, `notes=NULL`, `manage_token_version=manage_token_version+1`, `anonymized_at=NOW()`) + 연관 `email_logs`·`activity_logs`(`changes_json`) JSONB PII 키 비식별화 | `reservation_payments`는 5년 증빙 보관 보호(`raw_payload` 내 불필요 PII만 제거) |
 | `purge-abandoned-holds` | 매일 (기동 직후 1회 + 1시간 간격) | `status = 'EXPIRED' AND updated_at < NOW() - 30일`(`ABANDONED_HOLD_RETENTION_DAYS`, `src/config/constants.ts`)이고 결제 행에 `authorization_id`가 없고 상태가 모두 `CREATED`/`EXPIRED`이며 지점 이동 연결이 없는 예약을 500건 단위 트랜잭션으로 삭제: `outbox_jobs`·`email_logs`·`reservation_payments` 명시 삭제 후 `reservations` 삭제(`telegram_logs`·`reservation_reads` CASCADE). 실행마다 Pino 구조화 로그 1줄(`{ job: 'purge-abandoned-holds', purged, cutoff }`) | 가승인 이력이 있으면 5년 결제 증빙 보관으로 제외. `activity_logs`·`webhook_events` 보관. 정본: [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 2.4절 |
 | `auto-void-visited-deposits` | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `reservations`에서 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '2 days'` 조회 → 방문일 +2일 내 노쇼 미처리 건을 정상 방문으로 판단해 해당 예약의 단일 활성 `AUTHORIZED` 결제 건에 대한 `PAYPAL_VOID` `outbox_jobs`를 기록(`request_key = void:{paymentId}` 유니크로 중복 생성 방지) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록 → 실제 PayPal `Void`(수수료 `$0`)와 `reservation_payments`(`VOIDED`, `penalty_rate = 0`, `voided_at`)·`deposit_status = 'VOIDED'` 반영은 `process-outbox`가 수행 | 현장 요청 시 콘솔 수동 즉시 `Void` 병행 가능. 실패 건은 `process-outbox` 백오프 재시도, `DEAD` 전환 시 알림 채널 `[시스템]` 경보 |
-| `hold-saved-cards` | 매 5분 (기동 직후 1회 포함) | Stripe 카드 저장 결제 건(`reservation_payments.status = 'CARD_SAVED'`): ① 예약이 `CONFIRMED` 가 아니면 결제 행 `VOIDED`, 예약 `deposit_status = 'VOIDED'` 로 정리 ② `CONFIRMED` 이고 가승인 시작 시각(방문 3일 전 `12:00 KST`)이 지난 건을 저장된 카드로 가승인 → 성공 시 `AUTHORIZED`, 카드 거절 시 결제 행 `FAILED` + 예약 `deposit_status = 'AUTH_FAILED'` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램 `[보증금]` ③ `CONFIRMED` + `deposit_status = 'AUTH_FAILED'`(제공사 오류로 재시도를 멈춘 건 제외) 또는 `'LEGACY_PENDING'`(결제 링크 메일 outbox 행이 있는 건만) 이고 방문 2일 전 `00:00 KST` 가 지난 예약은 자동 취소(`cancel_reason = 'DEPOSIT_AUTH_FAILED'` / `'DEPOSIT_UNPAID'`, `BOOKING_CANCELLED` 메일·텔레그램 `[취소]`) | 카드 거절은 402 만 해당, 그 밖의 오류는 다음 주기에 재시도. 예약 변경 직후에도 즉시 1회 실행. [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절 마지막으로, 더 쓸 일이 없는 저장 카드(결제 행 상태가 `CARD_SAVED`·`AUTHORIZED`·`VOID_PENDING` 이 아닌데 `saved_customer_id` 가 남은 건)를 Stripe 에서 삭제하고 두 식별자 컬럼을 비운다. |
+| `hold-saved-cards` | 매 5분 (기동 직후 1회 포함) | Stripe 카드 저장 결제 건(`reservation_payments.status = 'CARD_SAVED'`): ① 예약이 `CONFIRMED` 가 아니면 결제 행 `VOIDED`, 예약 `deposit_status = 'VOIDED'` 로 정리 ② `CONFIRMED` 이고 가승인 시작 시각(방문 3일 전 `12:00 KST`)이 지난 건을 저장된 카드로 가승인 → 성공 시 `AUTHORIZED`, 카드 거절 시 결제 행 `FAILED` + 예약 `deposit_status = 'AUTH_FAILED'` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램 `[예약금]` ③ `CONFIRMED` + `deposit_status = 'AUTH_FAILED'`(제공사 오류로 재시도를 멈춘 건 제외) 또는 `'LEGACY_PENDING'`(결제 링크 메일 outbox 행이 있는 건만) 이고 방문 2일 전 `00:00 KST` 가 지난 예약은 자동 취소(`cancel_reason = 'DEPOSIT_AUTH_FAILED'` / `'DEPOSIT_UNPAID'`, `BOOKING_CANCELLED` 메일·텔레그램 `[취소]`) | 카드 거절은 402 만 해당, 그 밖의 오류는 다음 주기에 재시도. 예약 변경 직후에도 즉시 1회 실행. [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절 마지막으로, 더 쓸 일이 없는 저장 카드(결제 행 상태가 `CARD_SAVED`·`AUTHORIZED`·`VOID_PENDING` 이 아닌데 `saved_customer_id` 가 남은 건)를 Stripe 에서 삭제하고 두 식별자 컬럼을 비운다. |
 | `process-outbox` | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`에서 `status IN ('PENDING','RUNNING') AND next_attempt_at <= NOW()`이고 점유가 만료된 작업을 `FOR UPDATE SKIP LOCKED`로 점유해 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송 실행. 성공 시 결과를 도메인 테이블·`email_logs`·`telegram_logs`에 반영하고 `DONE`, 일시 오류는 지수 백오프 재시도, 4xx 영구 오류·8회 초과는 `DEAD` + 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`) | 점유 만료된 PayPal 작업은 재호출 전 `GET` 조회로 실제 상태를 확인해 DB를 수렴(Split-brain 보정). `DEAD` 결제 작업은 콘솔에서 원래 결제 버튼(`deposit/void`·`capture`·`refund`)을 다시 누르면 같은 행이 되살아나 재실행(새 제공사 키, 첫 시도부터 상태 조회). 텔레그램 발송은 시도당 5초 제한과 연결 단계 실패 1회 즉시 재시도 후 백오프로 넘김(서버 시작 시 happy eyeballs 주소당 대기 2.5초, [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 3.1절). [data-model.md](./data-model.md) 3.5절 |
 | `send-legacy-deposit-reminders` | 매 1시간 (기동 직후 1회 포함) | `10:00 KST` 이후, `CONFIRMED` + `deposit_status = 'LEGACY_PENDING'` 이고 방문일이 오늘 + 3~4일(결제 마지막 날 전날, 놓치면 마지막 날)·비익명화·이메일 보유, 결제 기한 전, 리마인더 미발송(outbox `legacy-deposit-reminder:<id>:<방문일>` 없음), 결제 링크 메일(`legacy-deposit-pending:<id>`)이 24시간 안에 나가지 않은 예약에 `LEGACY_DEPOSIT_PENDING` 메일을 다시 적재(텔레그램 없음). 템플릿이 꺼져 있으면 종료 | 예약·방문일당 1통 (`src/modules/notifications/visit-reminder.ts`) |
 | `send-visit-reminders` | 매 1시간 (기동 직후 1회 포함) | 방문 전날 `10:00 KST`(`VISIT_REMINDER_KST_TIME`) 이후, 다음 날(KST) 방문하는 `status = 'CONFIRMED'`·`anonymized_at IS NULL`·`guest_email <> ''` 이고 `reminder_sent_date` 가 `NULL` 이거나 `reserved_date` 와 다르며, 오늘(KST) 이전에 만들어지고(`created_at < 오늘 00:00 KST`) 오늘 방문일이 바뀌지 않은(`activity_logs` `RESERVATION_UPDATE` 의 `changes_json` 에 `reservedDate` 가 있는 오늘 기록 없음) 예약을 조회 → 예약별 트랜잭션에서 `reminder_sent_date = reserved_date` 를 조건부 선점한 뒤 `VISIT_REMINDER` 메일을 outbox에 적재(텔레그램 없음). `VISIT_REMINDER` 템플릿이 꺼져 있으면(`is_active = false`) 선점 없이 종료 | 잡이 겹쳐도 1통, 방문일 변경 시 새 방문일 기준 재발송, 방문 전날에 잡거나 방문일을 내일로 바꾼 예약은 확정·변경 메일을 막 받았으므로 발송하지 않음(v0.16.1) (`src/modules/notifications/visit-reminder.ts`) |
@@ -399,6 +399,6 @@ flowchart LR
 
 | 테스트 계층 | 도구 / 환경 | 주요 검증 대상 |
 |---|---|---|
-| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 보증금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일이면 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
+| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 예약금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일이면 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
 | **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 9종 배치 잡·`outbox_jobs` 재시도 |
 | **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +2일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |

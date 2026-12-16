@@ -270,7 +270,7 @@ export async function createPublicReservation(
                   reservation: row,
                   branch,
                   emailTemplate: 'BOOKING_CONFIRMED',
-                  telegramTag: '[신규]',
+                  telegramTitle: '신규 예약',
                 });
               }
             }
