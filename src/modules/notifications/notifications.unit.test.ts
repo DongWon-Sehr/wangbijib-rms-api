@@ -18,6 +18,13 @@ describe('Stage 3 notification unit logic', () => {
     expect(suggestEmailCorrection('corp@custom-company-xyz.org')).toBeNull();
   });
 
+  it('does not flag the same domain under another real country code', () => {
+    expect(suggestEmailCorrection('jimmy1m34@yahoo.com.hk')).toBeNull();
+    expect(suggestEmailCorrection('lee@yahoo.com.sg')).toBeNull();
+    expect(suggestEmailCorrection('tom@yahoo.co.uk')).toBeNull();
+    expect(suggestEmailCorrection('mei@yahoo.com.tq')).toBe('mei@yahoo.com.tw');
+  });
+
   it('escapes HTML in email templates and blocks non-https URLs', () => {
     const rendered = renderSystemEmail('BOOKING_CONFIRMED', {
       customerName: '<script>alert(1)</script> Jane',
