@@ -30,6 +30,8 @@ export interface TemplateContext {
   branchNameKo?: string;
   branchAddress: string;
   branchGoogleLink?: string | null;
+  /** Promotion the guest booked with (reservations.promo_text, English) for [[promo]]; empty = no promotion row. */
+  promo?: string | null;
   depositAmountUsd?: number;
   depositStatus?: string;
   /** When the saved card will be held (shown only while depositStatus is CARD_SAVED). */
@@ -132,6 +134,7 @@ export function renderVariables(
     branch_google_link: isHtml
       ? sanitizeHttpsUrl(ctx.branchGoogleLink)
       : (ctx.branchGoogleLink ?? ''),
+    promo: esc(ctx.promo ?? ''),
     deposit_amount: formatUsd(ctx.depositAmountUsd),
     deposit_status: esc(ctx.depositStatus ?? 'NA'),
     penalty_rate: `${ctx.penaltyRate ?? 0}%`,
@@ -265,6 +268,7 @@ function reservationDetailsTable(ctx: TemplateContext): string {
   if (ctx.notes) {
     rows.push([L.notes, escapeHtml(ctx.notes).replaceAll('\n', '<br>')]);
   }
+  if (ctx.promo) rows.push(['Promotion', escapeHtml(ctx.promo)]);
   return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;border:1px solid #e7e2da;border-radius:10px;border-collapse:separate;">
     ${rows
       .map(
@@ -302,7 +306,7 @@ const presetRow = (label: string, value: string, dataIf?: string) =>
 
 export const MAIL_TEMPLATE_PRESETS = {
   reservation_details: {
-    name: '예약 상세 표 (값이 없는 예약금·주소·요청사항 행은 발송 시 숨김)',
+    name: '예약 상세 표 (값이 없는 예약금·주소·요청사항·프로모션 행은 발송 시 숨김)',
     html: `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;border:1px solid #e7e2da;border-radius:10px;border-collapse:separate;"><tbody>${[
       presetRow('Reservation Code', '<strong>[[reservation_code]]</strong>'),
       presetRow('Branch', '[[branch_name_en]]'),
@@ -311,6 +315,7 @@ export const MAIL_TEMPLATE_PRESETS = {
       presetRow('Address', '[[branch_address]]<span data-if="branch_google_link"> (<a href="[[branch_google_link]]" style="color:#8b2635;">Google Maps</a>)</span>', 'branch_address'),
       presetRow('Deposit', '[[deposit_amount]]', 'deposit_amount'),
       presetRow('Special Request', '[[notes]]', 'notes'),
+      presetRow('Promotion', '[[promo]]', 'promo'),
     ].join('')}</tbody></table>`,
   },
   manage_button: {
@@ -320,7 +325,7 @@ export const MAIL_TEMPLATE_PRESETS = {
 } as const;
 export type MailTemplatePresetKey = keyof typeof MAIL_TEMPLATE_PRESETS;
 
-const CUSTOMER_VARS = ['customer_name', 'pax', 'reservation_code', 'reservation_date', 'reservation_time', 'notes', 'manage_url', 'booking_url'];
+const CUSTOMER_VARS = ['customer_name', 'pax', 'reservation_code', 'reservation_date', 'reservation_time', 'notes', 'promo', 'manage_url', 'booking_url'];
 const BRANCH_VARS = ['branch_name_en', 'branch_name_ko', 'branch_address', 'branch_google_link'];
 const DEPOSIT_VARS = ['deposit_amount', 'deposit_status', 'penalty_rate', 'penalty_amount', 'release_amount'];
 const BASE_VARS = [...CUSTOMER_VARS, ...BRANCH_VARS, ...DEPOSIT_VARS];
@@ -480,6 +485,8 @@ export interface TelegramReservationMessageInput {
   capturedAmountUsd?: number | null | undefined;
   notes?: string | null;
   internalNotes?: string | null;
+  /** Promotion the guest booked with: "- 프로모션: …" line when set. */
+  promoText?: string | null;
   extraLine?: string | null;
   consoleUrl?: string;
   /** [변경] only: values before the change; a line whose shown value differs gets "<s>old</s> → new". */
@@ -601,6 +608,7 @@ export function formatReservationTelegramText(input: TelegramReservationMessageI
   const deposit = depositText(input.depositStatus, input.depositAmountUsd);
   const prevDeposit = prev && depositText(prev.depositStatus, prev.depositAmountUsd);
   if (deposit || prevDeposit) lines.push(`- 예약금: ${show('예약금', deposit, prevDeposit)}`);
+  if (input.promoText) lines.push(`- 프로모션: ${escapeHtml(input.promoText)}`);
   if (input.extraLine) lines.push(`- ${escapeHtml(input.extraLine)}`);
   const memo = (label: string, now?: string | null, before?: string | null) => {
     if (now || (prev && before)) lines.push(`- ${label}:\n${show(label, now ?? '', prev && (before ?? ''), '\n→ ')}`);

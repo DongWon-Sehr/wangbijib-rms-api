@@ -626,6 +626,7 @@ export async function previewMailTemplate(
     branchNameKo: base?.nameI18n.ko ?? '왕비집',
     branchAddress: base?.address ?? '',
     branchGoogleLink: base?.googleMapLink ?? '',
+    promo: base?.promoTextI18n?.en ?? null,
     depositAmountUsd: 100,
     depositStatus: 'AUTHORIZED',
     manageUrl: `${origin}/manage/sample`,

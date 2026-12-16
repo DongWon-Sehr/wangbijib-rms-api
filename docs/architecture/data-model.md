@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.55
-**최근작성일:** 2026.12.17 01:09:32
+**버전:** Draft 0.56
+**최근작성일:** 2026.12.17 07:24:46
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -188,6 +188,7 @@ erDiagram
 | `guest_phone` | `TEXT` | `NOT NULL` | 예약자 연락처 (국제번호 포함 문자열) |
 | `guest_country_code` | `VARCHAR(7)` | `NOT NULL DEFAULT 'UNKNOWN'` | 전화번호 국가번호 기반 파생 국가 코드 (`ISO 3166-1 alpha-2`, 예: `US`, `CA`, `JP`, `TW`, `SG`, `KR`). `libphonenumber-js`로 파싱(`+1` 등 공통 국가번호는 지역번호 기반 구분)하며, 식별 불가·비정상 번호는 기본 국가 추정 없이 `UNKNOWN`(이상 데이터)으로 저장 |
 | `notes` | `TEXT` | `NULL` | 고객 요청사항 |
+| `promo_text` | `TEXT` | `NULL` | 예약할 때 적용된 지점 프로모션 문구(영문, v0.23.0). 온라인 예약 생성 시 `branches.promo_text_i18n.en` 을 복사하며 이후 지점 문구가 바뀌거나 지워져도 유지된다. 직원 입력 예약은 `NULL`, 지점 이동은 원래 예약 값을 그대로 옮긴다. 마이그레이션 `0026` 이 배포 시점의 방문 예정 온라인 예약(`created_by_admin_id IS NULL`, 레거시 이관 제외)에 현재 지점 문구를 채웠다 |
 | `internal_notes` | `TEXT` | `NULL` | 매장 직원 공유 메모 |
 | `private_notes` | `TEXT` | `NULL` | 본사/관리자 전용 비공개 메모 |
 | `search_text` | `TEXT` | `GENERATED ALWAYS AS (reservation_code \|\| ' ' \|\| guest_name \|\| ' ' \|\| guest_email \|\| ' ' \|\| guest_phone \|\| ' ' \|\| COALESCE(notes, '') \|\| ' ' \|\| COALESCE(internal_notes, '') \|\| ' ' \|\| COALESCE(private_notes, '')) STORED` | 관리자 콘솔 통합 키워드 부분 검색(`ILIKE`)용 자동 생성 컬럼 (단일 `pg_trgm` GIN 인덱스 대상) |

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.47
-**최근작성일:** 2026.12.17 01:22:57
+**버전:** Draft 0.48
+**최근작성일:** 2026.12.17 07:24:46
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -97,7 +97,7 @@
 >
 > 예시(날짜·인원 변경): `🟡 [종로점] 예약 변경` / `- 변경 항목: 방문일, 인원` / `- 예약번호: WBJ-ABC234` / `- 방문일: <s>2026-12-20 (일) 6:30 PM</s> → 2026-12-21 (월) 6:30 PM` / `- 이름: Alice Kim` / `- 인원: <s>4명</s> → 6명` / …
 >
-> **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} [{지점}] {제목}` (2026.12.17 개정 v0.22.0, 아래 "텔레그램 제목") ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 예약금: {상태}` — **단체(9인+) 예약금 예약만** 표시하고 예약금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역(지점 이동)·고객메모·관리자메모(있을 때, `[변경]` 이면 위 취소선 규칙) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약). 링크 줄은 `consoleLinkLine` 이 만든다 — `CONSOLE_ORIGIN` 이 `https://` 면 HTML 링크 `<a href=…>예약 상세보기</a>`, `http://`(로컬)면 Telegram 이 localhost·http 링크를 클릭 가능하게 만들지 않으므로 복사 가능한 평문 `예약 상세보기: <url>`, 그 외 스킴이면 줄을 생략한다.
+> **예약 텔레그램 메시지 포맷 (확정):** 공용 포맷터(`formatReservationTelegramText`)가 만들며 Telegram `parse_mode=HTML`로 발송한다(삽입되는 모든 값은 HTML 이스케이프). 줄 순서는 ① `{이모지} [{지점}] {제목}` (2026.12.17 개정 v0.22.0, 아래 "텔레그램 제목") ② `- 예약번호: WBJ-XXXXXX` ③ `- 방문일: YYYY-MM-DD (요일) h:mm AM/PM` (KST 기준 날짜·요일, `KST` 표기 생략, 예: `2026-12-07 (월) 6:30 PM`) ④ 이름·인원·연락처(마스킹) ⑤ `- 예약금: {상태}` 와, 예약에 적용된 프로모션이 있으면 `- 프로모션: {문구}`(v0.23.0) — **단체(9인+) 예약금 예약만** 표시하고 예약금이 없는 예약(`deposit_status = 'NA'`)은 줄 자체를 생략 ⑥ 변경 내역(지점 이동)·고객메모·관리자메모(있을 때, `[변경]` 이면 위 취소선 규칙) ⑦ 콘솔 링크는 URL 대신 링크 텍스트 `예약 상세보기` 로 표시하며 대상은 해당 예약 상세 딥링크 `{CONSOLE_ORIGIN}/reservations/<예약 UUID>` 다(지점 이동 시 원래 지점 `[취소]` 는 원래 예약, 나머지는 새 예약). 링크 줄은 `consoleLinkLine` 이 만든다 — `CONSOLE_ORIGIN` 이 `https://` 면 HTML 링크 `<a href=…>예약 상세보기</a>`, `http://`(로컬)면 Telegram 이 localhost·http 링크를 클릭 가능하게 만들지 않으므로 복사 가능한 평문 `예약 상세보기: <url>`, 그 외 스킴이면 줄을 생략한다.
 
 > **텔레그램 제목 (2026.12.17 개정, v0.22.0):** 제목만 보고 무슨 일인지 알 수 있게 한다. "알림"·`[태그]` 표기는 쓰지 않고, 직원 알림에는 "보증금" 대신 "예약금" 을 쓴다. 이모지는 " / " 앞의 사건으로 정한다: 신규 예약·취소 복구 🟢, 예약 변경 🟡, 예약 취소 🔴, 노쇼 ⚫, 지점 이동 🔵, 방문완료 ✅, 예약금 가승인 실패 ⚠️ (직원 확인 필요), 그 밖의 예약금 알림(가승인·가승인 취소·매입·환불) 💳. 예: `🔴 [종로점] 예약 취소 / 예약금 50% 매입`, `⚫ [종로점] 노쇼 / 가승인 100% 매입`.
 >
@@ -202,6 +202,7 @@
 | `[[manage_url]]` | 비회원 셀프 관리 URL (`/r/:token`) | 서버 생성 보안 URL | **`https://` 화이트리스트 + URL 인코딩 보호** |
 | `[[booking_url]]` | 예약 사이트 첫 화면 URL (다시 예약하기 버튼용) | 서버 설정 `BOOKING_ORIGIN` | `https://` 화이트리스트 + URL 인코딩 보호 |
 | `[[notes]]` | 고객 요청사항 | `reservations.notes` | **HTML 이스케이프 필수** (줄바꿈은 이스케이프 후 `<br>`) |
+| `[[promo]]` | 예약할 때 적용된 프로모션 (영문, v0.23.0) | `reservations.promo_text` | HTML 이스케이프. 지점의 현재 문구가 아니라 예약에 저장된 값이다. 예약 상세 표 블록의 `Promotion` 행(`data-if="promo"`)은 값이 없으면 발송 시 빠진다. 마이그레이션 `0026` 이 예약 상세 표가 있는 기존 템플릿의 `Special Request` 행 아래에 이 행을 넣었다 |
 | `[[alt_branch_name_en]]` | 대체 안내 지점 영문명 | 선택 `altBranchId` | HTML 이스케이프 (`requires_alt_branch = true`일 때 누락 시 `400 VALIDATION_ERROR`) |
 | `[[alt_branch_address]]` | 대체 안내 지점 주소 | 선택 `altBranchId` | HTML 이스케이프 |
 | `[[alt_branch_google_link]]` | 대체 안내 지점 Google Maps URL | 선택 `altBranchId` | `https://` 검증 + URL 인코딩 |

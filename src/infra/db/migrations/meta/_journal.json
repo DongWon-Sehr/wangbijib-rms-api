@@ -183,6 +183,13 @@
       "when": 1797407898904,
       "tag": "0025_branches_drop_holiday_sunday",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797459603044,
+      "tag": "0026_reservation_promo_text",
+      "breakpoints": true
     }
   ]
 }
