@@ -157,6 +157,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
               counts: z.object({
                 bouncedEmails: z.number().int(),
                 failedTelegram: z.number().int(),
+                unpaidDeposits: z.number().int(),
                 pendingApprovalUsers: z.number().int(),
               }),
             }),
@@ -180,7 +181,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
         summary: 'GNB Bell notification items',
         querystring: z.object({
           category: z
-            .enum(['bouncedEmails', 'failedTelegram', 'pendingApprovalUsers'])
+            .enum(['bouncedEmails', 'failedTelegram', 'unpaidDeposits', 'pendingApprovalUsers'])
             .optional(),
           limit: z.coerce.number().int().min(1).max(50).default(20),
         }),
@@ -193,6 +194,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
                   category: z.enum([
                     'bouncedEmails',
                     'failedTelegram',
+                    'unpaidDeposits',
                     'pendingApprovalUsers',
                   ]),
                   reservationId: z.string().nullable(),
@@ -283,7 +285,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
   dismissRoute(
     '/api/v1/admin/notifications/items/:id',
     'Dismiss one bell item for the current admin (id as returned by GET items)',
-    z.object({ id: z.string().regex(/^(bounce|tg|user):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i) }),
+    z.object({ id: z.string().regex(/^(bounce|tg|deposit|user):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i) }),
     (id) => id,
   );
   clearRoute('/api/v1/admin/notifications/items/clear', 'Clear all current bell items for the current admin', 'items');

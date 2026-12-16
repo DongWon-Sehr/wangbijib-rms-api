@@ -7,6 +7,7 @@ import {
   emailLogs,
   mailTemplates,
   notificationDismissals,
+  outboxJobs,
   reservationPayments,
   reservationReads,
   reservations,
@@ -27,11 +28,11 @@ import { issueManageToken } from '../../infra/http/manage-token.js';
 import { acquireAdvisoryLocks } from '../../infra/lock/advisory-lock.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { assertBranchAccess } from '../auth/guard.js';
+import { assertBranchAccess, hasRole } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { normalizeGuestEmail } from '../reservations/policy.js';
 import { assertNoOtherActiveReservation, customerLockKeys } from '../reservations/repo.js';
-import { savedCardHoldAt } from '../payments/policy.js';
+import { depositRetryDeadline, savedCardHoldAt } from '../payments/policy.js';
 import { toHHMM } from '../slots/policy.js';
 import {
   enqueueOutboxJob,
@@ -259,17 +260,14 @@ export async function enqueueReservationEventNotifications(
 
 export async function getNotificationCounts(db: Db, principal: AdminPrincipal, clock: ClockPort) {
   const items = await collectNotificationItems(db, principal, clock, {});
-  const counts = { bouncedEmails: 0, failedTelegram: 0, pendingApprovalUsers: 0 };
+  const counts = { bouncedEmails: 0, failedTelegram: 0, unpaidDeposits: 0, pendingApprovalUsers: 0 };
   for (const it of items) counts[it.category] += 1;
-  return {
-    totalBadgeCount: counts.bouncedEmails + counts.failedTelegram + counts.pendingApprovalUsers,
-    counts,
-  };
+  return { totalBadgeCount: items.length, counts };
 }
 
 export interface NotificationItem {
   id: string;
-  category: 'bouncedEmails' | 'failedTelegram' | 'pendingApprovalUsers';
+  category: 'bouncedEmails' | 'failedTelegram' | 'unpaidDeposits' | 'pendingApprovalUsers';
   reservationId: string | null;
   reservationCode: string | null;
   branchId: string | null;
@@ -304,7 +302,7 @@ async function collectNotificationItems(
   const kstDate = new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 
   if (allowedBranches.length) {
-    if (!opts.category || opts.category === 'bouncedEmails' || opts.category === 'failedTelegram') {
+    if (opts.category !== 'pendingApprovalUsers') {
       const resRows = await db
         .select({
           reservation: reservations,
@@ -325,13 +323,31 @@ async function collectNotificationItems(
       const ids = resRows.map((r) => r.reservation.id);
       if (ids.length) {
         const wantTg = !opts.category || opts.category === 'failedTelegram';
-        const [eLogs, tLogs, tgJobAt] = await Promise.all([
+        const depIds =
+          !opts.category || opts.category === 'unpaidDeposits'
+            ? resRows.filter((r) => r.reservation.depositStatus === 'LEGACY_PENDING' || r.reservation.depositStatus === 'AUTH_FAILED').map((r) => r.reservation.id)
+            : [];
+        const [eLogs, tLogs, tgJobAt, legacyMails, failedPays] = await Promise.all([
           !opts.category || opts.category === 'bouncedEmails'
             ? db.select().from(emailLogs).where(inArray(emailLogs.reservationId, ids))
             : Promise.resolve([]),
           wantTg ? db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, ids)) : Promise.resolve([]),
           wantTg ? loadFirstTelegramJobAt(db, ids) : Promise.resolve(new Map<string, Date>()),
+          depIds.length
+            ? db
+                .select({ key: outboxJobs.requestKey, at: outboxJobs.createdAt })
+                .from(outboxJobs)
+                .where(inArray(outboxJobs.requestKey, depIds.map((id) => `legacy-deposit-pending:${id}`)))
+            : Promise.resolve([]),
+          depIds.length
+            ? db
+                .select({ reservationId: reservationPayments.reservationId, at: reservationPayments.updatedAt, raw: reservationPayments.rawPayload })
+                .from(reservationPayments)
+                .where(and(inArray(reservationPayments.reservationId, depIds), eq(reservationPayments.status, 'FAILED')))
+                .orderBy(desc(reservationPayments.updatedAt))
+            : Promise.resolve([]),
         ]);
+        const legacyMailAt = new Map(legacyMails.map((m) => [m.key.slice('legacy-deposit-pending:'.length), m.at]));
 
         for (const r of resRows) {
           const bName = r.branchNameI18n.ko ?? r.branchNameI18n.en;
@@ -368,13 +384,41 @@ async function collectNotificationItems(
               });
             }
           }
+          if (depIds.includes(r.reservation.id)) {
+            const res = r.reservation;
+            const pay = failedPays.find((p) => p.reservationId === res.id);
+            const deadline = depositRetryDeadline(res.reservedDate);
+            // Same rule as the auto-cancel job (payments/jobs.ts): a legacy row whose payment-link mail went out, or a
+            // refused hold not stopped for our own provider error, is the guest's to pay until the deadline.
+            const guestPays =
+              now < deadline &&
+              (res.depositStatus === 'LEGACY_PENDING'
+                ? legacyMailAt.has(res.id)
+                : !failedPays.some((p) => p.reservationId === res.id && (p.raw as { holdRetryStopped?: boolean } | null)?.holdRetryStopped === true));
+            // Shown as D-3 23:59 KST like the guest mail and Telegram (the deadline itself is D-2 00:00).
+            const due = new Date(deadline.getTime() + 9 * 3600_000 - 60_000).toISOString();
+            items.push({
+              id: `deposit:${res.id}`,
+              category: 'unpaidDeposits',
+              reservationId: res.id,
+              reservationCode: res.reservationCode,
+              branchId: res.branchId,
+              branchNameKo: bName,
+              summary: guestPays
+                ? `보증금 미결제 — ${res.reservationCode} (${res.guestName}) · 기한 ${due.slice(5, 7)}/${due.slice(8, 10)} ${due.slice(11, 16)} · 미결제 시 자동 취소`
+                : `보증금 미결제 — ${res.reservationCode} (${res.guestName}) · 직원 연락 필요`,
+              // When it became unpaid: the refused hold, the payment-link mail, else the legacy import (last update).
+              occurredAt: (pay?.at ?? legacyMailAt.get(res.id) ?? res.updatedAt).toISOString(),
+            });
+          }
         }
       }
     }
 
   }
 
-  if (principal.role === 'ADMIN' && (!opts.category || opts.category === 'pendingApprovalUsers')) {
+  // Same permission as POST /admin/users/:id/approve (ADMIN; super admin not required).
+  if (hasRole(principal.role, 'ADMIN') && (!opts.category || opts.category === 'pendingApprovalUsers')) {
     const pending = await db
       .select()
       .from(adminUsers)
@@ -511,7 +555,7 @@ export async function listActivityFeed(
 }
 
 // Dismiss one header item for this admin only (the underlying logs, users and reservations stay).
-// itemId is the API item id: `bounce:` / `tg:` / `user:` + uuid (bell) or an activity_logs id (feed).
+// itemId is the API item id: `bounce:` / `tg:` / `deposit:` / `user:` + uuid (bell) or an activity_logs id (feed).
 // DB now(), not the app clock: item times (log created_at) come from the DB.
 export async function dismissNotification(db: Db, principal: AdminPrincipal, itemKey: string): Promise<void> {
   await db

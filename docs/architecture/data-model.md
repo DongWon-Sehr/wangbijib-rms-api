@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.51
-**최근작성일:** 2026.12.16 12:58:45
+**버전:** Draft 0.52
+**최근작성일:** 2026.12.16 13:34:29
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -260,7 +260,7 @@ erDiagram
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
 | `user_id` | `UUID` | `NOT NULL FK -> admin_users(id) ON DELETE CASCADE` | 숨긴 관리자 ID (`VIEWER` 이상 전원) |
-| `item_key` | `TEXT` | `NOT NULL` | 숨긴 항목: 이슈 알림은 API 항목 `id`(`bounce:<예약 ID>`·`tg:<예약 ID>`·`user:<사용자 ID>`), 예약 알림은 `activity:<activity_logs.id>` |
+| `item_key` | `TEXT` | `NOT NULL` | 숨긴 항목: 시스템 알림은 API 항목 `id`(`bounce:<예약 ID>`·`tg:<예약 ID>`·`deposit:<예약 ID>`·`user:<사용자 ID>`), 예약 알림은 `activity:<activity_logs.id>` |
 | `dismissed_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 숨긴 시각 (DB 시각 — 항목 시각도 DB `created_at` 기준) |
 
 - **기본키:** `PRIMARY KEY (user_id, item_key)` — 다시 숨기면 `dismissed_at` 만 갱신한다.
@@ -370,7 +370,7 @@ erDiagram
 | `rejected_at` | `TIMESTAMPTZ` | `NULL` | 거절 시각 (`REJECTED` 해제 시 `NULL`; 90일 경과 시 `purge-rejected-users` 배치가 행 물리 삭제) |
 | `activity_feed_seen_at` | `TIMESTAMPTZ` | `NULL` | **미사용 (v0.18.0~)** . 예전 헤더 "예약 알림" 피드 확인 시각. 이제 예약 알림 읽음은 `reservation_reads.read_at` 기준이고 이 컬럼을 갱신하던 `POST /admin/notifications/activity/seen` 은 삭제됨(컬럼만 남음) |
 | `activity_feed_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "예약 알림" 전체 비우기를 한 시각 — 이 시각 이전 피드 항목은 본인에게 숨김(`POST /admin/notifications/activity/clear`) |
-| `notification_items_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "이슈 알림" 전체 비우기를 한 시각 — 발생 시각이 이 시각 이전인 항목은 본인 목록·배지에서 숨김(`POST /admin/notifications/items/clear`) |
+| `notification_items_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "시스템 알림" 전체 비우기를 한 시각 — 발생 시각이 이 시각 이전인 항목은 본인 목록·배지에서 숨김(`POST /admin/notifications/items/clear`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 가입 신청(생성) 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 

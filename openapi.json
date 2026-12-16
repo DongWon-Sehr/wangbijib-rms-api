@@ -6839,6 +6839,11 @@
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
                             },
+                            "unpaidDeposits": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
                             "pendingApprovalUsers": {
                               "type": "integer",
                               "minimum": -9007199254740991,
@@ -6848,6 +6853,7 @@
                           "required": [
                             "bouncedEmails",
                             "failedTelegram",
+                            "unpaidDeposits",
                             "pendingApprovalUsers"
                           ],
                           "additionalProperties": false
@@ -6884,6 +6890,7 @@
               "enum": [
                 "bouncedEmails",
                 "failedTelegram",
+                "unpaidDeposits",
                 "pendingApprovalUsers"
               ]
             },
@@ -6927,6 +6934,7 @@
                                 "enum": [
                                   "bouncedEmails",
                                   "failedTelegram",
+                                  "unpaidDeposits",
                                   "pendingApprovalUsers"
                                 ]
                               },
@@ -7136,7 +7144,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^(bounce|tg|user):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              "pattern": "^(bounce|tg|deposit|user):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             },
             "in": "path",
             "name": "id",
