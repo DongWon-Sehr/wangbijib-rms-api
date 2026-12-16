@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.49
-**최근작성일:** 2026.12.16 08:52:03
+**버전:** Draft 0.50
+**최근작성일:** 2026.12.16 09:38:31
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -207,7 +207,7 @@ erDiagram
 | `cancelled_at` | `TIMESTAMPTZ` | `NULL` | 예약 취소 처리 시각 |
 | `no_show_at` | `TIMESTAMPTZ` | `NULL` | 관리자 노쇼 수동 마킹 시각 |
 | `anonymized_at` | `TIMESTAMPTZ` | `NULL` | 1년 경과 개인정보 마스킹 완료 시각 |
-| `reminder_sent_date` | `DATE` | `NULL` | 방문 전날 리마인더(`VISIT_REMINDER`)를 보낸 방문 일자. `send-visit-reminders` 잡이 outbox 적재와 같은 트랜잭션에서 선점하며, `reserved_date` 와 다르면(방문일 변경) 다시 발송 대상 |
+| `reminder_sent_date` | `DATE` | `NULL` | 방문 전날 리마인더(`VISIT_REMINDER`)를 보낸 방문 일자. `send-visit-reminders` 잡이 outbox 적재와 같은 트랜잭션에서 선점하며, `reserved_date` 와 다르면(방문일 변경) 다시 발송 대상. 방문 전날(KST)에 만든 예약(`created_at`)이나 방문 전날 방문일을 바꾼 예약(`activity_logs` `RESERVATION_UPDATE` 의 `reservedDate`)은 발송하지 않음 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 예약 접수·생성 시각 (이관 과거 데이터의 `booking_request_date`도 `created_at`으로 통합 적재) |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 

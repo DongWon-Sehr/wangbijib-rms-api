@@ -13,7 +13,7 @@ import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
 import { seedMailTemplates } from '../../infra/db/seed-mail-templates.js';
-import { adminUsers, branches, mailTemplates, outboxJobs, reservations } from '../../infra/db/schema/index.js';
+import { activityLogs, adminUsers, branches, mailTemplates, outboxJobs, reservations } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { createAdminSession } from '../auth/session.js';
 import type { NotificationRuntimeConfig } from './service.js';
@@ -148,7 +148,7 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
   });
 
   it('sends the reminder once for tomorrow\'s confirmed visits, using the saved row, and again after a date change', async () => {
-    const insert = (code: string, reservedDate: string, status: 'CONFIRMED' | 'CANCELLED') =>
+    const insert = (code: string, reservedDate: string, status: 'CONFIRMED' | 'CANCELLED', createdAt = new Date('2026-12-01T00:00:00Z')) =>
       db
         .insert(reservations)
         .values({
@@ -165,6 +165,7 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
           status,
           depositStatus: 'NA',
           depositAmount: '0',
+          createdAt,
         })
         .returning()
         .then((r) => r[0]!);
@@ -208,5 +209,36 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
     await db.update(reservations).set({ reservedDate: '2026-12-07' }).where(eq(reservations.id, due.id));
     clock.set('2026-12-06T03:00:00Z');
     expect(await sendVisitRemindersJob(db, cfg)).toEqual({ sent: 2 });
+
+    // Booked on D-2 → reminded; booked on D-1 (before or after 10:00 KST) or moved to tomorrow on D-1 → not.
+    const d2 = await insert('WBJ-REM004', '2026-12-09', 'CONFIRMED', new Date('2026-12-07T05:00:00Z')); // 12-07 14:00 KST
+    await insert('WBJ-REM005', '2026-12-09', 'CONFIRMED', new Date('2026-12-07T15:00:00Z')); // 12-08 00:00 KST
+    await insert('WBJ-REM006', '2026-12-09', 'CONFIRMED', new Date('2026-12-08T02:00:00Z')); // 12-08 11:00 KST
+    const moved = await insert('WBJ-REM007', '2026-12-09', 'CONFIRMED');
+    const moveLog = (at: string) =>
+      db.insert(activityLogs).values({
+        actorType: 'GUEST',
+        action: 'RESERVATION_UPDATE',
+        targetType: 'RESERVATION',
+        targetId: moved.id,
+        changesJson: { reservedDate: { before: '2026-12-12', after: '2026-12-09' } },
+        createdAt: new Date(at),
+      });
+    await moveLog('2026-12-07T14:59:00Z'); // moved on D-2 (23:59 KST): does not block
+    await moveLog('2026-12-08T00:30:00Z'); // moved on D-1 09:30 KST
+    // A same-day edit that does not touch the date does not block.
+    await db.insert(activityLogs).values({
+      actorType: 'ADMIN',
+      action: 'RESERVATION_UPDATE',
+      targetType: 'RESERVATION',
+      targetId: d2.id,
+      changesJson: { pax: { before: 4, after: 5 } },
+      createdAt: new Date('2026-12-08T00:30:00Z'),
+    });
+    const before = (await reminderJobs()).length;
+    clock.set('2026-12-08T04:00:00Z'); // 12-08 13:00 KST
+    expect(await sendVisitRemindersJob(db, cfg)).toEqual({ sent: 1 });
+    const fresh = (await reminderJobs()).slice(before);
+    expect(fresh.map((j) => j.reservationId)).toEqual([d2.id]);
   });
 });

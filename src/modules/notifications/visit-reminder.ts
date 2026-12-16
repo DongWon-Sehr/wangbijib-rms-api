@@ -1,4 +1,4 @@
-import { and, between, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, between, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { VISIT_REMINDER_KST_TIME } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservations } from '../../infra/db/schema/index.js';
@@ -15,7 +15,7 @@ const notRemindedForVisit = or(
 
 /**
  * Day-before visit reminder (VISIT_REMINDER): from VISIT_REMINDER_KST_TIME on the day before, each CONFIRMED
- * reservation visiting tomorrow gets one mail. Runs hourly; claiming reminder_sent_date in the same transaction
+ * reservation visiting tomorrow gets one mail, unless it was booked or its date was changed today (KST). Runs hourly; claiming reminder_sent_date in the same transaction
  * as the outbox insert keeps it to one mail even with overlapping runs.
  */
 export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConfig, limit = 200): Promise<{ sent: number }> {
@@ -25,6 +25,7 @@ export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConf
   // Turned off in the console: claim nothing, so switching it back on the same day still reminds tomorrow's guests.
   if (!(await loadSystemTemplate(db, 'VISIT_REMINDER'))) return { sent: 0 };
 
+  const todayStart = kstDateTimeToUtc(today, '00:00');
   const due = await db
     .select({ reservation: reservations, branch: branches })
     .from(reservations)
@@ -36,6 +37,9 @@ export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConf
         isNull(reservations.anonymizedAt),
         ne(reservations.guestEmail, ''),
         notRemindedForVisit,
+        // Booked or moved to tomorrow today: the guest just got the confirmation / change mail.
+        lt(reservations.createdAt, todayStart),
+        sql`NOT EXISTS (SELECT 1 FROM activity_logs al WHERE al.target_type = 'RESERVATION' AND al.target_id = ${reservations.id}::text AND al.action = 'RESERVATION_UPDATE' AND al.changes_json ? 'reservedDate' AND al.created_at >= ${todayStart.toISOString()}::timestamptz)`,
       ),
     )
     .limit(limit);
