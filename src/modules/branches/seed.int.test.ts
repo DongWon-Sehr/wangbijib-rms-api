@@ -34,7 +34,6 @@ describe('seed (PostgreSQL 16)', () => {
     expect(jongno).toMatchObject({
       id: 'f6a0f993-6641-4753-b5f9-25af364ce1ed',
       nameI18n: { en: 'Wangbijib Jongno Branch', ko: '왕비집 종로점' },
-      holidayUsesSundayHours: true,
       telegramChatId: '-100jongno',
       maxPax: 64,
     });

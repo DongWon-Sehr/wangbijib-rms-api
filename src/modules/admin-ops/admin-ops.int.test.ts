@@ -106,6 +106,7 @@ describe('Stage 5 Admin Operations APIs (PostgreSQL integration)', () => {
     expect(bList.statusCode).toBe(200);
     expect(bList.json().data).toHaveLength(1);
 
+    // holidayUsesSundayHours was removed; an older console may still send it, so it must be stripped, not rejected.
     const bPatch = await app.inject({
       method: 'PATCH',
       url: `/api/v1/admin/branches/${branchId}`,

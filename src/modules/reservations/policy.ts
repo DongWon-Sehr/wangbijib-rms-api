@@ -60,7 +60,6 @@ export interface SlotBookabilityInput {
   reservedDate: string; // YYYY-MM-DD
   slotTime: string; // HH:MM:SS
   bookingCutoffHours: number;
-  holidayUsesSundayHours: boolean;
   operatingHours: OperatingHoursInput[];
   isPublicHoliday: boolean;
   defaultCapacity: number | null; // null if slot_time does not exist in slot_defaults
@@ -75,7 +74,6 @@ export function assertSlotBookable(input: SlotBookabilityInput): void {
     reservedDate,
     slotTime,
     bookingCutoffHours,
-    holidayUsesSundayHours,
     operatingHours,
     isPublicHoliday,
     defaultCapacity,
@@ -84,7 +82,7 @@ export function assertSlotBookable(input: SlotBookabilityInput): void {
   } = input;
 
   const actualDow = getKstDayOfWeek(reservedDate);
-  const effectiveDow = isPublicHoliday && holidayUsesSundayHours ? 0 : actualDow;
+  const effectiveDow = isPublicHoliday ? 0 : actualDow;
   const hours = operatingHours.find((h) => h.dayOfWeek === effectiveDow);
   if (!hours || hours.isClosed) {
     throw new ConflictError('BRANCH_CLOSED', 'The branch is closed on the selected date.', {

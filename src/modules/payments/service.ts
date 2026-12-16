@@ -518,7 +518,6 @@ export async function authorizeAdditionalPublicReservation(
           reservedDate: nextDate,
           slotTime: nextSlotSec,
           bookingCutoffHours: b.bookingCutoffHours,
-          holidayUsesSundayHours: b.holidayUsesSundayHours,
           ...slotData,
         });
       }

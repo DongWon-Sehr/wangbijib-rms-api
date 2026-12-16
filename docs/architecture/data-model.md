@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.53
-**최근작성일:** 2026.12.16 16:38:29
+**버전:** Draft 0.54
+**최근작성일:** 2026.12.16 17:00:37
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -75,11 +75,10 @@ erDiagram
 | `max_advance_days` | `INTEGER` | `NOT NULL DEFAULT 21 CHECK (max_advance_days >= 1 AND max_advance_days <= 26)` | 최대 사전 예약 가능 일수 (전 인원 1~79인 통일, KST 오늘 기준 기본 21일=3주 — PayPal 29일 만료 대비 8일 여유 확보) |
 | `telegram_chat_id` | `TEXT` | `NULL` | 지점 직원용 텔레그램 채널/그룹 Chat ID — **지점 채널의 유일한 Source of Truth** (환경변수 미사용). 초기값은 시드 파일(`seed/telegram-channels.local.json`의 `branches.<slug>`)에서 DB 값이 `NULL`일 때만 채우고(6장), 이후 변경은 `ADMIN`이 콘솔에서 수행하며 조회·수정 모두 `ADMIN` 전용. 예약 이벤트 발생 시 본사 예약 채널(`telegram_channels.code = 'HQ'`)과 함께 2곳 동시 발송, 미설정 시 예약 채널만 발송 (채널 구분: [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
 | `booking_mode` | `TEXT` | `NOT NULL DEFAULT 'ONLINE' CHECK (booking_mode IN ('ONLINE', 'WALK_IN_ONLY', 'HIDDEN'))` | 지점 예약 운영 모드 (`ONLINE`: 온라인 예약 활성, `WALK_IN_ONLY`: 목록 노출·워크인 전용, `HIDDEN`: 예약 화면 미노출) |
-| `holiday_uses_sunday_hours` | `BOOLEAN` | `NOT NULL DEFAULT false` | 공휴일 일요일 영업시간 적용 여부 (`true`이면 활성 `public_holidays` 날짜에 일요일(`day_of_week = 0`) `branch_operating_hours` 행을 적용, `false`이면 공휴일 무시). 시드는 `jongno`만 `true`. 담당 지점 `MANAGER` 이상이 콘솔 지점 정책 편집에서 수정 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 
-> **공휴일·특수일 운영 정책:** 요일별 정기 영업시간·휴무·브레이크타임은 아래 `branch_operating_hours`에서 관리한다. 한국 공휴일은 전역 `public_holidays` 테이블로 관리하되, 지점마다 공휴일 운영 방식이 상이하므로 `branches.holiday_uses_sunday_hours = true`인 지점만 공휴일에 일요일 영업시간을 적용하고 나머지 지점은 공휴일을 무시한다(5.1절). 그 밖의 대관·임시 휴무 등 특정 일자 운영 조정은 지점별 `slot_overrides`로 개별 관리한다.
+> **공휴일·특수일 운영 정책:** 요일별 정기 영업시간·휴무·브레이크타임은 아래 `branch_operating_hours`에서 관리한다. 한국 공휴일은 전역 `public_holidays` 테이블로 관리하되, 공휴일에는 전 지점이 일요일 영업시간을 적용한다(5.1절, 지점별 옵션 `holiday_uses_sunday_hours`는 api 0.21.0 마이그레이션 `0025_branches_drop_holiday_sunday`로 삭제). 공휴일을 다르게 운영하는 지점은 그 날짜의 `slot_overrides`로 설정한다. 그 밖의 대관·임시 휴무 등 특정 일자 운영 조정은 지점별 `slot_overrides`로 개별 관리한다.
 
 #### `branch_operating_hours` — 지점별 요일 영업시간 및 브레이크타임
 
@@ -636,7 +635,7 @@ CREATE UNIQUE INDEX uq_webhook_events_provider_ext
    - `is_closed = true` → 정기 휴무(`0`)
    - `slot_time < open_time OR slot_time > close_time` → 영업시간 외 미노출(`0`)
    - `break_start_time IS NOT NULL AND break_start_time <= slot_time AND slot_time < break_end_time` → 브레이크타임(`0`, `status = 'BREAK_TIME'`, 다국어 라벨은 프론트엔드 i18n 렌더링)
-   - **공휴일:** `reserved_date`가 활성 공휴일(`public_holidays.is_active = true`)이고 `branches.holiday_uses_sunday_hours = true`이면 실제 요일 대신 일요일(`day_of_week = 0`) 행으로 위 규칙을 평가한다. 플래그가 `false`인 지점은 공휴일을 무시한다. 그 밖의 특수일 운영 조정은 3순위 `slot_overrides`가 이 결과 위에 그대로 적용된다.
+   - **공휴일:** `reserved_date`가 활성 공휴일(`public_holidays.is_active = true`)이면 실제 요일 대신 일요일(`day_of_week = 0`) 행으로 위 규칙을 평가한다(전 지점 공통). 그 밖의 특수일 운영 조정은 3순위 `slot_overrides`가 이 결과 위에 그대로 적용된다.
 3. **3순위 — 날짜 지정 오버라이드 (`slot_overrides`):** `(branch_id, override_date, slot_time)` 일치 행이 존재하면 `slot_overrides.capacity` 반환 (`0` = `CLOSED`). 행이 없으면(`DELETE`로 해제 포함) 4순위(`slot_defaults`)로 복귀한다.
 4. **4순위 — 지점 기본 슬롯 (`slot_defaults`):** `(branch_id, slot_time)` 행의 `slot_defaults.capacity` 반환 (`0` = `CLOSED`).
 
@@ -682,8 +681,6 @@ WHERE branch_id = $1
 
 9개 지점의 기본 정보(`branches`)와 지점당 7개 요일 영업시간(`branch_operating_hours`)을 초기 시드로 적재한다. `public_holidays`는 시드하지 않고 배포 후 `sync-public-holidays` 배치(또는 콘솔 "지금 동기화")로 적재한다.
 
-- **`holiday_uses_sunday_hours` 시드:** 종로점(`jongno`)만 `true`(공휴일에 일요일 `17:00~21:00` 영업시간 적용), 그 외 지점은 `false`로 적재한다.
-
 - **`slot_defaults` 시드 (지점별 슬롯 목록):** 지점마다 `branch_operating_hours`의 요일별 가장 이른 `open_time`부터 가장 늦은 `close_time`까지 **10분 간격** 시각을 `capacity = 1`로 적재한다(예: `11:30`~`21:00` → 58행). 신규 지점(`POST /admin/branches`)도 같은 규칙으로 자동 생성하며, 이후 시각 추가·제거·정원 변경은 콘솔에서 `PUT /admin/slots/defaults`로 지점 목록 전체를 교체한다.
 - **텔레그램 채널 시드 (`telegram_channels` + `branches.telegram_chat_id`):** `scripts/seed.ts`가 gitignore 대상 시드 파일 `seed/telegram-channels.local.json`(`{ "HQ": "...", "ALERT": "...", "branches": { "<slug>": "..." } }`, 형식 예시는 커밋된 `seed/telegram-channels.example.json`)을 읽어 `telegram_channels`(`HQ`·`ALERT`)와 지점별 `branches.telegram_chat_id`(slug 기준)를 upsert한다. **DB 값이 `NULL`일 때만 채우며 콘솔에서 수정한 값은 덮어쓰지 않는다.** 파일이 없거나 키가 빠지면 해당 값은 `NULL`로 남는다(지점 미설정 시 본사 예약 채널 단독 발송). 실제 파일은 서버(`prod`/`dev`)마다 운영자가 직접 작성하고, 로컬에서는 테스트용 값으로 작성한다([infrastructure.md](./infrastructure.md)). 이후 변경은 `ADMIN`이 콘솔 설정에서 수행한다.
 
@@ -713,7 +710,7 @@ WHERE branch_id = $1
 | `5` | 금 | `false` | `11:30:00` | `21:00:00` | `14:00:00` | `17:00:00` |
 | `6` | 토 | `false` | `17:00:00` | `21:00:00` | `NULL` | `NULL` |
 
-> 요일 표기는 Sun-0 기준(`0`: 일요일, `1`: 월 ~ `6`: 토)을 사용한다. 종로점은 `holiday_uses_sunday_hours = true`이므로 평일 공휴일에도 위 `0`(일) 행이 적용된다. 그 외 공휴일별 추가 조정이 필요하면 해당 날짜의 `slot_overrides`를 등록한다.
+> 요일 표기는 Sun-0 기준(`0`: 일요일, `1`: 월 ~ `6`: 토)을 사용한다. 공휴일에는 전 지점이 일요일 행을 쓰므로 종로점은 평일 공휴일에도 위 `0`(일) 행이 적용된다. 그 외 공휴일별 추가 조정이 필요하면 해당 날짜의 `slot_overrides`를 등록한다.
 
 ---
 

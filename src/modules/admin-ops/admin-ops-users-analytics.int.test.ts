@@ -695,7 +695,7 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
 
   describe('GET /admin/calendar (view=month)', () => {
     it('returns every day per branch with effective slotCapacity (override, closed, holiday, empty day)', async () => {
-      const b = await createBranch('calendar-cap', { holidayUsesSundayHours: true });
+      const b = await createBranch('calendar-cap');
       const hours = [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
         dayOfWeek,
         isClosed: dayOfWeek === 0,
