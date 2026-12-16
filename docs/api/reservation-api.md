@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.76
-**최근작성일:** 2026.12.16 13:34:29
+**버전:** Draft 0.77
+**최근작성일:** 2026.12.16 16:38:29
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -81,7 +81,7 @@
 
 - **적용 대상:**
   - 고객 Public API: `POST /public/reservations`, `POST /public/reservations/:code/paypal/authorize`, `POST /public/manage/:token/paypal/authorize-additional`, `POST /public/manage/:token/cancel`
-  - 관리자 보증금 API: `POST /admin/reservations/:id/deposit/void`, `POST /admin/reservations/:id/deposit/capture`, `POST /admin/reservations/:id/deposit/refund`, `POST /admin/reservations/:id/deposit/legacy-refunded`
+  - 관리자 보증금 API: `POST /admin/reservations/:id/deposit/void`, `POST /admin/reservations/:id/deposit/capture`, `POST /admin/reservations/:id/deposit/refund`, `POST /admin/reservations/:id/deposit/legacy-refunded`, `POST /admin/reservations/:id/deposit/legacy-paid`
   - 관리자 예약 생성·지점 이동 API: `POST /admin/reservations`, `POST /admin/reservations/:id/transfer`
   - (총 9종 — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 6.1절)
 - **보관 TTL:** **24시간** (`idempotency_keys` 저장소)
@@ -779,6 +779,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/reservations/:id/deposit/capture` | `MANAGER` | 노쇼 승인 작업이 실패(`DEAD`)해 홀드가 남은 `NO_SHOW` 예약의 보증금 100% 승인을 다시 실행 (`Capture`, 예약 상태는 바꾸지 않음) |
 | `POST` | `/admin/reservations/:id/deposit/refund` | `MANAGER` | 승인 완료(`CAPTURED`) 보증금 사후 수동 환불 (`Refund` — 100% 전액 / 50% 부분 환불 선택, 이중 확인 및 사유 필수) |
 | `POST` | `/admin/reservations/:id/deposit/legacy-refunded` | `ADMIN` | 레거시(Squarespace) 이관 `CAPTURED` 보증금을 직원이 Squarespace 에서 환불한 뒤 `REFUNDED` 로 기록 (PG 호출·고객 메일·텔레그램 없음) |
+| `POST` | `/admin/reservations/:id/deposit/legacy-paid` | `ADMIN` | 레거시 대기(`LEGACY_PENDING`) 고객이 이전 Squarespace 링크로 낸 보증금을 `legacy_squarespace` `CAPTURED`(환불 필요)로 기록 (PG 호출·고객 메일·텔레그램 없음) |
 | `POST` | `/admin/reservations/:id/email/correct-and-resend` | `MANAGER` | 바운스/오타 이메일 교정 + 새 관리 토큰 재발급(회전) + 확인 메일 재발송 |
 | `POST` | `/admin/reservations/:id/email/send-template` | `MANAGER` | 직원 수동 템플릿(`templateId`) 기반 고객 안내 메일 발송, 또는 확인 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) — 둘 중 정확히 하나 |
 
@@ -1377,7 +1378,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 { "data": { "markedCount": 12 } }
 ```
 
-### 6.9 보증금 처리 API (`.../deposit/void`, `.../capture`, `.../refund`, `.../legacy-refunded`)
+### 6.9 보증금 처리 API (`.../deposit/void`, `.../capture`, `.../refund`, `.../legacy-refunded`, `.../legacy-paid`)
 
 네 엔드포인트 모두 요청 헤더 `Idempotency-Key`(UUID, 1.5절 규약)를 적용한다. 대상 결제 건(예약당 활성 가승인은 최대 1건)에 대한 outbox 작업(`PAYPAL_VOID`/`PAYPAL_CAPTURE`/`PAYPAL_REFUND`)을 **기록·커밋한 뒤 즉시 실행** 한다. 작업 이름은 `PAYPAL_*` 이지만 PayPal·Stripe 공통이다(결제 건 id 로 제공사를 고르는 라우터가 Stripe id(`pi_`·`ch_`)는 Stripe 로 보낸다). 취소·노쇼 승인(`Capture`)은 6.7절 `depositAction`으로 처리하고, `deposit/capture` 는 그 노쇼 승인 작업이 실패(`DEAD`)했을 때 다시 누르는 용도로만 쓴다.
 
@@ -1422,6 +1423,12 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   - **처리:** 한 트랜잭션에서 예약 행을 잠그고, 예약 `depositStatus = "CAPTURED"` 이며 `legacy_squarespace` 결제 건이 `CAPTURED` 일 때만 결제 건 `status = "REFUNDED"`, `refunded_amount = captured_amount`, `refunded_at = NOW()`, 예약 `depositStatus = "REFUNDED"` 로 바꾸고 `activity_logs`(`PAYMENT_LEGACY_REFUND`, `target_type = 'PAYMENT'`, `changes_json` = 상태 전·후·금액)를 남긴다.
   - **Response `200 OK`** (`deposit/refund` 와 같은 모양, 항상 `COMPLETED`): `{ "data": { "reservationId": "…", "paymentId": "…", "refundAmountUsd": 120, "depositProcessing": "COMPLETED" } }`
   - **오류:** `409 LEGACY_REFUND_NOT_ALLOWED`(`CAPTURED` 레거시 결제 건이 없음 — 이미 환불했거나 PG 결제 건·`VOIDED` 등, `details.depositStatus`), `404 NOT_FOUND`, `400 VALIDATION_ERROR`(`Idempotency-Key` 누락), `403 FORBIDDEN`.
+- **`POST /admin/reservations/:id/deposit/legacy-paid` ( **`ADMIN`** — 슈퍼 관리자 포함, `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`, v0.20.0):**
+  - 레거시 대기(`LEGACY_PENDING`, [data-model.md](../architecture/data-model.md) 8.2절) 고객이 새 사이트 대신 이전 Squarespace 결제 링크로 보증금을 낸 경우 기록만 한다. PG 호출·고객 메일·텔레그램 없음(`legacy-refunded` 와 같음).
+  - **Request 본문:** `{ "amountUsd": 200 }` (받은 금액, `0` 초과 `10000` 이하, 소수 둘째 자리로 반올림 — 콘솔 기본값은 예약 `depositAmountUsd`). 헤더 `Idempotency-Key` 필수.
+  - **처리:** 한 트랜잭션에서 예약 행을 잠그고(`FOR UPDATE`), 예약 `CONFIRMED`·`depositStatus = "LEGACY_PENDING"` 이며 새 사이트 결제 진행·가승인(미만료 `CREATED`, `AUTHORIZED`, `CARD_SAVED` 결제 건)이 없을 때만 이관과 같은 모양의 `legacy_squarespace` `CAPTURED` 결제 건(`authorized_amount = captured_amount = amountUsd`, `captured_at = NOW()`)을 넣고 예약 `depositStatus = "CAPTURED"`(콘솔 `환불 필요`), `deposit_amount = amountUsd`, `version + 1`. 아직 나가지 않은 결제 링크·리마인더 메일 outbox 작업(`legacy-deposit-pending:<id>`, `legacy-deposit-reminder:<id>:<방문일>`)은 발송 없이 `DONE` 으로 닫는다. `activity_logs`(`PAYMENT_LEGACY_PAID`, `target_type = 'PAYMENT'`, `changes_json` = 상태 전·후·금액, 고객 PII 없음). 이후 `send-legacy-deposit-reminders`·`hold-saved-cards` 자동 취소·시스템 알림 `unpaidDeposits` 는 `LEGACY_PENDING` 만 보므로 대상에서 빠지고, 환불은 위 `legacy-refunded` 로 기록한다.
+  - **Response `200 OK`:** `{ "data": { "reservationId": "…", "paymentId": "…", "capturedAmountUsd": 200, "depositStatus": "CAPTURED" } }`
+  - **오류:** `409 LEGACY_PAID_NOT_ALLOWED`(확정 예약의 `LEGACY_PENDING` 이 아님 — 이미 기록·결제·취소 등, `details.status`·`details.depositStatus`), `409 LEGACY_PAID_CHECKOUT_ACTIVE`(새 사이트 결제 진행 중 또는 가승인·저장 카드 있음, `details.paymentId`), `404 NOT_FOUND`, `400 VALIDATION_ERROR`(금액 범위·`Idempotency-Key` 누락), `403 FORBIDDEN`.
 - **PayPal 호출 실패 처리 (Outbox 자동 재시도):**
   - 즉시 실행이 실패하면 결제 건을 `AUTHORIZED`(환불 시 `CAPTURED`)로 남겨 `process-outbox`가 백오프 재시도한다. 재시도 중(`PENDING`/`RUNNING`)에는 같은 버튼을 다시 누를 수 없다(`409 DEPOSIT_JOB_IN_PROGRESS`).
   - 재시도 한도(8회)를 넘기거나 4xx 영구 오류로 `DEAD`가 된 작업은 알림 채널 `[시스템]` 경보 후 콘솔 보증금 영역에 실패(작업 종류·시각·마지막 오류)로 표시되고, 직원이 원래 버튼(`void`·`capture`·`refund`)을 다시 누르면 위 규칙대로 다시 실행된다.
@@ -1824,7 +1831,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 **표준 `action` Enum** (정본: [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 4.4절):
 - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE`, `RESERVATION_TRANSFER`, `RESERVATION_DELETE`
-- 결제·보증금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`
+- 결제·보증금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_LEGACY_PAID`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`
 - 알림·이메일·템플릿: `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND`, `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
 - 지점·슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
 - 계정·보안·배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`

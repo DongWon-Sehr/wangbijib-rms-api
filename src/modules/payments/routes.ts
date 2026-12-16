@@ -11,6 +11,7 @@ import { authenticateAdminRequest } from '../auth/guard.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { listEnabledProviders, listProviderSettings, setProviderEnabled, type PaymentChecks } from './providers.js';
 import {
+  adminMarkLegacyPaid,
   adminMarkLegacyRefunded,
   adminCaptureNoShowDeposit,
   adminRefundDeposit,
@@ -77,7 +78,7 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
   async function idempotentAdmin<T>(
     req: { headers: Record<string, string | string[] | undefined>; params: { id: string }; body?: unknown },
     principalId: string,
-    action: 'void' | 'capture' | 'refund' | 'legacy-refunded',
+    action: 'void' | 'capture' | 'refund' | 'legacy-refunded' | 'legacy-paid',
     run: () => Promise<T>,
   ): Promise<{ data: T }> {
     const idemKey = requireIdempotencyKey(req.headers['idempotency-key']);
@@ -306,6 +307,36 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
       const deps = svcDeps();
       return idempotentAdmin(req, principal.id, 'legacy-refunded', () =>
         adminMarkLegacyRefunded(deps.db, principal, req.params.id, req.body?.reason, opts.clock.now()),
+      );
+    },
+  );
+
+  // POST /api/v1/admin/reservations/:id/deposit/legacy-paid (ADMIN): a LEGACY_PENDING guest paid on the old Squarespace link.
+  app.post(
+    '/api/v1/admin/reservations/:id/deposit/legacy-paid',
+    {
+      schema: {
+        tags: ['Admin Payments'],
+        summary: 'Mark a LEGACY_PENDING deposit as paid on the old Squarespace link (ADMIN)',
+        params: z.object({ id: uuidSchema }),
+        body: z.object({ amountUsd: z.number().positive().max(10000) }),
+        response: {
+          200: z.object({
+            data: z.object({
+              reservationId: uuidSchema,
+              paymentId: uuidSchema,
+              capturedAmountUsd: z.number(),
+              depositStatus: z.literal('CAPTURED'),
+            }),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      const deps = svcDeps();
+      return idempotentAdmin(req, principal.id, 'legacy-paid', () =>
+        adminMarkLegacyPaid(deps.db, principal, req.params.id, req.body.amountUsd, opts.clock.now()),
       );
     },
   );
