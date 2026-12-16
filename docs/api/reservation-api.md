@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.75
-**최근작성일:** 2026.12.16 12:58:45
+**버전:** Draft 0.76
+**최근작성일:** 2026.12.16 13:34:29
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -761,8 +761,8 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `GET` | `/admin/notifications/counts` | `VIEWER` | GNB 실시간 알림(Bell) 전체 배지 수 및 카테고리별 카운트 조회 |
 | `GET` | `/admin/notifications/items` | `VIEWER` | GNB 실시간 알림(Bell) 카테고리별 항목 리스트 조회 (`?category=`) |
 | `GET` | `/admin/notifications/activity` | `VIEWER` | 헤더 "예약 알림" 활동 피드 조회 (예약 생성·변경·취소, 권한 지점 범위, 최신순, `?limit=&before=`, 항목별 `isRead`·`unreadCount` 는 본인 예약 읽음 기준) |
-| `DELETE` | `/admin/notifications/items/:id` | `VIEWER` | 이슈 알림 항목 1건을 본인에게서 숨김 (`id` = 항목 `id`, 예: `bounce:<uuid>`) |
-| `POST` | `/admin/notifications/items/clear` | `VIEWER` | 이슈 알림 전체 비우기 (본인만) |
+| `DELETE` | `/admin/notifications/items/:id` | `VIEWER` | 시스템 알림 항목 1건을 본인에게서 숨김 (`id` = 항목 `id`, 예: `bounce:<uuid>`) |
+| `POST` | `/admin/notifications/items/clear` | `VIEWER` | 시스템 알림 전체 비우기 (본인만) |
 | `DELETE` | `/admin/notifications/activity/:id` | `VIEWER` | 예약 알림 항목 1건을 본인에게서 숨김 |
 | `POST` | `/admin/notifications/activity/clear` | `VIEWER` | 예약 알림 전체 비우기 (본인만) |
 | `GET` | `/admin/calendar` | `VIEWER` | 월간(`month`)·주간(`week`)·일간(`day`) 캘린더용 날짜·지점·슬롯별 예약 집계 및 예약 칩 조회 |
@@ -810,7 +810,7 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
 ```
 
 ### 6.2 `GET /admin/notifications/counts` 및 `GET /admin/notifications/items`
-권한 내 지점을 기준으로 GNB 알림(Bell) 배지 카운트 조회와 드롭다운 항목 리스트 조회를 분리해 제공한다. 결제 대기(`PENDING_PAYMENT`)·만료(`EXPIRED`) 예약은 알림(Bell)·예약 목록 어디에도 노출하지 않는다(6장 직원 화면 노출 범위). 반송·텔레그램 실패 카운트는 방문 예정 `CONFIRMED` 예약 기준이다. `pendingApprovalUsers`는 `ADMIN`에게만 노출한다(비 `ADMIN`은 카운트 `0`, 항목 조회 시 빈 배열 반환). 24시간 내 방문 예정(`upcomingVisits`)은 수동 카톡 안내 시절의 누락 방지용이었으나 텔레그램 자동 알림으로 대체되어 제거했다(2026.12.06).
+권한 내 지점을 기준으로 GNB 시스템 알림(Bell, 콘솔 표기 「시스템 알림」, 구 「이슈 알림」) 배지 카운트 조회와 드롭다운 항목 리스트 조회를 분리해 제공한다. 결제 대기(`PENDING_PAYMENT`)·만료(`EXPIRED`) 예약은 알림(Bell)·예약 목록 어디에도 노출하지 않는다(6장 직원 화면 노출 범위). 반송·텔레그램 실패·보증금 미결제 카운트는 방문 예정(방문일이 오늘(KST) 이후) `CONFIRMED` 예약 기준이다. `pendingApprovalUsers`는 가입을 승인할 수 있는 역할, 즉 `POST /admin/users/:id/approve` 와 같은 `ADMIN` 이상에게만 노출한다(슈퍼 관리자 여부 무관, 비 `ADMIN`은 카운트 `0`, 항목 조회 시 빈 배열 반환). 24시간 내 방문 예정(`upcomingVisits`)은 수동 카톡 안내 시절의 누락 방지용이었으나 텔레그램 자동 알림으로 대체되어 제거했다(2026.12.06).
 
 #### `GET /admin/notifications/counts`
 **Response `200 OK`**
@@ -821,6 +821,7 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
     "counts": {
       "bouncedEmails": 1,
       "failedTelegram": 1,
+      "unpaidDeposits": 0,
       "pendingApprovalUsers": 1
     }
   }
@@ -829,7 +830,7 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
 
 #### `GET /admin/notifications/items?category=...`
 - **Query Params:**
-  - `category` (선택): `bouncedEmails` | `failedTelegram` | `pendingApprovalUsers` (생략 시 권한 내 전체 카테고리 최신순 통합 반환)
+  - `category` (선택): `bouncedEmails` | `failedTelegram` | `unpaidDeposits` | `pendingApprovalUsers` (생략 시 권한 내 전체 카테고리 최신순 통합 반환)
   - `limit` (선택): 기본 `20`, 최대 `50`
 
 **Response `200 OK`**
@@ -852,18 +853,22 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
   }
 }
 ```
-- `id`: `bounce:<예약 ID>`(`bouncedEmails`)·`tg:<예약 ID>`(`failedTelegram`)·`user:<사용자 ID>`(`pendingApprovalUsers`). 숨김(`DELETE .../items/:id`)에 그대로 쓴다.
+- `id`: `bounce:<예약 ID>`(`bouncedEmails`)·`tg:<예약 ID>`(`failedTelegram`)·`deposit:<예약 ID>`(`unpaidDeposits`)·`user:<사용자 ID>`(`pendingApprovalUsers`). 숨김(`DELETE .../items/:id`)에 그대로 쓴다.
+- **보증금 미결제(`unpaidDeposits`):** `deposit_status` 가 `LEGACY_PENDING`·`AUTH_FAILED` 인 방문 예정 `CONFIRMED` 예약. 결제(`AUTHORIZED` 등)·취소·방문일 경과 시 자동으로 빠진다. `summary` 는 자동 취소 잡(payment-and-deposit-policy.md 3.6)과 같은 규칙으로 두 가지다.
+  - 고객이 아직 결제할 수 있음(기한 `depositRetryDeadline` = 방문 2일 전 00:00 KST 전이고, `LEGACY_PENDING` 은 결제 링크 메일 작업 `legacy-deposit-pending:<예약 ID>` 가 있음, `AUTH_FAILED` 는 우리 쪽 오류로 가승인 재시도를 멈춘 건(`holdRetryStopped`)이 아님): `보증금 미결제 — {예약번호} ({고객명}) · 기한 {MM/DD HH:mm} · 미결제 시 자동 취소`. 기한은 고객 메일·텔레그램과 같게 방문 3일 전 23:59(KST)로 표시한다.
+  - 그 외(메일 미발송 레거시, 기한 경과, 재시도 중단): `보증금 미결제 — {예약번호} ({고객명}) · 직원 연락 필요`.
+  - `occurredAt`: 미결제가 된 시각 — 최근 `FAILED` 결제 행의 `updated_at`(가승인 거절·재시도 중단), 없으면 결제 링크 메일 작업 생성 시각, 없으면 예약 `updated_at`(레거시 이관 시각; 이후 직원이 예약을 고치면 그 시각으로 바뀌어 숨긴 항목이 다시 보일 수 있음).
 - `reservationId`, `reservationCode`, `branchId`, `branchNameKo`: 카테고리 특성에 따라 해당 값이 없는 항목(예: `pendingApprovalUsers`)은 `null` 또는 생략될 수 있다.
 
 #### 헤더 알림 숨김·전체 비우기 (`DELETE /admin/notifications/items/:id`, `POST /admin/notifications/items/clear`, `DELETE /admin/notifications/activity/:id`, `POST /admin/notifications/activity/clear`)
 - **범위:** 로그인한 관리자 본인 화면에서만 숨긴다(`VIEWER` 이상, CSRF Origin 검사 적용, 성공 시 `204 No Content`). 원본(`email_logs`·`telegram_logs`·`activity_logs`·`admin_users`·예약)은 지우지 않으며 다른 관리자에게는 그대로 보인다. 저장은 `notification_dismissals`·`admin_users.*_cleared_at`(data-model.md 3.2·3.4절).
-- **개별 숨김:** 이슈 알림은 항목 `id`(`^(bounce|tg|user):<uuid>$`, 아니면 `400 VALIDATION_ERROR`), 예약 알림은 활동 항목 `id`(UUID). 다시 호출해도 `204`(멱등). 숨긴 뒤 같은 항목이 새로 발생하면(같은 예약의 새 반송·새 텔레그램 실패, 발생 시각 `occurredAt` 이 숨긴 시각 이후) 다시 보인다.
+- **개별 숨김:** 시스템 알림은 항목 `id`(`^(bounce|tg|deposit|user):<uuid>$`, 아니면 `400 VALIDATION_ERROR`), 예약 알림은 활동 항목 `id`(UUID). 다시 호출해도 `204`(멱등). 숨긴 뒤 같은 항목이 새로 발생하면(같은 예약의 새 반송·새 텔레그램 실패·새 가승인 거절, 발생 시각 `occurredAt` 이 숨긴 시각 이후) 다시 보인다.
 - **전체 비우기:** 본인의 비운 시각을 기록해 그 시각 이전에 발생한 항목을 모두 숨긴다. 이후 새로 생긴 항목은 정상 노출된다.
 - **배지 반영:** 숨긴 항목은 `GET /admin/notifications/items` 와 `GET /admin/notifications/counts`(`totalBadgeCount`·카테고리 카운트) 양쪽에서 빠지고, 예약 알림은 `GET /admin/notifications/activity` 의 `items`·`unreadCount` 에서 빠진다.
 - **가입 승인 대기(`pendingApprovalUsers`):** 숨김은 헤더 알림만 끈다. 사용자는 계속 `PENDING` 이며 사용자 관리 화면 승인 대기 목록에는 그대로 나온다.
 
 #### `GET /admin/notifications/activity?limit=&before=` (예약 알림 피드)
-GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. 권한 지점의 예약 생성·변경·취소(고객 셀프 변경, 결제 관련 취소 포함)를 최신순으로 반환하며, 항목 클릭 시 콘솔은 예약 상세 시트를 연다.
+GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. 권한 지점의 예약 생성·변경·취소(고객 셀프 변경, 결제 관련 취소 포함)를 최신순으로 반환하며, 항목 클릭 시 콘솔은 예약 상세 시트를 연다.
 - **고객 셀프 작업 기록:** 고객 온라인 예약 생성(8인 이하는 생성 시, 9인+는 PayPal 가승인 확정 시), 셀프 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 셀프 취소(`RESERVATION_CANCEL`)는 `actorType = "GUEST"`로 기록되어 이 피드에 노출된다.
 - **데이터 소스:** `activity_logs`의 `RESERVATION_CREATE` / `RESERVATION_UPDATE` / `RESERVATION_STATUS_CHANGE` / `RESERVATION_CANCEL` / `RESERVATION_TRANSFER` 액션(지점 권한 스코프 필터링 — 대상 예약의 지점이 본인 할당 지점인 행만, `limit` 적용 전에 SQL 에서 거르므로 지점이 좁은 관리자도 최대 `limit` 건을 받는다, v0.18.0). 지점 이동은 가능하면 `action = "RESERVATION_TRANSFER"`의 "지점 이동" 1건(`summary` 예: `Jane Doe · 명동 센터점 → 시청점`)으로 묶어 반환하며, 묶을 수 없으면 원래·새 예약 2건으로 반환한다.
 - **Query Params:** `limit` (선택, 기본 `20`, 최대 `50`), `before` (선택, ISO 8601 UTC — 이 시각 이전 항목만 반환하는 커서)
