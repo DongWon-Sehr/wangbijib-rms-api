@@ -99,7 +99,6 @@ describe('assertSlotBookable', () => {
     reservedDate: '2026-12-24',
     slotTime: '18:00:00',
     bookingCutoffHours: 6,
-    holidayUsesSundayHours: true,
     operatingHours: hours,
     isPublicHoliday: false,
     defaultCapacity: 1,
@@ -143,7 +142,7 @@ describe('assertSlotBookable', () => {
       expect((e as ConflictError).code).toBe('SLOT_FULL');
     }
 
-    // Public holiday with holidayUsesSundayHours=true -> Sunday hours (no break at 15:00)
+    // Public holiday -> Sunday hours (no break at 15:00)
     expect(() =>
       assertSlotBookable({
         ...base,

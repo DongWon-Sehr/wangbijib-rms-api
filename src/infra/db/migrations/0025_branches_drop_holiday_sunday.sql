@@ -1,0 +1,1 @@
+ALTER TABLE "branches" DROP COLUMN "holiday_uses_sunday_hours";

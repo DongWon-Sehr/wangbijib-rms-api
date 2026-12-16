@@ -38,7 +38,6 @@ export async function seedDatabase(db: Db, telegram: TelegramSeed | null, data: 
           bookingMode: b.bookingMode,
           isNew: b.isNew,
           promoTextI18n: b.promoTextI18n,
-          holidayUsesSundayHours: b.holidayUsesSundayHours,
         })
         .onConflictDoNothing({ target: branches.slug });
       const [row] = await tx.select({ id: branches.id }).from(branches).where(eq(branches.slug, b.slug));

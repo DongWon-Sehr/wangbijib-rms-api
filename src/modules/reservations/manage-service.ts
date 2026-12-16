@@ -332,7 +332,6 @@ export async function patchManageReservation(
         reservedDate: nextDate,
         slotTime: nextSlotSec,
         bookingCutoffHours: b.bookingCutoffHours,
-        holidayUsesSundayHours: b.holidayUsesSundayHours,
         ...slotData,
       });
     }

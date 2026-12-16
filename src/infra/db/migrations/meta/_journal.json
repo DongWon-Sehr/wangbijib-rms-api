@@ -176,6 +176,13 @@
       "when": 1797377839525,
       "tag": "0024_legacy_pending_deposit",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797407898904,
+      "tag": "0025_branches_drop_holiday_sunday",
+      "breakpoints": true
     }
   ]
 }

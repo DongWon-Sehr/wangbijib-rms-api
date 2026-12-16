@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.77
-**최근작성일:** 2026.12.16 16:38:29
+**버전:** Draft 0.78
+**최근작성일:** 2026.12.16 17:00:37
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -242,7 +242,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 
 ### 4.2 `GET /public/branches/:slug/availability?date=YYYY-MM-DD&pax=N`
 - **인증:** 요청 헤더 `X-Booking-Session` 필수 (4.1.1절, 없거나 만료 시 `401 BOOKING_SESSION_REQUIRED`)
-지점 슬롯 목록·기본 정원(`slot_defaults`)·요일별 영업시간(`branch_operating_hours`)·공휴일(`public_holidays` + 지점 `holiday_uses_sunday_hours`)·일자별 오버라이드(`slot_overrides`)·신규 예약 마감(`bookingCutoffHours`) 및 현재 확정/결제대기 예약 팀 수를 합산해 시간대별 가용 상태를 반환한다.
+지점 슬롯 목록·기본 정원(`slot_defaults`)·요일별 영업시간(`branch_operating_hours`)·공휴일(`public_holidays`, 일요일 영업시간 적용)·일자별 오버라이드(`slot_overrides`)·신규 예약 마감(`bookingCutoffHours`) 및 현재 확정/결제대기 예약 팀 수를 합산해 시간대별 가용 상태를 반환한다.
 
 - **Query Params:** `date` (필수, `YYYY-MM-DD`, 오늘 ~ `+maxAdvanceDays`), `pax` (필수, 정수 `1..79`)
 - **주요 에러:** `400 DATE_OUT_OF_RANGE`, `400 MAX_PAX_EXCEEDED`, `404 NOT_FOUND` (지점 없음 또는 `HIDDEN` 지점), `409 BRANCH_CLOSED` (`WALK_IN_ONLY` 지점)
@@ -276,7 +276,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 }
 ```
 - `isPublicHoliday` / `holidayName`: 조회한 `date`가 활성 공휴일(`public_holidays.is_active = true`)이면 `true`와 공휴일명(`public_holidays.name`, 예: `"성탄절"`)을, 아니면 `false`와 `null`을 반환한다. 예약 화면은 날짜 선택기에 작은 "Public holiday" 라벨을 표시한다.
-- `operatingHours`: 조회한 `date`의 KST 요일(`dayOfWeek`: `0`=일 ~ `6`=토)에 해당하는 `branch_operating_hours` 객체. 단, 활성 공휴일이고 지점 `holiday_uses_sunday_hours = true`이면 일요일(`dayOfWeek: 0`) 행을 반환·적용한다(플래그가 `false`인 지점은 공휴일을 무시하고 실제 요일 행 사용). `slot_overrides`는 그 뒤에 그대로 적용된다(`data-model.md` 5.1절).
+- `operatingHours`: 조회한 `date`의 KST 요일(`dayOfWeek`: `0`=일 ~ `6`=토)에 해당하는 `branch_operating_hours` 객체. 단, 활성 공휴일이면 전 지점 일요일(`dayOfWeek: 0`) 행을 반환·적용한다. `slot_overrides`는 그 뒤에 그대로 적용된다(`data-model.md` 5.1절).
 - `slots` 필터링: `operatingHours.isClosed === true`인 정기 휴무일은 빈 배열(`[]`)을 반환한다. 영업일에도 `slotTime < openTime` 또는 `slotTime > closeTime`인 영업시간 외 슬롯은 응답에서 제외(미노출)한다.
 - `slots[].status`: `AVAILABLE` | `FULL` | `BREAK_TIME` | `CLOSED`
   - `BREAK_TIME`: `breakStartTime <= slotTime < breakEndTime` 구간 슬롯. 서버는 하드코딩된 영문 라벨(`label`)을 내려주지 않으며, 다국어 브레이크타임 표기는 프론트엔드 i18n에서 렌더링한다.
@@ -798,7 +798,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
   - `RESERVATION_CHANGED`: 예약 생성·수정·상태 변경·취소·만료. payload에 `changeType: CREATED | UPDATED | CANCELLED`를 포함해 콘솔 하이라이트 색상(신규 초록·변경 주황·취소 빨강)과 "예약 알림" 피드 갱신에 사용한다. 지점 이동은 원래 예약(`CANCELLED`)·새 예약(`CREATED`) 2건을 각각 발행한다.
   - `PAYMENT_CHANGED`: 보증금 가승인·증원 재가승인(교체)·해제(`Void`)·승인(`Capture`)·환불(`Refund`)·만료
   - `NOTIFICATION_CHANGED`: 이메일 바운스·교정, 텔레그램 발송 실패
-  - `SLOT_CHANGED`: 지점 영업시간·공휴일 일요일 영업시간 적용 여부·슬롯 목록(기본 정원)·일자별 슬롯 오버라이드·공휴일(`public_holidays`) 변경·동기화
+  - `SLOT_CHANGED`: 지점 영업시간·슬롯 목록(기본 정원)·일자별 슬롯 오버라이드·공휴일(`public_holidays`) 변경·동기화
   - `USER_APPROVAL_CHANGED`: 신규 직원 가입 신청(`PENDING`)·승인·거절 (`ADMIN` 전용 전달)
 - **콘솔 동기화:** 콘솔은 이벤트 수신 시 영향받는 쿼리를 다시 조회한다. SSE 자동 재연결, 창 포커스 시 재조회(`refetchOnWindowFocus`), 수동 새로고침 버튼으로 보완하며 주기적 폴링은 두지 않는다.
 
@@ -910,7 +910,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `VISITED` | `NO_SHOW` | `CANCELLED` (기본 `CONFIRMED,VISITED,NO_SHOW`; 값의 뜻은 6.4절 목록과 같음; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위). 슬롯 칩(`reservations[]`)에 `displayStatus`(2.1절)를 함께 내려 준다
 - **월간(`view=month`) 집계 규칙:**
   - `days[]`는 예약 유무와 관계없이 `dateFrom`~`dateTo`의 **모든 날짜** 를, 각 날짜의 `byBranch[]`는 필터(권한) 내 **모든 지점** 을(`display_order` 순) 담는다. 예약이 없으면 건수·인원은 `0`이다.
-  - `slotCapacity`: 그 날짜·지점의 유효 슬롯 수용 팀 수 합계 — `GET /admin/slots/effective`(7.3절)와 같은 규칙(영업시간 → 공휴일이면 `holiday_uses_sunday_hours` 시 일요일 영업시간 → `slot_overrides` > `slot_defaults`)의 `effectiveCapacity` 합. 휴무일·휴무 처리된 공휴일은 `0`.
+  - `slotCapacity`: 그 날짜·지점의 유효 슬롯 수용 팀 수 합계 — `GET /admin/slots/effective`(7.3절)와 같은 규칙(영업시간 → 공휴일이면 일요일 영업시간 → `slot_overrides` > `slot_defaults`)의 `effectiveCapacity` 합. 휴무일·휴무 처리된 공휴일은 `0`.
   - `bookedTeams`: `CONFIRMED` 예약 수(`status` 필터 적용, 결제 대기 임시 점유 제외 — 임시 점유까지 차감한 잔여 수는 `GET /admin/slots/effective`), `hasSlotOverride`: 그 날짜·지점에 `slot_overrides` 행이 하나라도 있으면 `true`.
 
 **Response `200 OK` (`view=month` — 일자별 총계 및 지점별 슬롯 점유율)**
@@ -1509,19 +1509,19 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 ## 7. 관리자 지점·슬롯 API
 
-> **공휴일·임시 휴무 운영 정책:** 한국 공휴일은 전역 `public_holidays` 테이블(7.4절 `/admin/holidays`)로 관리하며, 지점 `holidayUsesSundayHours = true`인 지점만 공휴일에 일요일(`dayOfWeek: 0`) 영업시간을 적용한다(시드 기준 `jongno`만 `true`, 그 외 지점은 공휴일 무시). 그 밖의 지점별 공휴일 영업 변경·임시 휴무·특별 정원 조정은 지점 단위 **`slot_overrides`** 로 관리하며, 오버라이드는 공휴일 영업시간 적용 이후에 그대로 적용된다.
+> **공휴일·임시 휴무 운영 정책:** 한국 공휴일은 전역 `public_holidays` 테이블(7.4절 `/admin/holidays`)로 관리하며, 공휴일에는 전 지점이 일요일(`dayOfWeek: 0`) 영업시간을 적용한다(지점별 옵션 `holidayUsesSundayHours`는 api 0.21.0 에서 삭제 — 요청에 넣어도 무시). 그 밖의 지점별 공휴일 영업 변경·임시 휴무·특별 정원 조정은 지점 단위 **`slot_overrides`** 로 관리하며, 오버라이드는 공휴일 영업시간 적용 이후에 그대로 적용된다.
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
-| `GET` | `/admin/branches` | `VIEWER` | 지점 목록(`bookingMode`, `nameI18n`, `descriptionI18n`, `promoTextI18n`, `holidayUsesSundayHours`) 및 요일별 영업시간(`operatingHours`) 조회 (권한 범위 내; `telegramChatId`는 `ADMIN` 응답에만 포함) |
-| `POST` | `/admin/branches` | `ADMIN` | 신규 지점 등록 (`slug`, `nameI18n`(`en`·`ko` 필수), 선택 `address`·`googleMapLink`·`displayOrder`·`maxPax`·`bookingMode`·`holidayUsesSundayHours`; 기본 7일 `branch_operating_hours`(11:30–21:00, 브레이크 없음) 및 영업시간 기준 10분 간격 `slot_defaults`(`capacity = 1`) 자동 생성, `bookingMode` 미지정 시 `HIDDEN`, 중복 `slug`는 `409 CONFLICT`(`details.reason = "SLUG_ALREADY_EXISTS"`), 응답 `201`은 `GET /admin/branches` 항목과 같은 형태) |
-| `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `isNew`, `displayOrder`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, `holidayUsesSundayHours`(공휴일 일요일 영업시간 적용 여부), 주소, `googleMapLink`, `googleMapEmbedUrl`) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
+| `GET` | `/admin/branches` | `VIEWER` | 지점 목록(`bookingMode`, `nameI18n`, `descriptionI18n`, `promoTextI18n`) 및 요일별 영업시간(`operatingHours`) 조회 (권한 범위 내; `telegramChatId`는 `ADMIN` 응답에만 포함) |
+| `POST` | `/admin/branches` | `ADMIN` | 신규 지점 등록 (`slug`, `nameI18n`(`en`·`ko` 필수), 선택 `address`·`googleMapLink`·`displayOrder`·`maxPax`·`bookingMode`; 기본 7일 `branch_operating_hours`(11:30–21:00, 브레이크 없음) 및 영업시간 기준 10분 간격 `slot_defaults`(`capacity = 1`) 자동 생성, `bookingMode` 미지정 시 `HIDDEN`, 중복 `slug`는 `409 CONFLICT`(`details.reason = "SLUG_ALREADY_EXISTS"`), 응답 `201`은 `GET /admin/branches` 항목과 같은 형태) |
+| `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `isNew`, `displayOrder`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, 주소, `googleMapLink`, `googleMapEmbedUrl`) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
 | `PUT` | `/admin/branches/:id/operating-hours` | `MANAGER` | 지점 요일별 영업시간·브레이크타임(`branch_operating_hours`) 7일 전체 원자적 교체 |
 | `GET` | `/admin/slots/defaults` | `VIEWER` | 지점 슬롯 목록 및 기본 정원 조회 (`?branchId=`, 행이 있는 시각만 해당 지점에 존재, `capacity >= 0`, 기본 `1`, `0` = 마감) |
 | `PUT` | `/admin/slots/defaults` | `MANAGER` | 지점 슬롯 목록 전체 교체 (`?branchId=`, 시각 추가·제거 및 `capacity` 변경, **10분 단위** 만 허용, 7.1.1절) |
 | `GET` | `/admin/slots/overrides` | `VIEWER` | 지점·기간의 일자별 슬롯 오버라이드 조회 (`?branchId=&dateFrom=&dateTo=`, `branchId` 필수·단일) |
 | `PATCH` | `/admin/slots/overrides` | `MANAGER` | 지점 1곳의 단일·복수 일자(`dates[]`) × 시간대(`slotTimes[]`) 슬롯 오버라이드 일괄 반영 (`capacity: 0` 마감, `capacity: 1` 오픈, `capacity: null` 오버라이드 삭제) |
-| `GET` | `/admin/slots/effective` | `VIEWER` | 다중 지점·기간 기준 최종 유효 정원(`branch_operating_hours`(공휴일 일요일 영업시간 적용 포함) → `slot_overrides` > `slot_defaults`) 및 현재 점유 팀 수 조회 (`?branchIds=&dateFrom=&dateTo=`) |
+| `GET` | `/admin/slots/effective` | `VIEWER` | 다중 지점·기간 기준 최종 유효 정원(`branch_operating_hours`(공휴일은 일요일 영업시간) → `slot_overrides` > `slot_defaults`) 및 현재 점유 팀 수 조회 (`?branchIds=&dateFrom=&dateTo=`) |
 | `GET` | `/admin/holidays` | `VIEWER` | 연도별 공휴일 목록 조회 (`?year=YYYY`, `API`·`MANUAL` 및 비활성 행 포함, 7.4절) |
 | `POST` | `/admin/holidays` | `ADMIN` | 수동(`MANUAL`) 공휴일 추가 |
 | `PATCH` | `/admin/holidays/:date` | `ADMIN` | 공휴일 수정 (`MANUAL` 행: 이름·활성 여부, `API` 행: `isActive` 비활성화·재활성화만) |
@@ -1624,7 +1624,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 }
 ```
 - `source`: `OVERRIDE` | `DEFAULT` | `OPERATING_HOURS`
-- `slots`는 해당 지점의 `slot_defaults` 시각 전체를 반환한다. 정기 휴무·영업시간 외·브레이크타임(공휴일 일요일 영업시간 적용 포함) 시각은 `effectiveCapacity = 0`, `source = OPERATING_HOURS`이며 오버라이드보다 우선한다.
+- `slots`는 해당 지점의 `slot_defaults` 시각 전체를 반환한다. 정기 휴무·영업시간 외·브레이크타임(공휴일은 일요일 영업시간 기준) 시각은 `effectiveCapacity = 0`, `source = OPERATING_HOURS`이며 오버라이드보다 우선한다.
 - `bookedTeams`: `CONFIRMED` + 결제 대기 TTL이 남은 `PENDING_PAYMENT` 예약 수(고객 가용 슬롯 조회와 같은 기준). 결제 대기 건 자체는 직원 화면에 노출하지 않지만(6장) 슬롯을 실제로 막으므로 잔여 정원에는 차감한다.
 - 기간은 최대 42일(초과·역순 시 `400 VALIDATION_ERROR`), 미허용 지점 지정 시 `403 FORBIDDEN_BRANCH`.
 
@@ -2077,7 +2077,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `RESERVATION_LOOKUP_FAILED` | `404` | 예약 조회(`POST /public/manage/lookup`) 불일치 — 예약번호 없음·이메일/전화번호 불일치·방문이 지난 예약·노쇼·만료 등 사유와 무관하게 동일한 일반 메시지. 관리 링크 재발송(`POST /public/manage/resend-link`)에서 대상 예약이 없을 때도 같은 코드(v0.12.0) |
 | `RESERVATION_PAYMENT_INCOMPLETE` | `409` | 예약 조회 대상이 결제 대기(`PENDING_PAYMENT`) — 확정된 예약 없음, 약 10분 뒤 새로 예약(v0.12.0) |
 | `SLOT_FULL` | `409` | 해당 시간대 잔여 예약 가능 팀 수 소진, `slot_overrides`/`slot_defaults` 정원 `0` 마감, 브레이크타임·영업시간 외 시각, 지점 슬롯 목록에 없는 시각 |
-| `BRANCH_CLOSED` | `409` | `WALK_IN_ONLY` 지점에 대한 온라인 예약·가용성 조회, 정기 휴무일(`branch_operating_hours.is_closed`, 공휴일 일요일 영업시간 적용 포함) 예약 시도 |
+| `BRANCH_CLOSED` | `409` | `WALK_IN_ONLY` 지점에 대한 온라인 예약·가용성 조회, 정기 휴무일(`branch_operating_hours.is_closed`, 공휴일은 일요일 행 기준) 예약 시도 |
 | `ACTIVE_RESERVATION_EXISTS` | `409` | 고객 신규 예약·고객 이메일 변경, 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정 시 동일 고객(정규화 이메일 또는 E.164 전화번호 일치)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)이 이미 존재 — 기존 예약 정보 미노출 일반 메시지, 관리 링크·예약 조회·링크 재발송 안내 |
 | `CUTOFF_EXCEEDED` | `409` | 신규 예약 마감(`bookingCutoffHours`, 기본 6시간 전), 고객 셀프 변경 마감(`modifyCutoffMinutes`, 기본 30분 전), 또는 고객 셀프 취소 마감(`cancelCutoffMinutes`, 기본 1분 전) 경과 |
 | `MODIFY_RESTRICTED_PENALTY_WINDOW` | `409` | 보증금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간(`daysUntilVisit <= 2`, KST)에 진입하여 고객 셀프 날짜 변경(연기) 차단 |

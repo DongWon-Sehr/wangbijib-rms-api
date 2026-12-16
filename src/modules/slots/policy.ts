@@ -51,7 +51,6 @@ export interface AvailabilityPolicyInput {
     maxPax: number;
     bookingCutoffHours: number;
     maxAdvanceDays: number;
-    holidayUsesSundayHours: boolean;
   };
   operatingHours: OperatingHoursInput[];
   holiday: { name: string } | null;
@@ -126,7 +125,7 @@ export function evaluateAvailability(input: AvailabilityPolicyInput): Availabili
   assertAvailabilityPreconditions({ now, branchSlug, date, pax, branch });
 
   const actualDow = getKstDayOfWeek(date);
-  const effectiveDow = holiday && branch.holidayUsesSundayHours ? 0 : actualDow;
+  const effectiveDow = holiday ? 0 : actualDow;
   const hours = input.operatingHours.find((h) => h.dayOfWeek === effectiveDow);
   if (!hours) {
     throw new Error(`Missing operating hours for dayOfWeek=${effectiveDow} on branch=${branchSlug}`);

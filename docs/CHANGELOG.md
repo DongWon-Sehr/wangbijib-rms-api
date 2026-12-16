@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.16  
-**최근작성일:** 2026.12.16 16:38:29
+**버전:** Draft 0.17  
+**최근작성일:** 2026.12.16 17:00:37
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v0.21.0 (2026.12.16): 공휴일은 항상 일요일 영업시간 적용 — 지점별 옵션 `holidayUsesSundayHours`(콘솔 "공휴일 일요일 영업시간 적용") 삭제, 마이그레이션 `0025_branches_drop_holiday_sunday` 가 `branches.holiday_uses_sunday_hours` 열 삭제. 고객 가용성·예약 생성/변경·관리자 예약·유효 정원·캘린더 모두 활성 공휴일이면 일요일(`dayOfWeek = 0`) 행으로 평가. 공휴일을 다르게 운영하는 지점은 슬롯 관리 날짜 지정 오버라이드로 설정. `GET /admin/branches` 응답에서 필드 제거, `POST`·`PATCH /admin/branches` 에 넣어도 무시(거부하지 않음), 콘솔 0.24.0 과 함께 배포
 - v0.20.0 (2026.12.16): 레거시 대기 보증금의 Squarespace 결제 기록 `POST /admin/reservations/:id/deposit/legacy-paid`(`ADMIN` 전용, `Idempotency-Key` 필수, 본문 `amountUsd`) — `LEGACY_PENDING` 고객이 새 사이트 대신 이전 Squarespace 결제 링크로 보증금을 낸 경우. 확정 예약·`LEGACY_PENDING`·새 사이트 결제 진행/가승인 없음일 때만(아니면 `409 LEGACY_PAID_NOT_ALLOWED`·`LEGACY_PAID_CHECKOUT_ACTIVE`), 한 트랜잭션에서 이관과 같은 `legacy_squarespace` `CAPTURED` 결제 건 추가·예약 `CAPTURED`(환불 필요)·`deposit_amount` = 받은 금액·`version` +1, 아직 안 나간 결제 링크·리마인더 메일 취소. 상태가 바뀌어 리마인더·자동 취소·시스템 알림 보증금 미결제에서 빠지고, 이후는 기존 `[Squarespace 환불처리]`·`legacy-refunded` 흐름. 고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_PAID`
 - v0.19.0 (2026.12.16): 시스템 알림(구 `이슈 알림`)에 보증금 미결제(`unpaidDeposits`, 항목 `deposit:<예약 ID>`) 추가 — 방문 예정 `CONFIRMED` 예약 중 `LEGACY_PENDING`·`AUTH_FAILED`, 자동 취소 잡과 같은 규칙으로 고객이 아직 결제할 수 있으면 `기한 MM/DD 23:59 · 미결제 시 자동 취소`, 아니면 `직원 연락 필요`. 결제·취소·방문일 경과 시 자동으로 빠지고 숨김·전체 비우기는 다른 항목과 같음. 가입 승인 대기는 승인 권한(`ADMIN`)과 같은 조건(`hasRole`)으로 노출
 - v0.18.0 (2026.12.16): 헤더 `예약 알림` 읽음을 예약 읽음과 동기화 — 항목별 `isRead`(본인 `reservation_reads.read_at` 이 이벤트 시각 이후면 읽음, 이미 읽은 예약도 새 변경이 생기면 다시 안 읽음, 본인 변경은 읽음), `unreadCount` 는 받은 20건 안이 아니라 별도로 세고 21에서 멈춤(콘솔 `20+`). 예약 열기·`전체 읽음` 은 이미 읽은 예약도 `read_at` 을 지금으로 갱신. 지점 범위 필터를 `limit` 전 SQL 로 옮겨 지점이 좁은 관리자도 20건을 받음. 피드 열람 시각 API `POST /admin/notifications/activity/seen` 삭제
