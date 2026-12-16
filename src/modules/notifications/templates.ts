@@ -356,7 +356,7 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   VISIT_REMINDER: {
     name: '방문 전날 리마인더',
-    description: `방문 전날 ${VISIT_REMINDER_KST_TIME}부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. 방문일이 바뀌면 새 방문일 전날 다시 발송합니다.`,
+    description: `방문 전날 ${VISIT_REMINDER_KST_TIME}부터 다음 날 방문하는 확정 예약에 한 번씩 자동 발송합니다. 방문일이 바뀌면 새 방문일 전날 다시 발송합니다. 방문 전날에 잡거나 방문일을 바꾼 예약은 확정·변경 메일을 막 받았으므로 보내지 않습니다.`,
     variables: BASE_VARS,
   },
   MANAGE_LINK_RESEND: {
