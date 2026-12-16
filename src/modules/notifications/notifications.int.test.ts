@@ -242,19 +242,12 @@ describe('Stage 3 notifications, Brevo webhook, activity feed, no Telegram resen
     });
     expect(processed).toBeGreaterThanOrEqual(0);
 
-    // 6. Activity feed + seen
+    // 6. Activity feed
     const feedRes = await app.inject({
       method: 'GET',
       url: '/api/v1/admin/notifications/activity',
       headers: { cookie: adminCookie },
     });
     expect(feedRes.statusCode).toBe(200);
-
-    const seenRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/admin/notifications/activity/seen',
-      headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN },
-    });
-    expect(seenRes.statusCode).toBe(204);
   });
 });

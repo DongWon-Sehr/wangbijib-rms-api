@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.50
-**최근작성일:** 2026.12.16 09:38:31
+**버전:** Draft 0.51
+**최근작성일:** 2026.12.16 12:58:45
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -251,7 +251,7 @@ erDiagram
 |---|---|---|---|
 | `user_id` | `UUID` | `NOT NULL FK -> admin_users(id) ON DELETE CASCADE` | 열람한 관리자 ID (`ADMIN`·`MANAGER`·`VIEWER` 전체 지원) |
 | `reservation_id` | `UUID` | `NOT NULL FK -> reservations(id) ON DELETE CASCADE` | 열람한 예약 ID |
-| `read_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 열람 처리 시각 |
+| `read_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 마지막 열람 시각 (v0.18.0 부터 열 때마다·전체 읽음 때마다 `NOW()` 로 갱신). 헤더 예약 알림은 이 시각 이후의 `activity_logs` 이벤트를 읽지 않음으로 표시 |
 
 - **기본키:** `PRIMARY KEY (user_id, reservation_id)` — 전역 단일 플래그 대신 관리자 개인별 미열람 카운트·배지 추적을 지원한다.
 
@@ -368,7 +368,7 @@ erDiagram
 | `approved_at` | `TIMESTAMPTZ` | `NULL` | 승인 처리 시각 |
 | `rejected_reason` | `TEXT` | `NULL` | 거절 사유 (5자 이상, 내부 전용 — `ADMIN` 사용자 탭에만 노출, 신청자 비노출; 30일 미승인 자동 거절은 `'가입 승인 기한 만료(30일)'`; `REJECTED` 해제 시 `NULL`) |
 | `rejected_at` | `TIMESTAMPTZ` | `NULL` | 거절 시각 (`REJECTED` 해제 시 `NULL`; 90일 경과 시 `purge-rejected-users` 배치가 행 물리 삭제) |
-| `activity_feed_seen_at` | `TIMESTAMPTZ` | `NULL` | 콘솔 헤더 "예약 알림" 활동 피드를 마지막으로 확인한 시각 (이후 `activity_logs` 예약 생성·변경·취소 항목 수가 읽지 않음 배지, `NULL`이면 전체 미확인; `POST /admin/notifications/activity/seen`이 `NOW()`로 갱신) |
+| `activity_feed_seen_at` | `TIMESTAMPTZ` | `NULL` | **미사용 (v0.18.0~)** . 예전 헤더 "예약 알림" 피드 확인 시각. 이제 예약 알림 읽음은 `reservation_reads.read_at` 기준이고 이 컬럼을 갱신하던 `POST /admin/notifications/activity/seen` 은 삭제됨(컬럼만 남음) |
 | `activity_feed_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "예약 알림" 전체 비우기를 한 시각 — 이 시각 이전 피드 항목은 본인에게 숨김(`POST /admin/notifications/activity/clear`) |
 | `notification_items_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "이슈 알림" 전체 비우기를 한 시각 — 발생 시각이 이 시각 이전인 항목은 본인 목록·배지에서 숨김(`POST /admin/notifications/items/clear`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 가입 신청(생성) 시각 |

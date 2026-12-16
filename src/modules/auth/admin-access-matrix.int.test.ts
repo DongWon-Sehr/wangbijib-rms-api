@@ -13,7 +13,7 @@ vi.setConfig({ testTimeout: 60_000 });
 
 // Table-driven CSRF + RBAC coverage over every live admin route.
 //  - CSRF: security-rbac-and-privacy-policy.md 1.3 "CSRF 방어", reservation-api.md 5.1.
-//  - Role matrix: security-rbac-and-privacy-policy.md 2.1 / 2.3 (VIEWER read-only except personal read/seen).
+//  - Role matrix: security-rbac-and-privacy-policy.md 2.1 / 2.3 (VIEWER read-only except personal read/dismiss).
 //  - Branch scope: security-rbac-and-privacy-policy.md 2.1 "미할당 지점 접근 시 403 FORBIDDEN_BRANCH".
 // When you add an admin route, add it to ROUTES below (the coverage test fails otherwise).
 
@@ -71,7 +71,6 @@ const ROUTES: Record<string, RouteSpec> = {
   'GET /api/v1/admin/notifications/counts': { min: 'VIEWER', doc: '예약 조회 (알림 요약)' },
   'GET /api/v1/admin/notifications/items': { min: 'VIEWER', doc: '예약 조회 (알림 요약)' },
   'GET /api/v1/admin/notifications/activity': { min: 'VIEWER', doc: '예약 알림 피드' },
-  'POST /api/v1/admin/notifications/activity/seen': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)' },
   'DELETE /api/v1/admin/notifications/items/{id}': {
     min: 'VIEWER',
     doc: '예약 알림 피드 (2.3 예외)',

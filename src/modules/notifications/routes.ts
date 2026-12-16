@@ -16,7 +16,6 @@ import {
   listNotificationItems,
   clearNotifications,
   dismissNotification,
-  markActivityFeedSeen,
   sendManualTemplateEmail,
 } from './service.js';
 
@@ -246,6 +245,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
                   branchNameKo: z.string().nullable(),
                   summary: z.string(),
                   occurredAt: z.string(),
+                  isRead: z.boolean(),
                 }),
               ),
             }),
@@ -260,23 +260,6 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
         ...(req.query.before ? { before: req.query.before } : {}),
       });
       return { data };
-    },
-  );
-
-  // 6.2 POST /api/v1/admin/notifications/activity/seen
-  app.post(
-    '/api/v1/admin/notifications/activity/seen',
-    {
-      schema: {
-        tags: ['Admin Notifications'],
-        summary: 'Mark reservation activity feed as seen for current admin',
-        response: { 204: z.null() },
-      },
-    },
-    async (req, reply) => {
-      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
-      await markActivityFeedSeen(opts.db!, principal, opts.clock);
-      return reply.status(204).send(null);
     },
   );
 
