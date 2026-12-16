@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.14  
-**최근작성일:** 2026.12.16 13:08:01
+**버전:** Draft 0.15  
+**최근작성일:** 2026.12.16 13:34:29
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v0.19.0 (2026.12.16): 시스템 알림(구 `이슈 알림`)에 보증금 미결제(`unpaidDeposits`, 항목 `deposit:<예약 ID>`) 추가 — 방문 예정 `CONFIRMED` 예약 중 `LEGACY_PENDING`·`AUTH_FAILED`, 자동 취소 잡과 같은 규칙으로 고객이 아직 결제할 수 있으면 `기한 MM/DD 23:59 · 미결제 시 자동 취소`, 아니면 `직원 연락 필요`. 결제·취소·방문일 경과 시 자동으로 빠지고 숨김·전체 비우기는 다른 항목과 같음. 가입 승인 대기는 승인 권한(`ADMIN`)과 같은 조건(`hasRole`)으로 노출
 - v0.18.0 (2026.12.16): 헤더 `예약 알림` 읽음을 예약 읽음과 동기화 — 항목별 `isRead`(본인 `reservation_reads.read_at` 이 이벤트 시각 이후면 읽음, 이미 읽은 예약도 새 변경이 생기면 다시 안 읽음, 본인 변경은 읽음), `unreadCount` 는 받은 20건 안이 아니라 별도로 세고 21에서 멈춤(콘솔 `20+`). 예약 열기·`전체 읽음` 은 이미 읽은 예약도 `read_at` 을 지금으로 갱신. 지점 범위 필터를 `limit` 전 SQL 로 옮겨 지점이 좁은 관리자도 20건을 받음. 피드 열람 시각 API `POST /admin/notifications/activity/seen` 삭제
 - v0.17.0 (2026.12.16): 예약 삭제 `DELETE /admin/reservations/:id`(`ADMIN` 전용) — 테스트 예약 등을 영구 삭제해 목록·캘린더·통계에서 제외. 결제 건·메일/텔레그램 로그·outbox 작업·읽음 기록을 한 트랜잭션에서 함께 삭제하고 지점 이동 상대 예약은 연결만 해제. 가승인·저장 카드(`AUTHORIZED`·`CARD_SAVED`·`VOID_PENDING`)는 `409 CONFLICT` `DEPOSIT_HELD`, 받은 보증금(`CAPTURED`·`PARTIALLY_REFUNDED`)은 `DEPOSIT_CAPTURED`(레거시는 `LEGACY_REFUND_REQUIRED`), 결제 진행 중 `CREATED` 는 `CHECKOUT_IN_PROGRESS`, 결제 작업 진행 중은 `409 DEPOSIT_JOB_IN_PROGRESS`, `PENDING_PAYMENT`·`EXPIRED` 는 `404`. 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 ID·금액 보관), 그 예약의 기존 감사 로그는 1년 비식별화와 같이 PII 마스킹
 - v0.16.2 (2026.12.16): 이메일 오타 추천(`suggestedEmail`)이 다른 나라의 같은 메일 도메인을 오타로 보던 문제 수정 — 입력 도메인과 기준 도메인이 마지막 2글자 국가 코드만 다르고 입력 쪽이 실제 국가 코드(Node 내장 국가 목록)면 추천하지 않음(예: `yahoo.com.hk`·`yahoo.com.sg`·`yahoo.co.uk`), 없는 코드(`yahoo.com.tq`)는 그대로 `yahoo.com.tw` 추천. booking 0.10.1 과 같은 규칙
