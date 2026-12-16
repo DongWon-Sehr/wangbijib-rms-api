@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.10  
-**최근작성일:** 2026.12.16 08:59:26
+**버전:** Draft 0.11  
+**최근작성일:** 2026.12.16 09:38:31
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v0.16.1 (2026.12.16): 방문 전날 리마인더(`VISIT_REMINDER`)를 방문 전날(KST)에 잡은 예약에는 보내지 않음 — 방문 2일 전 이전에 잡은 예약만 발송(`created_at` 이 오늘 00:00 KST 전). 방문 전날 방문일을 내일로 바꾼 예약(고객·직원 변경, 감사 로그 `RESERVATION_UPDATE` 의 `reservedDate` 변경 기준)도 변경 메일을 막 받았으므로 건너뜀. 지점 이동은 새 예약이 만들어지므로 같은 규칙
 - v0.16.0 (2026.12.16): 보증금을 내지 않은 9인 이상 레거시 이관 예약(CSV `deposit_status = pending`)을 `N/A` 대신 새 보증금 상태 `LEGACY_PENDING`(레거시 대기, 마이그레이션 `0024`)으로 — 신규 적재와 같은 CSV 재업로드 보정(DB `NA`·이관 표시·결제 건 없음) 공통. 결제 기한(방문 2일 전 00:00 KST) 전이고 이메일이 있으면 새 자동 메일 `LEGACY_DEPOSIT_PENDING`(결제 링크, 예약당 1회)과 기한 전날 10:00 KST 리마인더 1회(매시 잡 `send-legacy-deposit-reminders`), 고객은 관리 화면에서 가승인 실패와 같은 재결제(`DEPOSIT_RETRY`)로 결제, 기한까지 미결제면 자동 취소(`cancel_reason = DEPOSIT_UNPAID`). 기한·방문일이 지났거나 이메일이 없으면 메일·자동 취소 없이 표시만(직원 연락). 미리보기·감사 로그 `legacyDepositPending`·`legacyDepositManual`. `AUTH_FAILED`·`LEGACY_PENDING` 예약을 8인 이하로 줄이면 `NA`. 관리자 목록 `depositStatus` 필터가 모든 상태 값 허용
 - v0.15.0 (2026.12.16): 전체 읽음 `POST /admin/reservations/read-all` — 로그인한 관리자가 볼 수 있는 안 읽은 예약(지점 범위, `branchIds` 로 좁힘 가능, 직원 노출 상태만)을 모두 본인 읽음으로 기록하고 `markedCount` 를 돌려줌. 다른 관리자의 읽음 상태는 그대로, `VIEWER` 허용, 날짜·검색 등 다른 목록 필터는 적용하지 않음
 - v0.14.0 (2026.12.16): 오픈 전 점검 수정 — 레거시(Squarespace) 보증금 예약에서 고객이 새 보증금 결제가 필요한 변경(보증금 구간이 오르는 인원 증가 등)을 하면 새 `409 LEGACY_CHANGE_CONTACT_STORE`(매장 문의 안내, 축소·날짜·시간·요청사항·취소는 그대로). 웹훅(PayPal·Stripe·Brevo) 처리 중 오류가 나면 `500` 을 주고 이벤트를 `RECEIVED` 로 남겨 재전송 때 다시 처리(이전엔 `duplicate` 로 영구 누락), 같은 이벤트 동시 수신은 한 번만 처리. 결제 시간이 지난 뒤 도착한 Stripe 주문은 이미 잡힌 홀드를 조회해 바로 해제. 재가승인(`authorize-additional`)의 일시 오류(시간 초과·5xx·429)는 결제 행을 `FAILED` 로 만들지 않고 `500`(재요청 가능), 지연 승인 웹훅은 `FAILED` 주문의 홀드도 해제. PayPal 가승인 상태가 `CREATED` 가 아니면(`PENDING` 등) 예약을 확정하지 않고 `422 PAYMENT_AUTHORIZATION_FAILED` + `[시스템]` 경보. PayPal·Stripe·Brevo 호출 15초 제한(일시 오류로 재시도), outbox 작업 점유를 작업마다 갱신. DB 쿼리 오류의 고객 이름·이메일·전화번호가 오류 로그·배치 실패 경보·outbox `last_error` 에 남지 않게 함. 운영(`APP_ENV=prod`) 부팅 조건 추가: `PAYPAL_ENV=live`, `TURNSTILE_SECRET_KEY`, Stripe 를 쓰면 라이브 키(`sk_live_`·`rk_live_`)와 `STRIPE_WEBHOOK_SECRET` — `PAYMENT_TEST_EMAILS` 는 허용하되 부팅 때 `ERROR` 로그와 텔레그램 경보. `PAYMENT_TEST_DEPOSIT_USD` 는 양의 정수만. 저장 카드 가승인이 카드 거절이 아닌 제공사 오류로 무료 취소 기한(방문 2일 전 00:00 KST)까지 실패하면 재시도를 멈추고 `AUTH_FAILED` + `[업무]` 경보(고객 메일·자동 취소 없음). 종료(`SIGTERM`) 때 열린 SSE 스트림을 먼저 끝내 스케줄러 정지·DB 종료까지 도달(이전엔 콘솔이 열려 있으면 10초 뒤 강제 종료로 배치가 중간에 끊김), 실행 중인 배치는 끝까지 기다리고 대기 중인 배치는 건너뜀, compose `stop_grace_period: 30s`
