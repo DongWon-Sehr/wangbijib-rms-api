@@ -64,6 +64,7 @@ const ROUTES: Record<string, RouteSpec> = {
     params: rid,
     payload: (c) => ({ version: 1, targetBranchId: c.branchA, reason: 'matrix test' }),
   },
+  'DELETE /api/v1/admin/reservations/{id}': { min: 'ADMIN', doc: '예약 삭제', params: rid },
   'POST /api/v1/admin/reservations/{id}/read': { min: 'VIEWER', doc: '개인 읽음 처리 (2.3 예외)', params: rid },
   'POST /api/v1/admin/reservations/read-all': { min: 'VIEWER', doc: '개인 읽음 처리 (2.3 예외)' },
   'GET /api/v1/admin/events': { min: 'VIEWER', doc: '실시간 이벤트 구독 (SSE)', sse: true },

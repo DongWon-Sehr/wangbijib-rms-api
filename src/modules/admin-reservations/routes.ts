@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
 import { ValidationError } from '../../infra/http/errors.js';
 import { runIdempotent } from '../../infra/http/idempotency.js';
@@ -10,6 +10,7 @@ import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import {
   changeAdminReservationStatus,
   createAdminReservation,
+  deleteAdminReservation,
   transferAdminReservation,
   updateAdminReservation,
 } from './command-service.js';
@@ -409,6 +410,29 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       });
       reply.header('Cache-Control', 'no-store');
       return reply.status(201).send(result.body);
+    },
+  );
+  app.delete(
+    '/api/v1/admin/reservations/:id',
+    {
+      schema: {
+        tags: ['admin-reservations'],
+        summary: 'Hard delete a reservation and its logs, payments and jobs (ADMIN). 409 CONFLICT while a deposit is held, kept or being paid',
+        params: reservationIdParamsSchema,
+        response: { 204: z.null() },
+      },
+    },
+    async (req, reply) => {
+      const cfg = authCfg();
+      const principal = await authenticateAdminRequest(req, cfg, 'ADMIN');
+      const { branchId } = await deleteAdminReservation(cfg.db, cfg.clock, principal, req.params.id, req.ip);
+      // No reservationId: other consoles just refetch lists, calendar and analytics.
+      opts.notifications?.outbox.eventBus.emit({
+        type: 'RESERVATION_CHANGED',
+        branchId,
+        occurredAt: cfg.clock.now().toISOString(),
+      });
+      return reply.status(204).send(null);
     },
   );
 };
