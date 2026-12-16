@@ -2,12 +2,14 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.11  
-**최근작성일:** 2026.12.16 09:38:31
+**버전:** Draft 0.13  
+**최근작성일:** 2026.12.16 10:24:41
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v0.17.0 (2026.12.16): 예약 삭제 `DELETE /admin/reservations/:id`(`ADMIN` 전용) — 테스트 예약 등을 영구 삭제해 목록·캘린더·통계에서 제외. 결제 건·메일/텔레그램 로그·outbox 작업·읽음 기록을 한 트랜잭션에서 함께 삭제하고 지점 이동 상대 예약은 연결만 해제. 가승인·저장 카드(`AUTHORIZED`·`CARD_SAVED`·`VOID_PENDING`)는 `409 CONFLICT` `DEPOSIT_HELD`, 받은 보증금(`CAPTURED`·`PARTIALLY_REFUNDED`)은 `DEPOSIT_CAPTURED`(레거시는 `LEGACY_REFUND_REQUIRED`), 결제 진행 중 `CREATED` 는 `CHECKOUT_IN_PROGRESS`, 결제 작업 진행 중은 `409 DEPOSIT_JOB_IN_PROGRESS`, `PENDING_PAYMENT`·`EXPIRED` 는 `404`. 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 ID·금액 보관), 그 예약의 기존 감사 로그는 1년 비식별화와 같이 PII 마스킹
+- v0.16.2 (2026.12.16): 이메일 오타 추천(`suggestedEmail`)이 다른 나라의 같은 메일 도메인을 오타로 보던 문제 수정 — 입력 도메인과 기준 도메인이 마지막 2글자 국가 코드만 다르고 입력 쪽이 실제 국가 코드(Node 내장 국가 목록)면 추천하지 않음(예: `yahoo.com.hk`·`yahoo.com.sg`·`yahoo.co.uk`), 없는 코드(`yahoo.com.tq`)는 그대로 `yahoo.com.tw` 추천. booking 0.10.1 과 같은 규칙
 - v0.16.1 (2026.12.16): 방문 전날 리마인더(`VISIT_REMINDER`)를 방문 전날(KST)에 잡은 예약에는 보내지 않음 — 방문 2일 전 이전에 잡은 예약만 발송(`created_at` 이 오늘 00:00 KST 전). 방문 전날 방문일을 내일로 바꾼 예약(고객·직원 변경, 감사 로그 `RESERVATION_UPDATE` 의 `reservedDate` 변경 기준)도 변경 메일을 막 받았으므로 건너뜀. 지점 이동은 새 예약이 만들어지므로 같은 규칙
 - v0.16.0 (2026.12.16): 보증금을 내지 않은 9인 이상 레거시 이관 예약(CSV `deposit_status = pending`)을 `N/A` 대신 새 보증금 상태 `LEGACY_PENDING`(레거시 대기, 마이그레이션 `0024`)으로 — 신규 적재와 같은 CSV 재업로드 보정(DB `NA`·이관 표시·결제 건 없음) 공통. 결제 기한(방문 2일 전 00:00 KST) 전이고 이메일이 있으면 새 자동 메일 `LEGACY_DEPOSIT_PENDING`(결제 링크, 예약당 1회)과 기한 전날 10:00 KST 리마인더 1회(매시 잡 `send-legacy-deposit-reminders`), 고객은 관리 화면에서 가승인 실패와 같은 재결제(`DEPOSIT_RETRY`)로 결제, 기한까지 미결제면 자동 취소(`cancel_reason = DEPOSIT_UNPAID`). 기한·방문일이 지났거나 이메일이 없으면 메일·자동 취소 없이 표시만(직원 연락). 미리보기·감사 로그 `legacyDepositPending`·`legacyDepositManual`. `AUTH_FAILED`·`LEGACY_PENDING` 예약을 8인 이하로 줄이면 `NA`. 관리자 목록 `depositStatus` 필터가 모든 상태 값 허용
 - v0.15.0 (2026.12.16): 전체 읽음 `POST /admin/reservations/read-all` — 로그인한 관리자가 볼 수 있는 안 읽은 예약(지점 범위, `branchIds` 로 좁힘 가능, 직원 노출 상태만)을 모두 본인 읽음으로 기록하고 `markedCount` 를 돌려줌. 다른 관리자의 읽음 상태는 그대로, `VIEWER` 허용, 날짜·검색 등 다른 목록 필터는 적용하지 않음

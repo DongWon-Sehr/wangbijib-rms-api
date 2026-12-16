@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.73
-**최근작성일:** 2026.12.16 08:52:03
+**버전:** Draft 0.74
+**최근작성일:** 2026.12.16 09:52:38
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -773,6 +773,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `PATCH` | `/admin/reservations/:id` | `MANAGER` | 예약 정보(일시·인원·`guestName`·`guestPhone`·`internalNotes`·`privateNotes`) 수정 (`branchId`·`notes` 수정 불가, `version` 낙관적 락 필수) |
 | `POST` | `/admin/reservations/:id/transfer` | `MANAGER` | 지점 이동 — 원래 예약 취소(`BRANCH_TRANSFER`) + 대상 지점 새 예약 생성 + 가승인 이전 (원래·대상 지점 모두 권한 필요, `Idempotency-Key` 필수) |
 | `PATCH` | `/admin/reservations/:id/status` | `MANAGER` | 예약 상태 변경 (`CONFIRMED`/`NO_SHOW`/`CANCELLED`) — 취소·노쇼 보증금 처리(`depositAction`: `VOID` \| `CAPTURE_50` \| `CAPTURE_100`)는 이 엔드포인트로만 수행 |
+| `DELETE` | `/admin/reservations/:id` | `ADMIN` | 예약 영구 삭제(테스트 예약 등) — 결제 건·메일/텔레그램 로그·outbox·읽음까지 삭제, 목록·캘린더·통계에서 빠짐. 돈이 잡혀 있거나 남아 있으면 `409` (6.13절) |
 | `POST` | `/admin/reservations/:id/read` | `VIEWER` | 로그인 사용자 개인 예약 읽음(`isRead = true`) 멱등 처리 (`reservation_reads`, `VIEWER` 이상 전원 허용) |
 | `POST` | `/admin/reservations/read-all` | `VIEWER` | 로그인 사용자가 볼 수 있는 안 읽은 예약 전체를 본인 읽음 처리 (`branchIds` 로 좁힘 가능, 6.8절) |
 | `POST` | `/admin/reservations/:id/deposit/void` | `MANAGER` | 보증금 가승인 홀드 수동 즉시 해제 (`Void`, PayPal·Stripe 공통 — 현장 요청 시 즉시 해제, 정상 방문 미처리 건은 방문일 +2일 자동 `Void`. `CONFIRMED` 외에 해제·승인 작업이 실패해 홀드가 남은 `CANCELLED`·`NO_SHOW` 도 대상, 예약 상태는 바꾸지 않음) |
@@ -784,7 +785,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 
 - **직원 화면 노출 범위 (확정된 예약만):** 직원용 예약 API는 한 번이라도 `CONFIRMED` 가 된 예약(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 다룬다. 9인+ 결제 대기 임시 점유(`PENDING_PAYMENT`)와 결제 미완료·실패·이탈로 끝난 예약(`EXPIRED`)은 DB와 시스템 로그(`activity_logs`·`reservation_payments`·Webhook 로그)에만 남는다.
   - `GET /admin/reservations`(목록·검색·건수), `GET /admin/calendar`, 중복 의심(`isDuplicateSuspect`·`duplicateCount`), 알림(Bell) 카운트·항목, `GET /admin/emails/bounced`에서 제외한다. `status` 필터에 `PENDING_PAYMENT`·`EXPIRED`를 넣어도 무시한다(이 값만 지정하면 결과 없음).
-  - `GET /admin/reservations/:id`, `PATCH /admin/reservations/:id`, `PATCH /admin/reservations/:id/status`, `POST /admin/reservations/:id/transfer`, `POST /admin/reservations/:id/read`는 해당 예약 ID에 **`404 NOT_FOUND`** 를 반환한다. 응답 `status`는 `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` 중 하나다.
+  - `GET /admin/reservations/:id`, `PATCH /admin/reservations/:id`, `PATCH /admin/reservations/:id/status`, `POST /admin/reservations/:id/transfer`, `POST /admin/reservations/:id/read`, `DELETE /admin/reservations/:id`는 해당 예약 ID에 **`404 NOT_FOUND`** 를 반환한다. 응답 `status`는 `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` 중 하나다.
   - 신규 예약 텔레그램(`[신규]`)·SSE `RESERVATION_CHANGED`(`changeType: "CREATED"`)·활동 피드 `RESERVATION_CREATE`는 9인+ 예약의 경우 PayPal 가승인 확정(`CONFIRMED`) 시점에만 발생한다(결제 대기 생성 시 없음). 결제 대기 만료 시의 SSE(`changeType: "CANCELLED"`)는 슬롯 잔여 수 갱신용이며 목록에는 영향이 없다.
   - **잔여 정원은 계속 임시 점유를 차감한다:** 결제 대기 건은 TTL 동안 실제로 슬롯을 막으므로 `GET /admin/slots/effective`(7.3절)의 `bookedTeams`(일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택의 잔여 수)는 미만료 `PENDING_PAYMENT`를 포함한다. 반면 `GET /admin/calendar`의 `bookedTeams`는 확정(`CONFIRMED`) 예약만 센다.
 
@@ -1479,6 +1480,17 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ```
 - 확인 메일 재발송 예: `{ "systemTemplate": "BOOKING_CONFIRMED" }`
 
+### 6.13 `DELETE /admin/reservations/:id` (예약 삭제, 2026.12.16)
+테스트 예약처럼 남길 이유가 없는 예약을 영구 삭제해 목록·캘린더·통계(`GET /admin/analytics` 는 매번 `reservations`·`reservation_payments` 를 직접 집계하므로 캐시 없음)에서 뺀다. 되돌릴 수 없다.
+- **권한:** **`ADMIN`** (슈퍼 관리자 포함, 전 지점). `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`. 상태 변경 요청이라 콘솔 `Origin` 검사(CSRF) 대상. `Idempotency-Key` 불필요(두 번째 요청은 `404`).
+- **대상:** 직원 노출 상태(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만. `PENDING_PAYMENT`·`EXPIRED`·없는 ID 는 `404 NOT_FOUND`(결제 진행 중인 임시 점유는 삭제할 수 없음, 미결제 만료 건은 `purge-abandoned-holds` 가 정리).
+- **거부 (`409 CONFLICT`, `details.reason`·`details.paymentStatus`):** 한 트랜잭션에서 예약·결제 행을 잠근 뒤 `reservation_payments` 중 하나라도 `AUTHORIZED`·`CARD_SAVED`·`VOID_PENDING`(가승인·저장 카드 남음 → `DEPOSIT_HELD`), `CAPTURED`·`PARTIALLY_REFUNDED`(받은 돈이 남음 → `DEPOSIT_CAPTURED`, 레거시 `legacy_squarespace` `CAPTURED` 는 `LEGACY_REFUND_REQUIRED`), `pending_expires_at` 이 지나지 않은 `CREATED`(고객 결제 진행 중 → `CHECKOUT_IN_PROGRESS`) 면 삭제하지 않는다. 직원이 먼저 예약 취소(가승인 해제)·환불·레거시 환불 완료 처리를 해야 한다. 결제 건의 해제·승인·환불 outbox 작업이 `PENDING`·`RUNNING` 이면 `409 DEPOSIT_JOB_IN_PROGRESS`. `PARTIALLY_REFUNDED` 는 남은 금액을 환불할 API 가 없으므로 실제 매출 기록으로 남는다(삭제 불가).
+- **삭제 가능:** 결제 건이 없거나(`NA`·`LEGACY_PENDING`) 모두 `VOIDED`·`REFUNDED`·`EXPIRED`·`FAILED`·`CAPTURE_DECLINED`·기한 지난 `CREATED` 인 예약.
+- **함께 삭제 (한 트랜잭션):** `reservation_payments`(`ON DELETE RESTRICT` 라 명시 삭제), `outbox_jobs`(FK 없음, 대기 중 메일·텔레그램도 보내지 않음), `email_logs`(`SET NULL` 대신 삭제 — 수신 주소 고아 방지), `telegram_logs`·`reservation_reads`(CASCADE). 지점 이동으로 연결된 상대 예약은 남기고 그 연결 컬럼(`transferred_from/to_reservation_id`)만 `NULL`. `webhook_events`·`idempotency_keys` 는 그대로.
+- **감사 로그:** 이 예약·결제 건을 대상으로 한 기존 `activity_logs` 는 보관하되 1년 비식별화와 같은 방식으로 고객 PII 를 마스킹한다(대상 요약의 이름, `changes_json` 고객 키, 고객 수행 행의 이메일·이름·IP). 새 행 `RESERVATION_DELETE`(`target_type = 'RESERVATION'`, `target_id` = 예약 ID, `target_summary` = `예약번호 / 날짜 시간 (인원)`, `changes_json` = 예약번호·지점 ID·날짜·시간·인원·상태·보증금 상태·`payments[]`(결제사·종류·상태·통화·금액·주문/가승인/승인/환불 ID·생성 시각 — 결제 증빙, 보안 정책 4.3절)) — 고객 이름·이메일·전화는 남기지 않는다.
+- **알림:** 고객 메일·텔레그램 없음(조용히 삭제). SSE `RESERVATION_CHANGED`(`branchId` 만, `reservationId`·`changeType` 없음)로 열린 콘솔이 목록·캘린더를 다시 불러온다. 활동 피드에는 나오지 않는다.
+- **Response `204 No Content`.** 오류: `404 NOT_FOUND`, `403 FORBIDDEN`, `409 CONFLICT`(위 `reason`), `409 DEPOSIT_JOB_IN_PROGRESS`.
+
 ---
 
 ## 7. 관리자 지점·슬롯 API
@@ -1804,7 +1816,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 `RESERVATION` | `PAYMENT` | `BRANCH` | `SLOT_DEFAULT` | `SLOT_OVERRIDE` | `HOLIDAY` | `MAIL_TEMPLATE` | `ADMIN_USER` | `EMAIL` | `TELEGRAM` | `SYSTEM_BATCH`
 
 **표준 `action` Enum** (정본: [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 4.4절):
-- 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE`, `RESERVATION_TRANSFER`
+- 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE`, `RESERVATION_TRANSFER`, `RESERVATION_DELETE`
 - 결제·보증금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`
 - 알림·이메일·템플릿: `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND`, `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
 - 지점·슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`

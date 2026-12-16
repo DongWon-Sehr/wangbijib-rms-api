@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.45
-**최근작성일:** 2026.12.16 09:38:31
+**버전:** Draft 0.46
+**최근작성일:** 2026.12.16 10:21:06
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -225,6 +225,7 @@
 | **글로벌 주요 도메인** | `gmail.com`, `icloud.com`, `yahoo.com`, `hotmail.com`, `outlook.com`, `live.com`, `me.com` | 7 |
 | **아시아·보안 도메인** | `yahoo.co.jp`, `yahoo.com.tw`, `qq.com`, `163.com`, `naver.com`, `daum.net`, `hanmail.net`, `protonmail.com` | 8 |
 
+- **다른 국가 코드 예외:** 입력 도메인과 기준 도메인이 **마지막 라벨만 다르고 둘 다 2글자** 이면, 입력 쪽 라벨을 JavaScript 내장 국가 목록(`new Intl.DisplayNames(['en'], { type: 'region' })`)으로 확인해 실제 국가 코드면 그 기준 도메인은 추천하지 않는다(예: `yahoo.com.hk`·`yahoo.com.sg`·`yahoo.co.uk` 는 추천 없음, 없는 코드 `yahoo.com.tq` 는 `yahoo.com.tw` 추천). API·Booking 두 구현이 같은 규칙을 쓴다.
 - **단일 기준 계산 (백엔드):** 관리자 콘솔의 바운스·오타 목록 및 예약 상세에 표시되는 **`suggestedEmail`** 은 백엔드가 단일 로직으로 계산해 제공한다(교정 추천 전용이며 다른 예약과의 매칭에는 사용하지 않는다).
 - **클라이언트 경량 매처 (Booking 웹):** 고객 예약 화면(`wangbijib-rms-booking`)에서는 입력 즉시 오타 주의 안내를 제공하기 위해 동일한 15개 기준 도메인 기반의 경량 Damerau-Levenshtein 매처를 클라이언트 측에서 병행 실행한다.
 

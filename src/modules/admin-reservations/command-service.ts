@@ -42,7 +42,9 @@ import {
   kstDateTimeToUtc,
   toHHMM,
 } from '../slots/policy.js';
+import { deleteReservationRows, maskReservationActivityLogs } from '../system/jobs.js';
 import {
+  assertNoDepositJobInProgress,
   assertWithinAuthorizationValidity,
   defaultDepositAction,
   enqueueDepositAction,
@@ -965,4 +967,98 @@ export async function transferAdminReservation(
   triggerOutbox(notifications);
 
   return getAdminReservationDetail(db, principal, moved.id);
+}
+
+// Payment rows that mean money is held or was taken and kept (reservation-api.md 6.13): staff void/refund first.
+const DELETE_BLOCKING_PAYMENTS: Record<string, string> = {
+  AUTHORIZED: 'DEPOSIT_HELD',
+  CARD_SAVED: 'DEPOSIT_HELD',
+  VOID_PENDING: 'DEPOSIT_HELD',
+  CAPTURED: 'DEPOSIT_CAPTURED',
+  PARTIALLY_REFUNDED: 'DEPOSIT_CAPTURED',
+};
+
+// DELETE /admin/reservations/:id (ADMIN): hard delete, e.g. test bookings, so they leave lists and statistics.
+// Silent: no guest mail, no Telegram. The audit row keeps no guest PII; earlier audit rows are masked.
+export async function deleteAdminReservation(
+  db: Db,
+  clock: ClockPort,
+  principal: AdminPrincipal,
+  reservationId: string,
+  ip?: string | null,
+): Promise<{ branchId: string }> {
+  const now = clock.now();
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(reservations).where(eq(reservations.id, reservationId)).limit(1).for('update');
+    if (!existing || !isStaffVisibleStatus(existing.status)) throw new NotFoundError('Reservation not found.');
+    assertBranchAccess(principal, existing.branchId);
+
+    const pays = await tx
+      .select()
+      .from(reservationPayments)
+      .where(eq(reservationPayments.reservationId, existing.id))
+      .for('update');
+    for (const p of pays) {
+      let reason = DELETE_BLOCKING_PAYMENTS[p.status];
+      if (reason === 'DEPOSIT_CAPTURED' && p.provider === 'legacy_squarespace') reason = 'LEGACY_REFUND_REQUIRED';
+      // The guest may be paying right now (pax increase / legacy deposit checkout).
+      if (p.status === 'CREATED' && p.pendingExpiresAt && p.pendingExpiresAt > now) reason = 'CHECKOUT_IN_PROGRESS';
+      if (reason) {
+        throw new ConflictError('CONFLICT', 'Reservation cannot be deleted while a deposit is held, kept or being paid.', {
+          reason,
+          paymentStatus: p.status,
+        });
+      }
+    }
+    for (const p of pays) await assertNoDepositJobInProgress(tx, p.id);
+
+    await maskReservationActivityLogs(tx, [existing], pays.map((p) => p.id));
+    // A branch transfer links two rows: keep the other one, drop its pointer.
+    await tx
+      .update(reservations)
+      .set({ transferredFromReservationId: null })
+      .where(eq(reservations.transferredFromReservationId, existing.id));
+    await tx
+      .update(reservations)
+      .set({ transferredToReservationId: null })
+      .where(eq(reservations.transferredToReservationId, existing.id));
+    await deleteReservationRows(tx, [existing.id]);
+
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      ip: ip ?? null,
+      action: 'RESERVATION_DELETE',
+      targetType: 'RESERVATION',
+      targetId: existing.id,
+      targetSummary: `${existing.reservationCode} / ${existing.reservedDate} ${toHHMM(existing.slotTime)} (${existing.pax})`,
+      changes: {
+        reservationCode: existing.reservationCode,
+        branchId: existing.branchId,
+        reservedDate: existing.reservedDate,
+        slotTime: toHHMM(existing.slotTime),
+        pax: existing.pax,
+        status: existing.status,
+        depositStatus: existing.depositStatus,
+        // Payment evidence outlives the rows (security-rbac-and-privacy-policy.md 4.3): ids, amounts, status only.
+        payments: pays.map((p) => ({
+          provider: p.provider,
+          paymentKind: p.paymentKind,
+          status: p.status,
+          currency: p.currency,
+          authorizedAmount: p.authorizedAmount,
+          capturedAmount: p.capturedAmount,
+          refundedAmount: p.refundedAmount,
+          orderId: p.orderId,
+          authorizationId: p.authorizationId,
+          captureId: p.captureId,
+          refundId: p.refundId,
+          createdAt: p.createdAt.toISOString(),
+        })),
+      },
+    });
+    return { branchId: existing.branchId };
+  });
 }
