@@ -201,7 +201,6 @@ export async function createPublicReservation(
           reservedDate: body.reservedDate,
           slotTime: slotTimeSec,
           bookingCutoffHours: branch.bookingCutoffHours,
-          holidayUsesSundayHours: branch.holidayUsesSundayHours,
           ...slotData,
         });
 

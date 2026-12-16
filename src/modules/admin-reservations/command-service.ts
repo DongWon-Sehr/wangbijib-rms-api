@@ -161,7 +161,7 @@ async function assertAdminSlotAllowed(
   ]);
 
   const actualDow = getKstDayOfWeek(reservedDate);
-  const effectiveDow = holidayRows.length > 0 && branch.holidayUsesSundayHours ? 0 : actualDow;
+  const effectiveDow = holidayRows.length > 0 ? 0 : actualDow;
   const hours = hoursRows.find((h) => h.dayOfWeek === effectiveDow);
   if (!hours || hours.isClosed) {
     throw new ConflictError('BRANCH_CLOSED', 'The branch is closed on the selected date.');

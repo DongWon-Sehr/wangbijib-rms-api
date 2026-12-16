@@ -39,7 +39,6 @@ export const branches = pgTable(
     maxAdvanceDays: integer().notNull().default(21),
     telegramChatId: text(),
     bookingMode: text({ enum: ['ONLINE', 'WALK_IN_ONLY', 'HIDDEN'] }).notNull().default('ONLINE'),
-    holidayUsesSundayHours: boolean().notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

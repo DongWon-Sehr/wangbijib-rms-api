@@ -90,7 +90,6 @@ export async function listAdminBranches(db: Db, principal: AdminPrincipal) {
     cancelCutoffMinutes: b.cancelCutoffMinutes,
     maxAdvanceDays: b.maxAdvanceDays,
     bookingMode: b.bookingMode,
-    holidayUsesSundayHours: b.holidayUsesSundayHours,
     ...(principal.role === 'ADMIN' ? { telegramChatId: b.telegramChatId } : {}),
     operatingHours: (hoursMap.get(b.id) ?? []).map((h) => ({
       dayOfWeek: h.dayOfWeek,
@@ -136,7 +135,6 @@ export async function updateAdminBranch(
     'cancelCutoffMinutes',
     'maxAdvanceDays',
     'bookingMode',
-    'holidayUsesSundayHours',
     'telegramChatId',
   ] as const;
 
@@ -1325,7 +1323,6 @@ export async function createAdminBranch(
     displayOrder?: number | undefined;
     maxPax?: number | undefined;
     bookingMode?: 'ONLINE' | 'WALK_IN_ONLY' | 'HIDDEN' | undefined;
-    holidayUsesSundayHours?: boolean | undefined;
   },
   clock: ClockPort,
   eventBus: AppEventBus,
@@ -1343,7 +1340,6 @@ export async function createAdminBranch(
         ...(input.maxPax !== undefined ? { maxPax: input.maxPax } : {}),
         // Hidden from the public site until hours/slots are reviewed, unless the caller says otherwise.
         bookingMode: input.bookingMode ?? 'HIDDEN',
-        holidayUsesSundayHours: input.holidayUsesSundayHours ?? false,
       })
       .onConflictDoNothing({ target: branches.slug })
       .returning();

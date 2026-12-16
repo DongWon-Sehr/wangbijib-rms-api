@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.23  
-**최근작성일:** 2026.12.16 07:26:42  
+**버전:** Draft 0.24  
+**최근작성일:** 2026.12.16 17:00:37  
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -128,11 +128,11 @@
 - **기본 정원:** 현재 운영 기준은 슬롯당 **1팀** 이다(`slot_defaults.capacity` 기본값 `1`). 정원은 정수(`capacity >= 0`)로 저장하므로 향후 특정 지점·시간대의 정원을 늘릴 때 스키마 변경 없이 값만 바꾸면 된다. 현재 운영에서는 `0`(마감)과 `1`(오픈)만 사용하며, 정원을 넘기는 예약은 관리자 `allowOverbooking`(사유·감사 로그 필수)으로만 받는다.
 - **식사 시간 미반영:** 정원은 **해당 시작 시각에 착석하는 팀 수** 만 계산하며, 앞선 슬롯 예약의 식사 시간(테이블 점유)은 정책상 모델링하지 않는다.
 
-### 4.1 한국 공휴일(`public_holidays`) 및 지점별 일요일 영업시간 적용
+### 4.1 한국 공휴일(`public_holidays`) 및 일요일 영업시간 적용
 
 - **공휴일 마스터:** 전 지점 공통 `public_holidays(holiday_date DATE PK, name TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('API','MANUAL')), is_active BOOLEAN NOT NULL DEFAULT true, created_at, updated_at)` 테이블에 한국 공휴일을 저장한다.
-- **지점별 적용 여부 (`branches.holiday_uses_sunday_hours BOOLEAN NOT NULL DEFAULT false`):** 공휴일에 일요일 영업시간을 쓰는 지점만 `true`로 둔다(시드: `jongno`만 `true`). 지점 정책 수정의 일부로 `MANAGER` 이상이 할당 지점에 대해 콘솔에서 변경한다.
-- **평가 규칙:** 4.2절 2순위(영업시간) 단계에서 `reserved_date`가 활성 공휴일(`is_active = true`)이고 지점 플래그가 `true`이면 해당 요일 대신 **일요일(`day_of_week = 0`) `branch_operating_hours` 행** 을 사용한다. 그 외(플래그 `false` 또는 비공휴일)에는 공휴일을 무시하고 실제 요일 행을 사용한다. `slot_overrides`(3순위)는 그 이후 그대로 적용된다.
+- **전 지점 공통 적용 (2026.12.16 결정, api 0.21.0):** 공휴일에는 모든 지점이 일요일 영업시간을 따른다. 지점별 on/off 옵션(구 `branches.holiday_uses_sunday_hours`)은 없앴다(마이그레이션 `0025_branches_drop_holiday_sunday`). 공휴일을 다르게 운영하는 지점은 그 날짜의 `slot_overrides`로 설정한다.
+- **평가 규칙:** 4.2절 2순위(영업시간) 단계에서 `reserved_date`가 활성 공휴일(`is_active = true`)이면 해당 요일 대신 **일요일(`day_of_week = 0`) `branch_operating_hours` 행** 을 사용한다. 비공휴일에는 실제 요일 행을 사용한다. `slot_overrides`(3순위)는 그 이후 그대로 적용된다.
 - **자동 동기화 배치 (`sync-public-holidays`):** 매시간(서버 기동 시 포함) 실행되며, 매월 1일 `05:00 KST` 이후 그 달에 성공한 동기화(`HOLIDAY_SYNC`)가 없으면 한 번 올해·다음 해를 재동기화한다(임시공휴일·대체공휴일 반영, 놓친 실행은 다음 실행에서 따라잡음). `DATA_GO_KR_SERVICE_KEY`가 없으면 경보 없이 건너뛴다. 출처는 공공데이터포털 한국천문연구원 특일정보 `SpcdeInfoService/getRestDeInfo`(`isHoliday = Y`, 환경변수 `DATA_GO_KR_SERVICE_KEY`)이다. `source = 'API'` 행만 upsert하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않고, 출처에서 사라진 `API` 행은 `is_active = false`로 전환한다(다시 나타나면 재활성화). 관리자가 `API` 행의 `is_active`를 바꾸면 `admin_override = true`가 되어 이후 동기화는 그 행의 `is_active`를 바꾸지 않는다(관리자 보정 우선, 이름만 갱신). `header.resultCode !== "00"`이면 기존 행을 건드리지 않고 실패 처리한다. 실패 시 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도한다.
   - **응답 처리 규칙 (2026.12 실호출 확인):** `_type=json`, `numOfRows=100`으로 연도 전체를 1회 조회하고 `body.totalCount`가 더 크면 다음 페이지를 이어 받는다. `locdate`는 숫자(`20270101`)이므로 `YYYY-MM-DD`로 변환하며, `dateName`(예: `대체공휴일(설날)`)을 공휴일명으로 저장한다. **결과가 1건이면 `items.item`이 배열이 아닌 객체로, 0건이면 `items`가 빈 문자열로 오므로** 항상 배열로 정규화한다. `header.resultCode !== "00"`이면 실패로 처리한다(인증 오류는 `OpenAPI_ServiceResponse.cmmMsgHeader` 형식으로 반환됨).
 - **콘솔 관리 ("공휴일" 설정 탭):** 연도별 목록 조회(`GET /admin/holidays?year=`, `VIEWER` 이상), `MANUAL` 추가·수정·삭제, `API` 행 비활성화·재활성화, "지금 동기화"(`POST /admin/holidays/sync?year=`)를 제공하며 변경은 `ADMIN` 전용이다(`POST /admin/holidays`, `PATCH /admin/holidays/:date`, `DELETE /admin/holidays/:date` — `MANUAL`만 삭제). 변경 시 감사 로그(`HOLIDAY_UPSERT` / `HOLIDAY_DELETE` / `HOLIDAY_SYNC`)를 남기고 SSE `SLOT_CHANGED`를 발행한다.
@@ -146,7 +146,7 @@
 | 우선순위 | 평가 대상 | 규칙 및 결과 | 고객 화면 상태 (`slots[].status`) |
 |---:|---|---|---|
 | **1순위** | `branches.booking_mode` | `'WALK_IN_ONLY'` 또는 `'HIDDEN'`이면 해당 지점 온라인 예약 불가 (`effective_capacity = 0`). `'ONLINE'`인 경우에만 하위 단계 평가 | `WALK_IN_ONLY` → 슬롯 조회·예약 생성 모두 `409 BRANCH_CLOSED` (지점 카드 워크인 전용)<br>`HIDDEN` → 지점 및 슬롯 완전 미노출 |
-| **2순위** | `branch_operating_hours` | `reserved_date`의 KST 요일(`day_of_week`: `0=일 ~ 6=토`) 행 평가 (단, 활성 공휴일(`public_holidays.is_active = true`)이고 `branches.holiday_uses_sunday_hours = true`이면 일요일 `day_of_week = 0` 행 사용, 그 외 공휴일은 무시 — 4.1절):<br>- `is_closed = true`: 정기 휴무 (`0`)<br>- `slot_time < open_time OR slot_time > close_time`: 영업시간 외 (`0`)<br>- `break_start_time <= slot_time < break_end_time`: 브레이크타임 (`0`) | 정기 휴무·영업시간 외 → 미노출<br>브레이크타임 → `BREAK_TIME` (다국어 라벨은 프론트엔드 i18n 렌더링) |
+| **2순위** | `branch_operating_hours` | `reserved_date`의 KST 요일(`day_of_week`: `0=일 ~ 6=토`) 행 평가 (단, 활성 공휴일(`public_holidays.is_active = true`)이면 일요일 `day_of_week = 0` 행 사용 — 4.1절):<br>- `is_closed = true`: 정기 휴무 (`0`)<br>- `slot_time < open_time OR slot_time > close_time`: 영업시간 외 (`0`)<br>- `break_start_time <= slot_time < break_end_time`: 브레이크타임 (`0`) | 정기 휴무·영업시간 외 → 미노출<br>브레이크타임 → `BREAK_TIME` (다국어 라벨은 프론트엔드 i18n 렌더링) |
 | **3순위** | `slot_overrides` | 복합 PK `(branch_id, override_date, slot_time)`, `capacity >= 0` (`enabled` 플래그 없음). 해당 지점 `slot_defaults`에 있는 시각에만 존재 가능(FK `(branch_id, slot_time)` → `slot_defaults`, `ON DELETE CASCADE`).<br>- 일치 행이 **존재하면** 활성 오버라이드로 간주해 `slot_overrides.capacity`를 최우선 반환.<br>- 임시 마감은 `capacity = 0`, 특정 날짜 재오픈은 `capacity >= 1`(현재 운영 `1`)로 저장.<br>- **행 삭제 (`DELETE` / 요청 `capacity: null`) 시 즉시 4순위(`slot_defaults`)로 복귀** | `capacity = 0` → `CLOSED`<br>`capacity > 0` → 잔여 팀 수에 따라 `AVAILABLE` / `FULL` |
 | **4순위** | `slot_defaults` | 복합 PK `(branch_id, slot_time)`, `capacity >= 0` (기본 `1`, `enabled` 플래그 없음).<br>- 일치 행이 존재하면 `slot_defaults.capacity` 반환 (`capacity = 0`은 명시적 상시 마감).<br>- 해당 행이 없으면 그 지점에 존재하지 않는 시각 (`0`) | 행 없음 → 미노출<br>`0` → `CLOSED`<br>`> 0` → `AVAILABLE` / `FULL` |
 

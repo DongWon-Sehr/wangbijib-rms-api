@@ -32,7 +32,6 @@ function baseInput(overrides: Partial<AvailabilityPolicyInput> = {}): Availabili
       maxPax: 20,
       bookingCutoffHours: 6,
       maxAdvanceDays: 21,
-      holidayUsesSundayHours: true,
     },
     operatingHours: baseHours(),
     holiday: null,
@@ -113,7 +112,7 @@ describe('evaluateAvailability', () => {
     ]);
   });
 
-  it('uses Sunday operating hours on active public holidays when holidayUsesSundayHours is true', () => {
+  it('always uses Sunday operating hours on active public holidays', () => {
     const res = evaluateAvailability(
       baseInput({
         date: '2026-12-25', // Friday, Christmas
@@ -128,24 +127,6 @@ describe('evaluateAvailability', () => {
     expect(res.depositRequired).toBe(true);
     expect(res.depositAmountUsd).toBe(100);
     expect(res.slots.find((s) => s.slotTime === '15:00')?.status).toBe('AVAILABLE');
-  });
-
-  it('ignores public holiday Sunday hours when holidayUsesSundayHours is false', () => {
-    const res = evaluateAvailability(
-      baseInput({
-        date: '2026-12-25',
-        holiday: { name: '기독탄신일' },
-        branch: {
-          bookingMode: 'ONLINE',
-          maxPax: 20,
-          bookingCutoffHours: 6,
-          maxAdvanceDays: 21,
-          holidayUsesSundayHours: false,
-        },
-      }),
-    );
-    expect(res.operatingHours.dayOfWeek).toBe(5);
-    expect(res.slots.find((s) => s.slotTime === '15:00')?.status).toBe('BREAK_TIME');
   });
 
   it('returns empty slots when the day is closed', () => {
@@ -165,7 +146,6 @@ describe('evaluateAvailability', () => {
             maxPax: 20,
             bookingCutoffHours: 6,
             maxAdvanceDays: 21,
-            holidayUsesSundayHours: false,
           },
         }),
       ),

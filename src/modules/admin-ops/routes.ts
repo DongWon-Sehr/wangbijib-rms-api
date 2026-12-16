@@ -96,7 +96,6 @@ const branchPatchSchema = z.object({
   cancelCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
   maxAdvanceDays: z.number().int().min(1).max(26).optional(),
   bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
-  holidayUsesSundayHours: z.boolean().optional(),
   telegramChatId: z.string().trim().min(1).max(64).nullable().optional(),
 });
 
@@ -141,7 +140,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
           displayOrder: z.number().int().min(0).max(999).optional(),
           maxPax: z.number().int().min(0).max(79).optional(),
           bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
-          holidayUsesSundayHours: z.boolean().optional(),
         }),
       },
     },

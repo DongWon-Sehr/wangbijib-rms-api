@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.34
-**최근작성일:** 2026.12.16 09:38:31
+**버전:** Draft 0.35
+**최근작성일:** 2026.12.16 17:00:37
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·보증금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -163,7 +163,7 @@ src/
 │   └── fakes/                   # FakeBotProtectionAdapter, FixedClockAdapter
 ├── modules/                     # 도메인 모듈
 │   ├── branches/                # 공개 지점 목록, 지점·영업시간·slot_defaults 시드(seed.ts, seed-data.ts), 지점 정책(policy.ts)
-│   ├── slots/                   # 예약 세션 발급, 공개 잔여 슬롯 조회, 유효 정원 계산(공휴일 일요일 영업시간 적용 포함)
+│   ├── slots/                   # 예약 세션 발급, 공개 잔여 슬롯 조회, 유효 정원 계산(공휴일은 일요일 영업시간 적용)
 │   ├── reservations/            # 고객 예약 생성·결제 대기 홀드, 비회원 관리(manage-*: 조회·변경·취소·링크 재발송)
 │   ├── admin-reservations/      # 관리자 예약 목록·캘린더·상세(query-service), 생성·수정·상태 변경·지점 이동·읽음(command-service)
 │   ├── payments/                # PayPal 가승인·승인·해제·환불(service, deposit-actions), PayPal Webhook(POST /api/v1/webhooks/paypal), outbox 핸들러, 결제 배치(jobs.ts)
@@ -173,7 +173,7 @@ src/
 │   ├── audit/                   # activity_logs(changes_json) 기록(activity-log.ts)
 │   └── system/                  # GET /health, 일 단위 유지보수 잡(jobs.ts: 세션 정리·가입 대기 정리·PII 마스킹·미결제 만료 예약 삭제·공휴일 동기화)
 ├── scripts/
-│   ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드(holiday_uses_sunday_hours는 jongno만 true) + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert + seed-data/mail-templates.json 의 메일 템플릿(자동 메일 10종 + 직원 템플릿 `지점 변경 문의`, 없는 행만 삽입)
+│   ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드 + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert + seed-data/mail-templates.json 의 메일 템플릿(자동 메일 10종 + 직원 템플릿 `지점 변경 문의`, 없는 행만 삽입)
 │   ├── migrate.ts               # 배포 마이그레이션 CLI (runMigrations + BOOTSTRAP_ADMIN_EMAIL 슈퍼 관리자 부여)
 │   ├── migrate-legacy.ts        # Google Sheets CSV → PostgreSQL 과거 데이터 1회 이관 CLI (--dry-run|--apply, data-model.md 8.3·8.4절)
 │   ├── migrate-legacy-lib.ts    # 이관 본체(CSV 파서·정규화·적재·리포트)
@@ -399,6 +399,6 @@ flowchart LR
 
 | 테스트 계층 | 도구 / 환경 | 주요 검증 대상 |
 |---|---|---|
-| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 보증금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일 + `holiday_uses_sunday_hours` 시 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
+| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 보증금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일이면 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
 | **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 9종 배치 잡·`outbox_jobs` 재시도 |
 | **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +2일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |

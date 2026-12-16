@@ -30,7 +30,7 @@ export async function loadEffectiveSlots(
   if (!branchIds.length) return [];
   const [branchRows, hoursRows, holidayRows, defaultRows, overrideRows, bookedRows] = await Promise.all([
     db
-      .select({ id: branches.id, holidayUsesSundayHours: branches.holidayUsesSundayHours })
+      .select({ id: branches.id })
       .from(branches)
       .where(inArray(branches.id, branchIds))
       .orderBy(asc(branches.displayOrder), asc(branches.slug)),
@@ -93,7 +93,7 @@ export async function loadEffectiveSlots(
     const defaults = defaultRows.filter((d) => d.branchId === b.id);
     for (let i = 0; i < span; i++) {
       const date = addDaysYmd(dateFrom, i);
-      const dow = holidays.has(date) && b.holidayUsesSundayHours ? 0 : getKstDayOfWeek(date);
+      const dow = holidays.has(date) ? 0 : getKstDayOfWeek(date);
       const h = hoursByKey.get(`${b.id}:${dow}`);
       const slots = defaults.map((d): EffectiveSlot => {
         const t = d.slotTime;
