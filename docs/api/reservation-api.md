@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.72
-**최근작성일:** 2026.12.16 07:26:42
+**버전:** Draft 0.73
+**최근작성일:** 2026.12.16 08:52:03
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -104,7 +104,7 @@
 | `status` | `PENDING_PAYMENT` \| `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` \| `EXPIRED` | 예약 진행 상태 ( **방문 마킹(`VISITED`) 없음** — 정상 방문은 `CONFIRMED` 유지, 방문일 기준 2일 이내(D+0 ~ D+1) 노쇼만 수동 마킹, +2일 미처리 보증금은 정상 방문 판단 자동 `Void`; 10분 결제 TTL 만료는 `EXPIRED`) |
 | `bookingMode` | `ONLINE` \| `WALK_IN_ONLY` \| `HIDDEN` | 지점 예약 노출 모드 (`ONLINE`: 온라인 예약 가능, `WALK_IN_ONLY`: 워크인 전용 안내 노출, `HIDDEN`: 고객 화면 비노출) |
 | `displayStatus` | `CONFIRMED` \| `VISITED` \| `NO_SHOW` \| `CANCELLED` | 관리자 응답 전용 표시 상태 (v0.12.0, DB 저장 없음). `VISITED`(방문완료) = `status` 가 `CONFIRMED` 이고 방문 시각 + 10분(`VISIT_DONE_AFTER_MS`, 노쇼 처리 가능 시작 시각과 같음)이 지난 예약. 그 외에는 `status` 와 같다. 노쇼 확정·취소·보증금 처리는 `status` 기준 그대로 |
-| `depositStatus` | `NA` \| `PENDING` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `CAPTURE_DECLINED` \| `TRANSFERRED` | 예약 보증금 상태 (`PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `CAPTURE_DECLINED`: 위약금 승인 거절 — 매장 손실 처리, `TRANSFERRED`: 지점 이동으로 가승인을 새 예약으로 이전한 원래 예약 — 승인·정산·통계 제외) |
+| `depositStatus` | `NA` \| `PENDING` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `CAPTURE_DECLINED` \| `TRANSFERRED` \| `CARD_SAVED` \| `AUTH_FAILED` \| `LEGACY_PENDING` | 예약 보증금 상태 (`LEGACY_PENDING`: 보증금을 내지 않은 9인 이상 레거시 예약 — 기한 전이면 관리 화면에서 `DEPOSIT_RETRY` 로 결제, [data-model.md](../architecture/data-model.md) 8.2절; `PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `CAPTURE_DECLINED`: 위약금 승인 거절 — 매장 손실 처리, `TRANSFERRED`: 지점 이동으로 가승인을 새 예약으로 이전한 원래 예약 — 승인·정산·통계 제외) |
 | `paymentStatus` | `CREATED` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `FAILED` \| `CAPTURE_DECLINED` \| `VOID_PENDING` | 결제 트랜잭션 상태 (`PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `VOID_PENDING`: 증원 재가승인으로 교체되어 해제 대기 중) |
 | `paymentKind` | `INITIAL` \| `INCREMENTAL` | 결제 건 구분 (`INITIAL`: 최초 예약 가승인, `INCREMENTAL`: 증원 재가승인(교체) — 인원 증가로 보증금 구간 상승 시 새 전체 보증금액으로 받은 교체 가승인) |
 | `telegramStatus` | `PENDING` \| `SENT` \| `PARTIAL_FAILED` \| `FAILED` \| `SKIPPED` | 매장·본사 예약 채널 텔레그램 알림 발송 상태 (DB 컬럼 없이 `telegram_logs`에서 조회 시 계산, 6.4절) |
@@ -495,7 +495,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
   - **재가승인 판정 범위:** 인원 재가승인은 **인원 증가** (`newPax > pax`)이면서 `calcDeposit(newPax) > 현재 활성 가승인액`일 때만 발생한다(활성 가승인이 없는 예약은 `0`으로 계산 — 보증금 없이 등록된 9인+ 예약의 증원도 첫 가승인 필요). 인원 축소·동일 인원 요청(`notes`·이메일만 변경 포함)은 기존 9인+ 예약도 즉시 반영한다.
   - **이메일 동시 변경 제한:** 재가승인이 필요한 요청에 `guestEmail` 변경을 함께 보내면 `400 VALIDATION_ERROR`(`details.field = "guestEmail"`)를 반환한다(이메일은 별도 요청으로 변경).
   - **재가승인 사유 (`reauthorizationReason`):** `requiresAdditionalDeposit: true` 응답에 `"PAX_INCREASE"`(보증금 구간 상승만) \| `"DATE_EXPIRY"`(만료 범위 초과만) \| `"BOTH"`(둘 다 — 재가승인 1회로 함께 처리) \| `"DEPOSIT_RETRY"`(`depositStatus === "AUTH_FAILED"` — 저장 카드 가승인이 거절되어 카드를 다시 받는 경우, 변경 내용이 없어도 반환)를 반환한다.
-  - **Stripe 카드 저장 방식 (2026.12.14, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절):** Stripe 주문의 방문일이 가승인 시작 시각(방문 3일 전 12:00 KST)보다 멀면 `stripe.holdAt`(ISO 시각)이 채워지고 `stripe.paymentIntentId`·`clientSecret` 은 SetupIntent(`seti_…`)의 값이다. 브라우저는 카드 저장으로 확인하고 같은 확정 API 를 호출한다. 확정 응답(`authorize`, `authorize-additional`)은 `depositStatus = "CARD_SAVED"`, `totalAuthorizedAmountUsd = 0`, `depositExpiresAt = null`, `depositHoldAt`(가승인 예정 시각)을 반환한다. 관리 조회(`GET /public/manage/:token`)는 `CARD_SAVED` 일 때 `depositHoldAt`·`depositHoldAmountUsd` 를 채우고 `cancellationPreview` 는 `null` 이다. `CARD_SAVED` 상태의 증원·날짜 변경은 재가승인 없이 반영된다(`requiresAdditionalDeposit: false`). `depositStatus` 에는 `CARD_SAVED`·`AUTH_FAILED` 값이 추가됐다. 가승인 실패(`AUTH_FAILED`) 상태의 관리 상세에는 `depositRetryDeadline`(방문 2일 전 00:00 KST)이 채워지며, 그때까지 재결제가 없으면 예약이 자동 취소된다.
+  - **Stripe 카드 저장 방식 (2026.12.14, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절):** Stripe 주문의 방문일이 가승인 시작 시각(방문 3일 전 12:00 KST)보다 멀면 `stripe.holdAt`(ISO 시각)이 채워지고 `stripe.paymentIntentId`·`clientSecret` 은 SetupIntent(`seti_…`)의 값이다. 브라우저는 카드 저장으로 확인하고 같은 확정 API 를 호출한다. 확정 응답(`authorize`, `authorize-additional`)은 `depositStatus = "CARD_SAVED"`, `totalAuthorizedAmountUsd = 0`, `depositExpiresAt = null`, `depositHoldAt`(가승인 예정 시각)을 반환한다. 관리 조회(`GET /public/manage/:token`)는 `CARD_SAVED` 일 때 `depositHoldAt`·`depositHoldAmountUsd` 를 채우고 `cancellationPreview` 는 `null` 이다. `CARD_SAVED` 상태의 증원·날짜 변경은 재가승인 없이 반영된다(`requiresAdditionalDeposit: false`). `depositStatus` 에는 `CARD_SAVED`·`AUTH_FAILED` 값이 추가됐다. 가승인 실패(`AUTH_FAILED`) 상태의 관리 상세에는 `depositRetryDeadline`(방문 2일 전 00:00 KST)이 채워지며, 그때까지 재결제가 없으면 예약이 자동 취소된다. 레거시 대기(`LEGACY_PENDING`, v0.16.0)도 같은 필드·같은 재결제(`DEPOSIT_RETRY`)를 쓰되 기한이 지나면 `depositRetryDeadline = null` 이고 재결제 주문을 만들지 않는다(매장 문의). 두 상태 모두 인원을 8인 이하로 줄이면 `depositStatus = NA` 로 바뀐다.
   - **동일 구간 / 기가승인 한도 내 증원 (`calcDeposit(newPax) <= 현재 활성 가승인 금액`, 날짜 만료 범위 내):** 재가승인 없이 즉시 변경 확정 (`requiresAdditionalDeposit: false`).
   - **인원 축소 (`9인+ 구간 내 축소` 및 `9인+ → 8인 이하 축소` 모두, D-3 이전·D-2 이후 공통):** **보증금 감액 없음, 자동 `Void` 없음.** 원래 가승인 금액과 `depositStatus = "AUTHORIZED"`를 그대로 유지한 채 `pax` 등 변경사항만 즉시 반영한다(`requiresAdditionalDeposit: false`). 정상 방문 시 원래 가승인 전체 `Void`, 늦은 취소·노쇼 시 원래 가승인액 기준 50%/100% 승인.
 
@@ -982,7 +982,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   - `dateType`: `reserved` (기본, 방문일 기준) | `created` (예약생성일 기준)
   - `dateFrom`, `dateTo`: `YYYY-MM-DD` (날짜 범위)
   - `status`: 콤마 구분 다중 필터 `CONFIRMED` | `VISITED` | `NO_SHOW` | `CANCELLED` (생략 시 전체; `PENDING_PAYMENT`·`EXPIRED`는 무시 — 6장 직원 화면 노출 범위). 응답 `displayStatus`(2.1절) 기준이다 — `CONFIRMED` = 확정(방문 전: DB `CONFIRMED` 이고 `reserved_at + 10분 > 지금`), `VISITED` = 방문완료(DB `CONFIRMED` 이고 `reserved_at + 10분 <= 지금`), 둘 다 주면 DB `CONFIRMED` 전체. 시각 비교는 절대 시각(`timestamptz`)이라 KST 변환이 필요 없다
-  - `depositStatus`: 콤마 구분 다중 필터
+  - `depositStatus`: 콤마 구분 다중 필터 (모든 `depositStatus` 값 허용 — v0.16.0부터 `CARD_SAVED`·`AUTH_FAILED`·`LEGACY_PENDING` 포함)
   - `emailBounceStatus`: `NONE` | `BOUNCED` | `CORRECTED`
   - `telegramStatus`: 콤마 구분 다중 필터 `PENDING` | `SENT` | `PARTIAL_FAILED` | `FAILED` | `SKIPPED` (예: `FAILED,PARTIAL_FAILED` — 콘솔 `텔레그램 실패` 칩). 응답 행의 `telegramStatus`와 같은 규칙으로 판정하며, 허용 외 값은 `400 VALIDATION_ERROR`
   - `search`: 예약번호, 고객명, 이메일, 전화번호, 메모 부분 일치 검색
@@ -1958,7 +1958,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
   }
 }
 ```
-- `rows`: 빈 줄을 뺀 데이터 행 수. `rejected[].row`는 시트 행 번호(헤더 = 1행). `byStatus`는 적재 대상 행의 신규 상태별 건수, `krwSuspects`는 `deposit_amount >= 1000`(원화 의심, `amount`는 원화 원문, `krwPerUsd`를 주면 변환값 `usd` 포함), `krwRateRequired`는 원화 의심 건이 있는데 환율이 없을 때 `true`(이때 금액은 변환하지 않은 원문으로 보고하고 `apply`는 거부), `krwConverted`는 변환 건수이며 `depositAmounts`는 변환 후 USD 값 기준이다. `paxNeedsInput`은 `pax`가 전화번호 형식(정수 1~100이 아니고 전화 문자만으로 숫자 7자리 이상)인데 `paxOverrides`에 값이 없는 행(`value`는 원본 값)으로, 적재 대상·`rejected` 어디에도 넣지 않는다. 그 밖의 잘못된 `pax`(0, 500, `abc` 등)는 종전대로 `rejected`. `depositCorrections`는 이미 이관된 예약 중 보증금을 `VOIDED` → `CAPTURED` 로 고치는(`preview`) / 고친(`apply`) 건(방문일 순, `branch` 는 지점 slug, `amount` 는 USD), `pastVisitDepositConfirm`은 적재 대상 행 중 방문일이 실행일(KST) 이전인 `deposit_status = confirm` 건수(정보용, 변경 없음), `privateNoteMarkers`는 이미 이관된 예약 중 `private_notes` 에 `[이관] 레거시 예약` 줄을 붙이는(`preview`) / 붙인(`apply`) 건(ID 순, 예약 ID·예약번호만)이다. 응답에는 고객 이름·이메일을 넣지 않는다(`paxNeedsInput.value`는 담당자 확인용 원본 셀 값).
+- `rows`: 빈 줄을 뺀 데이터 행 수. `rejected[].row`는 시트 행 번호(헤더 = 1행). `byStatus`는 적재 대상 행의 신규 상태별 건수, `krwSuspects`는 `deposit_amount >= 1000`(원화 의심, `amount`는 원화 원문, `krwPerUsd`를 주면 변환값 `usd` 포함), `krwRateRequired`는 원화 의심 건이 있는데 환율이 없을 때 `true`(이때 금액은 변환하지 않은 원문으로 보고하고 `apply`는 거부), `krwConverted`는 변환 건수이며 `depositAmounts`는 변환 후 USD 값 기준이다. `paxNeedsInput`은 `pax`가 전화번호 형식(정수 1~100이 아니고 전화 문자만으로 숫자 7자리 이상)인데 `paxOverrides`에 값이 없는 행(`value`는 원본 값)으로, 적재 대상·`rejected` 어디에도 넣지 않는다. 그 밖의 잘못된 `pax`(0, 500, `abc` 등)는 종전대로 `rejected`. `depositCorrections`는 이미 이관된 예약 중 보증금을 `VOIDED` → `CAPTURED` 로 고치는(`preview`) / 고친(`apply`) 건(방문일 순, `branch` 는 지점 slug, `amount` 는 USD), `pastVisitDepositConfirm`은 적재 대상 행 중 방문일이 실행일(KST) 이전인 `deposit_status = confirm` 건수(정보용, 변경 없음), `privateNoteMarkers`는 이미 이관된 예약 중 `private_notes` 에 `[이관] 레거시 예약` 줄을 붙이는(`preview`) / 붙인(`apply`) 건(ID 순, 예약 ID·예약번호만)이다. `legacyDepositPending`(v0.16.0)은 `deposit_status = pending` 인 9인 이상 확정 예약 중 결제 기한 전이라 `LEGACY_PENDING` + 결제 링크 메일로 바꾸는/바꾼 건(`{ id, reservationCode, branch, visitDate, amount, existing }`, 방문일 순, `existing` 은 재업로드 보정), `legacyDepositManual` 은 같은 조건이지만 방문일·기한이 지났거나 이메일이 없어 메일 없이 `LEGACY_PENDING` 으로만 바꾸는 건(`reason`: `PAST_VISIT`·`DEADLINE_PASSED`·`NO_EMAIL`, 자동 취소 없음)이다([data-model.md](../architecture/data-model.md) 8.2절). 응답에는 고객 이름·이메일을 넣지 않는다(`paxNeedsInput.value`는 담당자 확인용 원본 셀 값).
 
 | 오류 | 조건 |
 |---|---|

@@ -1,0 +1,2 @@
+ALTER TABLE "reservations" DROP CONSTRAINT "chk_reservations_deposit_status";--> statement-breakpoint
+ALTER TABLE "reservations" ADD CONSTRAINT "chk_reservations_deposit_status" CHECK ("reservations"."deposit_status" IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED','LEGACY_PENDING'));

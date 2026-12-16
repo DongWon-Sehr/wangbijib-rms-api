@@ -1,7 +1,8 @@
-import { and, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, between, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { VISIT_REMINDER_KST_TIME } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservations } from '../../infra/db/schema/index.js';
+import { depositRetryDeadline } from '../payments/policy.js';
 import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
 import { triggerOutboxImmediate } from './outbox.js';
 import { enqueueReservationEventNotifications, loadSystemTemplate, type NotificationRuntimeConfig } from './service.js';
@@ -56,6 +57,50 @@ export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConf
       });
       sent += 1;
     });
+  }
+  if (sent > 0) triggerOutboxImmediate(cfg.outbox);
+  return { sent };
+}
+
+/**
+ * Legacy deposit reminder (LEGACY_DEPOSIT_PENDING sent again): a legacy reservation still owing its deposit gets one
+ * reminder from VISIT_REMINDER_KST_TIME on the day before its last payment day (D-4; the deadline is D-3 23:59 KST),
+ * or on the last day if that run was missed. Skipped when the first payment-link mail went out under 24 hours ago.
+ * The outbox request key (per visit date) keeps it to one mail even with overlapping runs.
+ */
+export async function sendLegacyDepositRemindersJob(db: Db, cfg: NotificationRuntimeConfig, limit = 200): Promise<{ sent: number }> {
+  const now = cfg.outbox.clock.now();
+  const today = formatKstDate(now);
+  if (now < kstDateTimeToUtc(today, VISIT_REMINDER_KST_TIME)) return { sent: 0 };
+  if (!(await loadSystemTemplate(db, 'LEGACY_DEPOSIT_PENDING'))) return { sent: 0 };
+
+  const due = await db
+    .select({ reservation: reservations, branch: branches })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(
+      and(
+        eq(reservations.status, 'CONFIRMED'),
+        eq(reservations.depositStatus, 'LEGACY_PENDING'),
+        between(reservations.reservedDate, addDaysYmd(today, 3), addDaysYmd(today, 4)),
+        isNull(reservations.anonymizedAt),
+        ne(reservations.guestEmail, ''),
+        sql`NOT EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-reminder:' || ${reservations.id} || ':' || ${reservations.reservedDate})`,
+        sql`NOT EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-pending:' || ${reservations.id} AND oj.created_at > ${new Date(now.getTime() - 86_400_000).toISOString()}::timestamptz)`,
+      ),
+    )
+    .limit(limit);
+
+  let sent = 0;
+  for (const { reservation, branch } of due) {
+    if (depositRetryDeadline(reservation.reservedDate) <= now) continue;
+    await enqueueReservationEventNotifications(db, cfg, {
+      reservation,
+      branch,
+      emailTemplate: 'LEGACY_DEPOSIT_PENDING',
+      emailRequestKey: `legacy-deposit-reminder:${reservation.id}:${reservation.reservedDate}`,
+    });
+    sent += 1;
   }
   if (sent > 0) triggerOutboxImmediate(cfg.outbox);
   return { sent };

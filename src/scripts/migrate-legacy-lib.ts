@@ -2,7 +2,7 @@
 // Input: one CSV per legacy sheet (`<sheet>.csv`, File > Download > CSV of wangbijib-rms-admin's spreadsheet).
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { and, eq, gte, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray, notExists, sql } from 'drizzle-orm';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import type { Db } from '../infra/db/client.js';
 import {
@@ -15,6 +15,8 @@ import {
   userBranchPermissions,
 } from '../infra/db/schema/index.js';
 import { seedDatabase } from '../modules/branches/seed.js';
+import { enqueueReservationEventNotifications, type NotificationRuntimeConfig } from '../modules/notifications/service.js';
+import { calcDepositUsd, depositRetryDeadline } from '../modules/payments/policy.js';
 import { generateReservationCode } from '../modules/reservations/policy.js';
 import { upcomingActive } from '../modules/reservations/repo.js';
 import { formatKstDate } from '../modules/slots/policy.js';
@@ -58,10 +60,17 @@ export interface MigrationReport {
     pastVisitDepositConfirm: number;
     /** Already-imported rows whose private_notes lacked LEGACY_PRIVATE_NOTE_MARKER: the marker line is prepended (8.2). */
     privateNoteMarkers: { id: string; reservationCode: string }[];
+    /** deposit_status pending, 9+ guests, deadline (visit - 3 days 23:59 KST) not passed: LEGACY_PENDING + payment-link
+     *  mail, new rows and already-imported NA rows alike (8.2). Only with notifications (console upload). */
+    legacyDepositPending: { id: string; reservationCode: string; branch: string; visitDate: string; amount: number; existing: boolean }[];
+    /** Same rows past the deadline, past the visit, or with no email: LEGACY_PENDING without a mail, so never
+     *  auto-cancelled; staff contact the guest. */
+    legacyDepositManual: { id: string; reservationCode: string; branch: string; visitDate: string; reason: LegacyManualReason }[];
   };
   unprocessedResponses: { row: number; reason: string; branchName: string; start: string; responseId: string }[] | 'missing';
 }
 
+export type LegacyManualReason = 'PAST_VISIT' | 'DEADLINE_PASSED' | 'NO_EMAIL';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATUS: Record<string, 'CONFIRMED' | 'CANCELLED'> = { confirm: 'CONFIRMED', pending: 'CONFIRMED', cancel: 'CANCELLED' };
 // confirm = taken via Squarespace, not yet refunded; refund = refunded. A confirm with a visit today+ (KST) is still held
@@ -414,14 +423,22 @@ async function importAll(tx: Tx, dir: string, mode: MigrationReport['mode'], krw
 }
 
 // 8. reservation sheet -> reservations (+ legacy VOIDED reservation_payments). Shared by the CLI and the
-// admin console upload (POST /api/v1/admin/migration/reservations). Never emits events: no guest email/telegram.
+// admin console upload (POST /api/v1/admin/migration/reservations). No events or telegram; the only guest mail is the
+// LEGACY_DEPOSIT_PENDING payment link (console upload only, markLegacyDepositsPending).
 // KRW suspects are converted with krwPerUsd (memo appended); without it, apply throws KrwRateRequiredError.
 // A phone number in pax waits for paxOverrides[id] (console); without it the row is listed in paxNeedsInput and apply throws.
 export async function importReservations(
   tx: Tx,
   resCsv: CsvSheet | null,
   slugById: Map<string, string>,
-  opts: { krwPerUsd?: number | undefined; apply: boolean; paxOverrides?: Record<string, number> | undefined; rejectPhonePax?: boolean },
+  opts: {
+    krwPerUsd?: number | undefined;
+    apply: boolean;
+    paxOverrides?: Record<string, number> | undefined;
+    rejectPhonePax?: boolean;
+    /** Console upload: legacy deposits never paid become LEGACY_PENDING with a payment-link mail. CLI: left NA. */
+    notifications?: NotificationRuntimeConfig | undefined;
+  },
 ): Promise<{ sheet: SheetReport; stats: ReservationStats; responseIds: Set<string> }> {
   const sheet = emptySheet(resCsv ? 'ok' : 'missing', resCsv?.rows.length);
   const stats: ReservationStats = {
@@ -439,11 +456,14 @@ export async function importReservations(
     depositCorrections: [],
     pastVisitDepositConfirm: 0,
     privateNoteMarkers: [],
+    legacyDepositPending: [],
+    legacyDepositManual: [],
   };
   const inc = (o: Record<string, number>, k: string) => (o[k] = (o[k] ?? 0) + 1);
   const resRows: (typeof reservations.$inferInsert & { id: string })[] = [];
   const paidAmount = new Map<string, { amount: number; status: 'VOIDED' | 'CAPTURED'; at: Date }>();
   const confirmIds: string[] = []; // deposit_status confirm: correction candidates when already imported
+  const pendingIds = new Set<string>(); // deposit_status pending of a confirmed reservation: LEGACY_PENDING candidates
   const seen = new Set<string>();
   const responseIds = new Set<string>();
   const runDate = formatKstDate(new Date()); // the rate is the one on the execution date (KST); also "today" for deposits
@@ -500,6 +520,7 @@ export async function importReservations(
     if (legacyDeposit === 'confirm' && !held) stats.pastVisitDepositConfirm++;
     if (legacyDeposit === 'confirm') confirmIds.push(id);
     const depositStatus = held ? 'CAPTURED' : DEPOSIT[legacyDeposit]!;
+    if (legacyDeposit === 'pending' && status === 'CONFIRMED' && opts.notifications) pendingIds.add(id);
     const slotTime = toSlotTime(when!.time!);
     if (slotTime !== when!.time) stats.corrected.push({ row, id, from: when!.time!.slice(0, 5), to: slotTime.slice(0, 5) });
     const hasPhone = clean(v.phone_number) !== '';
@@ -672,5 +693,65 @@ export async function importReservations(
   }
   stats.privateNoteMarkers.sort((a, b) => a.id.localeCompare(b.id));
 
+  if (opts.notifications && pendingIds.size) await markLegacyDepositsPending(tx, [...pendingIds], newRes, slugById, stats, opts.notifications, now);
+
   return { sheet, stats, responseIds };
+}
+
+// 8.2 deposit_status pending: the guest never paid the Squarespace deposit. A party that needs a deposit under the new
+// rules (9+) becomes LEGACY_PENDING. Before the deadline (and with an email) it gets one payment-link mail, is paid on
+// the manage page like a refused saved-card hold (AUTH_FAILED, policy 3.6) and is auto-cancelled if unpaid by
+// depositRetryDeadline. Otherwise (deadline or visit passed, no email) no mail: the auto-cancel only takes rows whose
+// mail was queued, so staff handle these by phone. Uses the DB row (staff edits to pax/date count) and only a legacy row
+// still NA with no payment at all, so a re-run (re-upload of the current sheet) never converts or mails twice.
+async function markLegacyDepositsPending(
+  tx: Tx,
+  ids: string[],
+  newRes: Set<string>,
+  slugById: Map<string, string>,
+  stats: ReservationStats,
+  notifications: NotificationRuntimeConfig,
+  now: Date,
+): Promise<void> {
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = await tx
+      .select({ reservation: reservations, branch: branches })
+      .from(reservations)
+      .innerJoin(branches, eq(branches.id, reservations.branchId))
+      .where(
+        and(
+          inArray(reservations.id, ids.slice(i, i + 500)),
+          eq(reservations.status, 'CONFIRMED'),
+          eq(reservations.depositStatus, 'NA'),
+          sql`position(${LEGACY_PRIVATE_NOTE_MARKER} in coalesce(${reservations.privateNotes}, '')) > 0`,
+          notExists(tx.select({ id: reservationPayments.id }).from(reservationPayments).where(eq(reservationPayments.reservationId, reservations.id))),
+        ),
+      );
+    for (const { reservation: r, branch } of rows) {
+      const amount = calcDepositUsd(r.pax);
+      if (amount === 0) continue; // 8 or fewer: no deposit needed, NA as before
+      const base = { id: r.id, reservationCode: r.reservationCode, branch: slugById.get(r.branchId) ?? r.branchId, visitDate: r.reservedDate };
+      const manual: LegacyManualReason | null =
+        r.reservedAt <= now ? 'PAST_VISIT' : depositRetryDeadline(r.reservedDate) <= now ? 'DEADLINE_PASSED' : !r.guestEmail ? 'NO_EMAIL' : null;
+      const [updated] = await tx
+        .update(reservations)
+        .set({ depositStatus: 'LEGACY_PENDING', depositAmount: amount.toFixed(2), updatedAt: now })
+        .where(and(eq(reservations.id, r.id), eq(reservations.depositStatus, 'NA')))
+        .returning();
+      if (!updated) continue;
+      if (manual) {
+        stats.legacyDepositManual.push({ ...base, reason: manual });
+        continue;
+      }
+      await enqueueReservationEventNotifications(tx, notifications, {
+        reservation: updated,
+        branch,
+        emailTemplate: 'LEGACY_DEPOSIT_PENDING',
+        emailRequestKey: `legacy-deposit-pending:${r.id}`,
+      });
+      stats.legacyDepositPending.push({ ...base, amount, existing: !newRes.has(r.id) });
+    }
+  }
+  stats.legacyDepositPending.sort((a, b) => a.visitDate.localeCompare(b.visitDate) || a.id.localeCompare(b.id));
+  stats.legacyDepositManual.sort((a, b) => a.visitDate.localeCompare(b.visitDate) || a.id.localeCompare(b.id));
 }

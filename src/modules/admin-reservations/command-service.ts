@@ -49,7 +49,7 @@ import {
   findActiveAuthorizedPayment,
   runDepositOutbox,
 } from '../payments/deposit-actions.js';
-import { calcCancelPenaltyRate } from '../payments/policy.js';
+import { calcCancelPenaltyRate, calcDepositUsd } from '../payments/policy.js';
 import { getAdminReservationDetail } from './query-service.js';
 
 type NotifyInput = Omit<
@@ -434,6 +434,10 @@ export async function updateAdminReservation(
         guestCountryCode: nextCountryCode,
         internalNotes: nextInternalNotes,
         privateNotes: nextPrivateNotes,
+        // An owed deposit (refused hold, unpaid legacy deposit) is no longer owed once the party needs none.
+        ...((existing.depositStatus === 'AUTH_FAILED' || existing.depositStatus === 'LEGACY_PENDING') && calcDepositUsd(nextPax) === 0
+          ? { depositStatus: 'NA' as const, depositAmount: '0.00' }
+          : {}),
         version: existing.version + 1,
         updatedAt: now,
       })
@@ -644,7 +648,7 @@ export async function changeAdminReservationStatus(
     } else if (
       body.depositAction &&
       body.status !== 'CONFIRMED' &&
-      !['NA', 'PENDING', 'AUTHORIZED', 'CARD_SAVED', 'AUTH_FAILED'].includes(existing.depositStatus)
+      !['NA', 'PENDING', 'AUTHORIZED', 'CARD_SAVED', 'AUTH_FAILED', 'LEGACY_PENDING'].includes(existing.depositStatus)
     ) {
       throw new ConflictError('CONFLICT', `Deposit is already ${existing.depositStatus}.`, {
         reason: 'INVALID_DEPOSIT_STATE',

@@ -128,6 +128,8 @@ export async function enqueueReservationEventNotifications(
     releaseAmountUsd?: number;
     /** [변경]: the row before the change; mail [[change_summary]] and Telegram strike-through compare against it. */
     previous?: typeof reservations.$inferSelect;
+    /** Outbox request key for the mail: a second enqueue with the same key is dropped (send once per reservation). */
+    emailRequestKey?: string;
   },
 ): Promise<void> {
   const { reservation, branch, previous } = input;
@@ -169,6 +171,7 @@ export async function enqueueReservationEventNotifications(
     if (rendered) await enqueueOutboxJob(db, {
       jobType: 'EMAIL_SEND',
       reservationId: reservation.id,
+      ...(input.emailRequestKey ? { requestKey: input.emailRequestKey } : {}),
       payload: {
         to: reservation.guestEmail,
         subject: rendered.subject,

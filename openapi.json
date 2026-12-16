@@ -1245,7 +1245,8 @@
                             "CAPTURE_DECLINED",
                             "TRANSFERRED",
                             "CARD_SAVED",
-                            "AUTH_FAILED"
+                            "AUTH_FAILED",
+                            "LEGACY_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -1727,7 +1728,8 @@
                                 "CAPTURE_DECLINED",
                                 "TRANSFERRED",
                                 "CARD_SAVED",
-                                "AUTH_FAILED"
+                                "AUTH_FAILED",
+                                "LEGACY_PENDING"
                               ]
                             },
                             "totalAuthorizedAmountUsd": {
@@ -3238,7 +3240,8 @@
                               "CAPTURE_DECLINED",
                               "TRANSFERRED",
                               "CARD_SAVED",
-                              "AUTH_FAILED"
+                              "AUTH_FAILED",
+                              "LEGACY_PENDING"
                             ]
                           },
                           "totalAuthorizedAmountUsd": {
@@ -3589,7 +3592,8 @@
                             "CAPTURE_DECLINED",
                             "TRANSFERRED",
                             "CARD_SAVED",
-                            "AUTH_FAILED"
+                            "AUTH_FAILED",
+                            "LEGACY_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -4160,7 +4164,8 @@
                                     "CAPTURE_DECLINED",
                                     "TRANSFERRED",
                                     "CARD_SAVED",
-                                    "AUTH_FAILED"
+                                    "AUTH_FAILED",
+                                    "LEGACY_PENDING"
                                   ]
                                 },
                                 "totalAuthorizedAmountUsd": {
@@ -4398,7 +4403,8 @@
                             "CAPTURE_DECLINED",
                             "TRANSFERRED",
                             "CARD_SAVED",
-                            "AUTH_FAILED"
+                            "AUTH_FAILED",
+                            "LEGACY_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -5020,7 +5026,8 @@
                             "CAPTURE_DECLINED",
                             "TRANSFERRED",
                             "CARD_SAVED",
-                            "AUTH_FAILED"
+                            "AUTH_FAILED",
+                            "LEGACY_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -5722,7 +5729,8 @@
                             "CAPTURE_DECLINED",
                             "TRANSFERRED",
                             "CARD_SAVED",
-                            "AUTH_FAILED"
+                            "AUTH_FAILED",
+                            "LEGACY_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -6319,7 +6327,8 @@
                             "CAPTURE_DECLINED",
                             "TRANSFERRED",
                             "CARD_SAVED",
-                            "AUTH_FAILED"
+                            "AUTH_FAILED",
+                            "LEGACY_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -9277,7 +9286,8 @@
                       "DEPOSIT_REFUNDED",
                       "PAYMENT_EXPIRED_VOIDED",
                       "DEPOSIT_AUTH_FAILED",
-                      "DEPOSIT_HOLD_PLACED"
+                      "DEPOSIT_HOLD_PLACED",
+                      "LEGACY_DEPOSIT_PENDING"
                     ]
                   }
                 },
@@ -9454,7 +9464,8 @@
                 "DEPOSIT_REFUNDED",
                 "PAYMENT_EXPIRED_VOIDED",
                 "DEPOSIT_AUTH_FAILED",
-                "DEPOSIT_HOLD_PLACED"
+                "DEPOSIT_HOLD_PLACED",
+                "LEGACY_DEPOSIT_PENDING"
               ]
             },
             "in": "path",
