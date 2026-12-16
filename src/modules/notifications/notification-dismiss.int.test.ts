@@ -26,8 +26,33 @@ const counts = async (cookie: string) => (await call(cookie, 'GET', '/counts')).
 const feedIds = async (cookie: string) => ((await call(cookie, 'GET', '/activity')).json().data.items as { id: string }[]).map((i) => i.id).sort();
 const pendingUser = async (name: string) =>
   (await h.db.insert(adminUsers).values({ email: `${name}@wangbijib.test`, name, approvalStatus: 'PENDING' }).returning())[0]!.id;
-const feedLog = async () =>
-  (await h.db.insert(activityLogs).values({ actorType: 'GUEST', action: 'RESERVATION_CREATE', targetType: 'RESERVATION' }).returning())[0]!.id;
+// A guest booking in BRANCH (feed items need a reservation in the admin's branches to show and count as unread).
+const feedLog = async () => {
+  const [r] = await h.db
+    .insert(reservations)
+    .values({
+      reservationCode: `WBJ-F${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      branchId: BRANCH,
+      reservedDate: '2099-01-11',
+      slotTime: '18:00:00',
+      reservedAt: new Date('2099-01-11T09:00:00Z'),
+      pax: 2,
+      guestName: 'Guest',
+      guestEmail: 'feed@example.com',
+      guestPhone: '+14155550112',
+      guestCountryCode: 'US',
+      status: 'CONFIRMED',
+      depositStatus: 'NA',
+      depositAmount: '0',
+    })
+    .returning();
+  return (
+    await h.db
+      .insert(activityLogs)
+      .values({ actorType: 'GUEST', action: 'RESERVATION_CREATE', targetType: 'RESERVATION', targetId: r!.id })
+      .returning()
+  )[0]!.id;
+};
 
 describe('notification dismiss / clear all', () => {
   it('bell: dismiss one, clear all, counts follow, other admin unaffected, a new item after clear shows', async () => {

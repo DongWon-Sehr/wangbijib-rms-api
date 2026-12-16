@@ -694,11 +694,12 @@ export async function getAdminReservationDetail(
   };
 }
 
+// read_at moves to now on every read (DB clock, same as activity_logs.created_at): the header 예약 알림 feed
+// treats an event after read_at as unread, so re-opening a changed reservation must clear it again.
 export async function markReservationRead(
   db: Db,
   principal: AdminPrincipal,
   reservationId: string,
-  now: Date,
 ): Promise<{ reservationId: string; isRead: true; readAt: string }> {
   const [res] = await db
     .select({ id: reservations.id, branchId: reservations.branchId, status: reservations.status })
@@ -708,28 +709,16 @@ export async function markReservationRead(
   if (!res || !isStaffVisibleStatus(res.status)) throw new NotFoundError('Reservation not found.');
   assertBranchAccess(principal, res.branchId);
 
-  const [upserted] = await db
+  const [row] = await db
     .insert(reservationReads)
-    .values({ userId: principal.id, reservationId: res.id, readAt: now })
-    .onConflictDoNothing()
+    .values({ userId: principal.id, reservationId: res.id, readAt: sql`now()` })
+    .onConflictDoUpdate({
+      target: [reservationReads.userId, reservationReads.reservationId],
+      set: { readAt: sql`now()` },
+    })
     .returning({ readAt: reservationReads.readAt });
 
-  if (upserted) {
-    return { reservationId: res.id, isRead: true, readAt: upserted.readAt.toISOString() };
-  }
-  const [existing] = await db
-    .select({ readAt: reservationReads.readAt })
-    .from(reservationReads)
-    .where(
-      and(eq(reservationReads.userId, principal.id), eq(reservationReads.reservationId, res.id)),
-    )
-    .limit(1);
-
-  return {
-    reservationId: res.id,
-    isRead: true,
-    readAt: (existing?.readAt ?? now).toISOString(),
-  };
+  return { reservationId: res.id, isRead: true, readAt: row!.readAt.toISOString() };
 }
 
 /** Marks every staff-visible reservation in the caller's (optionally narrowed) branches as read for this admin. */
@@ -737,16 +726,22 @@ export async function markAllReservationsRead(
   db: Db,
   principal: AdminPrincipal,
   branchIdsCsv: string | undefined,
-  now: Date,
 ): Promise<{ markedCount: number }> {
   const allowedBranches = resolveAllowedBranchFilter(principal, branchIdsCsv);
   if (!allowedBranches.length) return { markedCount: 0 };
+  const scope = sql`r.branch_id IN (${sql.join(allowedBranches.map((id) => sql`${id}`), sql`, `)})
+      AND r.status IN (${sql.join(STAFF_VISIBLE_STATUSES.map((s) => sql`${s}`), sql`, `)})`;
+  // Already-read rows move to now too (clears later 예약 알림 events); markedCount stays "newly read".
+  await db.execute(sql`
+    UPDATE reservation_reads rr SET read_at = now()
+    FROM reservations r
+    WHERE rr.user_id = ${principal.id}::uuid AND rr.reservation_id = r.id AND ${scope}
+  `);
   const result = await db.execute(sql`
     INSERT INTO reservation_reads (user_id, reservation_id, read_at)
-    SELECT ${principal.id}::uuid, r.id, ${now.toISOString()}::timestamptz
+    SELECT ${principal.id}::uuid, r.id, now()
     FROM reservations r
-    WHERE r.branch_id IN (${sql.join(allowedBranches.map((id) => sql`${id}`), sql`, `)})
-      AND r.status IN (${sql.join(STAFF_VISIBLE_STATUSES.map((s) => sql`${s}`), sql`, `)})
+    WHERE ${scope}
     ON CONFLICT DO NOTHING
   `);
   return { markedCount: result.count };

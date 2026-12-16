@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.35
-**최근작성일:** 2026.12.16 09:52:38
+**버전:** Draft 0.36
+**최근작성일:** 2026.12.16 12:58:45
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -86,7 +86,7 @@
 | **예약 지점 이동** | `POST /admin/reservations/:id/transfer` (원래 예약 취소 + 대상 지점 새 예약 생성) | 전 지점 | **원래 지점과 대상 지점 모두 할당된 경우만** | **불가** (`403`) | 한쪽 지점만 권한이면 `403 FORBIDDEN_BRANCH`. `reason`(5자 이상)·`Idempotency-Key` 필수, 가승인은 새 예약으로 이전(`Void` 없음), 감사 로그 `RESERVATION_TRANSFER`. `PATCH /admin/reservations/:id`로는 지점 변경 불가 |
 | **예약 삭제** | `DELETE /admin/reservations/:id` (테스트 예약 등 영구 삭제, 통계에서도 빠짐) | 전 지점 | **불가** (`403`) | **불가** (`403`) | 가승인·저장 카드·받은 보증금이 남았거나 결제 진행 중이면 `409 CONFLICT`(먼저 취소·환불), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 증빙 ID·금액 포함), 기존 감사 로그는 PII 마스킹 후 보관 ([reservation-api.md](../api/reservation-api.md) 6.13절) |
 | **개인 읽음 처리** | `POST /admin/reservations/:id/read`, `POST /admin/reservations/read-all`(본인이 볼 수 있는 안 읽은 예약 전체) | 허용 | 허용 | **허용 (본인 시점 한정)** | `reservation_reads(user_id, reservation_id, read_at)` 개인별 독립 저장 |
-| **예약 알림 피드** | `GET /admin/notifications/activity`, `POST /admin/notifications/activity/seen`, 헤더 알림 숨김·전체 비우기(`DELETE /admin/notifications/{items,activity}/:id`, `POST .../{items,activity}/clear`) | 전 지점 | 할당 지점 | **허용 (본인 시점 한정)** | 할당 지점 예약 활동만 노출, `seen`은 본인 `admin_users.activity_feed_seen_at`만 갱신, 숨김·비우기는 본인 `notification_dismissals`·`*_cleared_at`만 기록(원본 로그·사용자·예약 미삭제, 다른 관리자 화면 불변) |
+| **예약 알림 피드** | `GET /admin/notifications/activity`, 헤더 알림 숨김·전체 비우기(`DELETE /admin/notifications/{items,activity}/:id`, `POST .../{items,activity}/clear`) | 전 지점 | 할당 지점 | **허용 (본인 시점 한정)** | 할당 지점 예약 활동만 노출, 읽음 표시는 본인 `reservation_reads` 기준(v0.18.0), 숨김·비우기는 본인 `notification_dismissals`·`*_cleared_at`만 기록(원본 로그·사용자·예약 미삭제, 다른 관리자 화면 불변) |
 | **`notes` (고객 요청)** | 고객 요청 원문 열람 / 수정 | **열람만 (수정 불가)** | **열람만 (수정 불가)** | **열람만 (수정 불가)** | 고객 원문 보존 원칙 |
 | **`internal_notes` / `private_notes`** | 직원 공유 메모 / 내부 전용 비공개 메모 | 열람 · 수정 | 열람 · 수정 | **열람만 (읽기 전용)** | **`private_notes`는 관리자 간 열람 분기 없음** |
 | **보증금 해제 / 노쇼 승인** | `POST .../deposit/void` (정상 방문 해제, 또는 해제·승인 작업이 `DEAD` 로 남은 `CANCELLED`·`NO_SHOW` 홀드 해제 — 예약 상태 유지), `.../capture` (`NO_SHOW` 승인 작업 `DEAD` 후 100% 다시 승인) | 전 지점 | 할당 지점 | **불가** | `Idempotency-Key` 필수. 실패(`DEAD`) 작업은 이 버튼을 다시 눌러 재실행(별도 재시도 API 없음). 취소·노쇼 승인 자체는 상태 변경(`depositAction`)으로만 |
@@ -128,7 +128,7 @@
 ### 2.3 `VIEWER` 읽기 전용 원칙 (개인 읽음 처리 예외)
 
 - `VIEWER` 역할은 모든 공유 도메인 데이터(예약·슬롯·보증금·이메일·텔레그램·템플릿·사용자)를 변경하는 상태 변경 API(`POST`/`PATCH`/`PUT`/`DELETE`)를 호출할 수 없으며, 각 라우트의 최소 역할 검사(`MANAGER` 이상 또는 `ADMIN`)가 `403 FORBIDDEN`으로 차단한다.
-- **예외 — 개인별 읽음 처리 (`POST /admin/reservations/:id/read`, 전체 읽음 `POST /admin/reservations/read-all`):** 읽음 상태는 전역 공유 플래그가 아니라 사용자별 개인 테이블 **`reservation_reads(user_id, reservation_id, read_at)`** 로 독립 관리되므로, **`VIEWER`도 할당 지점 예약에 한해 본인 시점의 읽음 마킹을 수행할 수 있다.** 이는 다른 관리자의 미확인 표시나 공유 예약 데이터에 영향을 주지 않는다. 같은 이유로 예약 알림 피드 확인 처리(`POST /admin/notifications/activity/seen`, 본인 `activity_feed_seen_at` 갱신)도 `VIEWER`에게 허용한다. DB를 바꾸지 않는 메일 템플릿 미리보기(`POST /admin/mail-templates/preview`)와 본인 계정 작업(`PATCH /admin/auth/me`, `POST /admin/auth/logout`)도 `VIEWER`에게 허용한다.
+- **예외 — 개인별 읽음 처리 (`POST /admin/reservations/:id/read`, 전체 읽음 `POST /admin/reservations/read-all`):** 읽음 상태는 전역 공유 플래그가 아니라 사용자별 개인 테이블 **`reservation_reads(user_id, reservation_id, read_at)`** 로 독립 관리되므로, **`VIEWER`도 할당 지점 예약에 한해 본인 시점의 읽음 마킹을 수행할 수 있다.** 이는 다른 관리자의 미확인 표시나 공유 예약 데이터에 영향을 주지 않는다. 헤더 예약 알림의 읽음 표시·배지도 이 본인 읽음 기록을 따른다(v0.18.0, 별도 피드 확인 API 삭제). DB를 바꾸지 않는 메일 템플릿 미리보기(`POST /admin/mail-templates/preview`)와 본인 계정 작업(`PATCH /admin/auth/me`, `POST /admin/auth/logout`)도 `VIEWER`에게 허용한다.
 
 ---
 

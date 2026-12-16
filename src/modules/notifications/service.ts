@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -8,7 +8,9 @@ import {
   mailTemplates,
   notificationDismissals,
   reservationPayments,
+  reservationReads,
   reservations,
+  STAFF_VISIBLE_STATUSES,
   telegramChannels,
   telegramLogs,
   webhookEvents,
@@ -426,13 +428,16 @@ const FEED_ACTIONS = [
   'RESERVATION_TRANSFER',
 ] as const;
 
+// Badge count stops here: the console shows `20+` above 20 without counting the whole history.
+export const ACTIVITY_UNREAD_COUNT_CAP = 21;
+
 export async function listActivityFeed(
   db: Db,
   principal: AdminPrincipal,
   opts: { limit: number; before?: string },
 ) {
   const [userRow] = await db
-    .select({ activityFeedSeenAt: adminUsers.activityFeedSeenAt, clearedAt: adminUsers.activityFeedClearedAt })
+    .select({ clearedAt: adminUsers.activityFeedClearedAt })
     .from(adminUsers)
     .where(eq(adminUsers.id, principal.id))
     .limit(1);
@@ -441,88 +446,68 @@ export async function listActivityFeed(
     inArray(activityLogs.action, [...FEED_ACTIONS]),
     // Dismissed or cleared by this admin (activity logs never change, so the id alone is enough).
     sql`NOT EXISTS (SELECT 1 FROM ${notificationDismissals} d WHERE d.user_id = ${principal.id} AND d.item_key = 'activity:' || ${activityLogs.id})`,
+    // Branch scope in SQL (before the limit): reservations in my branches, or logs without a target.
+    principal.branchIds.length
+      ? or(isNull(activityLogs.targetId), inArray(reservations.branchId, principal.branchIds))!
+      : isNull(activityLogs.targetId),
   ];
   if (userRow?.clearedAt) conds.push(gt(activityLogs.createdAt, userRow.clearedAt));
-  if (opts.before) {
-    conds.push(lt(activityLogs.createdAt, new Date(opts.before)));
-  }
 
-  const rawLogs = await db
-    .select()
+  // Unread = this admin has not opened the reservation since the event (reservation_reads.read_at < event).
+  // Own actions, and logs the drawer cannot open (no target, deposit-pending hold), count as read.
+  const unread = sql<boolean>`(${reservations.id} IS NOT NULL
+    AND ${reservations.status} IN (${sql.join(STAFF_VISIBLE_STATUSES.map((st) => sql`${st}`), sql`, `)})
+    AND ${activityLogs.actorId} IS DISTINCT FROM ${principal.id}::uuid
+    AND NOT EXISTS (SELECT 1 FROM ${reservationReads} rr WHERE rr.user_id = ${principal.id}::uuid
+      AND rr.reservation_id = ${reservations.id} AND rr.read_at >= ${activityLogs.createdAt}))`;
+  // shortcut: target_id is text, so the join casts reservations.id (no PK index use); fine at this size, add a uuid column if logs grow large.
+  const joinRes = sql`${reservations.id}::text = ${activityLogs.targetId}`;
+
+  const rows = await db
+    .select({ log: activityLogs, res: reservations, branchNameI18n: branches.nameI18n, unread })
     .from(activityLogs)
-    .where(and(...conds))
+    .leftJoin(reservations, joinRes)
+    .leftJoin(branches, eq(branches.id, reservations.branchId))
+    .where(and(...conds, ...(opts.before ? [lt(activityLogs.createdAt, new Date(opts.before))] : [])))
     .orderBy(desc(activityLogs.createdAt))
-    .limit(opts.limit * 2);
+    .limit(opts.limit);
 
-  // Filter by branch permissions using target_id -> reservations
-  const resIds = [...new Set(rawLogs.map((l) => l.targetId).filter((v): v is string => Boolean(v)))];
-  const resMap = new Map<string, { reservationCode: string; branchId: string; branchNameKo: string }>();
-  if (resIds.length && principal.branchIds.length) {
-    const resRows = await db
-      .select({
-        id: reservations.id,
-        reservationCode: reservations.reservationCode,
-        branchId: reservations.branchId,
-        branchNameI18n: branches.nameI18n,
-      })
-      .from(reservations)
-      .innerJoin(branches, eq(branches.id, reservations.branchId))
-      .where(
-        and(
-          inArray(reservations.id, resIds),
-          inArray(reservations.branchId, principal.branchIds),
-        ),
-      );
-    for (const r of resRows) {
-      resMap.set(r.id, {
-        reservationCode: r.reservationCode,
-        branchId: r.branchId,
-        branchNameKo: r.branchNameI18n.ko ?? r.branchNameI18n.en,
-      });
-    }
-  }
+  const [counted] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(
+      db
+        .select({ one: sql`1` })
+        .from(activityLogs)
+        .leftJoin(reservations, joinRes)
+        .where(and(...conds, unread))
+        .limit(ACTIVITY_UNREAD_COUNT_CAP)
+        .as('u'),
+    );
+  const unreadCount = counted?.n ?? 0;
 
-  const seenAt = userRow?.activityFeedSeenAt ?? null;
-  let unreadCount = 0;
-
-  const items = rawLogs
-    .filter((l) => !l.targetId || resMap.has(l.targetId))
-    .slice(0, opts.limit)
-    .map((l) => {
-      if (!seenAt || l.createdAt > seenAt) unreadCount += 1;
-      const meta = l.targetId ? resMap.get(l.targetId) : undefined;
-      const changeType =
-        l.action === 'RESERVATION_CREATE'
-          ? ('CREATED' as const)
-          : l.action === 'RESERVATION_CANCEL'
-            ? ('CANCELLED' as const)
-            : ('UPDATED' as const);
-      return {
-        id: l.id,
-        changeType,
-        action: l.action,
-        actorType: l.actorType,
-        reservationId: l.targetId,
-        reservationCode: meta?.reservationCode ?? null,
-        branchId: meta?.branchId ?? null,
-        branchNameKo: meta?.branchNameKo ?? null,
-        summary: l.targetSummary ?? l.details ?? l.action,
-        occurredAt: l.createdAt.toISOString(),
-      };
-    });
+  const items = rows.map(({ log: l, res, branchNameI18n, unread: isUnread }) => {
+    const changeType =
+      l.action === 'RESERVATION_CREATE'
+        ? ('CREATED' as const)
+        : l.action === 'RESERVATION_CANCEL'
+          ? ('CANCELLED' as const)
+          : ('UPDATED' as const);
+    return {
+      id: l.id,
+      changeType,
+      action: l.action,
+      actorType: l.actorType,
+      reservationId: l.targetId,
+      reservationCode: res?.reservationCode ?? null,
+      branchId: res?.branchId ?? null,
+      branchNameKo: branchNameI18n ? (branchNameI18n.ko ?? branchNameI18n.en) : null,
+      summary: l.targetSummary ?? l.details ?? l.action,
+      occurredAt: l.createdAt.toISOString(),
+      isRead: !isUnread,
+    };
+  });
 
   return { unreadCount, items };
-}
-
-export async function markActivityFeedSeen(
-  db: Db,
-  principal: AdminPrincipal,
-  clock: ClockPort,
-): Promise<void> {
-  await db
-    .update(adminUsers)
-    .set({ activityFeedSeenAt: clock.now(), updatedAt: clock.now() })
-    .where(eq(adminUsers.id, principal.id));
 }
 
 // Dismiss one header item for this admin only (the underlying logs, users and reservations stay).

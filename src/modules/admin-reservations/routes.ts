@@ -215,7 +215,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       const cfg = authCfg();
       const principal = await authenticateAdminRequest(req, cfg, 'VIEWER');
       reply.header('Cache-Control', 'no-store');
-      const data = await markAllReservationsRead(cfg.db, principal, req.query.branchIds, cfg.clock.now());
+      const data = await markAllReservationsRead(cfg.db, principal, req.query.branchIds);
       return { data };
     },
   );
@@ -234,7 +234,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       const cfg = authCfg();
       const principal = await authenticateAdminRequest(req, cfg, 'VIEWER');
       reply.header('Cache-Control', 'no-store');
-      const data = await markReservationRead(cfg.db, principal, req.params.id, cfg.clock.now());
+      const data = await markReservationRead(cfg.db, principal, req.params.id);
       return { data };
     },
   );

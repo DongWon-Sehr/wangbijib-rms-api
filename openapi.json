@@ -7086,6 +7086,9 @@
                               },
                               "occurredAt": {
                                 "type": "string"
+                              },
+                              "isRead": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -7098,7 +7101,8 @@
                               "branchId",
                               "branchNameKo",
                               "summary",
-                              "occurredAt"
+                              "occurredAt",
+                              "isRead"
                             ],
                             "additionalProperties": false
                           }
@@ -7118,19 +7122,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/notifications/activity/seen": {
-      "post": {
-        "summary": "Mark reservation activity feed as seen for current admin",
-        "tags": [
-          "Admin Notifications"
-        ],
-        "responses": {
-          "204": {
-            "description": "Default Response"
           }
         }
       }

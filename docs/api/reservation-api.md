@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.74
-**최근작성일:** 2026.12.16 09:52:38
+**버전:** Draft 0.75
+**최근작성일:** 2026.12.16 12:58:45
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -694,7 +694,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 |---|---|
 | `ADMIN` | 전 지점 조회·수정, 지점 생성, 지점·본사 텔레그램 채널 Chat ID 관리, `NO_SHOW`·`CANCELLED` → `CONFIRMED` 예외 복구, 가입 승인·거절 및 사용자·권한 관리, 감사 로그 조회 등 모든 기능 |
 | `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약(수동 생성·수정·상태 변경·`internalNotes`/`privateNotes` 수정)·보증금(`void`/`refund`/`retry` — 100%·50% 사후 수동 환불 및 취소·노쇼 상태 변경 시 `depositAction` `VOID`·`CAPTURE_50`·`CAPTURE_100` 선택 포함)·슬롯·지점 정책 및 영업시간 조회 및 수정(`telegramChatId` 제외), 이메일 오타 교정 재발송·수동 메일 발송, 직원 수동 메일 템플릿 생성·수정·삭제, 텔레그램 알림 실패 확인 및 재발송 |
-| `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read`·`POST /admin/reservations/read-all` 및 본인 활동 피드 확인 시각 `POST /admin/notifications/activity/seen`, 본인 헤더 알림 숨김·비우기(6.2절) 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
+| `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read`·`POST /admin/reservations/read-all`, 본인 헤더 알림 숨김·비우기(6.2절) 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
 
 - **지점 텔레그램 Chat ID(`telegramChatId`) 권한:** `ADMIN` 전용이다. `GET /admin/branches`는 `MANAGER`/`VIEWER` 응답에서 `telegramChatId`를 제외하고, `PATCH /admin/branches/:id` 본문에 `telegramChatId`가 포함된 비 `ADMIN` 요청은 `403 FORBIDDEN`으로 거부한다(7장). 본문은 필드별 Zod 스키마로 검증하며(`googleMapLink`·`googleMapEmbedUrl`은 `https:` URL만, `maxPax` 0~79, `maxAdvanceDays` 1~26 등) 위반 시 `400 VALIDATION_ERROR`.
 - **비공개 메모(`privateNotes`) 권한:** 관리자 등급별 별도 분기 없이 `ADMIN`·`MANAGER`·`VIEWER` 모두 열람 가능하다(`VIEWER`는 읽기 전용, 수정은 `ADMIN`·`MANAGER`만 가능; 고객 및 매장 텔레그램 알림에는 노출하지 않음).
@@ -760,8 +760,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `GET` | `/admin/events` | `VIEWER` | Fastify SSE 실시간 캐시 무효화 이벤트 스트림 (`text/event-stream`, 지점 권한 스코프 필터링) |
 | `GET` | `/admin/notifications/counts` | `VIEWER` | GNB 실시간 알림(Bell) 전체 배지 수 및 카테고리별 카운트 조회 |
 | `GET` | `/admin/notifications/items` | `VIEWER` | GNB 실시간 알림(Bell) 카테고리별 항목 리스트 조회 (`?category=`) |
-| `GET` | `/admin/notifications/activity` | `VIEWER` | 헤더 "예약 알림" 활동 피드 조회 (예약 생성·변경·취소, 권한 지점 범위, 최신순, `?limit=&before=`) |
-| `POST` | `/admin/notifications/activity/seen` | `VIEWER` | 로그인 사용자의 활동 피드 확인 시각 갱신 (`admin_users.activity_feed_seen_at = NOW()`) |
+| `GET` | `/admin/notifications/activity` | `VIEWER` | 헤더 "예약 알림" 활동 피드 조회 (예약 생성·변경·취소, 권한 지점 범위, 최신순, `?limit=&before=`, 항목별 `isRead`·`unreadCount` 는 본인 예약 읽음 기준) |
 | `DELETE` | `/admin/notifications/items/:id` | `VIEWER` | 이슈 알림 항목 1건을 본인에게서 숨김 (`id` = 항목 `id`, 예: `bounce:<uuid>`) |
 | `POST` | `/admin/notifications/items/clear` | `VIEWER` | 이슈 알림 전체 비우기 (본인만) |
 | `DELETE` | `/admin/notifications/activity/:id` | `VIEWER` | 예약 알림 항목 1건을 본인에게서 숨김 |
@@ -846,7 +845,8 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
         "branchId": "11111111-1111-4111-8111-111111111101",
         "branchNameKo": "왕비집 명동 센터점",
         "summary": "이메일 반송 — John Smith (john@gmial.com)",
-        "occurredAt": "2026-12-01T08:15:00.000Z"
+        "occurredAt": "2026-12-01T08:15:00.000Z",
+        "isRead": false
       }
     ]
   }
@@ -862,12 +862,13 @@ data: {"branchId":"11111111-1111-4111-8111-111111111101","reservationId":"333333
 - **배지 반영:** 숨긴 항목은 `GET /admin/notifications/items` 와 `GET /admin/notifications/counts`(`totalBadgeCount`·카테고리 카운트) 양쪽에서 빠지고, 예약 알림은 `GET /admin/notifications/activity` 의 `items`·`unreadCount` 에서 빠진다.
 - **가입 승인 대기(`pendingApprovalUsers`):** 숨김은 헤더 알림만 끈다. 사용자는 계속 `PENDING` 이며 사용자 관리 화면 승인 대기 목록에는 그대로 나온다.
 
-#### `GET /admin/notifications/activity?limit=&before=` 및 `POST /admin/notifications/activity/seen` (예약 알림 피드)
+#### `GET /admin/notifications/activity?limit=&before=` (예약 알림 피드)
 GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. 권한 지점의 예약 생성·변경·취소(고객 셀프 변경, 결제 관련 취소 포함)를 최신순으로 반환하며, 항목 클릭 시 콘솔은 예약 상세 시트를 연다.
 - **고객 셀프 작업 기록:** 고객 온라인 예약 생성(8인 이하는 생성 시, 9인+는 PayPal 가승인 확정 시), 셀프 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 셀프 취소(`RESERVATION_CANCEL`)는 `actorType = "GUEST"`로 기록되어 이 피드에 노출된다.
-- **데이터 소스:** `activity_logs`의 `RESERVATION_CREATE` / `RESERVATION_UPDATE` / `RESERVATION_STATUS_CHANGE` / `RESERVATION_CANCEL` / `RESERVATION_TRANSFER` 액션(지점 권한 스코프 필터링). 지점 이동은 가능하면 `action = "RESERVATION_TRANSFER"`의 "지점 이동" 1건(`summary` 예: `Jane Doe · 명동 센터점 → 시청점`)으로 묶어 반환하며, 묶을 수 없으면 원래·새 예약 2건으로 반환한다.
+- **데이터 소스:** `activity_logs`의 `RESERVATION_CREATE` / `RESERVATION_UPDATE` / `RESERVATION_STATUS_CHANGE` / `RESERVATION_CANCEL` / `RESERVATION_TRANSFER` 액션(지점 권한 스코프 필터링 — 대상 예약의 지점이 본인 할당 지점인 행만, `limit` 적용 전에 SQL 에서 거르므로 지점이 좁은 관리자도 최대 `limit` 건을 받는다, v0.18.0). 지점 이동은 가능하면 `action = "RESERVATION_TRANSFER"`의 "지점 이동" 1건(`summary` 예: `Jane Doe · 명동 센터점 → 시청점`)으로 묶어 반환하며, 묶을 수 없으면 원래·새 예약 2건으로 반환한다.
 - **Query Params:** `limit` (선택, 기본 `20`, 최대 `50`), `before` (선택, ISO 8601 UTC — 이 시각 이전 항목만 반환하는 커서)
-- **읽지 않음 배지:** 사용자별 `admin_users.activity_feed_seen_at` 이후 항목 수(`unreadCount`)를 함께 반환한다(`NULL`이면 전체가 읽지 않음). `POST /admin/notifications/activity/seen`은 `activity_feed_seen_at = NOW()`로 갱신하고 `204 No Content`를 반환한다.
+- **읽음 상태 (v0.18.0, 예약 읽음과 동기화):** 항목별 `isRead` 는 본인 `reservation_reads.read_at`(6.8절) 기준이다. 대상 예약을 이 이벤트 이후에 연 적이 있으면(`read_at >= occurredAt`) 읽음, 아니면 읽지 않음 — 이미 읽은 예약이라도 그 뒤 새 변경 이벤트가 생기면 그 항목은 다시 읽지 않음이다. 본인이 수행한 변경(`actor_id` = 본인), 대상 예약이 없거나 직원 화면에 안 보이는 상태(`PENDING_PAYMENT`·`EXPIRED`)인 항목은 열 수 없으므로 읽음으로 본다. 예약을 열면(`POST /admin/reservations/:id/read`) 또는 전체 읽음(`POST /admin/reservations/read-all`)을 하면 해당 항목이 읽음이 된다. 다른 관리자의 읽음 상태와는 무관하다.
+- **읽지 않음 배지 (`unreadCount`):** 숨김·전체 비우기·지점 범위를 적용한 뒤 읽지 않은 항목 수. 받은 `items` 안에서만 세지 않고 별도로 세며, **21에서 멈춘다** (21 = 20건 초과, 콘솔은 `20+` 로 표시). `before` 와 무관하게 전체 기준이다. 이전의 피드 열람 시각 방식(`POST /admin/notifications/activity/seen`, `admin_users.activity_feed_seen_at`)은 v0.18.0 에서 삭제했다(호출하면 `404`, 컬럼은 남아 있으나 쓰지 않음).
 
 **Response `200 OK`**
 ```json
@@ -885,7 +886,8 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
         "branchId": "11111111-1111-4111-8111-111111111101",
         "branchNameKo": "왕비집 명동 센터점",
         "summary": "Jane Doe · 12/25 19:00 · 22명으로 변경",
-        "occurredAt": "2026-12-01T08:15:00.000Z"
+        "occurredAt": "2026-12-01T08:15:00.000Z",
+        "isRead": false
       }
     ]
   }
@@ -1345,7 +1347,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 - **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `409 VERSION_CONFLICT`, `409 NO_SHOW_WINDOW_INVALID`, `409 CONFLICT`, `409 BRANCH_CLOSED`, `409 SLOT_FULL`
 
 ### 6.8 `POST /admin/reservations/:id/read`
-현재 로그인한 관리자(`admin_users.id`)의 개인 예약 읽음 상태를 `reservation_reads` 테이블에 멱등(upsert) 기록한다.
+현재 로그인한 관리자(`admin_users.id`)의 개인 예약 읽음 상태를 `reservation_reads` 테이블에 멱등(upsert) 기록한다. 이미 읽은 예약이어도 `read_at` 을 지금(DB `NOW()`, `activity_logs.created_at` 과 같은 시계)으로 옮긴다 — 헤더 예약 알림(6.2절)은 `read_at` 이후 이벤트를 읽지 않음으로 보므로, 다시 열면 그 사이 생긴 알림도 읽음이 된다(v0.18.0, 이전에는 첫 `read_at` 유지). 콘솔은 상세 시트를 열 때마다, 열어 둔 동안 예약이 바뀔 때마다(`version` 변경) 호출한다.
 - **권한:** **`VIEWER` 이상 모든 인증된 콘솔 사용자** 에게 허용된다(단, 대상 예약의 지점에 대한 조회 권한은 검증하며 미허용 지점은 `403 FORBIDDEN_BRANCH`).
 - **개인별 독립 상태:** 한 사용자가 읽음 처리해도 다른 사용자의 `isRead`에는 영향을 주지 않으며, `activity_logs` 감사 대상에는 포함하지 않는다.
 
@@ -1361,7 +1363,7 @@ GNB 이슈 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다. �
 ```
 
 #### `POST /admin/reservations/read-all` (전체 읽음)
-현재 로그인한 관리자가 볼 수 있는 예약 중 아직 읽지 않은 것을 모두 그 관리자 본인의 읽음으로 기록한다(`reservation_reads` 에 `INSERT … ON CONFLICT DO NOTHING`, 이미 읽은 건의 `read_at` 은 그대로).
+현재 로그인한 관리자가 볼 수 있는 예약을 모두 그 관리자 본인의 읽음으로 기록한다(이미 읽은 건은 `read_at` 을 `NOW()` 로 갱신, 없는 건은 `INSERT … ON CONFLICT DO NOTHING` — 헤더 예약 알림도 모두 읽음이 된다, v0.18.0).
 - **범위:** 목록(6.1절)과 같은 지점 범위 — 쿼리 `branchIds`(CSV, 선택)를 주면 그 지점만, 없으면 본인에게 할당된 모든 지점(`ADMIN` 은 전 지점). 권한 밖 지점을 넣으면 `403 FORBIDDEN_BRANCH`. 상태는 직원 화면에 보이는 `CONFIRMED`·`NO_SHOW`·`CANCELLED` 만(`PENDING_PAYMENT`·`EXPIRED` 제외). 날짜·검색·상태·보증금 등 다른 목록 필터는 적용하지 않는다(모두 적용하려면 목록 쿼리 전체를 다시 만들어야 해서, 지점 범위의 안 읽은 예약 전체로 정함).
 - **권한·개인별 독립:** `VIEWER` 이상(6.8절과 같은 2.3 예외). 다른 관리자의 읽음 상태는 바꾸지 않으며, `activity_logs` 감사 대상이 아니다. 로그에 고객 정보를 남기지 않는다.
 
