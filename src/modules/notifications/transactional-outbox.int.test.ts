@@ -52,6 +52,11 @@ describe('transactional outbox for reservation notifications', () => {
   // The loop alone returns while that trigger's batch still holds claimed rows; a fake-provider failNext set after
   // it then fails the earlier reservation mail instead of the intended one.
   async function drain() {
+    // New jobs default to the DB's real now(); once real time passes the fake clock they would never be due.
+    await h.db
+      .update(outboxJobs)
+      .set({ nextAttemptAt: h.clock.now() })
+      .where(and(eq(outboxJobs.status, 'PENDING'), eq(outboxJobs.attempts, 0)));
     while ((await processOutboxBatch(deps)) > 0);
     await waitForOutboxIdle(h.db, h.clock);
   }
