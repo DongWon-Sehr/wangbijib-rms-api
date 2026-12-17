@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.49
-**최근작성일:** 2026.12.17 09:56:29
+**버전:** Draft 0.51
+**최근작성일:** 2026.12.17 13:48:34
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -33,7 +33,7 @@
 - **`[업무]` 태그 (직원 조치 필요):** 관리자 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 이메일 반송(바운스), 위약금 승인 거절(`CAPTURE_DECLINED`), 예약금 환불(`Refund`) 실행, 지연 승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`).
   - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users&status=PENDING` — 콘솔이 `status`를 읽어 승인 대기 목록을 연다)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
   - 예약에 연결된 경보(`CAPTURE_DECLINED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_REFUNDED`, `PG_DB_MISMATCH`(`[시스템]`), `EMAIL_BOUNCED`)는 HTML 모드(본문 이스케이프)로 보내고 마지막 줄에 콘솔 예약 상세 링크를 단다(링크 규칙은 2장 "예약 텔레그램 메시지 포맷"의 `consoleLinkLine`과 같음, outbox 의존성 `consoleOrigin` 사용).
-- **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, API 서버 시작·종료(`SERVER_STARTED`·`SERVER_STOPPED` — 환경·버전 표시, 배포·재시작마다 1쌍, 크래시·OOM 종료는 종료 알림 없이 재시작 경고와 시작 알림만), 배치 실패(`BATCH_JOB_FAILED` — 공휴일 동기화 실패도 이 경보로 나가며 작업별 1시간에 1건으로 제한, 사유 300자), PayPal 가승인 만료(`PAYPAL_AUTH_EXPIRED`, `PAYMENT.AUTHORIZATION.EXPIRED` Webhook — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
+- **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, API 서버 시작·종료(`SERVER_STARTED`·`SERVER_STOPPED` — 환경·버전 표시, `APP_ENV=local` 은 보내지 않음(`dev`·`prod` 만), 배포·재시작마다 1쌍, 크래시·OOM 종료는 종료 알림 없이 재시작 경고와 시작 알림만), 배치 실패(`BATCH_JOB_FAILED` — 공휴일 동기화 실패도 이 경보로 나가며 작업별 1시간에 1건으로 제한, 사유 300자), PayPal 가승인 만료(`PAYPAL_AUTH_EXPIRED`, `PAYMENT.AUTHORIZATION.EXPIRED` Webhook — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 로그 없이 생략하며(outbox 작업·`telegram_logs` 미생성), 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
 - **인프라 스크립트 경보:** 백업 실패·디스크·컨테이너 재시작 등 호스트 스크립트 경보는 API를 거치지 않고 Bot API로 알림 채널에 직접 `[시스템]` 태그로 발송한다. 호스트 스크립트는 DB를 읽지 않으므로 서버 환경 파일(`<배포 경로>/.env`)의 `TELEGRAM_CHAT_ID_ALERT` 사본을 사용한다(콘솔에서 `ALERT`를 바꾸면 이 값도 수동 갱신 — [infrastructure.md](../architecture/infrastructure.md) 4.6·5.3절).
@@ -73,17 +73,17 @@
 | **10분 TTL 만료 (`EXPIRED`)** | 미발송 *(단, 지연 승인 자동 `Void` 시 발송)* | 미발송 | 미발송 | 지연 승인 `Void` 시만 **발송** `[업무]` | 만료 후 `authorize` 요청은 PayPal authorize 없이 `409`(홀드·메일 없음). `PAYMENT_EXPIRED_VOIDED` 메일과 `[업무]` 경보는 ① `authorize` 처리 중(PayPal 가승인 성공 직후) 홀드가 만료·해제된 것을 확인해 새 가승인을 해제한 경우, ② `PAYMENT.AUTHORIZATION.CREATED` Webhook 안전망으로 최초 결제(`INITIAL`)의 지연 가승인을 해제한 경우에 발송한다(증원 재가승인 `INCREMENTAL` 의 지연 승인은 해제만 하고 알림 없음) |
 | **예약금 해제 (`Void` — 정상 방문)** | **발송** | **발송** | **발송** | 미발송 | `DEPOSIT_VOIDED` (청구 `$0`·전액 해제 안내, 카드사 반영 3~7영업일 소요 가능) |
 | **예약금 승인 (`Capture` — 노쇼 확정 / 늦은 취소 / 관리자 취소 승인)** | **발송** | **발송** | **발송** | 미발송 *(승인 거절 시 `[업무]` 발송)* | `DEPOSIT_CAPTURED` (위약금 승인 금액·사유 안내) |
-| **예약금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 제목은 아래 "텔레그램 제목", 예: `🔴 [종로점] 예약 취소 / 예약금 50% 매입`). 취소와 함께 처리되는 `Void`도 PayPal 해제 성공 후 `DEPOSIT_VOIDED` 를 발송한다(고객 셀프·관리자 취소 공통, Stripe 도 같다) — 취소 메일(`BOOKING_CANCELLED`)은 결제사 응답 전에 나가므로 예약금 결과를 적지 않는다(2026.12.08 개정, 2026.12.15 구현 v0.9.1). 증원 교체로 해제되는 기존 가승인도 미발송 |
+| **예약금 처리 공통 (구현)** | — | — | — | — | 결과 메일은 PayPal 처리 성공 후 outbox 핸들러가 보낸다(텔레그램 제목은 아래 "텔레그램 제목", 예: `🔴 [종로점] 예약 취소 / 예약금 50% 매입`). 취소와 함께 처리되는 `Void`도 PayPal 해제 성공 후 `DEPOSIT_VOIDED` 를 발송한다(고객·관리자 취소 공통, Stripe 도 같다) — 취소 메일(`BOOKING_CANCELLED`)은 결제사 응답 전에 나가므로 예약금 결과를 적지 않는다(2026.12.08 개정, 2026.12.15 구현 v0.9.1). 증원 교체로 해제되는 기존 가승인도 미발송 |
 | **예약금 환불 (`Refund` — `MANAGER` 이상 사후 환불: 오조작 복구·위약금 감면)** | **발송** | **발송** | 미발송 | **발송** `[업무]` | `DEPOSIT_REFUNDED` (환불 완료 안내) |
-| **예약 변경 (고객 셀프 / 관리자 수정)** | **발송** *(관리자 메모만 수정 시 미발송)* | **발송** *(일시·인원·요청 변경 시)* | **발송** | 미발송 | `BOOKING_MODIFIED` (증원 재가승인(교체) 시에도 같은 본문 — 기존 홀드 해제·일시적 홀드 2건 안내 문구는 시드 본문에 없음) |
+| **예약 변경 (고객 / 관리자 수정)** | **발송** *(관리자 메모만 수정 시 미발송)* | **발송** *(일시·인원·요청 변경 시)* | **발송** | 미발송 | `BOOKING_MODIFIED` (증원 재가승인(교체) 시에도 같은 본문 — 기존 홀드 해제·일시적 홀드 2건 안내 문구는 시드 본문에 없음) |
 | **관리자 지점 이동** (`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성) | **1통만 발송** (`BOOKING_TRANSFERRED`, `email_logs.reservation_id`는 새 예약) — `BOOKING_CANCELLED`/`BOOKING_CONFIRMED` 별도 발송 안 함 | **원래 지점 + 대상 지점 모두 발송** — 원래 지점 `[취소]` (사유: {새 지점}으로 이동), 대상 지점 `[신규]` ({원래 지점}에서 이동, 전체 예약 정보) | **1건 발송** `[지점 이동] {원래} → {새}` (원래·새 예약번호, 변경 항목) | 미발송 | 고객 메일: "Your reservation has been moved to {branch}" + 새 예약번호 + 새 관리 링크. 지점 채널 미설정 지점은 생략 |
 | **관리자 노쇼 처리** (`PATCH .../status` → `NO_SHOW`) | 미발송 *(예약금 승인 시 `DEPOSIT_CAPTURED`만)* | **발송** `[노쇼]` | **발송** `[노쇼]` | 미발송 | 텔레그램 `event_type = BOOKING_NO_SHOW`. `ADMIN`의 노쇼 → `CONFIRMED` 복구는 알림 없음 |
 | **관리자 취소 복구** (`PATCH .../status` `CANCELLED` → `CONFIRMED`, `ADMIN` 전용) | **발송** | **발송** `[취소 복구]` | **발송** `[취소 복구]` | 미발송 | `BOOKING_CONFIRMED`, 텔레그램 `event_type = BOOKING_RESTORED`. 취소 시 정리된 예약금은 재가승인하지 않음 |
-| **예약 취소 (고객 셀프 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (취소 확인만 — 예약금 결과는 PayPal 처리 성공 후 `DEPOSIT_VOIDED`(0%) / `DEPOSIT_CAPTURED`(50%·100%) 메일로 따로 안내) |
+| **예약 취소 (고객 / 관리자 취소)** | **발송** | **발송** | **발송** | 미발송 | `BOOKING_CANCELLED` (취소 확인만 — 예약금 결과는 PayPal 처리 성공 후 `DEPOSIT_VOIDED`(0%) / `DEPOSIT_CAPTURED`(50%·100%) 메일로 따로 안내) |
 | **방문 전날 리마인더** (`send-visit-reminders` 매시 잡) | **발송** | 미발송 | 미발송 | 미발송 | `VISIT_REMINDER` — 방문 전날 10:00 KST(`VISIT_REMINDER_KST_TIME`)부터 다음 날(KST) 방문하는 `CONFIRMED`·비익명화·이메일 보유 예약에 1통. `reservations.reminder_sent_date` 를 outbox 적재와 같은 트랜잭션에서 선점해 잡이 겹쳐도 1통만 보내며, 방문일이 바뀌면 새 방문일 전날 다시 발송. 방문 2일 전 이전에 잡은 예약만 보낸다 — 방문 전날(KST)에 잡은 예약(`created_at` 기준)과 방문 전날 방문일을 내일로 바꾼 예약(고객·직원 변경, 감사 로그 `RESERVATION_UPDATE` 의 `reservedDate` 변경 기준)은 확정·변경 메일을 막 받았으므로 보내지 않는다(v0.16.1, 지점 이동은 새 예약이라 `created_at` 으로 같이 걸러짐) |
 | **비회원 관리 링크 재발송** (`resend-link`, 이메일만 입력) | **발송** | 미발송 | 미발송 | 미발송 | `MANAGE_LINK_RESEND` (요청 이메일의 방문 전 `CONFIRMED` 예약(방문 시각 + 10분 전, v0.12.0 — 없으면 메일 없이 `404`) 중 방문 일시가 가장 이른 **1건** — 예약번호와 현재 유효한 관리 링크 — 을 그 주소로만 발송, 기존 링크 무효화 없음. 고객당 예정 예약은 1건이 원칙. 메일이 실제로 적재될 때만 감사 로그 `MANAGE_LINK_RESEND` 기록) |
 | **이메일 오타 교정 및 재발송** (`correct-and-resend`) | **발송** | 미발송 | 미발송 | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화). 교정 이력은 감사 로그(`EMAIL_CORRECT_RESEND`)에만 남는다 |
-| **고객 이메일 셀프 교정** (`PATCH /public/manage/:token`의 `guestEmail`) | **발송** *(새 주소)* | 미발송 | 미발송 | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화) |
+| **고객 이메일 직접 교정** (`PATCH /public/manage/:token`의 `guestEmail`) | **발송** *(새 주소)* | 미발송 | 미발송 | 미발송 | `BOOKING_CONFIRMED` (토큰 버전 +1로 새 관리 링크 포함, 기존 링크 무효화) |
 | **수동 템플릿 메일 발송** (`email/send-template`) | **발송** | 미발송 | 미발송 | 미발송 | 관리자 선택 DB 수동 템플릿(`templateId`, 예: 대체 지점 안내) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개. 비활성(`is_active = false`) 수동 템플릿은 `404` |
 | **업무 경보** (이메일 바운스, 가입 승인 대기(`USER_SIGNUP_PENDING`), 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 위약금 승인 거절 `CAPTURE_DECLINED`) | 미발송 | 미발송 | 미발송 | **발송** `[업무]` | 알림 채널(`telegram_channels.ALERT`, 미설정 시 예약 채널 폴백) 단독 발송 (알림 채널 로그는 예약 연결 여부와 무관하게 항상 `telegram_logs.reservation_id = NULL`, `target_type = 'ALERT'` 로 기록). 관리자 가입 거절·비활성화는 신청자에게 이메일을 발송하지 않는다(콘솔 `/denied` 안내만) |
 | **시스템 경보** (outbox `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, PayPal 가승인 만료(이상 상황), 공휴일 동기화(`sync-public-holidays`) 실패, 배치 실패, 백업 실패·헬스체크·디스크·컨테이너 재시작 경고) | 미발송 | 미발송 | 미발송 | **발송** `[시스템]` | 알림 채널 단독 발송 (인프라 스크립트 경보는 Bot API 직접 발송, 1.2절) |
@@ -93,7 +93,7 @@
 > - **위약금 50% (`Partial Capture`, D-2 취소) → `DEPOSIT_CAPTURED`:** 위약금 비율(`50%`), 위약금 청구 금액(`[[penalty_amount]]`), 잔여 50% 가승인 자동 해제 금액 및 카드사 해제 반영 3~7영업일 안내를 함께 표시한다.
 > - **위약금 100% (`Full Capture`, D-1·당일 취소) → `DEPOSIT_CAPTURED`:** 위약금 비율(`100%`), 전액 청구 금액(`[[penalty_amount]]`)을 명확히 안내한다(환불 불가).
 >
-> **변경 알림 본문 자동 생성 (수동 메모 대체, 2026.12.15 개정 — v0.10.0):** `[변경]` 알림(관리자 수정, 고객 셀프 수정, 증원 재가승인 확정 — 지점방·본사방 공통)은 변경 전 예약 행과 비교해 **보이는 값이 바뀐 줄만** `<s>이전 값</s> → 새 값` 으로 표시하고(HTML `parse_mode`, 이전·새 값 모두 이스케이프, 빈 값은 `(없음)`), 제목 줄 바로 아래에 `- 변경 항목: 방문일, 인원` 처럼 바뀐 항목 이름을 나열한다. 비교 대상은 방문일(날짜+시간), 이름, 인원, 연락처(마스킹된 표시값), 예약금(상태·금액 표시값), 고객메모, 관리자메모다. 바뀌지 않은 줄은 기존과 같고, 바뀐 것이 없으면 `변경 항목` 줄도 없다. 예전 관리자 수정의 `변경 내역: 인원 4 → 5` 줄은 이 표시로 대체했다. 본사 `[지점 이동]` 은 그대로 `변경 내역:` 줄(지점·이전 예약번호·날짜·시간·인원)을 붙인다. 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다.
+> **변경 알림 본문 자동 생성 (수동 메모 대체, 2026.12.15 개정 — v0.10.0):** `[변경]` 알림(관리자 수정, 고객 수정, 증원 재가승인 확정 — 지점방·본사방 공통)은 변경 전 예약 행과 비교해 **보이는 값이 바뀐 줄만** `<s>이전 값</s> → 새 값` 으로 표시하고(HTML `parse_mode`, 이전·새 값 모두 이스케이프, 빈 값은 `(없음)`), 제목 줄 바로 아래에 `- 변경 항목: 방문일, 인원` 처럼 바뀐 항목 이름을 나열한다. 비교 대상은 방문일(날짜+시간), 이름, 인원, 연락처(마스킹된 표시값), 예약금(상태·금액 표시값), 고객메모, 관리자메모다. 바뀌지 않은 줄은 기존과 같고, 바뀐 것이 없으면 `변경 항목` 줄도 없다. 예전 관리자 수정의 `변경 내역: 인원 4 → 5` 줄은 이 표시로 대체했다. 본사 `[지점 이동]` 은 그대로 `변경 내역:` 줄(지점·이전 예약번호·날짜·시간·인원)을 붙인다. 직원이 관리자 메모에 변동 내역을 적어 공유하던 레거시 방식을 대체한다.
 >
 > 예시(날짜·인원 변경): `🟡 [종로점] 예약 변경` / `- 변경 항목: 방문일, 인원` / `- 예약번호: WBJ-ABC234` / `- 방문일: <s>2026-12-20 (일) 6:30 PM</s> → 2026-12-21 (월) 6:30 PM` / `- 이름: Alice Kim` / `- 인원: <s>4명</s> → 6명` / …
 >
@@ -133,7 +133,7 @@
 - **텔레그램 연결:** 봇 API 호출은 시도마다 5초 제한(연결·전송·응답 포함, 시도마다 새로 잼)을 두고, 연결 단계 실패(`ETIMEDOUT`·`ECONNREFUSED`·`ENETUNREACH`·`EHOSTUNREACH`·`EAI_AGAIN`·`UND_ERR_CONNECT_TIMEOUT`, 요청이 텔레그램에 닿지 않은 경우)만 1초 뒤 같은 자리에서 1회 다시 시도한 뒤 outbox 재시도로 넘긴다. 요청이 텔레그램에 닿았을 수 있는 오류(5초 제한 초과·연결 끊김·응답을 받은 오류)는 중복 발송을 막기 위해 즉시 재시도하지 않고 outbox 백오프로 넘긴다. 따라서 작업 1회의 최대 소요는 약 11초(5초 + 1초 + 5초)다. 서버는 시작 시 Node의 주소 계열 자동 선택(happy eyeballs) 주소당 연결 대기를 기본 250ms에서 2.5초로 늘린다(`net.setDefaultAutoSelectFamilyAttemptTimeout`, 프로세스 전체 적용). 발송 로그의 오류 문구는 `fetch failed (원인 코드)` 처럼 원인 코드를 함께 보여 준다.
   - **장애 기록 (v0.9.2):** 2026.12.14부터 운영에서 지점·본사 두 채널의 텔레그램 발송이 간헐적으로 `fetch failed (ETIMEDOUT)` 로 실패했다. 원인은 Node 22 `fetch` 의 happy eyeballs 주소당 대기(250ms)와 운영 VM에서 `api.telegram.org`(유럽)까지의 TCP 연결 시간(약 250ms)이 겹친 것이다. 컨테이너에는 IPv6 경로가 없어 다음 주소로도 붙지 못하고 연결이 포기되었다. 메일(Brevo)·Stripe는 수십 ms 안에 연결되어 영향이 없었다. 채팅방 설정과 알림 적재는 원인이 아니었다(HTTP 오류 코드 없음, 작업은 모두 적재됨). 로컬에서 재현했다(기본 250ms: 같은 문구로 실패, 2.5초: 전부 성공). Stripe 배포 즈음에 시작된 이유는 확인하지 못했다(떠 있는 `node:22-alpine` 태그의 Node 변경 또는 경로 변화 추정) — 이후 Node 이미지는 정확한 버전으로 고정한다([infrastructure.md](../architecture/infrastructure.md) 7.1절).
   - **배포 후 확인:** 콘솔 예약 상세의 텔레그램 발송 로그에 `fetch failed (ETIMEDOUT)` 가 더 나오지 않는지 본다. 읽는 법: `fetch failed (ETIMEDOUT)` 등 연결 오류 = 텔레그램에 닿지 못함(1회 즉시 재시도 후에도 실패, outbox가 다시 보냄) / `The operation was aborted due to timeout`(`TimeoutError`) = 5초 안에 응답이 없음(이미 전송됐을 수 있어 outbox 백오프로만 재시도) / `Telegram error 4xx: …` = 텔레그램이 거절(채팅방 ID·봇 권한 확인, `429` 외 즉시 `DEAD`).
-  - **구현:** 예약 알림 메일·텔레그램(`enqueueReservationEventNotifications(tx, …)`)은 고객 셀프(생성·수정·취소)·PayPal 승인(최초·증원 재가승인)·관리자(생성·수정·상태 변경·지점 이동) 흐름 모두 도메인 트랜잭션 안에서 기록하고, 커밋 후 `triggerOutboxImmediate`로 즉시 실행한다. 트랜잭션이 롤백되면 알림 행도 남지 않는다(`transactional-outbox.int.test.ts`). 예외적으로 PayPal 결과 알림(`DEPOSIT_*`, `outbox-handler.ts`)은 PayPal 호출 성공 후 결제 상태 갱신 직후에 기록한다.
+  - **구현:** 예약 알림 메일·텔레그램(`enqueueReservationEventNotifications(tx, …)`)은 고객(생성·수정·취소)·PayPal 승인(최초·증원 재가승인)·관리자(생성·수정·상태 변경·지점 이동) 흐름 모두 도메인 트랜잭션 안에서 기록하고, 커밋 후 `triggerOutboxImmediate`로 즉시 실행한다. 트랜잭션이 롤백되면 알림 행도 남지 않는다(`transactional-outbox.int.test.ts`). 예외적으로 PayPal 결과 알림(`DEPOSIT_*`, `outbox-handler.ts`)은 PayPal 호출 성공 후 결제 상태 갱신 직후에 기록한다.
 
 ### 3.2 실패 가시성 (`telegram_logs` 전용 테이블 및 `MANAGER` 노출 보장)
 
@@ -181,7 +181,7 @@
 
 ### 4.3 치환 변수(`[[...]]`) 사전
 
-레거시 Google Sheets에서 이관된 기존 템플릿과의 하위 호환성을 유지하면서 신규 예약번호·셀프 관리 링크 변수를 함께 지원한다.
+레거시 Google Sheets에서 이관된 기존 템플릿과의 하위 호환성을 유지하면서 신규 예약번호·고객 예약 관리 링크 변수를 함께 지원한다.
 
 | 변수명 | 설명 | 값 출처 | 이스케이프 / 검증 규칙 |
 |---|---|---|---|
@@ -199,7 +199,7 @@
 | `[[penalty_rate]]` | 취소 위약금 비율 (`0%`, `50%`, `100%`) | 취소 시점의 정책 비율 / 승인 작업의 `penaltyRate` | 정수·퍼센트 포맷 (`BOOKING_CANCELLED`, `DEPOSIT_CAPTURED`; 그 외 `0%`) |
 | `[[penalty_amount]]` | 취소 위약금 청구(승인) 금액 (예: `$0 USD`, `$50 USD`, `$100 USD`) | 취소 시점의 예정 금액(가승인액 × 비율, PayPal 처리 전) / `DEPOSIT_CAPTURED` 는 PayPal 응답 승인액 (그 외 `$0 USD`) | 포맷 문자열 (`BOOKING_CANCELLED`, `DEPOSIT_CAPTURED`) |
 | `[[release_amount]]` | 가승인 해제(반환) 금액 (예: `$100 USD`, `$50 USD`, `$0 USD`) | 취소 시점의 가승인액 − 예정 위약금 / `DEPOSIT_VOIDED` 는 예약금 금액 / `DEPOSIT_REFUNDED` 는 환불액 | 포맷 문자열 (`BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_REFUNDED`) |
-| `[[manage_url]]` | 비회원 셀프 관리 URL (`/r/:token`) | 서버 생성 보안 URL | **`https://` 화이트리스트 + URL 인코딩 보호** |
+| `[[manage_url]]` | 비회원 고객 예약 관리 URL (`/r/:token`) | 서버 생성 보안 URL | **`https://` 화이트리스트 + URL 인코딩 보호** |
 | `[[booking_url]]` | 예약 사이트 첫 화면 URL (다시 예약하기 버튼용) | 서버 설정 `BOOKING_ORIGIN` | `https://` 화이트리스트 + URL 인코딩 보호 |
 | `[[notes]]` | 고객 요청사항 | `reservations.notes` | **HTML 이스케이프 필수** (줄바꿈은 이스케이프 후 `<br>`) |
 | `[[promo]]` | 예약할 때 적용된 프로모션 (영문, v0.23.0) | `reservations.promo_text` | HTML 이스케이프. 지점의 현재 문구가 아니라 예약에 저장된 값이다. 예약 상세 표 블록의 `Promotion` 행(`data-if="promo"`)은 값이 없으면 발송 시 빠진다. 마이그레이션 `0026` 이 예약 상세 표가 있는 기존 템플릿의 `Special Request` 행 아래에 이 행을 넣었다 |

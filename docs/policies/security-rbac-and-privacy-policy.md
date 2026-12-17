@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.39
-**최근작성일:** 2026.12.17 01:09:32
+**버전:** Draft 0.44
+**최근작성일:** 2026.12.17 14:01:39
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -95,7 +95,9 @@
 | **레거시 예약금 결제 기록** | `POST .../deposit/legacy-paid` (`LEGACY_PENDING` 고객이 이전 Squarespace 링크로 낸 예약금을 `legacy_squarespace` `CAPTURED` 로 기록) | 전 지점 | **불가** | **불가** | `Idempotency-Key` 필수, PG 호출·고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_PAID` |
 | **알림 / 메일 발송** | 오타 교정 재발송, 수동 메일 발송 (`send-template`) — 텔레그램은 자동 발송만(수동 재발송 v0.10.1 삭제) | 전 지점 | 할당 지점 | **불가** | 수동 발송은 DB 수동 템플릿(`templateId`) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
 | **지점 관리** | 지점 생성 (`POST /admin/branches`) | **전용** | **불가** | **불가** | - |
-| **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고 |
+| **지점 노출 순서** | 예약 사이트 지점 노출 순서 저장 (`PUT /admin/branches/order`) | **전용** | **불가** | **불가** | 전 지점 순서를 한 번에 바꾸므로 할당 지점만 가진 `MANAGER` 는 불가 |
+| **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고. 예약 마감·사전 예약 일수 등 **예약 정책(전 지점 공통)** 은 지점 수정에서 빠져 `ADMIN` 전용(아래 행) |
+| **예약 정책 (전 지점 공통)** | 신규 예약 마감·고객 변경 마감·고객 취소 마감·최대 사전 예약 일수 (`PATCH /admin/booking-policy`, 2026.12.17) | 수정 | **불가** | **불가** | 지점별 값이 아니므로 `MANAGER` 는 더 이상 지점 수정으로 바꿀 수 없음. 조회는 인증 없는 `GET /public/booking-policy`. PayPal 사용 중 사전 예약 일수 21 이하, 감사 로그 `BOOKING_POLICY_UPDATE` |
 | **지점 텔레그램 채널 ID** | `branches.telegram_chat_id` 조회·수정 (`GET /admin/branches`의 `telegramChatId`, `PATCH /admin/branches/:id`의 `telegramChatId`) | **전용** | **불가** | **불가** | DB가 단일 기준(지점별 환경변수 없음). `MANAGER`/`VIEWER` 응답에서는 `telegramChatId` 필드 생략, 비 `ADMIN`이 `telegramChatId`를 보내면 `403 FORBIDDEN`. 초기값은 gitignore 대상 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재하며, 이후 변경은 `ADMIN`이 콘솔(지점 설정 또는 설정 "텔레그램" 탭)에서 수행(미설정 지점은 본사 예약 채널 단독 발송) |
 | **결제 연동 (PG 선택)** | 결제사(PayPal·Stripe) 켜기·끄기 (`GET /admin/payment-providers`, `PATCH /admin/payment-providers/:code`) — API 키는 서버 환경변수에만 두고 화면·DB 에 저장하지 않음 | 조회·수정 | **불가** | **불가** | 켤 때 실제 연동 확인 통과 필수, 마지막 1곳은 끌 수 없음, 감사 로그 `PAYMENT_PROVIDER_UPDATE` |
 | **예약 건의 결제사 표시** | 예약 상세 예약금 정보의 결제사(`payments[].provider`: PayPal·Stripe) — 정산·결제사 문의용 | 조회 | **불가** (`null`) | **불가** (`null`) | 직원은 예약금 상태만 보면 되므로 서버가 값을 내려 주지 않음 |
@@ -133,7 +135,7 @@
 
 ---
 
-## 3. 비회원 셀프 관리 토큰(`/r/:token`) 보안 정책
+## 3. 비회원 고객 예약 관리 토큰(`/r/:token`) 보안 정책
 
 1. **토큰 형식 (HMAC 무상태 토큰, DB 미저장):**
    - 토큰 = `base64url(reservation_id) + "." + manage_token_version + "." + base64url(HMAC-SHA256(MANAGE_TOKEN_SECRET, reservation_id + ":" + manage_token_version))` (서명부 256-bit).
@@ -142,7 +144,7 @@
 2. **무효화 (`manage_token_version + 1`):**
    - 아래 이벤트에서만 `manage_token_version`을 1 올려 기존 관리 링크를 즉시 무효화한다.
      1. 관리자의 이메일 오타 교정 및 재발송 (`POST /admin/reservations/:id/email/correct-and-resend`) — 오타 주소 수신자의 기존 링크 차단
-     2. 고객의 이메일 셀프 교정 (`PATCH /public/manage/:token`의 `guestEmail`) — 이전 주소로 발송된 기존 링크 차단
+     2. 고객의 이메일 직접 교정 (`PATCH /public/manage/:token`의 `guestEmail`) — 이전 주소로 발송된 기존 링크 차단
      3. 1년 경과 PII 마스킹 배치
    - 무효화된 구 토큰으로 접근 시 `404 INVALID_MANAGE_TOKEN`을 반환한다.
 3. **예약 조회 (`POST /public/manage/lookup`) — 2요소 확인:**
@@ -160,7 +162,7 @@
      - **Cloudflare Turnstile** 봇 검증 필수
      - **Rate Limit:** IP 기준 및 이메일 기준 각각 **5 req / 15분** 제한 + 동일 이메일 재발송 쿨다운(3분)
      - **대상 예약이 없으면 `404 RESERVATION_LOOKUP_FAILED` (v0.12.0, 사용자 결정 2026.12.15):** 메일 없이 조회 실패와 같은 오류를 돌려 예약 사이트가 `예약 정보가 없습니다` 를 보여 준다. 이메일별 예약 유무가 드러나는 대신 고객 안내를 택했고, 대량 확인은 Turnstile·위 Rate Limit 으로 늦춘다(위험 수용). 쿨다운 중이면 대상이 있을 때 메일 없이 같은 `200` 을 준다.
-5. **고객 이메일 셀프 교정 (`PATCH /public/manage/:token`의 `guestEmail`):**
+5. **고객 이메일 직접 교정 (`PATCH /public/manage/:token`의 `guestEmail`):**
    - 이메일 링크·예약 조회 어느 경로로 들어온 관리 화면에서도 가능하며, 방문 시각 전까지 수정할 수 있다(30분 변경 마감 미적용). 성명·전화번호는 직원만 수정한다.
    - 변경 시 정규화·검증 후 `guest_email` 갱신(바운스 상태는 `email_logs`에서 조회 시 산출), **`manage_token_version + 1`** (기존 링크 무효화), 새 관리 링크가 담긴 `BOOKING_CONFIRMED`를 새 주소로 발송(outbox), 활동 로그 `RESERVATION_UPDATE`(행위자 `GUEST`, `changes_json.guestEmail` 전후 값 — 콘솔 예약 알림 피드 노출)를 기록하고 `version`도 1 올린다. `EMAIL_CORRECT_RESEND`는 관리자 이메일 교정 재발송에만 사용한다.
    - 응답에 새 `manageToken`을 포함해 현재 세션이 이어지도록 한다(클라이언트가 `/r/:newToken`으로 URL 교체).
@@ -218,11 +220,11 @@
   - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE` (`purge-abandoned-holds` 배치가 30일 지난 미결제 임시 점유를 삭제한 실행 1회당 1건, `actor_type = SYSTEM`, 건수만), `RESERVATION_TRANSFER` (지점 이동 — 원래·새 예약 양쪽에 기록, `changes_json`에 지점·일시·인원 전후 값과 연결 예약 ID), `RESERVATION_DELETE` (`ADMIN` 예약 삭제, `changes_json` = 예약번호·지점·일시·인원·상태·예약금 상태·결제 증빙, 고객 PII 없음)
   - 결제: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_LEGACY_PAID`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`
   - 알림/메일: `EMAIL_BOUNCE` (Brevo 반송 Webhook, `actor_type = WEBHOOK`, `details` = 반송 사유; 전달 완료 이벤트는 `email_logs`에만), `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND` (고객 관리 링크 재발송 — 메일이 실제 대기열에 들어간 경우만, `actor_type = GUEST`, `target_type = 'RESERVATION'`), `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
-  - 운영/슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_OPERATING_HOURS_UPDATE`, `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
+  - 운영/슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_REORDER` (예약 사이트 지점 노출 순서 저장, `target_id` 없음, `changes_json` = `branchOrder` 의 이전·이후 지점 `slug` 순서), `BRANCH_OPERATING_HOURS_UPDATE`, `BOOKING_POLICY_UPDATE` (전 지점 공통 예약 정책, `target_type = 'BOOKING_POLICY'`, `target_id` 없음, `changes_json` = 바뀐 필드만 `{ 필드: { before, after } }`, 바뀐 것이 없으면 기록 안 함), `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
   - 계정/보안/배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`
   - 이관: `LEGACY_RESERVATION_IMPORT` (콘솔 레거시 예약 CSV `apply`, `target_type = 'RESERVATION'`, `target_summary` = `레거시 예약 가져오기 · 신규 N건 · 기존 N건 · 거부 N건`, `changes_json`은 건수만. 실패한 `apply`도 `status = 'FAILURE'`·`details` = 오류 코드로 기록하며 `changes_json`에는 오류 코드와 세부값(누락 컬럼명·레거시 ID·건수)만. `preview`는 기록하지 않음)
 - **기록 범위:** 데이터를 추가·수정·삭제하는 모든 작업(관리자·고객·배치·Webhook)을 기록한다. 조회(`GET`)와 DB를 바꾸지 않는 요청(레거시 이관 `preview`, 관리 링크 조회, 예약 세션 발급)은 기록하지 않으며, 개인별 UI 상태(예약 읽음, 예약 알림 확인 시각)와 만료 세션·멱등 키 정리 같은 내부 정리 작업도 제외한다. 실패해 롤백된 작업은 원칙적으로 남지 않지만, 레거시 이관 `apply` 실패는 `status = 'FAILURE'`로 별도 기록한다. 관리 링크 재발송은 메일을 실제로 보낸 경우에만 `MANAGE_LINK_RESEND`로 기록한다(미등록 이메일·쿨다운 중 요청은 기록 없음).
-- **고객 셀프 작업 (`actor_type = GUEST`):** 고객 온라인 예약 생성(`RESERVATION_CREATE`, 9인+는 PayPal 가승인 확정 시), 셀프 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 셀프 취소(`RESERVATION_CANCEL`), 관리 링크 재발송(`MANAGE_LINK_RESEND`)은 `actor_email`·`actor_name`에 예약자 정보를 담아 기록한다.
+- **고객 작업 (`actor_type = GUEST`):** 고객 온라인 예약 생성(`RESERVATION_CREATE`, 9인+는 PayPal 가승인 확정 시), 고객 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 고객 취소(`RESERVATION_CANCEL`), 관리 링크 재발송(`MANAGE_LINK_RESEND`)은 `actor_email`·`actor_name`에 예약자 정보를 담아 기록한다.
 - **레거시 이관 로그:** 이관된 `activity_logs`는 원래의 `action`/`target_type` 이름을 그대로 유지한다. 신규 서비스 오픈일 이전 행은 레거시 기록이며 위 표준 목록에 없는 이름을 사용할 수 있다.
 - **변경 Diff 전용 저장 (`changes_json JSONB`):** 감사 로그는 전체 레코드 스냅샷 대신 **실제로 변경된 필드의 diff만 단일 `changes_json` 컬럼에 기록** 한다. 불필요한 PII 중복 저장을 제거하고 1년 비식별화 마스킹 범위를 최소화한다.
 - **기록 시점 제외 민감 키 목록:** `changes_json` 생성 유틸리티는 아래 키를 DB 기록 시점에 자동 제외한다(치환 없이 키 자체를 삭제).

@@ -16,6 +16,7 @@ import { runMigrations } from '../../infra/db/migrate.js';
 import {
   adminUsers,
   branchOperatingHours,
+  bookingPolicy,
   branches,
   reservationPayments,
   reservations,
@@ -58,9 +59,9 @@ describe('PAYMENT_TEST_EMAILS deposit override (payment-and-deposit-policy.md 2.
         nameI18n: { en: 'Myeongdong Central', ko: '왕비집 명동 중앙점' },
         address: 'Seoul',
         maxPax: 30,
-        bookingCutoffHours: 1,
       })
       .returning();
+    await db.update(bookingPolicy).set({ bookingCutoffHours: 1 });
     for (let dow = 0; dow <= 6; dow++) {
       await db.insert(branchOperatingHours).values({
         branchId: b!.id,

@@ -15,7 +15,7 @@ import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
-import { activityLogs, adminUsers, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults, telegramChannels, telegramLogs, userBranchPermissions } from '../../infra/db/schema/index.js';
+import { activityLogs, adminUsers, bookingPolicy, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults, telegramChannels, telegramLogs, userBranchPermissions } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { createAdminSession } from '../auth/session.js';
@@ -35,6 +35,7 @@ describe('payment providers: console switch with connection check, guest choice,
   let clock: FixedClockAdapter;
   let adminCookie: string;
   let viewerCookie: string;
+  let managerCookie: string;
   let appSecret: string;
   let manageSecret: string;
   let branchId: string;
@@ -49,8 +50,9 @@ describe('payment providers: console switch with connection check, guest choice,
     await runMigrations(db);
     const [b] = await db
       .insert(branches)
-      .values({ slug: 'myeongdong-central', nameI18n: { en: 'Myeongdong Central', ko: '명동' }, address: 'Seoul', maxPax: 30, bookingCutoffHours: 1 })
+      .values({ slug: 'myeongdong-central', nameI18n: { en: 'Myeongdong Central', ko: '명동' }, address: 'Seoul', maxPax: 30 })
       .returning();
+    await db.update(bookingPolicy).set({ bookingCutoffHours: 1 });
     for (let dow = 0; dow <= 6; dow++) {
       await db.insert(branchOperatingHours).values({ branchId: b!.id, dayOfWeek: dow, isClosed: false, openTime: '11:30:00', closeTime: '22:00:00' });
     }
@@ -78,7 +80,7 @@ describe('payment providers: console switch with connection check, guest choice,
       },
       logger: false,
     });
-    const session = async (email: string, role: 'ADMIN' | 'VIEWER') => {
+    const session = async (email: string, role: 'ADMIN' | 'MANAGER' | 'VIEWER') => {
       const [u] = await db.insert(adminUsers).values({ email, name: role, role, approvalStatus: 'APPROVED' }).returning();
       await db.insert(userBranchPermissions).values({ userId: u!.id, branchId: b!.id });
       const { rawToken } = await createAdminSession(db, { userId: u!.id, ip: '127.0.0.1', userAgent: 'vitest', now: clock.now() });
@@ -86,6 +88,7 @@ describe('payment providers: console switch with connection check, guest choice,
     };
     adminCookie = await session('admin@wangbijib.com', 'ADMIN');
     viewerCookie = await session('viewer@wangbijib.com', 'VIEWER');
+    managerCookie = await session('manager@wangbijib.com', 'MANAGER');
   }, 60_000);
 
   afterAll(async () => {
@@ -97,9 +100,10 @@ describe('payment providers: console switch with connection check, guest choice,
   const setEnabled = (code: string, enabled: boolean, cookie = adminCookie) =>
     app.inject({ method: 'PATCH', url: `/api/v1/admin/payment-providers/${code}`, headers: { cookie, origin: CONSOLE_ORIGIN }, payload: { enabled } });
   const publicProviders = async () => (await app.inject({ method: 'GET', url: '/api/v1/public/payment-providers' })).json().data.providers;
-  const book = (extra: Record<string, unknown> = {}) =>
+  const book = (extra: Record<string, unknown> = {}, remoteAddress?: string) =>
     app.inject({
       method: 'POST',
+      ...(remoteAddress ? { remoteAddress } : {}),
       url: '/api/v1/public/reservations',
       headers: { 'x-booking-session': issueBookingSessionToken(appSecret, clock.now()).bookingSessionToken, 'idempotency-key': randomUUID() },
       payload: {
@@ -199,6 +203,30 @@ describe('payment providers: console switch with connection check, guest choice,
     expect((await send(good)).json()).toMatchObject({ duplicate: true });
     // Other routes still parse JSON bodies normally.
     expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+  });
+
+  it.each(['automatic', 'expired'])('Stripe webhook: a hold Stripe cancelled itself (cancellation_reason %s) is EXPIRED', async (reason) => {
+    expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+    // Own client address: the booking rate limit is per IP and the later tests book a lot.
+    const pending = (await book({ reservedDate: '2026-12-06' }, `10.0.0.${reason.length}`)).json().data;
+    const piId = pending.stripe.paymentIntentId;
+    const t = Math.floor(clock.now().getTime() / 1000);
+    const send = (type: string, object: Record<string, unknown>) => {
+      const body = JSON.stringify({ id: `evt_${randomUUID()}`, type, data: { object } });
+      const sig = `t=${t},v1=${createHmac('sha256', WHSEC).update(`${t}.${body}`).digest('hex')}`;
+      return app.inject({ method: 'POST', url: '/api/v1/webhooks/stripe', headers: { 'content-type': 'application/json', 'stripe-signature': sig }, payload: body });
+    };
+    expect((await send('payment_intent.amount_capturable_updated', { id: piId })).json()).toMatchObject({ processed: true });
+    const [held] = await db.select().from(reservationPayments).where(eq(reservationPayments.orderId, piId));
+    expect(held!.status).toBe('AUTHORIZED');
+    // Real Stripe holds use the PaymentIntent id as the authorization id; the fake adapter mints its own.
+    // 'automatic' before Stripe API version 2025-03-31.basil, 'expired' from it on.
+    const cancel = await send('payment_intent.canceled', { id: held!.authorizationId, status: 'canceled', cancellation_reason: reason });
+    expect(cancel.json()).toMatchObject({ processed: true });
+    const [r] = await db.select().from(reservations).where(eq(reservations.id, held!.reservationId));
+    expect(r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'EXPIRED' });
+    const [p] = await db.select().from(reservationPayments).where(eq(reservationPayments.id, held!.id));
+    expect(p!.status).toBe('EXPIRED');
   });
 
   it('Stripe, visit more than 3 days away: the card is saved, the hold comes 3 days before; a refusal keeps the reservation and asks the guest to pay again', async () => {
@@ -381,6 +409,49 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(guestMails).toHaveLength(0);
     clock.set('2026-12-05T01:00:00Z');
     void branchId;
+  });
+
+  it('booking policy (all branches): 30 days is the cap; PayPal cannot be switched on while it is over 21 days, nor raised over 21 while PayPal is on', async () => {
+    const patchPolicy = (payload: Record<string, unknown>, cookie = adminCookie) =>
+      app.inject({ method: 'PATCH', url: '/api/v1/admin/booking-policy', headers: { cookie, origin: CONSOLE_ORIGIN }, payload });
+    const readPolicy = async () => (await app.inject({ method: 'GET', url: '/api/v1/public/booking-policy' })).json().data;
+    const policyLogs = () => db.select().from(activityLogs).where(eq(activityLogs.action, 'BOOKING_POLICY_UPDATE'));
+    expect(await readPolicy()).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 21 });
+    expect((await patchPolicy({ maxAdvanceDays: 14 }, managerCookie)).statusCode).toBe(403);
+
+    expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+    expect((await patchPolicy({ maxAdvanceDays: 31 })).statusCode).toBe(400);
+    // Stripe re-holds the card, so the full 30 days is fine while it is the provider.
+    const ok30 = await patchPolicy({ maxAdvanceDays: 30 });
+    expect(ok30.statusCode, ok30.body).toBe(200);
+    expect(ok30.json().data).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 30 });
+    const [log] = await policyLogs();
+    expect(log).toMatchObject({ targetType: 'BOOKING_POLICY', changesJson: { maxAdvanceDays: { before: 21, after: 30 } } });
+    // The public branch list still carries the shared values; an old client's per-branch field is ignored.
+    const listed = (await app.inject({ method: 'GET', url: '/api/v1/public/branches' })).json().data[0];
+    expect(listed).toMatchObject({ maxAdvanceDays: 30, bookingCutoffHours: 1 });
+    const oldClient = await app.inject({ method: 'PATCH', url: `/api/v1/admin/branches/${branchId}`, headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN }, payload: { maxAdvanceDays: 7 } });
+    expect(oldClient.statusCode).toBe(200);
+    expect(oldClient.json().data).not.toHaveProperty('maxAdvanceDays');
+    expect((await readPolicy()).maxAdvanceDays).toBe(30);
+
+    const blocked = await setEnabled('paypal', true);
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED', maxAdvanceDays: 21 } });
+    expect(await publicProviders()).toEqual(['stripe']);
+
+    expect((await patchPolicy({ maxAdvanceDays: 21 })).statusCode).toBe(200);
+    expect((await setEnabled('paypal', true)).statusCode).toBe(200);
+    const raised = await patchPolicy({ maxAdvanceDays: 22 });
+    expect(raised.statusCode).toBe(400);
+    expect(raised.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED', maxAdvanceDays: 21 } });
+    expect((await readPolicy()).maxAdvanceDays).toBe(21);
+    // Other fields stay editable while PayPal is on; a patch that changes nothing writes no log.
+    expect((await patchPolicy({ modifyCutoffMinutes: 60 })).json().data.modifyCutoffMinutes).toBe(60);
+    const before = (await policyLogs()).length;
+    expect((await patchPolicy({ maxAdvanceDays: 21, modifyCutoffMinutes: 60 })).statusCode).toBe(200);
+    expect(await policyLogs()).toHaveLength(before);
+    expect((await patchPolicy({ modifyCutoffMinutes: 30 })).statusCode).toBe(200);
   });
 });
 

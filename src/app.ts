@@ -223,6 +223,7 @@ export async function buildApp(deps: AppDeps) {
   await app.register(publicSlotRoutes, {
     ...(deps.db ? { db: deps.db } : {}),
     appSecret: env.APP_SECRET,
+    manageTokenSecret: env.MANAGE_TOKEN_SECRET,
     clock: adapters.clock,
     botProtection: adapters.botProtection,
     rateLimiter,
@@ -299,6 +300,7 @@ export async function buildApp(deps: AppDeps) {
     ...(deps.db ? { db: deps.db } : {}),
     clock: adapters.clock,
     eventBus,
+    rateLimiter,
     sessionCookieName: env.SESSION_COOKIE_NAME,
     consoleOrigin: env.CONSOLE_ORIGIN,
     bookingOrigin: env.BOOKING_ORIGIN,

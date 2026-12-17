@@ -14,6 +14,7 @@ import { runMigrations } from '../../infra/db/migrate.js';
 import {
   activityLogs,
   branchOperatingHours,
+  bookingPolicy,
   branches,
   emailLogs,
   outboxJobs,
@@ -49,8 +50,9 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     await runMigrations(db);
     const [b] = await db
       .insert(branches)
-      .values({ slug: 'myeongdong-central', nameI18n: { en: 'Myeongdong', ko: '명동' }, address: 'Seoul', maxPax: 40, bookingCutoffHours: 1 })
+      .values({ slug: 'myeongdong-central', nameI18n: { en: 'Myeongdong', ko: '명동' }, address: 'Seoul', maxPax: 40 })
       .returning();
+    await db.update(bookingPolicy).set({ bookingCutoffHours: 1 });
     branchId = b!.id;
     for (let dow = 0; dow <= 6; dow++) {
       await db.insert(branchOperatingHours).values({ branchId, dayOfWeek: dow, isClosed: false, openTime: '11:30:00', closeTime: '22:00:00' });

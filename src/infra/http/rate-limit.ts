@@ -57,6 +57,7 @@ export class RateLimiter {
 // reservation-api.md 11.2
 export const RATE_LIMITS = {
   publicBranchesIp: { scope: 'pub:branches:ip', limit: 120, windowMs: 60_000 },
+  publicBookingPolicyIp: { scope: 'pub:policy:ip', limit: 120, windowMs: 60_000 },
   bookingSessionIp: { scope: 'pub:session:ip', limit: 10, windowMs: 10 * 60_000 },
   availabilityIp: { scope: 'pub:avail:ip', limit: 120, windowMs: 60_000 },
   availabilitySession: { scope: 'pub:avail:sess', limit: 60, windowMs: 60_000 },

@@ -174,6 +174,11 @@ const ROUTES: Record<string, RouteSpec> = {
     doc: '예약 사이트 표시 옵션(전 지점 지도) 켜기·끄기',
     payload: () => ({ allLocationsMap: true }),
   },
+  'PATCH /api/v1/admin/booking-policy': {
+    min: 'ADMIN',
+    doc: '예약 정책 (전 지점 공통)',
+    payload: () => ({ modifyCutoffMinutes: 30 }),
+  },
   'GET /api/v1/admin/telegram-channels': { min: 'ADMIN', doc: '본사 텔레그램 채널 ID' },
   'PATCH /api/v1/admin/telegram-channels/{code}': {
     min: 'ADMIN',
@@ -190,6 +195,12 @@ const ROUTES: Record<string, RouteSpec> = {
     min: 'ADMIN',
     doc: '지점 관리 (생성)',
     payload: () => ({ slug: `matrix-${randomUUID().slice(0, 6)}`, nameI18n: { en: 'Matrix', ko: '매트릭스' } }),
+  },
+  'PUT /api/v1/admin/branches/order': {
+    min: 'ADMIN',
+    doc: '지점 노출 순서',
+    // An unknown id passes the guard and stops at BRANCH_LIST_MISMATCH (400), so nothing is reordered.
+    payload: () => ({ branchIds: [randomUUID()] }),
   },
   'GET /api/v1/admin/slots/effective': {
     min: 'VIEWER',

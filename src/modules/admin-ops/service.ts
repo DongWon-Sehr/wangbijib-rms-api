@@ -8,6 +8,7 @@ import {
   branches,
   emailLogs,
   mailTemplates,
+  paymentProviderSettings,
   publicHolidays,
   reservationPayments,
   reservations,
@@ -85,10 +86,6 @@ export async function listAdminBranches(db: Db, principal: AdminPrincipal) {
     isNew: b.isNew,
     displayOrder: b.displayOrder,
     maxPax: b.maxPax,
-    bookingCutoffHours: b.bookingCutoffHours,
-    modifyCutoffMinutes: b.modifyCutoffMinutes,
-    cancelCutoffMinutes: b.cancelCutoffMinutes,
-    maxAdvanceDays: b.maxAdvanceDays,
     bookingMode: b.bookingMode,
     ...(principal.role === 'ADMIN' ? { telegramChatId: b.telegramChatId } : {}),
     operatingHours: (hoursMap.get(b.id) ?? []).map((h) => ({
@@ -128,12 +125,7 @@ export async function updateAdminBranch(
     'descriptionI18n',
     'promoTextI18n',
     'isNew',
-    'displayOrder',
     'maxPax',
-    'bookingCutoffHours',
-    'modifyCutoffMinutes',
-    'cancelCutoffMinutes',
-    'maxAdvanceDays',
     'bookingMode',
     'telegramChatId',
   ] as const;
@@ -142,11 +134,7 @@ export async function updateAdminBranch(
     if (body[k] !== undefined) patch[k] = body[k];
   }
 
-  const [updated] = await db
-    .update(branches)
-    .set(patch)
-    .where(eq(branches.id, branchId))
-    .returning();
+  const [updated] = await db.update(branches).set(patch).where(eq(branches.id, branchId)).returning();
 
   await writeActivityLog(db, {
     actorType: 'ADMIN',
@@ -161,7 +149,41 @@ export async function updateAdminBranch(
   });
 
   eventBus.emit({ type: 'SLOT_CHANGED', branchId, occurredAt: now.toISOString() });
-  return updated!;
+  // The four deprecated booking-rule columns (now booking_policy) stay out of the response.
+  const { bookingCutoffHours: _c, modifyCutoffMinutes: _m, cancelCutoffMinutes: _x, maxAdvanceDays: _d, ...branch } = updated!;
+  return branch;
+}
+
+// Booking-site branch order (reservation-api.md 7, admin branch/slot API table): the full list in the new order, renumbered 1..n in one transaction.
+export async function reorderAdminBranches(db: Db, principal: AdminPrincipal, branchIds: string[], clock: ClockPort) {
+  const now = clock.now();
+  await db.transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: branches.id, slug: branches.slug })
+      .from(branches)
+      .orderBy(asc(branches.displayOrder), asc(branches.slug));
+    const known = new Set(rows.map((r) => r.id));
+    // A stale list (a branch added or a duplicate) would leave a branch out of the order: reject it.
+    if (new Set(branchIds).size !== branchIds.length || branchIds.length !== known.size || !branchIds.every((id) => known.has(id))) {
+      throw new ValidationError('branchIds must list every branch exactly once.', { reason: 'BRANCH_LIST_MISMATCH' });
+    }
+    const slugById = new Map(rows.map((r) => [r.id, r.slug]));
+    for (const [i, id] of branchIds.entries()) {
+      await tx.update(branches).set({ displayOrder: i + 1, updatedAt: now }).where(eq(branches.id, id));
+    }
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: 'BRANCH_REORDER',
+      targetType: 'BRANCH',
+      targetId: null,
+      targetSummary: `지점 노출 순서 (${branchIds.length}개)`,
+      changes: { branchOrder: { before: rows.map((r) => r.slug), after: branchIds.map((id) => slugById.get(id)) } },
+    });
+  });
+  return listAdminBranches(db, principal);
 }
 
 export async function replaceOperatingHours(
@@ -1321,7 +1343,6 @@ export async function createAdminBranch(
     nameI18n: { en: string; ko: string; ja?: string | undefined; zh?: string | undefined };
     address?: string | undefined;
     googleMapLink?: string | null | undefined;
-    displayOrder?: number | undefined;
     maxPax?: number | undefined;
     bookingMode?: 'ONLINE' | 'WALK_IN_ONLY' | 'HIDDEN' | undefined;
   },
@@ -1337,7 +1358,8 @@ export async function createAdminBranch(
         nameI18n: JSON.parse(JSON.stringify(input.nameI18n)) as I18nText, // drops undefined ja/zh keys
         address: input.address ?? '',
         googleMapLink: input.googleMapLink ?? null,
-        ...(input.displayOrder !== undefined ? { displayOrder: input.displayOrder } : {}),
+        // New branches go last in the booking-site order.
+        displayOrder: sql`(SELECT COALESCE(MAX(${branches.displayOrder}), 0) + 1 FROM ${branches})`,
         ...(input.maxPax !== undefined ? { maxPax: input.maxPax } : {}),
         // Hidden from the public site until hours/slots are reviewed, unless the caller says otherwise.
         bookingMode: input.bookingMode ?? 'HIDDEN',

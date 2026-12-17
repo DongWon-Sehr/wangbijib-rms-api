@@ -460,6 +460,14 @@
             "in": "header",
             "name": "x-booking-session",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-manage-token",
+            "required": false
           }
         ],
         "responses": {
@@ -8534,11 +8542,6 @@
                       }
                     ]
                   },
-                  "displayOrder": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 999
-                  },
                   "maxPax": {
                     "type": "integer",
                     "minimum": 0,
@@ -8647,6 +8650,154 @@
                       },
                       "required": [
                         "allLocationsMap"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/booking-policy": {
+      "get": {
+        "summary": "Booking rules shared by every branch (cutoffs and booking window)",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bookingCutoffHours": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 720
+                        },
+                        "modifyCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "cancelCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "maxAdvanceDays": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 30
+                        }
+                      },
+                      "required": [
+                        "bookingCutoffHours",
+                        "modifyCutoffMinutes",
+                        "cancelCutoffMinutes",
+                        "maxAdvanceDays"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/booking-policy": {
+      "patch": {
+        "summary": "Update the booking rules shared by every branch; at most 21 days while PayPal is on (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bookingCutoffHours": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 720
+                  },
+                  "modifyCutoffMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 43200
+                  },
+                  "cancelCutoffMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 43200
+                  },
+                  "maxAdvanceDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bookingCutoffHours": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 720
+                        },
+                        "modifyCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "cancelCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "maxAdvanceDays": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 30
+                        }
+                      },
+                      "required": [
+                        "bookingCutoffHours",
+                        "modifyCutoffMinutes",
+                        "cancelCutoffMinutes",
+                        "maxAdvanceDays"
                       ],
                       "additionalProperties": false
                     }
@@ -8782,35 +8933,10 @@
                   "isNew": {
                     "type": "boolean"
                   },
-                  "displayOrder": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 999
-                  },
                   "maxPax": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 79
-                  },
-                  "bookingCutoffHours": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 720
-                  },
-                  "modifyCutoffMinutes": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 43200
-                  },
-                  "cancelCutoffMinutes": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 43200
-                  },
-                  "maxAdvanceDays": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 26
                   },
                   "bookingMode": {
                     "type": "string",
@@ -8849,6 +8975,44 @@
             "required": true
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/branches/order": {
+      "put": {
+        "summary": "Set the booking-site branch order: every branch id once, in the new order (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "branchIds": {
+                    "minItems": 1,
+                    "maxItems": 999,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  }
+                },
+                "required": [
+                  "branchIds"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Default Response"

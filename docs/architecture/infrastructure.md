@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.58
-**최근작성일:** 2026.12.17 01:09:32
+**버전:** Draft 0.62
+**최근작성일:** 2026.12.17 14:13:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -373,7 +373,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 ### 6.2 결제 연동 (PayPal Business) 및 PG 추상화
 
 - **1순위 연동:** PayPal Business REST API + JS SDK(`Debit or Credit Card` 인라인 카드 폼, `intent: "AUTHORIZE"`) — 게스트 Visa/Master 카드결제 지원(`PayPal Account Optional` 활성화 필수, 사업자 KYC 완료 필요).
-- **정책 연계:** Authorization 홀드는 최대 29일 유지되며, 한국 PayPal Business 계정은 USD·해외 발급 카드 전용으로 동작한다. 본 서비스는 외국인 타겟(국내 고객은 캐치테이블·네이버예약 별도 운영)이며 전 인원 최대 예약 가능 기간을 **21일(3주)** 로 제한하므로 장기 재승인 및 국내 카드 분기가 불필요하다.
+- **정책 연계:** Authorization 홀드는 최대 29일 유지되며, 한국 PayPal Business 계정은 USD·해외 발급 카드 전용으로 동작한다. 본 서비스는 외국인 타겟(국내 고객은 캐치테이블·네이버예약 별도 운영)이며 PayPal 이 결제사로 켜져 있는 동안은 전 지점 공통 최대 예약 가능 기간(`booking_policy.max_advance_days`, 기본 21일·상한 30일)을 **21일(3주) 이하** 로 제한하므로 장기 재승인 및 국내 카드 분기가 불필요하다.
 - **본사 계정 통합 승인 및 지점 정산:** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생하는 모든 `Capture` 금액은 **본사 PayPal 비즈니스 계정으로 승인(입금)** 되며, PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 `paypal_fee`와 `net_amount`를 DB에 저장해 본사가 각 지점에 **PayPal 결제 수수료를 제외한 순수령액(`net_amount`) 기준으로 정산** 한다(수수료는 지점 부담).
 - **확장성:** 백엔드에 `PaymentProviderPort` 인터페이스를 추상화해 향후 한국 해외PG(Eximbay / PortOne 등) 기반 WeChat Pay·Alipay·Line Pay·카드 빌링키로 확장·교체 가능하도록 설계한다.
 
@@ -403,6 +403,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.
   - 구버전 컨테이너 교체 완료 및 안정화 확인 후 후속 배포에서 **Contract(구 컬럼 제거, `NOT NULL` 제약 강화)** 를 수행한다. 이로써 배포 실패 시 이전 이미지 태그로 즉시 롤백해도 스키마 호환성이 유지된다.
+  - 예: `0028_booking_policy`(0.26.0)는 `booking_policy` 를 만들고 채우기만 하고, 더 이상 읽지 않는 `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)은 남겨 둔다. 롤백된 0.25.x 이미지가 그 열을 조회하기 때문이다. 0.26.0 도 지점 행 전체를 조회하므로 Contract 도 두 번에 나눈다: 다음 릴리스는 Drizzle 스키마에서만 열을 지우고 DROP 마이그레이션은 만들지 않으며, 그 다음 릴리스에서 DROP 한다.
 - **롤백 정책 (`wangbijib-rms-api`):** 배포 전 현재 실행 중인 이미지 태그를 기록하고, `/health` 검증 실패 시 `API_PROD_TAG=<이전 태그> docker compose up -d api-prod`로 즉시 롤백한다. (`api-dev`와 `api-prod`는 서로 다른 VM에서 실행되므로 상호 영향 없이 개별 배포·롤백 가능)
 - **ARM 네이티브 빌드:** Public 레포지토리이므로 GitHub Actions 무료 `ubuntu-24.04-arm` 러너를 사용해 QEMU 에뮬레이션 없이 `linux/arm64` 이미지를 빠르게 빌드한다.
 - **Node 런타임 고정 (v0.9.2):** API 이미지는 정확한 버전 태그 `node:22.24.0-alpine3.25`(`Dockerfile` 빌드·실행 단계 모두)를 쓰고, CI `setup-node` 는 `.nvmrc`(`22.24.0`)를 읽어 같은 버전으로 테스트한다(`package.json` `engines` 는 `>=22 <23` 범위 유지). 떠 있는 태그(`node:22-alpine`)는 다시 빌드할 때마다 Node·Alpine이 말없이 바뀔 수 있어 쓰지 않는다. 버전은 보안 릴리스 등 필요할 때 의도적으로, 별도 PR로 `Dockerfile`·`.nvmrc` 를 함께 올리고 Node 릴리스 노트를 확인한다.

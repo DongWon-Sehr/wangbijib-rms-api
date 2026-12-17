@@ -4,12 +4,14 @@ import type { Db } from '../../infra/db/client.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ValidationError } from '../../infra/http/errors.js';
+import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
 import { MAIL_TEMPLATE_PRESETS, SYSTEM_EMAIL_TEMPLATE_CODES } from '../notifications/templates.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { CARD_PAYMENT_REPORT_URL, isEmbeddable } from './external-report.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
 import { getSiteSettings, setAllLocationsMap } from './site-settings.js';
+import { getBookingPolicy, updateBookingPolicy } from './booking-policy.js';
 
 // Editor HTML (inline styles, pasted mail markup) runs long; 100k chars stays far below the body limit.
 const TEMPLATE_BODY_MAX = 100_000;
@@ -35,6 +37,7 @@ import {
   previewMailTemplate,
   updateSystemMailTemplate,
   listTelegramChannels,
+  reorderAdminBranches,
   patchSlotOverrides,
   replaceOperatingHours,
   replaceSlotDefaults,
@@ -49,6 +52,7 @@ export interface AdminOpsRoutesOptions {
   db?: Db;
   clock: ClockPort;
   eventBus: AppEventBus;
+  rateLimiter: RateLimiter;
   sessionCookieName: string;
   consoleOrigin: string;
   /** Booking site origin: brand logo and sample manage link in mail template previews. */
@@ -74,6 +78,13 @@ const partialI18nSchema = z.object({
   ja: z.string().max(500).optional(),
   zh: z.string().max(500).optional(),
 });
+// Booking rules shared by every branch (ADMIN only).
+const bookingPolicySchema = z.object({
+  bookingCutoffHours: z.number().int().min(0).max(720),
+  modifyCutoffMinutes: z.number().int().min(0).max(43_200),
+  cancelCutoffMinutes: z.number().int().min(0).max(43_200),
+  maxAdvanceDays: z.number().int().min(1).max(30),
+});
 const branchPatchSchema = z.object({
   nameI18n: z
     .object({
@@ -89,12 +100,7 @@ const branchPatchSchema = z.object({
   descriptionI18n: partialI18nSchema.optional(),
   promoTextI18n: partialI18nSchema.nullable().optional(),
   isNew: z.boolean().optional(),
-  displayOrder: z.number().int().min(0).max(999).optional(),
   maxPax: z.number().int().min(0).max(79).optional(),
-  bookingCutoffHours: z.number().int().min(0).max(720).optional(),
-  modifyCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
-  cancelCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
-  maxAdvanceDays: z.number().int().min(1).max(26).optional(),
   bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
   telegramChatId: z.string().trim().min(1).max(64).nullable().optional(),
 });
@@ -137,7 +143,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
           }),
           address: z.string().max(300).optional(),
           googleMapLink: httpsUrlSchema.nullable().optional(),
-          displayOrder: z.number().int().min(0).max(999).optional(),
           maxPax: z.number().int().min(0).max(79).optional(),
           bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
         }),
@@ -182,6 +187,37 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     },
   );
 
+  app.get(
+    '/api/v1/public/booking-policy',
+    {
+      schema: {
+        tags: ['public'],
+        summary: 'Booking rules shared by every branch (cutoffs and booking window)',
+        response: { 200: z.object({ data: bookingPolicySchema }) },
+      },
+    },
+    async (req, reply) => {
+      opts.rateLimiter.enforce(RATE_LIMITS.publicBookingPolicyIp, req.ip, reply);
+      if (!opts.db) throw new Error('Database not configured');
+      return { data: await getBookingPolicy(opts.db) };
+    },
+  );
+  app.patch(
+    '/api/v1/admin/booking-policy',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Update the booking rules shared by every branch; at most 21 days while PayPal is on (ADMIN)',
+        body: bookingPolicySchema.partial(),
+        response: { 200: z.object({ data: bookingPolicySchema }) },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await updateBookingPolicy(opts.db!, principal, req.body, opts.clock, opts.eventBus) };
+    },
+  );
+
   app.patch(
     '/api/v1/admin/branches/:id',
     {
@@ -203,6 +239,21 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         opts.eventBus,
       );
       return { data };
+    },
+  );
+
+  app.put(
+    '/api/v1/admin/branches/order',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Set the booking-site branch order: every branch id once, in the new order (ADMIN)',
+        body: z.object({ branchIds: z.array(uuidSchema).min(1).max(999) }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await reorderAdminBranches(opts.db!, principal, req.body.branchIds, opts.clock) };
     },
   );
 
