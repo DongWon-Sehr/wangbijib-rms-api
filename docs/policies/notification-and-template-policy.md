@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.48
-**최근작성일:** 2026.12.17 07:24:46
+**버전:** Draft 0.49
+**최근작성일:** 2026.12.17 09:56:29
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -33,7 +33,7 @@
 - **`[업무]` 태그 (직원 조치 필요):** 관리자 가입 승인 대기, 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 이메일 반송(바운스), 위약금 승인 거절(`CAPTURE_DECLINED`), 예약금 환불(`Refund`) 실행, 지연 승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`).
   - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users&status=PENDING` — 콘솔이 `status`를 읽어 승인 대기 목록을 연다)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
   - 예약에 연결된 경보(`CAPTURE_DECLINED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_REFUNDED`, `PG_DB_MISMATCH`(`[시스템]`), `EMAIL_BOUNCED`)는 HTML 모드(본문 이스케이프)로 보내고 마지막 줄에 콘솔 예약 상세 링크를 단다(링크 규칙은 2장 "예약 텔레그램 메시지 포맷"의 `consoleLinkLine`과 같음, outbox 의존성 `consoleOrigin` 사용).
-- **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, 배치 실패(`BATCH_JOB_FAILED` — 공휴일 동기화 실패도 이 경보로 나가며 작업별 1시간에 1건으로 제한, 사유 300자), PayPal 가승인 만료(`PAYPAL_AUTH_EXPIRED`, `PAYMENT.AUTHORIZATION.EXPIRED` Webhook — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
+- **`[시스템]` 태그 (개발·인프라 조치 필요):** outbox 작업 `DEAD`(`OUTBOX_JOB_DEAD`), PG-DB 불일치, 일일 백업 실패, 공휴일 동기화(`sync-public-holidays`) 실패, 헬스체크·디스크 사용률·컨테이너 비정상 재시작 경고, API 서버 시작·종료(`SERVER_STARTED`·`SERVER_STOPPED` — 환경·버전 표시, 배포·재시작마다 1쌍, 크래시·OOM 종료는 종료 알림 없이 재시작 경고와 시작 알림만), 배치 실패(`BATCH_JOB_FAILED` — 공휴일 동기화 실패도 이 경보로 나가며 작업별 1시간에 1건으로 제한, 사유 300자), PayPal 가승인 만료(`PAYPAL_AUTH_EXPIRED`, `PAYMENT.AUTHORIZATION.EXPIRED` Webhook — 날짜 연기 재가승인 규칙상 정상 흐름에서는 발생하지 않는 이상 상황).
 - **폴백:** `ALERT`의 `chat_id`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 예약 채널(`HQ`)로 발송한다(경보 유실 없음, `telegram_logs.target_type`은 `ALERT` 유지).
 - **`HQ` 미설정:** `HQ`의 `chat_id`가 `NULL`이면 본사 발송(및 `ALERT` 폴백 발송)을 로그 없이 생략하며(outbox 작업·`telegram_logs` 미생성), 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다. 서버 기동은 막지 않는다.
 - **인프라 스크립트 경보:** 백업 실패·디스크·컨테이너 재시작 등 호스트 스크립트 경보는 API를 거치지 않고 Bot API로 알림 채널에 직접 `[시스템]` 태그로 발송한다. 호스트 스크립트는 DB를 읽지 않으므로 서버 환경 파일(`<배포 경로>/.env`)의 `TELEGRAM_CHAT_ID_ALERT` 사본을 사용한다(콘솔에서 `ALERT`를 바꾸면 이 값도 수동 갱신 — [infrastructure.md](../architecture/infrastructure.md) 4.6·5.3절).
