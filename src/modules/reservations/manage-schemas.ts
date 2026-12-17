@@ -50,6 +50,8 @@ export const manageReservationDetailSchema = z.object({
   guestEmail: z.string(),
   guestPhone: z.string(),
   notes: z.string().nullable(),
+  /** Branch promotion (English) the guest booked with; null when none applied. */
+  promoText: z.string().nullable(),
   status: z.enum(['PENDING_PAYMENT', 'CONFIRMED', 'NO_SHOW', 'CANCELLED', 'EXPIRED']),
   depositStatus: z.enum([
     'NA',

@@ -88,6 +88,8 @@ export const adminReservationSummarySchema = z.object({
   telegramLastSentAt: z.string().nullable(),
   version: z.number().int(),
   notes: z.string().nullable(),
+  /** Branch promotion (English) the guest booked with; null when none applied. */
+  promoText: z.string().nullable(),
   internalNotes: z.string().nullable(),
   privateNotes: z.string().nullable(),
   createdAt: z.string(),

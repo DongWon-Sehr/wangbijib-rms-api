@@ -207,6 +207,7 @@ export function formatAdminSummary(
     telegramLastSentAt: derived?.telegramLastSentAt ?? (null as string | null),
     version: row.version,
     notes: row.notes,
+    promoText: row.promoText,
     internalNotes: row.internalNotes,
     privateNotes: row.privateNotes,
     createdAt: row.createdAt.toISOString(),

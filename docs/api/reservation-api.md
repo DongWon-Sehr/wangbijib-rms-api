@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.79
-**최근작성일:** 2026.12.17 01:22:57
+**버전:** Draft 0.80
+**최근작성일:** 2026.12.17 07:24:46
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -398,6 +398,8 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 
 ### 4.5 `GET /public/manage/:token`
 URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조회하고, `manage_token_version` 일치와 HMAC 서명을 상수 시간 비교로 검증한다(DB에 토큰 저장 없음). 결제 이력을 `payments[]` 배열로, 현재 단일 활성 가승인 정보를 `totalAuthorizedAmountUsd`, `depositExpiresAt` 필드로 반환한다.
+
+`promoText`(v0.23.0)는 예약할 때 적용된 지점 프로모션 문구(영문, `reservations.promo_text`)이며 없으면 `null` 이다. 관리자 예약 목록·상세(`GET /admin/reservations`, `GET /admin/reservations/:id`)도 같은 이름으로 반환한다.
 
 **Response `200 OK`**
 ```json

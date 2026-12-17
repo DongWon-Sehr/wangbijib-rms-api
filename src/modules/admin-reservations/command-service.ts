@@ -827,6 +827,7 @@ export async function transferAdminReservation(
           guestPhone: existing.guestPhone,
           guestCountryCode: existing.guestCountryCode,
           notes: existing.notes,
+          promoText: existing.promoText,
           internalNotes: existing.internalNotes,
           privateNotes: existing.privateNotes,
           status: 'CONFIRMED',
