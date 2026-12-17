@@ -205,11 +205,15 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
     it('renumbers every branch 1..n in the given order, puts a new branch last, and rejects partial lists and non-ADMIN', async () => {
       const ids = (await listOrder()).map(([id]) => id);
       const reversed = [...ids].reverse();
+      const listRes = await app.inject({ method: 'GET', url: '/api/v1/admin/branches', headers: { cookie: adminCookie } });
+      const slugs = new Map((listRes.json().data as Array<{ id: string; slug: string }>).map((b) => [b.id, b.slug]));
       const res = await putOrder(adminCookie, reversed);
       expect(res.statusCode).toBe(200);
       expect(await listOrder()).toEqual(reversed.map((id, i) => [id, i + 1]));
       const [log] = await db.select().from(activityLogs).where(eq(activityLogs.action, 'BRANCH_REORDER'));
-      expect(log!.changesJson).toEqual({ before: ids, after: reversed });
+      expect(log!.changesJson).toEqual({
+        branchOrder: { before: ids.map((id) => slugs.get(id)), after: reversed.map((id) => slugs.get(id)) },
+      });
 
       const added = await createBranch('order-last');
       expect((await listOrder()).at(-1)).toEqual([added.id, reversed.length + 1]);

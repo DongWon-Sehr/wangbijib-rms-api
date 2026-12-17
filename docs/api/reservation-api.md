@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.81
-**최근작성일:** 2026.12.17 10:39:17
+**버전:** Draft 0.82
+**최근작성일:** 2026.12.17 10:48:22
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1518,7 +1518,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 | `GET` | `/admin/branches` | `VIEWER` | 지점 목록(`bookingMode`, `nameI18n`, `descriptionI18n`, `promoTextI18n`) 및 요일별 영업시간(`operatingHours`) 조회 (권한 범위 내; `telegramChatId`는 `ADMIN` 응답에만 포함) |
 | `POST` | `/admin/branches` | `ADMIN` | 신규 지점 등록 (`slug`, `nameI18n`(`en`·`ko` 필수), 선택 `address`·`googleMapLink`·`maxPax`·`bookingMode`; 노출 순서 `displayOrder` 는 기존 최댓값 + 1(맨 뒤); 기본 7일 `branch_operating_hours`(11:30–21:00, 브레이크 없음) 및 영업시간 기준 10분 간격 `slot_defaults`(`capacity = 1`) 자동 생성, `bookingMode` 미지정 시 `HIDDEN`, 중복 `slug`는 `409 CONFLICT`(`details.reason = "SLUG_ALREADY_EXISTS"`), 응답 `201`은 `GET /admin/branches` 항목과 같은 형태) |
 | `PATCH` | `/admin/branches/:id` | `MANAGER` | 지점 정보·정책(`nameI18n`, `descriptionI18n`, `promoTextI18n`, `isNew`, `bookingMode`, `maxPax`, `bookingCutoffHours`, `modifyCutoffMinutes`, `cancelCutoffMinutes`, `maxAdvanceDays`, 주소, `googleMapLink`, `googleMapEmbedUrl`) 수정. `telegramChatId`는 `ADMIN`만 수정 가능(비 `ADMIN`이 포함하면 `403 FORBIDDEN`) |
-| `PUT` | `/admin/branches/order` | `ADMIN` | 예약 사이트 지점 노출 순서 저장 (`branchIds`: 전 지점 ID를 새 순서대로 한 번씩, `HIDDEN` 포함). 한 트랜잭션에서 `displayOrder` 를 1부터 다시 매기고 감사 로그 `BRANCH_REORDER`(`changes_json` = 이전·이후 ID 순서) 1건을 남긴다. 목록이 전 지점과 다르면(누락·중복·없는 ID — 그사이 지점이 추가된 경우 등) `400 VALIDATION_ERROR`(`details.reason = "BRANCH_LIST_MISMATCH"`). 응답은 새 순서의 `GET /admin/branches` 목록. 노출 순서는 이 API 로만 바꾼다(`POST`·`PATCH` 는 받지 않음) |
+| `PUT` | `/admin/branches/order` | `ADMIN` | 예약 사이트 지점 노출 순서 저장 (`branchIds`: 전 지점 ID를 새 순서대로 한 번씩, `HIDDEN` 포함). 한 트랜잭션에서 `displayOrder` 를 1부터 다시 매기고 감사 로그 `BRANCH_REORDER`(`changes_json` = `{ "branchOrder": { "before": [...], "after": [...] } }`, 이전·이후 지점 `slug` 순서) 1건을 남긴다. 목록이 전 지점과 다르면(누락·중복·없는 ID — 그사이 지점이 추가된 경우 등) `400 VALIDATION_ERROR`(`details.reason = "BRANCH_LIST_MISMATCH"`). 응답은 새 순서의 `GET /admin/branches` 목록. 노출 순서는 이 API 로만 바꾼다(`POST`·`PATCH` 는 받지 않음). 예약 사이트는 `ONLINE` 지점 뒤에 `WALK_IN_ONLY` 지점을 표시하고(각 묶음 안에서 이 순서), `HIDDEN` 지점은 표시하지 않는다 |
 | `PUT` | `/admin/branches/:id/operating-hours` | `MANAGER` | 지점 요일별 영업시간·브레이크타임(`branch_operating_hours`) 7일 전체 원자적 교체 |
 | `GET` | `/admin/slots/defaults` | `VIEWER` | 지점 슬롯 목록 및 기본 정원 조회 (`?branchId=`, 행이 있는 시각만 해당 지점에 존재, `capacity >= 0`, 기본 `1`, `0` = 마감) |
 | `PUT` | `/admin/slots/defaults` | `MANAGER` | 지점 슬롯 목록 전체 교체 (`?branchId=`, 시각 추가·제거 및 `capacity` 변경, **10분 단위** 만 허용, 7.1.1절) |

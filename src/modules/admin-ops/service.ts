@@ -163,12 +163,12 @@ export async function updateAdminBranch(
   return updated!;
 }
 
-// Booking-site branch order (reservation-api.md 7.1): the full list in the new order, renumbered 1..n in one transaction.
+// Booking-site branch order (reservation-api.md 7, admin branch/slot API table): the full list in the new order, renumbered 1..n in one transaction.
 export async function reorderAdminBranches(db: Db, principal: AdminPrincipal, branchIds: string[], clock: ClockPort) {
   const now = clock.now();
   await db.transaction(async (tx) => {
     const rows = await tx
-      .select({ id: branches.id, displayOrder: branches.displayOrder })
+      .select({ id: branches.id, slug: branches.slug })
       .from(branches)
       .orderBy(asc(branches.displayOrder), asc(branches.slug));
     const known = new Set(rows.map((r) => r.id));
@@ -176,7 +176,7 @@ export async function reorderAdminBranches(db: Db, principal: AdminPrincipal, br
     if (new Set(branchIds).size !== branchIds.length || branchIds.length !== known.size || !branchIds.every((id) => known.has(id))) {
       throw new ValidationError('branchIds must list every branch exactly once.', { reason: 'BRANCH_LIST_MISMATCH' });
     }
-    const before = rows.map((r) => r.id);
+    const slugById = new Map(rows.map((r) => [r.id, r.slug]));
     for (const [i, id] of branchIds.entries()) {
       await tx.update(branches).set({ displayOrder: i + 1, updatedAt: now }).where(eq(branches.id, id));
     }
@@ -189,7 +189,7 @@ export async function reorderAdminBranches(db: Db, principal: AdminPrincipal, br
       targetType: 'BRANCH',
       targetId: null,
       targetSummary: `지점 노출 순서 (${branchIds.length}개)`,
-      changes: { before, after: branchIds },
+      changes: { branchOrder: { before: rows.map((r) => r.slug), after: branchIds.map((id) => slugById.get(id)) } },
     });
   });
   return listAdminBranches(db, principal);
