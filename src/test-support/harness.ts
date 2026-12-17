@@ -1,5 +1,7 @@
 // Shared Testcontainers + app.inject harness for infra coverage tests (excluded from the build).
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { and, eq, lte, or } from 'drizzle-orm';
+import { vi } from 'vitest';
 import { FakeEmailAdapter } from '../adapters/email/brevo.adapter.js';
 import { FakeBotProtectionAdapter } from '../adapters/fakes/bot-protection.fake.js';
 import { FixedClockAdapter } from '../adapters/fakes/clock.fake.js';
@@ -11,10 +13,11 @@ import { loadEnv } from '../config/env.js';
 import { fixtureEnvSource } from '../config/fixture-env.js';
 import { createDb, type Db } from '../infra/db/client.js';
 import { runMigrations } from '../infra/db/migrate.js';
-import { adminUsers, userBranchPermissions, type AdminRole } from '../infra/db/schema/index.js';
+import { adminUsers, outboxJobs, userBranchPermissions, type AdminRole } from '../infra/db/schema/index.js';
 import { AppEventBus } from '../infra/events/event-bus.js';
 import { seedDatabase } from '../modules/branches/seed.js';
 import { createAdminSession } from '../modules/auth/session.js';
+import type { ClockPort } from '../ports/clock.port.js';
 
 export const CONSOLE_ORIGIN = fixtureEnvSource.CONSOLE_ORIGIN!;
 export const COOKIE_NAME = fixtureEnvSource.SESSION_COOKIE_NAME!;
@@ -108,4 +111,27 @@ export async function bookingSession(h: Pick<Harness, 'app'>, ip = '10.9.0.1'): 
   });
   if (res.statusCode !== 200) throw new Error(`booking-session failed: ${res.body}`);
   return res.json().data.bookingSessionToken as string;
+}
+
+// processOutboxBatch() returning 0 does not mean the outbox is idle: a fire-and-forget triggerOutboxImmediate batch
+// may still hold claimed rows (RUNNING, locked) and send/void them later. Waits until no job is in flight or due.
+export async function waitForOutboxIdle(db: Db, clock: ClockPort, reservationId?: string): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      const busy = await db
+        .select({ id: outboxJobs.id, jobType: outboxJobs.jobType, status: outboxJobs.status })
+        .from(outboxJobs)
+        .where(
+          and(
+            reservationId ? eq(outboxJobs.reservationId, reservationId) : undefined,
+            or(
+              eq(outboxJobs.status, 'RUNNING'),
+              and(eq(outboxJobs.status, 'PENDING'), lte(outboxJobs.nextAttemptAt, clock.now())),
+            ),
+          ),
+        );
+      if (busy.length) throw new Error(`outbox not idle: ${JSON.stringify(busy)}`);
+    },
+    { timeout: 20_000, interval: 10 },
+  );
 }
