@@ -460,6 +460,14 @@
             "in": "header",
             "name": "x-booking-session",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-manage-token",
+            "required": false
           }
         ],
         "responses": {

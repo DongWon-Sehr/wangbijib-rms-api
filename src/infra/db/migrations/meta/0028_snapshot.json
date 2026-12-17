@@ -1,5 +1,5 @@
 {
-  "id": "cb3f6ea3-b2f7-4652-a732-7ff0db285b9a",
+  "id": "3e891b30-f709-4f6b-a2df-a5b20f0fa916",
   "prevId": "92bd10e2-f482-4f68-83e6-2b124b88c65f",
   "version": "7",
   "dialect": "postgresql",
@@ -937,6 +937,34 @@
           "notNull": true,
           "default": 20
         },
+        "booking_cutoff_hours": {
+          "name": "booking_cutoff_hours",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 6
+        },
+        "modify_cutoff_minutes": {
+          "name": "modify_cutoff_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 30
+        },
+        "cancel_cutoff_minutes": {
+          "name": "cancel_cutoff_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "max_advance_days": {
+          "name": "max_advance_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 21
+        },
         "telegram_chat_id": {
           "name": "telegram_chat_id",
           "type": "text",
@@ -986,6 +1014,22 @@
         "chk_branches_max_pax": {
           "name": "chk_branches_max_pax",
           "value": "\"branches\".\"max_pax\" >= 0 AND \"branches\".\"max_pax\" <= 79"
+        },
+        "chk_branches_booking_cutoff_hours": {
+          "name": "chk_branches_booking_cutoff_hours",
+          "value": "\"branches\".\"booking_cutoff_hours\" >= 0"
+        },
+        "chk_branches_modify_cutoff_minutes": {
+          "name": "chk_branches_modify_cutoff_minutes",
+          "value": "\"branches\".\"modify_cutoff_minutes\" >= 0"
+        },
+        "chk_branches_cancel_cutoff_minutes": {
+          "name": "chk_branches_cancel_cutoff_minutes",
+          "value": "\"branches\".\"cancel_cutoff_minutes\" >= 0"
+        },
+        "chk_branches_max_advance_days": {
+          "name": "chk_branches_max_advance_days",
+          "value": "\"branches\".\"max_advance_days\" >= 1 AND \"branches\".\"max_advance_days\" <= 30"
         },
         "chk_branches_booking_mode": {
           "name": "chk_branches_booking_mode",

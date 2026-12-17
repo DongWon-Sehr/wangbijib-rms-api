@@ -473,6 +473,23 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     // Booked 25 days ahead while Stripe allowed a 30-day window; then the window went to 21 and PayPal came on.
     const s = await seed({ reservedDate: '2026-12-30', pax: 6 });
     await db.update(bookingPolicy).set({ maxAdvanceDays: 21 });
+    // Manage page slot lookup: the manage token opens the booking's own date only; anonymous or other dates stay out of range.
+    const session = issueBookingSessionToken(appSecret, clock.now()).bookingSessionToken;
+    const avail = (date: string, manageToken?: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/api/v1/public/branches/myeongdong-central/availability?date=${date}&pax=6`,
+        headers: { 'x-booking-session': session, ...(manageToken ? { 'x-manage-token': manageToken } : {}) },
+      });
+    const own = await avail('2026-12-30', s.token);
+    expect(own.statusCode, own.body).toBe(200);
+    expect(own.json().data.slots.length).toBeGreaterThan(0);
+    expect((await avail('2026-12-30')).json().error.code).toBe('DATE_OUT_OF_RANGE');
+    expect((await avail('2026-12-29', s.token)).json().error.code).toBe('DATE_OUT_OF_RANGE');
+    expect((await avail('2026-12-30', `${s.token}x`)).json().error.code).toBe('DATE_OUT_OF_RANGE');
+    // A date move out of the window that would also need a new hold reports the range first.
+    const growMoved = await patch(s.token, { version: 1, pax: 12, reservedDate: '2026-12-29' });
+    expect(growMoved.json().error.code).toBe('DATE_OUT_OF_RANGE');
     const grow = await patch(s.token, { version: 1, pax: 12 });
     expect(grow.statusCode, grow.body).toBe(409);
     expect(grow.json().error.code).toBe('DEPOSIT_CHANGE_CONTACT_STORE');

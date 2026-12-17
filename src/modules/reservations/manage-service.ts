@@ -298,18 +298,6 @@ export async function patchManageReservation(
         );
       }
     }
-    // PayPal keeps a hold about 29 days and is never reauthorized: a new hold for a visit beyond the PayPal window
-    // could lapse before the visit, so the guest is sent to the restaurant (payment-and-deposit-policy.md).
-    if (
-      reauthorizationReason &&
-      diffCalendarDays(nextDate, formatKstDate(now)) > PAYPAL_MAX_ADVANCE_DAYS &&
-      (await listEnabledProviders(tx)).includes('paypal')
-    ) {
-      throw new ConflictError(
-        'DEPOSIT_CHANGE_CONTACT_STORE',
-        'This change needs a new deposit, which we cannot take this far ahead of the visit. Please contact the restaurant by email to change your reservation.',
-      );
-    }
     if (reauthorizationReason && emailChanged) {
       throw new ValidationError(
         'Please change your email separately from changes that require a new deposit authorization.',
@@ -326,6 +314,19 @@ export async function patchManageReservation(
         // A booking that keeps its date stays changeable even if the window was shortened after it was made.
         branch: dateChanged ? b : { ...b, maxAdvanceDays: Math.max(b.maxAdvanceDays, diffCalendarDays(r.reservedDate, formatKstDate(now))) },
       });
+    }
+    // After the range check, so an out-of-window date move gets DATE_OUT_OF_RANGE first.
+    // PayPal keeps a hold about 29 days and is never reauthorized: a new hold for a visit beyond the PayPal window
+    // could lapse before the visit, so the guest is sent to the restaurant (payment-and-deposit-policy.md).
+    if (
+      reauthorizationReason &&
+      diffCalendarDays(nextDate, formatKstDate(now)) > PAYPAL_MAX_ADVANCE_DAYS &&
+      (await listEnabledProviders(tx)).includes('paypal')
+    ) {
+      throw new ConflictError(
+        'DEPOSIT_CHANGE_CONTACT_STORE',
+        "This change or deposit payment can't be completed online this far ahead of your visit. Please contact the restaurant by email.",
+      );
     }
 
     // A new email that already has an upcoming reservation would give that guest two (one per guest).

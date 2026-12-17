@@ -4,6 +4,7 @@ import type { Db } from '../../infra/db/client.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ValidationError } from '../../infra/http/errors.js';
+import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
 import { MAIL_TEMPLATE_PRESETS, SYSTEM_EMAIL_TEMPLATE_CODES } from '../notifications/templates.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
@@ -51,6 +52,7 @@ export interface AdminOpsRoutesOptions {
   db?: Db;
   clock: ClockPort;
   eventBus: AppEventBus;
+  rateLimiter: RateLimiter;
   sessionCookieName: string;
   consoleOrigin: string;
   /** Booking site origin: brand logo and sample manage link in mail template previews. */
@@ -194,7 +196,8 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         response: { 200: z.object({ data: bookingPolicySchema }) },
       },
     },
-    async () => {
+    async (req, reply) => {
+      opts.rateLimiter.enforce(RATE_LIMITS.publicBookingPolicyIp, req.ip, reply);
       if (!opts.db) throw new Error('Database not configured');
       return { data: await getBookingPolicy(opts.db) };
     },

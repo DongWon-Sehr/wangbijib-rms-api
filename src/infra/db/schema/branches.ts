@@ -33,6 +33,11 @@ export const branches = pgTable(
     isNew: boolean().notNull().default(false),
     displayOrder: smallint().notNull().default(0),
     maxPax: smallint().notNull().default(20),
+    // Deprecated: not read by the app since 0.26.0 (booking_policy replaced them). Kept so an image rollback still works; drop in a later release once 0.26.0 is stable in prod.
+    bookingCutoffHours: integer().notNull().default(6),
+    modifyCutoffMinutes: integer().notNull().default(30),
+    cancelCutoffMinutes: integer().notNull().default(1),
+    maxAdvanceDays: integer().notNull().default(21),
     telegramChatId: text(),
     bookingMode: text({ enum: ['ONLINE', 'WALK_IN_ONLY', 'HIDDEN'] }).notNull().default('ONLINE'),
     createdAt: createdAt(),
@@ -41,6 +46,11 @@ export const branches = pgTable(
   (t) => [
     check('chk_branches_name_i18n', sql`${t.nameI18n} ? 'en' AND ${t.nameI18n} ? 'ko'`),
     check('chk_branches_max_pax', sql`${t.maxPax} >= 0 AND ${t.maxPax} <= 79`),
+    // Deprecated with the four columns above; drop together.
+    check('chk_branches_booking_cutoff_hours', sql`${t.bookingCutoffHours} >= 0`),
+    check('chk_branches_modify_cutoff_minutes', sql`${t.modifyCutoffMinutes} >= 0`),
+    check('chk_branches_cancel_cutoff_minutes', sql`${t.cancelCutoffMinutes} >= 0`),
+    check('chk_branches_max_advance_days', sql`${t.maxAdvanceDays} >= 1 AND ${t.maxAdvanceDays} <= 30`),
     check('chk_branches_booking_mode', sql`${t.bookingMode} IN ('ONLINE', 'WALK_IN_ONLY', 'HIDDEN')`),
   ],
 );

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.60
-**최근작성일:** 2026.12.17 13:48:34
+**버전:** Draft 0.61
+**최근작성일:** 2026.12.17 14:01:39
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -403,6 +403,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.
   - 구버전 컨테이너 교체 완료 및 안정화 확인 후 후속 배포에서 **Contract(구 컬럼 제거, `NOT NULL` 제약 강화)** 를 수행한다. 이로써 배포 실패 시 이전 이미지 태그로 즉시 롤백해도 스키마 호환성이 유지된다.
+  - 예: `0028_booking_policy`(0.26.0)는 `booking_policy` 를 만들고 채우기만 하고, 더 이상 읽지 않는 `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)은 남겨 둔다. 롤백된 0.25.x 이미지가 그 열을 조회하기 때문이며, 0.26.0 이 운영에서 안정화된 뒤 다음 릴리스에서 삭제한다.
 - **롤백 정책 (`wangbijib-rms-api`):** 배포 전 현재 실행 중인 이미지 태그를 기록하고, `/health` 검증 실패 시 `API_PROD_TAG=<이전 태그> docker compose up -d api-prod`로 즉시 롤백한다. (`api-dev`와 `api-prod`는 서로 다른 VM에서 실행되므로 상호 영향 없이 개별 배포·롤백 가능)
 - **ARM 네이티브 빌드:** Public 레포지토리이므로 GitHub Actions 무료 `ubuntu-24.04-arm` 러너를 사용해 QEMU 에뮬레이션 없이 `linux/arm64` 이미지를 빠르게 빌드한다.
 - **Node 런타임 고정 (v0.9.2):** API 이미지는 정확한 버전 태그 `node:22.24.0-alpine3.25`(`Dockerfile` 빌드·실행 단계 모두)를 쓰고, CI `setup-node` 는 `.nvmrc`(`22.24.0`)를 읽어 같은 버전으로 테스트한다(`package.json` `engines` 는 `>=22 <23` 범위 유지). 떠 있는 태그(`node:22-alpine`)는 다시 빌드할 때마다 Node·Alpine이 말없이 바뀔 수 있어 쓰지 않는다. 버전은 보안 릴리스 등 필요할 때 의도적으로, 별도 PR로 `Dockerfile`·`.nvmrc` 를 함께 올리고 Node 릴리스 노트를 확인한다.

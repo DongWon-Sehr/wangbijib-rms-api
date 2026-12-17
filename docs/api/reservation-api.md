@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.84
-**최근작성일:** 2026.12.17 13:48:34
+**버전:** Draft 0.85
+**최근작성일:** 2026.12.17 14:01:39
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -170,7 +170,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 | `GET` | `/public/branches` | 없음 | 공개 지점 목록 및 예약 정책 조회 (`ONLINE` · `WALK_IN_ONLY` 지점 반환, `HIDDEN` 제외) |
 | `GET` | `/public/booking-policy` | 없음 | 전 지점 공통 예약 정책 조회 (4.1절 끝) |
 | `POST` | `/public/booking-session` | Turnstile + Rate Limit | 예약 흐름 진입 시 봇 검증 후 30분 예약 세션 토큰 발급 |
-| `GET` | `/public/branches/:slug/availability` | **예약 세션 토큰** (`X-Booking-Session`) + Rate Limit | 특정 날짜·인원 기준 시간대별 잔여 슬롯 조회 |
+| `GET` | `/public/branches/:slug/availability` | **예약 세션 토큰** (`X-Booking-Session`) + Rate Limit (관리 페이지는 선택 `X-Manage-Token`) | 특정 날짜·인원 기준 시간대별 잔여 슬롯 조회 |
 | `POST` | `/public/reservations` | **예약 세션 토큰** + Turnstile + Rate Limit + `Idempotency-Key` | 신규 예약 생성 (<9인 즉시 확정, >=9인 결제 대기; 동일 고객의 방문 예정 활성 예약이 있으면 `409 ACTIVE_RESERVATION_EXISTS`) |
 | `POST` | `/public/reservations/:code/release` | `pendingToken` + Rate Limit | 결제 대기(`PENDING_PAYMENT`) 홀드 즉시 해제 (결제 화면 이탈, 멱등 `204`, 확정 예약은 `409`) |
 | `POST` | `/public/reservations/:code/paypal/authorize` | Rate Limit + `Idempotency-Key` | PayPal 가승인 완료 및 예약 확정 |
@@ -250,6 +250,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 지점 슬롯 목록·기본 정원(`slot_defaults`)·요일별 영업시간(`branch_operating_hours`)·공휴일(`public_holidays`, 일요일 영업시간 적용)·일자별 오버라이드(`slot_overrides`)·신규 예약 마감(`bookingCutoffHours`) 및 현재 확정/결제대기 예약 팀 수를 합산해 시간대별 가용 상태를 반환한다.
 
 - **Query Params:** `date` (필수, `YYYY-MM-DD`, 오늘 ~ `+maxAdvanceDays`), `pax` (필수, 정수 `1..79`)
+- **관리 페이지 (선택 헤더 `X-Manage-Token`, 2026.12.17):** 유효한 관리 토큰이고 `date` 가 그 예약(`CONFIRMED`, 같은 지점)의 방문일이면 그 날짜는 사전 예약 일수 범위 밖이어도 조회된다(기간이 줄어도 같은 날짜 안에서 시간·인원 변경, 4.6절). 다른 날짜·토큰 없음·무효 토큰은 평소대로 `DATE_OUT_OF_RANGE`.
 - **주요 에러:** `400 DATE_OUT_OF_RANGE`, `400 MAX_PAX_EXCEEDED`, `404 NOT_FOUND` (지점 없음 또는 `HIDDEN` 지점), `409 BRANCH_CLOSED` (`WALK_IN_ONLY` 지점)
 
 **Response `200 OK`**
@@ -488,7 +489,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **마감 및 기간 검증:**
   - 기존 예약 기준: `modifyCutoffMinutes`(기존 방문 30분 전) 이내여야 변경 가능 (`409 CUTOFF_EXCEEDED`).
   - 새 대상 슬롯 기준: 날짜·시간 변경 시 새 슬롯도 `bookingCutoffHours`(신규 예약 마감 6시간 전) 이전이어야 하며(`409 CUTOFF_EXCEEDED`), 날짜를 바꾸면 `maxAdvanceDays` 범위 내여야 한다(`400 DATE_OUT_OF_RANGE`). 날짜를 바꾸지 않는 변경(인원·시간·요청사항)은 기간이 줄어 기존 방문일이 범위 밖이 되어도 허용한다(2026.12.17).
-  - **PayPal 21일 밖 새 가승인 (2026.12.17):** PayPal 이 결제사로 켜져 있고 (새) 방문일이 KST 오늘부터 21일 넘게 남았는데 새 가승인이 필요한 변경(`reauthorizationReason` 이 생기는 경우 — 예약금 구간이 오르는 인원 증가, 8인 → 9인+, 만료 범위를 넘는 날짜 연기, 거절된 저장 카드 재결제)이면 **`409 DEPOSIT_CHANGE_CONTACT_STORE`** 로 거절하고 예약은 바꾸지 않는다(메시지: 이메일로 매장 문의 안내). 새 PayPal 가승인은 약 29일 유지되고 재승인하지 않아 방문 전에 만료될 수 있기 때문이다. 기간을 30일로 두고 Stripe 로 받던 예약이 PayPal 전환 후 바뀌는 경우에만 생긴다. Stripe 저장 카드 예약(`CARD_SAVED`)의 인원 증가는 새 결제를 만들지 않으므로(가승인은 방문 3일 전에 그때 금액으로) 해당 없다.
+  - **PayPal 21일 밖 새 가승인 (2026.12.17):** PayPal 이 결제사로 켜져 있고 (새) 방문일이 KST 오늘부터 21일 넘게 남았는데 새 가승인이 필요한 변경(`reauthorizationReason` 이 생기는 경우 — 예약금 구간이 오르는 인원 증가, 8인 → 9인+, 만료 범위를 넘는 날짜 연기, 거절된 저장 카드 재결제)이면 **`409 DEPOSIT_CHANGE_CONTACT_STORE`** 로 거절하고 예약은 바꾸지 않는다(메시지: 온라인으로 변경·예약금 결제 불가, 이메일로 매장 문의 안내). 사전 예약 일수 범위 검사 뒤에 판단하므로 범위 밖 날짜로 옮기는 요청은 먼저 `400 DATE_OUT_OF_RANGE`. 새 PayPal 가승인은 약 29일 유지되고 재승인하지 않아 방문 전에 만료될 수 있기 때문이다. 기간을 30일로 두고 Stripe 로 받던 예약이 PayPal 전환 후 바뀌는 경우에만 생긴다. Stripe 저장 카드 예약(`CARD_SAVED`)의 인원 증가는 새 결제를 만들지 않으므로(가승인은 방문 3일 전에 그때 금액으로) 해당 없다.
   - **예약금 예약 위약금 구간 날짜 연기 차단 (`daysUntilVisit <= 2`, D-2 00:00 KST 이후):** `depositStatus === "AUTHORIZED"` 예약이 KST 기준 D-2 이후 위약금 구간에 진입하면 **날짜 변경(연기)** 을 **`409 MODIFY_RESTRICTED_PENALTY_WINDOW`** 로 차단한다(앞당김 포함 `reservedDate` 변경 전체, 판정은 기존 방문일 기준). 동일 날짜 내 시간 변경(가능 시·새 슬롯 6시간 전 마감 충족), 요청사항(`notes`) 수정, **인원 축소** (원래 가승인 유지), **인원 증가** (예약금 구간 상승 시 증원 재가승인(교체))는 변경 마감(30분 전)까지 허용하며, 날짜 연기는 매장 직접 문의(`wangbijib@gmail.com`)를 안내한다.
   - **레거시(Squarespace) 예약금 예약 (v0.14.0):** 결제 건에 `provider = 'legacy_squarespace'` 가 있는 예약은 새 예약금 결제(재가승인)가 필요한 변경 — 예약금 구간이 오르는 인원 증가 등 — 을 **`409 LEGACY_CHANGE_CONTACT_STORE`** 로 거절하고 매장 문의를 안내한다(레거시 예약금은 이 시스템의 홀드가 아니어서 전체 예약금을 새로 결제하게 되기 때문). 재가승인이 필요 없는 변경(인원 축소·구간 내 증가·날짜·시간·요청사항·이메일)과 고객 취소(PG 호출 없음)는 그대로 허용한다. 관리자 수정 경로는 재가승인을 만들지 않으므로 해당 없음.
   - **예약금 예약 날짜 연기 시 만료 판정 (D-3 이전 `daysUntilVisit >= 3`):** `depositStatus === "AUTHORIZED"`인 예약의 새 방문일이 `newReservedDate + 2일 <= depositExpiresAt`이면 그대로 반영하고(비교 시각은 `(newReservedDate + 2일) 04:00 KST`), 초과하면 아래 재가승인(교체) 흐름으로 처리한다(재가승인 금액은 `MAX(calcDeposit(newPax), 현재 활성 가승인액)` — 축소 시 감액 없음 원칙 유지; `reauthorizationReason: "DATE_EXPIRY"`).
@@ -701,7 +702,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | 역할 (`role`) | 허용 범위 |
 |---|---|
 | `ADMIN` | 전 지점 조회·수정, 지점 생성, 지점·본사 텔레그램 채널 Chat ID 관리, `NO_SHOW`·`CANCELLED` → `CONFIRMED` 예외 복구, 가입 승인·거절 및 사용자·권한 관리, 감사 로그 조회 등 모든 기능 |
-| `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약(수동 생성·수정·상태 변경·`internalNotes`/`privateNotes` 수정)·예약금(`void`/`refund`/`retry` — 100%·50% 사후 수동 환불 및 취소·노쇼 상태 변경 시 `depositAction` `VOID`·`CAPTURE_50`·`CAPTURE_100` 선택 포함)·슬롯·지점 정책 및 영업시간 조회 및 수정(`telegramChatId` 제외), 이메일 오타 교정 재발송·수동 메일 발송, 직원 수동 메일 템플릿 생성·수정·삭제, 텔레그램 알림 실패 확인 및 재발송 |
+| `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약(수동 생성·수정·상태 변경·`internalNotes`/`privateNotes` 수정)·예약금(`void`/`refund`/`retry` — 100%·50% 사후 수동 환불 및 취소·노쇼 상태 변경 시 `depositAction` `VOID`·`CAPTURE_50`·`CAPTURE_100` 선택 포함)·슬롯·지점 정책 및 영업시간 조회 및 수정(`telegramChatId` 제외, 전 지점 공통 예약 정책 `PATCH /admin/booking-policy` 는 `ADMIN` 전용이라 제외), 이메일 오타 교정 재발송·수동 메일 발송, 직원 수동 메일 템플릿 생성·수정·삭제, 텔레그램 알림 실패 확인 및 재발송 |
 | `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read`·`POST /admin/reservations/read-all`, 본인 헤더 알림 숨김·비우기(6.2절) 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
 
 - **지점 텔레그램 Chat ID(`telegramChatId`) 권한:** `ADMIN` 전용이다. `GET /admin/branches`는 `MANAGER`/`VIEWER` 응답에서 `telegramChatId`를 제외하고, `PATCH /admin/branches/:id` 본문에 `telegramChatId`가 포함된 비 `ADMIN` 요청은 `403 FORBIDDEN`으로 거부한다(7장). 본문은 필드별 Zod 스키마로 검증하며(`googleMapLink`·`googleMapEmbedUrl`은 `https:` URL만, `maxPax` 0~79 등) 위반 시 `400 VALIDATION_ERROR`. 예약 마감·사전 예약 일수는 지점 수정에서 빠졌고(2026.12.17, 넣어도 무시) 전 지점 공통 `PATCH /admin/booking-policy`(`ADMIN`)로 바꾼다.
@@ -2092,7 +2093,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `ACTIVE_RESERVATION_EXISTS` | `409` | 고객 신규 예약·고객 이메일 변경, 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정 시 동일 고객(정규화 이메일 또는 E.164 전화번호 일치)의 방문 예정 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)이 이미 존재 — 기존 예약 정보 미노출 일반 메시지, 관리 링크·예약 조회·링크 재발송 안내 |
 | `CUTOFF_EXCEEDED` | `409` | 신규 예약 마감(`bookingCutoffHours`, 기본 6시간 전), 고객 변경 마감(`modifyCutoffMinutes`, 기본 30분 전), 또는 고객 취소 마감(`cancelCutoffMinutes`, 기본 1분 전) 경과 |
 | `MODIFY_RESTRICTED_PENALTY_WINDOW` | `409` | 예약금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간(`daysUntilVisit <= 2`, KST)에 진입하여 고객 날짜 변경(연기) 차단 |
-| `DEPOSIT_CHANGE_CONTACT_STORE` | `409` | PayPal 사용 중 방문일이 21일 넘게 남은 예약에 새 가승인이 필요한 고객 변경 — 이메일로 매장 문의 안내, 예약은 그대로(2026.12.17) |
+| `DEPOSIT_CHANGE_CONTACT_STORE` | `409` | PayPal 사용 중 (새) 방문일이 21일 넘게 남은 예약에 새 가승인이 필요한 고객 변경(인원 증가, 예약금 재결제, 만료 범위를 넘는 날짜 연기) — 이메일로 매장 문의 안내, 예약은 그대로. 범위 밖 날짜 이동은 `DATE_OUT_OF_RANGE` 가 먼저(2026.12.17) |
 | `LEGACY_CHANGE_CONTACT_STORE` | `409` | 레거시(Squarespace) 예약금 예약에 새 예약금 결제(재가승인)가 필요한 고객 변경(예약금 구간이 오르는 인원 증가 등) — 매장 문의 안내(v0.14.0) |
 | `NO_SHOW_WINDOW_INVALID` | `409` | 노쇼 마킹 가능 구간(방문 시각 +10분 ~ 방문일 D+1 KST) 밖에서 `NO_SHOW` 전환 시도 |
 | `REAUTHORIZATION_REQUIRED` | `409` | 관리자 일시 변경(`PATCH /admin/reservations/:id`) 또는 지점 이동(`POST /admin/reservations/:id/transfer`) 시 예약금(`AUTHORIZED`) 보유 예약의 새 방문일이 단일 활성 PayPal 가승인 만료 범위 초과(`newReservedDate + 2일 > depositExpiresAt`) — 고객이 관리 링크에서 직접 변경·카드 재승인 필요 |
@@ -2132,6 +2133,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | 대상 엔드포인트 | 기본 한도 (IP 기준) | 추가 보호 |
 |---|---|---|
 | `GET /public/branches` | 120 req / 1분 | - |
+| `GET /public/booking-policy` | 120 req / 1분 | - |
 | `POST /public/booking-session` | 10 req / 10분 | Cloudflare Turnstile |
 | `GET /public/branches/:slug/availability` | 120 req / 1분 (IP) + 60 req / 1분 (세션 토큰) | 예약 세션 토큰 필수 |
 | `POST /public/reservations` | 10 req / 10분 | 예약 세션 토큰 + Cloudflare Turnstile + `Idempotency-Key` |

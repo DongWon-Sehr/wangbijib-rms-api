@@ -13,15 +13,7 @@ CREATE TABLE "booking_policy" (
 );
 --> statement-breakpoint
 -- One shared row from the current branch values: the strictest window and the longest cutoffs, so nothing gets looser.
+-- The four branch columns stay (unused since 0.26.0) so a health-check rollback to the old image still works; a later release drops them.
 INSERT INTO "booking_policy" ("id", "booking_cutoff_hours", "modify_cutoff_minutes", "cancel_cutoff_minutes", "max_advance_days")
 SELECT true, LEAST(COALESCE(max("booking_cutoff_hours"), 6), 720), LEAST(COALESCE(max("modify_cutoff_minutes"), 30), 43200), LEAST(COALESCE(max("cancel_cutoff_minutes"), 1), 43200), COALESCE(min("max_advance_days"), 21)
 FROM "branches";
---> statement-breakpoint
-ALTER TABLE "branches" DROP CONSTRAINT "chk_branches_booking_cutoff_hours";--> statement-breakpoint
-ALTER TABLE "branches" DROP CONSTRAINT "chk_branches_modify_cutoff_minutes";--> statement-breakpoint
-ALTER TABLE "branches" DROP CONSTRAINT "chk_branches_cancel_cutoff_minutes";--> statement-breakpoint
-ALTER TABLE "branches" DROP CONSTRAINT "chk_branches_max_advance_days";--> statement-breakpoint
-ALTER TABLE "branches" DROP COLUMN "booking_cutoff_hours";--> statement-breakpoint
-ALTER TABLE "branches" DROP COLUMN "modify_cutoff_minutes";--> statement-breakpoint
-ALTER TABLE "branches" DROP COLUMN "cancel_cutoff_minutes";--> statement-breakpoint
-ALTER TABLE "branches" DROP COLUMN "max_advance_days";

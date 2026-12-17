@@ -149,7 +149,9 @@ export async function updateAdminBranch(
   });
 
   eventBus.emit({ type: 'SLOT_CHANGED', branchId, occurredAt: now.toISOString() });
-  return updated!;
+  // The four deprecated booking-rule columns (now booking_policy) stay out of the response.
+  const { bookingCutoffHours: _c, modifyCutoffMinutes: _m, cancelCutoffMinutes: _x, maxAdvanceDays: _d, ...branch } = updated!;
+  return branch;
 }
 
 // Booking-site branch order (reservation-api.md 7, admin branch/slot API table): the full list in the new order, renumbered 1..n in one transaction.

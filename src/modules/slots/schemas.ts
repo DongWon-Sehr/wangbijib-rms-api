@@ -18,6 +18,8 @@ export const availabilityParamsSchema = z.object({
 
 export const availabilityHeadersSchema = z.object({
   'x-booking-session': z.string().optional(),
+  // Manage page only: lets the booking's own date through even if it is beyond the current window.
+  'x-manage-token': z.string().optional(),
 });
 
 export const availabilityQuerySchema = z.object({
