@@ -3,8 +3,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **프로젝트 유형:** 음식점 예약 및 관리 시스템  
-**버전:** Draft 0.49  
-**최근작성일:** 2026.12.17 12:00:55
+**버전:** Draft 0.50  
+**최근작성일:** 2026.12.17 13:48:34
 **상태:** 아키텍처 및 상세설계 완료
 
 ---
@@ -143,7 +143,7 @@ flowchart LR
 - **예약금 예약 날짜 연기 시 필요할 때만 재가승인:** D-3 이전 예약금(`AUTHORIZED`) 예약의 날짜 연기는 `새 방문일 + 2일 <= 활성 가승인 만료일`이면 결제 절차 없이 반영하고, 넘으면 증원과 같은 재가승인(교체) 흐름으로 `MAX(새 인원 기준 예약금, 현재 활성 가승인액)`(인원 축소 시 감액 없음)을 다시 가승인받아 반영한다(새 가승인으로 29일 재시작, 실패·이탈 시 기존 예약 유지). 관리자 콘솔에서는 카드 재승인이 불가하므로 `409 REAUTHORIZATION_REQUIRED`로 막고 고객 변경을 안내한다.
 - **위약금 구간 날짜 연기 차단 및 관리자 예외:** D-2(00:00 KST) 이후 위약금 구간에 진입한 예약금(`AUTHORIZED`) 예약은 **고객 날짜 변경(연기)** 을 차단한다(동일 날짜 내 시간 변경·인원 증감·요청사항 수정은 허용, 날짜 연기는 매장 직접 문의 `wangbijib@gmail.com`). 관리자가 D-2~당일에 예약을 취소할 때는 정책 기본값(50%/100%)을 제안하되, 매장 귀책·불가항력 예외 시 위약금 면제(`VOID`)를 명시 선택할 수 있다.
 - **예약 가능 기간 및 마감 기준:**
-  - **사전 예약 기간:** 전 인원(1~79인) 공통으로 방문일 기준 지점별 `max_advance_days` 일 전부터 예약 가능하며, 기본값은 **21일(3주)** 이다. 기본값은 PayPal 카드 가승인 유효기간(29일) 대비 8일의 여유를 확보해 별도 장기 재승인 없이 안전하게 운영하기 위한 값이다. 지점별로 최대 30일까지 늘릴 수 있지만, PayPal 이 결제사로 켜져 있는 동안은 21일을 넘길 수 없다(21일 초과 지점이 있으면 PayPal 켜기 `409`, PayPal 사용 중 21일 초과 수정 `400`, 둘 다 `details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`).
+  - **사전 예약 기간:** 전 인원(1~79인) 공통으로 방문일 기준 전 지점 공통 `max_advance_days` 일 전부터 예약 가능하며, 기본값은 **21일(3주)** 이다. 기본값은 PayPal 카드 가승인 유효기간(29일) 대비 8일의 여유를 확보해 별도 장기 재승인 없이 안전하게 운영하기 위한 값이다. 최대 30일까지 늘릴 수 있지만, PayPal 이 결제사로 켜져 있는 동안은 21일을 넘길 수 없다(21일 초과이면 PayPal 켜기 `409`, PayPal 사용 중 21일 초과 수정 `400`, 둘 다 `details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`). 이 값과 아래 세 마감은 지점별이 아닌 **전 지점 공통 예약 정책** (`booking_policy` 1행, `ADMIN` 만 `PATCH /admin/booking-policy` 로 수정, 조회는 인증 없는 `GET /public/booking-policy`)이다.
   - **신규 예약 마감:** 기본 **방문 6시간 전** (`bookingCutoffHours: 6`). 고객이 기존 예약을 다른 일시로 변경할 때 새 대상 슬롯에도 동일하게 적용된다.
   - **고객 변경 마감:** 기본 **방문 30분 전** (`modifyCutoffMinutes: 30`).
   - **고객 취소 마감:** 기본 **방문 1분 전** (`cancelCutoffMinutes: 1`).
@@ -177,7 +177,7 @@ flowchart LR
 - **백엔드 기술 스택:** **Fastify (REST + SSE 실시간 푸시) + Zod (`fastify-type-provider-zod` + `@fastify/swagger`) + Drizzle ORM + PostgreSQL 16 + Brevo**, 외부 연동 6종(PayPal·Brevo·Telegram·OAuth·Turnstile·Clock)에 한해 **선택적 Ports & Adapters** 구조 채택
 - **외부 위젯 처리:** Elfsight 완전 퇴출, 자체 예약 플랫폼으로 전면 대체
 - **기존 홈페이지:** Squarespace 유지 (`Home`·`Menu`·`Branches`·`Reservations`), 예약 시 전용 페이지(`booking.wangbijib-restaurant.com`)로 이동
-- **예약 정책:** 지점별 3단계 노출 모드(`booking_mode`: `ONLINE` / `WALK_IN_ONLY` / `HIDDEN`), 요일별 영업시간·브레이크타임(`branch_operating_hours`), 지점별 사전예약 일수(전 인원 공통, 기본 21일·최대 30일, PayPal 사용 중 21일 이하), 신규 예약 6시간 전 마감 / 고객 변경 30분 전 마감 / 고객 취소 1분 전 마감, 방문 마킹 없이 방문 시각 10분 후 ~ D+1(KST) 구간에서만 노쇼 수동 마킹, 한국 공휴일 전역 관리(`public_holidays`, 공공데이터포털 특일정보 자동 동기화) + 공휴일은 전 지점 일요일 영업시간 적용, 그 외 특정 일자 조정(공휴일 예외 포함)은 지점별 `slot_overrides`
+- **예약 정책:** 지점별 3단계 노출 모드(`booking_mode`: `ONLINE` / `WALK_IN_ONLY` / `HIDDEN`), 요일별 영업시간·브레이크타임(`branch_operating_hours`), 전 지점 공통 사전예약 일수(전 인원 공통, 기본 21일·최대 30일, PayPal 사용 중 21일 이하), 신규 예약 6시간 전 마감 / 고객 변경 30분 전 마감 / 고객 취소 1분 전 마감, 방문 마킹 없이 방문 시각 10분 후 ~ D+1(KST) 구간에서만 노쇼 수동 마킹, 한국 공휴일 전역 관리(`public_holidays`, 공공데이터포털 특일정보 자동 동기화) + 공휴일은 전 지점 일요일 영업시간 적용, 그 외 특정 일자 조정(공휴일 예외 포함)은 지점별 `slot_overrides`
 - **레거시 데이터 및 전환:** 전환기 기존 예약은 GAS 어드민에서 끝까지 관리, 초기 1회 이관되는 과거 데이터는 별도 플래그 없이 예약 일자 기준으로 자연스럽게 구분해 보관 후 상시 동기화 없이 종료 (레거시 `pending`·`confirm` → `CONFIRMED`, 레거시 예약금은 모두 방문 시 환불되었으므로 `VOIDED`로 이관해 예약금 승인 통계에서 제외, 드라이런에서 Elfsight `Responses` 대조로 미이관 행 확인)
 - **이메일 운영:** **Brevo**, 발신 `noreply@wangbijib-restaurant.com` / 고객 회신 `wangbijib@gmail.com` 분리
 - **단체 예약금:** 9인 이상 USD 차등 카드 가승인(PayPal 1순위, 인원 증가 구간 상승 시 새 전체 금액 고객 증원 재가승인(교체, 예약당 활성 가승인 1건), 인원 축소 시 예약금 감액·자동 `Void` 없이 원래 가승인 유지, 4단계 취소·노쇼 위약금 — D-3 이전·정상 방문 0% `Void` / D-2 50% `Partial Capture` + `final_capture: true` / D-1·당일·노쇼 100% `Full Capture`, 방문일 +2일 노쇼 미처리 시 정상 방문 판단 자동 `Void` 배치, 본사 PayPal 계정 승인 후 수수료 차감 순수령액 기준 지점 정산, D-2 이후 날짜 변경(연기) 차단)
@@ -202,7 +202,7 @@ flowchart LR
 | 백엔드 아키텍처 | [backend-architecture.md](docs/architecture/backend-architecture.md) | Fastify + Zod + Drizzle ORM 모듈 구조, 선택적 Ports & Adapters, 트랜잭션·에러·배치 설계 |
 | 데이터 모델 | [data-model.md](docs/architecture/data-model.md) | PostgreSQL 테이블 구조(`branch_operating_hours`, `public_holidays`, `booking_mode`, `telegram_logs`, `telegram_channels`, `reservation_reads`), 슬롯 동시성 제어, 9개 지점 시드, 과거 데이터 1회 이관 매핑 |
 | 백엔드 API | [reservation-api.md](docs/api/reservation-api.md) | 고객·관리자 REST API, Fastify SSE 실시간 이벤트, 월·주·일 캘린더·통계 API, PayPal·Brevo Webhook, `telegram_logs`, 에러 코드 |
-| 예약·슬롯 정책 | [reservation-and-slot-policy.md](docs/policies/reservation-and-slot-policy.md) | 5종 예약 상태, 마감 분리(6h/30m/1m), 지점별 사전예약 일수(기본 21일·최대 30일), `branch_operating_hours`·지점별 슬롯 오버라이드·동시성 규칙 |
+| 예약·슬롯 정책 | [reservation-and-slot-policy.md](docs/policies/reservation-and-slot-policy.md) | 5종 예약 상태, 마감 분리(6h/30m/1m, 전 지점 공통), 전 지점 공통 사전예약 일수(기본 21일·최대 30일, PayPal 사용 중 21 이하), `branch_operating_hours`·지점별 슬롯 오버라이드·동시성 규칙 |
 | 결제·예약금 정책 | [payment-and-deposit-policy.md](docs/policies/payment-and-deposit-policy.md) | 9인+ 예약금 공식, 인원 증가 증원 재가승인(교체), 인원 축소 시 원예약금 유지, 4단계 취소·노쇼 위약금, 본사→지점 순수령액 정산, 방문일 +2일 자동 `Void`, D-2 날짜 연기 차단, 10분 TTL, 날짜 연기 시 필요 시 재가승인(29일 홀드 보호), 사후 `Refund` 규칙 |
 | 알림·템플릿 정책 | [notification-and-template-policy.md](docs/policies/notification-and-template-policy.md) | Brevo 트랜잭션 메일, 자동 발송 메일(DB 시드 + 콘솔 수정)·직원 수동 템플릿, 바운스 교정·토큰 회전, `telegram_logs` 기반 자동·수동 알림 |
 | 보안·권한·개인정보 | [security-rbac-and-privacy-policy.md](docs/policies/security-rbac-and-privacy-policy.md) | OAuth `state` 검증, 세션 즉시 무효화, RBAC(`VIEWER` 개인 읽음 제외 읽기 전용), 개인정보 마스킹 |

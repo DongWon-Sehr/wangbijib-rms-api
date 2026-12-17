@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.26  
-**최근작성일:** 2026.12.17 12:00:55
+**버전:** Draft 0.27  
+**최근작성일:** 2026.12.17 13:48:34
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -77,14 +77,16 @@
 
 ## 3. 예약 마감, 사전예약 기간 및 지각/노쇼 정책
 
+- **전 지점 공통 (2026.12.17):** 아래 네 값(신규 예약 마감·고객 변경 마감·고객 취소 마감·최대 사전 예약 일수)은 지점별이 아닌 `booking_policy` 1행으로 전 지점에 똑같이 적용되며 `ADMIN` 만 수정한다. 지점에는 `max_pax` 만 남는다.
+
 ### 3.1 시간 제약 기준
 
 | 정책 항목 | 설정 컬럼 (지점별 기본값) | 기준 값 | 적용 대상 및 상세 규칙 |
 |---|---|---|---|
-| **신규 예약 마감** | `branches.booking_cutoff_hours` | **6시간 전** | 현재 시각(KST) 기준 `NOW() <= reserved_at - INTERVAL '6 hours'`인 슬롯만 신규 예약 가능. 고객이 날짜/시간을 변경할 때 **새로 선택하는 대상 슬롯(`new_reserved_at`)에도 동일 적용** (`NOW() + 6 hours` 이후만 가능, **마감 우회 방지** ) |
-| **고객 변경 마감** | `branches.modify_cutoff_minutes` | **30분 전** | 고객이 기존 예약을 직접 변경(요청사항·인원 증감·일시)할 수 있는 한계는 **기존 `reserved_at` 30분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '30 minutes'`). 예약금 구간 상승 증원은 증원 재가승인(교체 — 새 인원 기준 예약금 전액 가승인 후 기존 가승인 해제)으로 고객 변경 가능, 인원 축소는 원래 가승인을 유지한 채 D-2 이후에도 허용. 단, 예약금(`AUTHORIZED`) 예약의 D-2 이후 **날짜 변경(연기)** 은 아래 우회 차단 규칙 적용 |
-| **고객 취소 마감** | `branches.cancel_cutoff_minutes` | **1분 전** | 고객이 기존 예약을 직접 취소할 수 있는 한계는 **기존 `reserved_at` 1분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '1 minute'`). 예약금(`AUTHORIZED`) 예약 취소 시 KST 달력 일수(`daysUntilVisit = reserved_date_kst - today_kst`) 기준 원래 총 가승인액에 4단계 위약금 정책(D-3 이전 0% `Void` / D-2 50% `Partial Capture` / D-1·당일 100% `Full Capture`) 적용 |
-| **최대 사전 예약 일수** | `branches.max_advance_days` | **21일 (3주)** | 전 인원(1~79인) 통일. KST 오늘 자정 기준 `reserved_date <= today_kst + max_advance_days days` (`CHECK 1..30`, 2026.12.17 상한 26→30. **PayPal 안전 장치:** PayPal 가승인은 예약 시점부터 약 29일 유지되고 재승인하지 않으므로, PayPal 이 결제사로 켜져 있는 동안은 21일 이하만 허용한다 — 지점 수정에서 21 초과는 `400 VALIDATION_ERROR`(`details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`), 21일 초과 지점이 있으면 PayPal 켜기가 `409 CONFLICT`. Stripe 는 방문 3일 전에 가승인하므로 30일까지 가능) |
+| **신규 예약 마감** | `booking_policy.booking_cutoff_hours` | **6시간 전** | 현재 시각(KST) 기준 `NOW() <= reserved_at - INTERVAL '6 hours'`인 슬롯만 신규 예약 가능. 고객이 날짜/시간을 변경할 때 **새로 선택하는 대상 슬롯(`new_reserved_at`)에도 동일 적용** (`NOW() + 6 hours` 이후만 가능, **마감 우회 방지** ) |
+| **고객 변경 마감** | `booking_policy.modify_cutoff_minutes` | **30분 전** | 고객이 기존 예약을 직접 변경(요청사항·인원 증감·일시)할 수 있는 한계는 **기존 `reserved_at` 30분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '30 minutes'`). 예약금 구간 상승 증원은 증원 재가승인(교체 — 새 인원 기준 예약금 전액 가승인 후 기존 가승인 해제)으로 고객 변경 가능, 인원 축소는 원래 가승인을 유지한 채 D-2 이후에도 허용. 단, 예약금(`AUTHORIZED`) 예약의 D-2 이후 **날짜 변경(연기)** 은 아래 우회 차단 규칙 적용 |
+| **고객 취소 마감** | `booking_policy.cancel_cutoff_minutes` | **1분 전** | 고객이 기존 예약을 직접 취소할 수 있는 한계는 **기존 `reserved_at` 1분 전** 까지 (`NOW() <= old_reserved_at - INTERVAL '1 minute'`). 예약금(`AUTHORIZED`) 예약 취소 시 KST 달력 일수(`daysUntilVisit = reserved_date_kst - today_kst`) 기준 원래 총 가승인액에 4단계 위약금 정책(D-3 이전 0% `Void` / D-2 50% `Partial Capture` / D-1·당일 100% `Full Capture`) 적용 |
+| **최대 사전 예약 일수** | `booking_policy.max_advance_days` | **21일 (3주)** | 전 인원(1~79인) 통일. KST 오늘 자정 기준 `reserved_date <= today_kst + max_advance_days days` (`CHECK 1..30`, 2026.12.17 상한 26→30. **PayPal 안전 장치:** PayPal 가승인은 예약 시점부터 약 29일 유지되고 재승인하지 않으므로, PayPal 이 결제사로 켜져 있는 동안은 21일 이하만 허용한다 — 예약 정책 수정에서 21 초과는 `400 VALIDATION_ERROR`(`details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`), 21일 초과이면 PayPal 켜기가 `409 CONFLICT`. Stripe 는 방문 3일 전에 가승인하므로 30일까지 가능. 날짜를 바꾸지 않는 기존 예약의 변경(인원·시간·요청사항)은 기간이 줄어 방문일이 범위 밖이 되어도 허용) |
 | **예약금 예약 위약금 구간 날짜 연기 차단** | 정책 규칙 (`daysUntilVisit <= 2`, KST) | **D-2 00:00 KST 이후** | 예약금(`AUTHORIZED`) 보유 예약이 D-2 이후 위약금 구간에 진입하면 **고객 날짜 변경(연기)을 차단** (`409 MODIFY_RESTRICTED_PENALTY_WINDOW`). 인원 축소는 예약금 감액·자동 `Void` 없이 원래 가승인이 그대로 유지되어 우회가 불가능하므로 D-2 이후에도 변경 마감(30분 전)까지 허용되며, 동일 날짜 내 시간 변경(새 슬롯 6시간 전 충족 시)·요청사항(`notes`) 수정·인원 증가(구간 상승 시 증원 재가승인(교체))도 허용. 날짜 연기는 매장 직접 문의(`wangbijib@gmail.com`) 안내 *(D-3 이전 `daysUntilVisit >= 3`에는 날짜 변경 허용)* |
 | **예약금 예약 날짜 연기 재가승인 기준** | 활성 `reservation_payments.expires_at` | **(새 방문일 + 2일) 04:00 KST <= 활성 홀드 만료** | D-3 이전(`daysUntilVisit >= 3`) 예약금(`AUTHORIZED`) 보유 예약의 날짜 연기는 `(new reserved_date + 2일) 04:00 KST <= expires_at`(매시간 자동 `Void` 배치 여유 4시간 포함 — 노쇼 처리 D+0~D+1와 D+2 자동 `Void`가 만료 전에 끝남)이면 그대로 반영하고, 초과하면 고객 변경은 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 재가승인(교체) 후 반영(인원 축소 시 감액 없음), 관리자 변경은 `409 REAUTHORIZATION_REQUIRED`. 새 가승인은 29일 만료 기간을 새로 시작한다 |
 | **지각 / 노쇼 기준** | 운영 약관 기준 | **10분 지각** | 예약 시각으로부터 **10분 이상 미도착** 시 매장 현장 판단으로 `NO_SHOW` 마킹(및 예약금 원래 총 가승인액 100% `Full Capture`) 가능. 마킹 가능 구간은 **방문 시각 +10분 ~ 방문일 D+1 23:59 KST** 로 서버가 강제하며(`409 NO_SHOW_WINDOW_INVALID`), D+2 `00:00 KST` 이후 매시간 실행되는 자동 `Void` 배치와 겹치지 않는다 |
@@ -202,7 +204,7 @@ SELECT pg_advisory_xact_lock(
 | 항목 | 고객 변경 (`PATCH /public/manage/:token`) | 관리자 수정 (`PATCH /admin/reservations/:id`) |
 |---|---|---|
 | **허용 예약 상태** | `CONFIRMED`만 가능 | `CONFIRMED`·`NO_SHOW`·`CANCELLED` 모두 수정 가능(상태 제한 없음, 결제 대기·`EXPIRED`는 `404`). 상태 복구(`NO_SHOW`·`CANCELLED` → `CONFIRMED`)는 `ADMIN` 전용 `PATCH .../status` |
-| **마감 시간 제약** | 기존 방문 30분 전까지 + 새 일시는 6시간 전 이후 & 지점 `max_advance_days` 이내 *(고객 취소는 기존 방문 1분 전까지)* | **마감 경과 후에도 예외 수정 가능** (현장 대응 목적) |
+| **마감 시간 제약** | 기존 방문 30분 전까지 + 새 일시는 6시간 전 이후 & `max_advance_days` 이내(날짜를 바꿀 때만) *(고객 취소는 기존 방문 1분 전까지)* | **마감 경과 후에도 예외 수정 가능** (현장 대응 목적) |
 | **지점 변경** | 불가. 기본 안내는 "다른 지점으로 변경하려면 기존 예약을 취소한 뒤 새로 예약". 단, 지금 취소하면 위약금이 발생하는 경우(`cancellationPreview.penaltyAmountUsd > 0`)에는 매장 이메일(`wangbijib@gmail.com`) 문의를 안내하고 직원이 지점 이동(5.3.2절, 위약금 없음)으로 처리한다. 예약금 예약의 새 방문일이 활성 가승인 만료 범위를 넘으면 지점 이동도 `409 REAUTHORIZATION_REQUIRED`로 막힌다 | **`PATCH`로는 불가** (`branchId`는 수정 필드가 아님). 전용 지점 이동 API `POST /admin/reservations/:id/transfer`로만 처리 — 원래 예약 취소 + 대상 지점 새 예약 생성(5.3.2절) |
 | **방문 일시 변경** | D-3 이전(`daysUntilVisit >= 3`) 일시 변경 가능. 예약금 `AUTHORIZED` 예약은 `(new reserved_date + 2일) 04:00 KST <= 활성 가승인 expires_at`이면 그대로 변경, 초과하면 `MAX(calcDeposit(newPax), 현재 활성 가승인액)`으로 **재가승인(교체)** 후 반영(`requiresAdditionalDeposit: true`, `reauthorizationReason: "DATE_EXPIRY"`/`"BOTH"`, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 5절). **D-2 이후(`daysUntilVisit <= 2`) 예약금(`AUTHORIZED`) 보유 예약은 날짜 변경(연기)만 차단(`409 MODIFY_RESTRICTED_PENALTY_WINDOW`)**, 동일 날짜 내 시간 변경(6시간 전 충족)은 허용 | 가능. 단, `AUTHORIZED` 보유 건의 새 일시가 `(new reserved_date + 2일) 04:00 KST > 활성 가승인 expires_at`이면 관리자는 카드를 새로 승인받을 수 없으므로 `409 REAUTHORIZATION_REQUIRED`로 거절(고객이 관리 링크에서 직접 변경·재승인하도록 안내) |
 | **인원(`pax`) 변경** | 지점 `max_pax` 및 79인 이내(관리자가 상한을 넘겨 만든 예약은 상한 이하로 줄이는 변경만 가능하며, 인원을 그대로 둔 일시 변경도 `400 MAX_PAX_EXCEEDED`로 거부), 변경 마감(30분 전)까지 허용.<br>- **구간 상승(8인 이하→9인+ 및 9인+→상위 구간):** `/r/:token`에서 **새 인원 기준 예약금 전액(`newDepositAmountUsd = calcDeposit(newPax)`)을 새 PayPal 주문으로 가승인(증원 재가승인(교체))** 하여 고객 증원 가능. 승인 확정 시 기존 가승인은 `PAYPAL_VOID` outbox로 해제(카드사 반영 3~7영업일, 일시적으로 홀드 2건이 보일 수 있음 안내). 승인 전 기존 예약 유지, 이탈·10분 TTL 초과 시 기존 예약·기존 가승인 원형 유지.<br>- **인원 축소(9인+ 구간 내 축소 및 9인+→8인 이하 축소 모두):** **예약금 감액·자동 `Void` 없이 원래 가승인 총액 그대로 유지** 하므로 D-2 이후에도 변경 마감(30분 전)까지 허용 | 지점 `max_pax` 및 79인 이내(`allowOverbooking` 없이 초과 시 `400 MAX_PAX_EXCEEDED`, `allowOverbooking: true` + `reason` 시 허용, 최대 100인). 인원 축소 시 원래 가승인 유지. 예약금 구간 상승 시 고객 관리 링크(`/r/:token`)에서 고객 증원 재가승인(교체) 안내 |

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.38
-**최근작성일:** 2026.12.17 11:50:20
+**버전:** Draft 0.39
+**최근작성일:** 2026.12.17 13:48:34
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -351,7 +351,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 - 각 배치 잡은 고유 64-bit 락 키(`hashtextextended('job:' || jobName, 0)`)로 **트랜잭션 범위** `pg_try_advisory_xact_lock`을 시도한다. 잡 실행 동안 트랜잭션이 커넥션 1개를 점유하므로 락 획득·해제가 항상 같은 세션에서 일어난다(세션 락 `pg_try_advisory_lock` + 별도 `pg_advisory_unlock` 호출은 풀에서 다른 커넥션에 배정되면 해제에 실패해 락이 누수되므로 사용하지 않는다).
 - 배포 전환 중 일시적으로 컨테이너가 2대 떠 있거나 향후 수평 확장되더라도 락을 획득한 **단 하나의 인스턴스만** 잡을 실행하고, 나머지는 즉시 스킵한다.
 - 잡 종료 시 트랜잭션 커밋·롤백과 함께 락이 자동 해제되며, `SIGTERM` Graceful Shutdown 시 진행 중인 잡의 안전한 종료를 대기한다.
-- **종료 순서 (2026.12.16):** `SIGTERM` → `app.close()` 의 `preClose` 훅이 열린 SSE 스트림(5.5절)을 먼저 끝낸다(끝내지 않으면 `close()` 가 영원히 기다려 스케줄러 정지·DB 종료에 닿지 못하고 Docker 가 강제 종료). 이어 `onClose` 의 `scheduler.stop()` 이 실행 중인 잡(즉시 가승인 `holdSavedCardsNow` 포함)이 끝나기를 기다리고, 대기열에서 아직 시작하지 않은 잡은 건너뛴다. 이어 `[시스템] API 서버 종료`(`SERVER_STOPPED`)를 보낸 뒤 DB 풀을 닫고 종료한다. 기동 시에는 `onReady` 에서 `[시스템] API 서버 시작`(`SERVER_STARTED`)을 보낸다(기다리지 않음, 둘 다 환경·버전 표시, `src/modules/system/lifecycle-alert.ts`). compose 의 `stop_grace_period: 30s` 안에 끝나야 한다([infrastructure.md](./infrastructure.md) 4절).
+- **종료 순서 (2026.12.16):** `SIGTERM` → `app.close()` 의 `preClose` 훅이 열린 SSE 스트림(5.5절)을 먼저 끝낸다(끝내지 않으면 `close()` 가 영원히 기다려 스케줄러 정지·DB 종료에 닿지 못하고 Docker 가 강제 종료). 이어 `onClose` 의 `scheduler.stop()` 이 실행 중인 잡(즉시 가승인 `holdSavedCardsNow` 포함)이 끝나기를 기다리고, 대기열에서 아직 시작하지 않은 잡은 건너뛴다. 이어 `[시스템] API 서버 종료`(`SERVER_STOPPED`)를 보낸 뒤 DB 풀을 닫고 종료한다. 기동 시에는 `onReady` 에서 `[시스템] API 서버 시작`(`SERVER_STARTED`)을 보낸다(기다리지 않음, 둘 다 환경·버전 표시, `src/modules/system/lifecycle-alert.ts`). `APP_ENV=local`(개발자 PC)에서는 시작·종료 알림을 보내지 않고 `dev`·`prod` 만 보낸다(2026.12.17). compose 의 `stop_grace_period: 30s` 안에 끝나야 한다([infrastructure.md](./infrastructure.md) 4절).
 - **한 번에 하나씩 실행 (2026.12.14):** 스케줄러는 잡을 대기열에 넣어 순서대로 하나씩 실행한다. 잡마다 락용 커넥션 1개를 잡은 채 실제 작업에 커넥션을 더 쓰기 때문에, 커넥션 풀 크기(10)만큼의 잡이 기동 직후 동시에 시작하면 모든 커넥션이 락에 묶여 서로 영원히 기다린다(잡이 10종이 되면서 실제로 발생). 직렬 실행으로 락용 커넥션은 항상 1개다. 긴 잡이 도는 동안 매분 잡은 그만큼 늦게 시작한다.
 - **실패 경보:** 잡이 예외로 끝나면 알림 채널 `[시스템] 배치 실패`(`telegram_logs.event_type = 'BATCH_JOB_FAILED'`)를 보낸다. 매분 잡의 반복 실패로 인한 폭주를 막기 위해 잡별 1시간에 1회로 제한한다. 사유는 300자까지 싣되, DB 쿼리 실패는 메시지가 SQL 본문이고 실제 원인은 `cause` 에 있으므로 원인을 앞에 둔다.
 

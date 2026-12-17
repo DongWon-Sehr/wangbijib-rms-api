@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.39
-**최근작성일:** 2026.12.17 12:00:55
+**버전:** Draft 0.40
+**최근작성일:** 2026.12.17 13:48:34
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 예약금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -172,7 +172,7 @@ sequenceDiagram
 
 ### 3.6 Stripe 카드 저장 후 방문 3일 전 가승인 (`CARD_SAVED`)
 
-PayPal 가승인은 29일 유지되어 예약 가능 기간(21일)과 방문 다음 날까지의 노쇼 처리 기간을 모두 덮는다. 이를 지키려고 PayPal 이 결제사로 켜져 있는 동안은 지점 `max_advance_days` 를 21일 이하로 제한한다(DB 상한은 30, 2026.12.17): 21 초과 지점이 있으면 PayPal 켜기가 `409 CONFLICT`, PayPal 사용 중 지점을 21 초과로 바꾸면 `400 VALIDATION_ERROR`(둘 다 `details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`). Stripe 가 가승인을 스스로 취소하면(`payment_intent.canceled`) `cancellation_reason` 이 `automatic`(API 버전 2025-03-31.basil 이전)이든 `expired`(그 이후)든 만료(`EXPIRED`)로 처리한다. Stripe 가승인은 카드사 기준으로 며칠만 유지되므로(Visa 약 4일 18시간, 그 외 7일) 같은 방식으로는 방문 전에 만료된다. 그래서 Stripe 결제 건은 가승인 시점을 뒤로 미룬다. PayPal 결제 건에는 이 절이 적용되지 않는다.
+PayPal 가승인은 29일 유지되어 예약 가능 기간(21일)과 방문 다음 날까지의 노쇼 처리 기간을 모두 덮는다. 이를 지키려고 PayPal 이 결제사로 켜져 있는 동안은 전 지점 공통 `booking_policy.max_advance_days` 를 21일 이하로 제한한다(DB 상한은 30, 2026.12.17): 21 초과이면 PayPal 켜기가 `409 CONFLICT`, PayPal 사용 중 21 초과로 바꾸면 `400 VALIDATION_ERROR`(둘 다 `details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`). 기간을 줄이기 전에(예: Stripe 30일 시절) 잡힌 21일 넘게 남은 예약은 PayPal 사용 중 **새 가승인이 필요한 고객 변경** (예약금 구간이 오르는 인원 증가, 8인 → 9인+, 만료 범위를 넘는 날짜 연기, 거절된 저장 카드 재결제)을 `409 DEPOSIT_CHANGE_CONTACT_STORE` 로 거절하고 이메일로 매장 문의를 안내한다(새 PayPal 가승인이 방문 전에 만료될 수 있음). 새 가승인이 필요 없는 변경과 날짜를 바꾸지 않는 변경은 그대로 허용한다. Stripe 가 가승인을 스스로 취소하면(`payment_intent.canceled`) `cancellation_reason` 이 `automatic`(API 버전 2025-03-31.basil 이전)이든 `expired`(그 이후)든 만료(`EXPIRED`)로 처리한다. Stripe 가승인은 카드사 기준으로 며칠만 유지되므로(Visa 약 4일 18시간, 그 외 7일) 같은 방식으로는 방문 전에 만료된다. 그래서 Stripe 결제 건은 가승인 시점을 뒤로 미룬다. PayPal 결제 건에는 이 절이 적용되지 않는다.
 
 - **가승인 시작 시각:** 방문일 3일 전 12:00 KST(`savedCardHoldAt`). 이 시각에 건 가승인은 자동 해제 시각(방문일 +2일 00:00 KST, 4.5절)까지 4일 12시간이라 가장 짧은 유효기간 안에 들어온다.
 - **예약 시점이 그 시각 이후:** 기존과 같이 예약 때 바로 가승인한다(PaymentIntent 수동 승인).
@@ -317,7 +317,7 @@ PayPal 가승인의 승인 보장(honor period)은 승인 후 3일뿐이므로, 
 
 PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **29일** 간 유지되며, 29일이 경과하면 PayPal 측에서 자동 만료(`EXPIRED`)되어 이후 `Capture`가 불가능하다. 예약의 **유효 만료일은 단일 활성 `AUTHORIZED` 건의 `expires_at`** (API `depositExpiresAt`)이며, 증원 재가승인(교체)이 확정되면 새 건 기준으로 29일이 다시 시작된다.
 
-1. **사전 예방 (생성):** PayPal 사용 중에는 전 지점 `max_advance_days` 를 21일(3주) 이하로 제한하여(기본 21, DB 상한 30 — 3.6절) 방문일 종료 후 노쇼 정산(`Capture`)까지 최소 **8일의 여유** 를 구조적으로 보장한다.
+1. **사전 예방 (생성):** PayPal 사용 중에는 전 지점 공통 `max_advance_days` 를 21일(3주) 이하로 제한하여(기본 21, DB 상한 30 — 3.6절) 방문일 종료 후 노쇼 정산(`Capture`)까지 최소 **8일의 여유** 를 구조적으로 보장한다.
 2. **사전 예방 (변경) — 필요 시에만 재가승인:** 예약금(`AUTHORIZED`) 보유 예약의 날짜·시간을 변경할 때(고객 변경은 D-3 이전 `daysUntilVisit >= 3`에만 허용, D-2 이후 날짜 연기는 `409 MODIFY_RESTRICTED_PENALTY_WINDOW`로 차단) 아래와 같이 판정한다.
    - **`new reserved_date + 2일 <= active_payment.expires_at`** (노쇼 처리 구간 D+0~D+1와 `D+2` 자동 `Void`가 만료 전에 끝남): 결제 절차 없이 일시만 변경한다. 비교는 KST 기준 `(new reserved_date + 2일) 04:00 KST`(매시간 실행되는 자동 `Void` 배치의 여유 시각)를 `expires_at`과 비교한다.
    - **재가승인 금액:** `MAX(calcDeposit(newPax), 현재 활성 가승인액)`. 인원 축소 시 감액하지 않는 원칙을 유지하며, 8인 이하로 축소하면서 연기하는 경우에도 현재 가승인액으로 재가승인한다.

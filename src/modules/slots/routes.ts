@@ -5,6 +5,7 @@ import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
 import { findVisibleBranchBySlug } from '../branches/repo.js';
 import { assertAvailabilityPreconditions, evaluateAvailability } from './policy.js';
 import { loadBranchAvailabilityData } from './repo.js';
@@ -77,10 +78,11 @@ export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = 
       opts.rateLimiter.enforce(RATE_LIMITS.availabilitySession, token!, reply);
 
       if (!opts.db) throw new Error('Database not configured');
-      const branch = await findVisibleBranchBySlug(opts.db, req.params.slug);
-      if (!branch) {
+      const found = await findVisibleBranchBySlug(opts.db, req.params.slug);
+      if (!found) {
         throw new NotFoundError('Branch not found.');
       }
+      const branch = { ...found, ...(await getBookingPolicy(opts.db)) };
 
       assertAvailabilityPreconditions({
         now,

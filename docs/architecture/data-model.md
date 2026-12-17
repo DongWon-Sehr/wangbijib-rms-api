@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.59
-**최근작성일:** 2026.12.17 12:00:55
+**버전:** Draft 0.60
+**최근작성일:** 2026.12.17 13:48:34
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -69,10 +69,6 @@ erDiagram
 | `is_new` | `BOOLEAN` | `NOT NULL DEFAULT false` | 신규 오픈 배지(`✨ Newly Opened`) 표시 여부 |
 | `display_order` | `SMALLINT` | `NOT NULL DEFAULT 0` | 예약 화면 지점 목록 노출 순서 (오름차순, 같으면 `slug` 순). 콘솔 지점 목록의 순서 편집(`PUT /admin/branches/order`, `ADMIN`)이 전 지점을 1부터 다시 매기고, 신규 지점은 기존 최댓값 + 1(맨 뒤). 예약 사이트는 `ONLINE` 지점 뒤에 `WALK_IN_ONLY` 지점을 표시하고(각 묶음 안에서 이 순서), `HIDDEN` 지점은 표시하지 않는다 |
 | `max_pax` | `SMALLINT` | `NOT NULL DEFAULT 20 CHECK (max_pax >= 0 AND max_pax <= 79)` | 지점별 1팀 최대 예약 인원 (워크인 전용·비활성 지점은 `0`) |
-| `booking_cutoff_hours` | `INTEGER` | `NOT NULL DEFAULT 6 CHECK (booking_cutoff_hours >= 0)` | **신규 예약 마감 기준** (방문 시각 N시간 전, 기본 6시간 전) |
-| `modify_cutoff_minutes` | `INTEGER` | `NOT NULL DEFAULT 30 CHECK (modify_cutoff_minutes >= 0)` | **고객 변경 마감 기준** (기존 방문 시각 N분 전, 기본 30분 전) |
-| `cancel_cutoff_minutes` | `INTEGER` | `NOT NULL DEFAULT 1 CHECK (cancel_cutoff_minutes >= 0)` | **고객 취소 마감 기준** (기존 방문 시각 N분 전, 기본 1분 전) |
-| `max_advance_days` | `INTEGER` | `NOT NULL DEFAULT 21 CHECK (max_advance_days >= 1 AND max_advance_days <= 30)` | 최대 사전 예약 가능 일수 (전 인원 1~79인 통일, KST 오늘 기준 기본 21일=3주 — PayPal 29일 만료 대비 8일 여유 확보). 상한 30(마이그레이션 `0027`, 2026.12.17). PayPal 이 결제사로 켜져 있는 동안은 앱이 21일 이하로 제한한다(`PAYPAL_MAX_ADVANCE_DAYS`) |
 | `telegram_chat_id` | `TEXT` | `NULL` | 지점 직원용 텔레그램 채널/그룹 Chat ID — **지점 채널의 유일한 Source of Truth** (환경변수 미사용). 초기값은 시드 파일(`seed/telegram-channels.local.json`의 `branches.<slug>`)에서 DB 값이 `NULL`일 때만 채우고(6장), 이후 변경은 `ADMIN`이 콘솔에서 수행하며 조회·수정 모두 `ADMIN` 전용. 예약 이벤트 발생 시 본사 예약 채널(`telegram_channels.code = 'HQ'`)과 함께 2곳 동시 발송, 미설정 시 예약 채널만 발송 (채널 구분: [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
 | `booking_mode` | `TEXT` | `NOT NULL DEFAULT 'ONLINE' CHECK (booking_mode IN ('ONLINE', 'WALK_IN_ONLY', 'HIDDEN'))` | 지점 예약 운영 모드 (`ONLINE`: 온라인 예약 활성, `WALK_IN_ONLY`: 목록 노출·워크인 전용, `HIDDEN`: 예약 화면 미노출) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
@@ -315,6 +311,19 @@ erDiagram
 > - 승인 완료(`CAPTURED`) 건의 사후 수동 환불(`100%` 전액 또는 `50%` 부분 환불) 시 실제 환불액을 `refunded_amount`에 기록하고 상태를 `REFUNDED` 또는 `PARTIALLY_REFUNDED`로 전환하며, `/analytics` 순승인액 집계에서 `COALESCE(refunded_amount, 0)`를 차감해 전액·부분 환불을 모두 정확히 반영한다.
 
 ---
+
+#### `booking_policy` (전 지점 공통 예약 정책, 2026.12.17)
+
+예약 마감·사전 예약 일수는 지점별이 아니라 전 지점 공통 1행이다. 마이그레이션 `0028_booking_policy` 가 테이블을 만들고, 기존 지점 값 중 가장 엄격한 값(마감은 최댓값, 사전 예약 일수는 최솟값, 지점이 없으면 기본값)으로 1행을 넣은 뒤 `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)과 그 `CHECK` 를 삭제한다. `ADMIN` 만 `PATCH /admin/booking-policy` 로 수정한다.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| `id` | `BOOLEAN` | `PRIMARY KEY DEFAULT true`, `CHECK (id)` | 1행 고정 |
+| `booking_cutoff_hours` | `INTEGER` | `NOT NULL DEFAULT 6 CHECK (0..720)` | **신규 예약 마감 기준** (방문 시각 N시간 전, 기본 6시간 전) |
+| `modify_cutoff_minutes` | `INTEGER` | `NOT NULL DEFAULT 30 CHECK (0..43200)` | **고객 변경 마감 기준** (기존 방문 시각 N분 전, 기본 30분 전) |
+| `cancel_cutoff_minutes` | `INTEGER` | `NOT NULL DEFAULT 1 CHECK (0..43200)` | **고객 취소 마감 기준** (기존 방문 시각 N분 전, 기본 1분 전) |
+| `max_advance_days` | `INTEGER` | `NOT NULL DEFAULT 21 CHECK (1..30)` | 최대 사전 예약 가능 일수 (전 인원 1~79인 통일, KST 오늘 기준 기본 21일=3주 — PayPal 29일 만료 대비 8일 여유). PayPal 이 결제사로 켜져 있는 동안은 앱이 21일 이하로 제한한다(`PAYPAL_MAX_ADVANCE_DAYS`) |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 마지막 수정 시각 |
 
 #### `site_settings` (예약 사이트 표시 옵션, 2026.12.14)
 
@@ -737,7 +746,7 @@ WHERE branch_id = $1
 | 70 ~ 79명 | `$700.00` | 최대 온라인 단체 인원 |
 | 80명 이상 | 온라인 예약 불가 | 고객 경로는 `MIN(79, max_pax)` 초과 차단. 관리자 생성·수정·지점 이동(`allowOverbooking` + 사유)만 최대 100인 허용(DB `CHECK (pax BETWEEN 1 AND 100)`), 예약금 미적용 |
 
-> PayPal Authorization 홀드는 각 결제 건의 `authorized_at`으로부터 최대 29일간 유효(`expires_at`)하며, 예약의 예약금 만료일은 단일 활성 건의 `expires_at`으로 관리한다(증원 재가승인 시 새 건 기준으로 29일 재시작). 전 인원(1~79인)의 최대 사전 예약 기간 `max_advance_days` 는 지점별(기본 21일, 상한 30일)이지만 PayPal 이 결제사로 켜져 있는 동안은 21일(3주) 이하로 제한하므로 최초 예약은 방문 종료 후 노쇼 정산(`Capture`)까지 최소 8일의 여유가 보장된다. 예약금 예약의 날짜 연기로 새 방문일 + 2일이 활성 `expires_at`을 넘으면 증원과 같은 재가승인(교체) 흐름으로 새 가승인을 받아 29일을 재시작한다(관리자 변경은 `409 REAUTHORIZATION_REQUIRED`).
+> PayPal Authorization 홀드는 각 결제 건의 `authorized_at`으로부터 최대 29일간 유효(`expires_at`)하며, 예약의 예약금 만료일은 단일 활성 건의 `expires_at`으로 관리한다(증원 재가승인 시 새 건 기준으로 29일 재시작). 전 인원(1~79인)의 최대 사전 예약 기간 `max_advance_days` 는 전 지점 공통(`booking_policy`, 기본 21일, 상한 30일)이지만 PayPal 이 결제사로 켜져 있는 동안은 21일(3주) 이하로 제한하므로 최초 예약은 방문 종료 후 노쇼 정산(`Capture`)까지 최소 8일의 여유가 보장된다. 예약금 예약의 날짜 연기로 새 방문일 + 2일이 활성 `expires_at`을 넘으면 증원과 같은 재가승인(교체) 흐름으로 새 가승인을 받아 29일을 재시작한다(관리자 변경은 `409 REAUTHORIZATION_REQUIRED`).
 >
 > **인원 증감 및 4단계 취소·노쇼 위약금 저장 규칙 (`Asia/Seoul` KST 달력 일수 기준):**
 > - **인원 증가로 예약금 구간 상승 (8인 이하→9인+ 및 9인+→상위 구간):** 새 전체 예약금액(`calcDeposit(newPax)`, 차액 아님)으로 `payment_kind = 'INCREMENTAL'` 증원 재가승인(교체)을 받아 직접 증원할 수 있으며, 승인 확정 시 같은 트랜잭션에서 `reservations.deposit_amount`를 새 건 금액으로 갱신하고 기존 가승인은 `PAYPAL_VOID` outbox로 해제한다(결제 이탈·10분 TTL 만료·가승인 실패 시 기존 확정 예약·기존 가승인 원형 유지).
@@ -759,7 +768,7 @@ WHERE branch_id = $1
 
 | 순서 | 원본 시트 | 대상 테이블 | 주요 컬럼 매핑 및 변환 규칙 | 제외 컬럼 |
 |---:|---|---|---|---|
-| 1 | `branch` | `branches`, `branch_operating_hours` | `id`→`id`, `branch_name_en`·`branch_name_ko`→`name_i18n`, `address`, `google_map_link`, `enabled=true`→`booking_mode='ONLINE'`(명동본점은 `'WALK_IN_ONLY'`). `slug`·`display_order`·`is_new`·`max_pax`·`promo_text_i18n`·`booking_cutoff_hours(6)`·`modify_cutoff_minutes(30)`·`cancel_cutoff_minutes(1)` 및 지점당 7행 `branch_operating_hours`는 6장 시드 규칙 병합 | `calendar_id` |
+| 1 | `branch` | `branches`, `branch_operating_hours` | `id`→`id`, `branch_name_en`·`branch_name_ko`→`name_i18n`, `address`, `google_map_link`, `enabled=true`→`booking_mode='ONLINE'`(명동본점은 `'WALK_IN_ONLY'`). `slug`·`display_order`·`is_new`·`max_pax`·`promo_text_i18n` 및 지점당 7행 `branch_operating_hours`는 6장 시드 규칙 병합 | `calendar_id` |
 | 2~4 | `slot_master`, `slot_default`, `slot_override` | *(이관 제외)* | 레거시 슬롯은 30분 단위·슬롯당 다팀 정원 기준이라 신규 **10분 단위·기본 1팀** 체계와 의미가 다르므로 이관하지 않는다. 지점별 `slot_defaults`는 6장 시드(영업시간 기준 10분 간격, `capacity = 1`)로 생성하고, 컷오버 이후 날짜의 정원 조정·날짜 지정 오버라이드는 오픈 전 콘솔에서 새로 설정한다. (레거시 예약의 `slot_time`은 대부분 `:00`/`:30`이라 10분 단위 CHECK 제약을 충족하며, 예외 시각은 8.4절 보정 규칙으로 정시로 맞춘다) | 전체 |
 | 5 | `user` | `admin_users` | `id`→`id`, `LOWER(user_email)`→`email`, `user_name`→`name`, `UPPER(role)`→`role`, `enabled=true`→`approval_status='APPROVED'` / `enabled=false`→`'DISABLED'` | - |
 | 6 | `user_branch_permission` | `user_branch_permissions` | `enabled=true` 행만 `(user_id, branch_id)`로 이관 (삭제된 `user_id`/`branch_id` 고아 행은 로그 기록 후 스킵) | `id`, `enabled` |

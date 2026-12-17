@@ -47,6 +47,7 @@ import {
   runDepositOutbox,
 } from './deposit-actions.js';
 import { expirePendingPaymentsJob } from './jobs.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
 
 // 409 for a new request against a deposit that is already settled (payment-and-deposit-policy.md 6.2).
 function assertDepositNotSettled(depositStatus: string, alreadyProcessed: string[]): void {
@@ -493,16 +494,17 @@ export async function authorizeAdditionalPublicReservation(
     notes?: string | null;
   };
   const b = row.branch;
+  const policy = await getBookingPolicy(deps.db);
   const nextDate = changes.reservedDate ?? r.reservedDate;
   const nextSlotSec = changes.slotTime ? `${changes.slotTime}:00` : r.slotTime;
   const nextPax = changes.pax ?? r.pax;
 
   let updated: typeof reservations.$inferSelect;
   try {
-    if (now.getTime() > r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000) {
+    if (now.getTime() > r.reservedAt.getTime() - policy.modifyCutoffMinutes * 60_000) {
       throw new ConflictError(
         'CUTOFF_EXCEEDED',
-        `Modifications must be made at least ${b.modifyCutoffMinutes} minutes before the visit time.`,
+        `Modifications must be made at least ${policy.modifyCutoffMinutes} minutes before the visit time.`,
       );
     }
     updated = await deps.db.transaction(async (tx) => {
@@ -517,7 +519,7 @@ export async function authorizeAdditionalPublicReservation(
           branchSlug: b.slug,
           reservedDate: nextDate,
           slotTime: nextSlotSec,
-          bookingCutoffHours: b.bookingCutoffHours,
+          bookingCutoffHours: policy.bookingCutoffHours,
           ...slotData,
         });
       }

@@ -10,6 +10,7 @@ import {
 } from '../../infra/db/schema/index.js';
 import { ConflictError } from '../../infra/http/errors.js';
 import { customerEmailLockKey, customerPhoneLockKey } from '../../infra/lock/advisory-lock.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
 
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -19,7 +20,8 @@ export async function findVisibleBranchInTx(tx: Tx, slug: string) {
     .from(branches)
     .where(and(eq(branches.slug, slug), ne(branches.bookingMode, 'HIDDEN')))
     .limit(1);
-  return branch ?? null;
+  // Booking rules are shared by every branch (booking_policy).
+  return branch ? { ...branch, ...(await getBookingPolicy(tx)) } : null;
 }
 
 // Upcoming active = CONFIRMED with a future visit, or a PENDING_PAYMENT hold not yet expired.

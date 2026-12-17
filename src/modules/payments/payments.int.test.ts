@@ -18,6 +18,7 @@ import {
   activityLogs,
   adminUsers,
   branchOperatingHours,
+  bookingPolicy,
   branches,
   outboxJobs,
   reservationPayments,
@@ -64,9 +65,9 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
         nameI18n: { en: 'Myeongdong Central', ko: '왕비집 명동 중앙점' },
         address: 'Seoul',
         maxPax: 30,
-        bookingCutoffHours: 1,
       })
       .returning();
+    await db.update(bookingPolicy).set({ bookingCutoffHours: 1 });
     branchId = b!.id;
 
     for (let dow = 0; dow <= 6; dow++) {

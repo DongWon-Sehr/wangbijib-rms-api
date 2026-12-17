@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.102
-**최근작성일:** 2026.12.17 11:50:20
+**버전:** Draft 0.103
+**최근작성일:** 2026.12.17 13:48:34
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -229,6 +229,7 @@
 - [x] 텔레그램 채널 설정 API(`ADMIN`)
 - [x] 예약 사이트 지점 노출 순서 저장 `PUT /admin/branches/order`(v0.25.0, `ADMIN`, 2026.12.17): 전 지점 ID 를 새 순서대로 받아 한 트랜잭션에서 `displayOrder` 1부터 다시 매김, 감사 로그 `BRANCH_REORDER`, 누락·중복·없는 ID `400 BRANCH_LIST_MISMATCH`. `POST`·`PATCH /admin/branches` 의 `displayOrder` 제거, 신규 지점은 맨 뒤 (`admin-ops-users-analytics.int.test.ts`, 권한 매트릭스)
 - [x] 최대 사전 예약 일수 상한 30 + PayPal 21일 안전 장치 + Stripe 만료 사유(v0.26.0, 2026.12.17, 마이그레이션 `0027_branches_max_advance_days_30`): `chk_branches_max_advance_days` 1..30·Zod `max(30)`. `PAYPAL_MAX_ADVANCE_DAYS = 21`(`payments/providers.ts`) — 21일 초과 지점이 있으면 PayPal 켜기 `409 CONFLICT`(`details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`, `details.branches` = `{ id, slug, nameKo, maxAdvanceDays }`), PayPal 사용 중 `PATCH /admin/branches/:id` 21 초과는 `400 VALIDATION_ERROR`(같은 `reason`, PayPal 설정 행 `FOR SHARE` 로 켜기와 직렬화). Stripe `payment_intent.canceled`·`getAuthorization` 은 `automatic`·`expired` 둘 다 `EXPIRED` (`payment-providers.int.test.ts`, `stripe.adapter.unit.test.ts`)
+- [x] 예약 정책 전 지점 공통화 + PayPal 21일 밖 새 가승인 차단 + 로컬 서버 시작·종료 알림 끔(v0.26.0, 2026.12.17, 마이그레이션 `0028_booking_policy`): `booking_policy` 1행(`id boolean` PK `CHECK (id)`, 네 값 `CHECK` 0..720 / 0..43200 / 0..43200 / 1..30)을 기존 지점 값 중 가장 엄격한 값으로 채우고 `branches` 의 네 열 삭제. `admin-ops/booking-policy.ts` `getBookingPolicy`·`updateBookingPolicy`(PayPal 행 `FOR SHARE` → 정책 행 `FOR UPDATE`, PayPal 켜짐 + 21 초과 `400`, 바뀐 필드만 `BOOKING_POLICY_UPDATE`, 전 지점 `SLOT_CHANGED`). `GET /public/booking-policy`, `PATCH /admin/booking-policy`(`ADMIN`). PayPal 켜기 검사는 정책 값으로(`409`, `details.branches` 삭제). 슬롯·예약 생성·관리 페이지(조회·변경·취소)·추가 가승인 확정은 정책 값을 지점에 합쳐 사용. 고객 변경: 날짜를 안 바꾸면 사전 예약 일수 범위를 기존 방문일까지 넓혀 허용, PayPal 켜짐 + (새) 방문일 21일 초과 + 새 가승인 필요 → `409 DEPOSIT_CHANGE_CONTACT_STORE`. `registerLifecycleAlerts` 는 `APP_ENV=local` 이면 등록하지 않음 (`payment-providers.int.test.ts`, `manage-deposit.int.test.ts`, `admin-access-matrix.int.test.ts`, `lifecycle-alert.unit.test.ts`)
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 

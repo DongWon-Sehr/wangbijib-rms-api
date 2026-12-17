@@ -8657,6 +8657,154 @@
         }
       }
     },
+    "/api/v1/public/booking-policy": {
+      "get": {
+        "summary": "Booking rules shared by every branch (cutoffs and booking window)",
+        "tags": [
+          "public"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bookingCutoffHours": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 720
+                        },
+                        "modifyCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "cancelCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "maxAdvanceDays": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 30
+                        }
+                      },
+                      "required": [
+                        "bookingCutoffHours",
+                        "modifyCutoffMinutes",
+                        "cancelCutoffMinutes",
+                        "maxAdvanceDays"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/booking-policy": {
+      "patch": {
+        "summary": "Update the booking rules shared by every branch; at most 21 days while PayPal is on (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bookingCutoffHours": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 720
+                  },
+                  "modifyCutoffMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 43200
+                  },
+                  "cancelCutoffMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 43200
+                  },
+                  "maxAdvanceDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bookingCutoffHours": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 720
+                        },
+                        "modifyCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "cancelCutoffMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 43200
+                        },
+                        "maxAdvanceDays": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 30
+                        }
+                      },
+                      "required": [
+                        "bookingCutoffHours",
+                        "modifyCutoffMinutes",
+                        "cancelCutoffMinutes",
+                        "maxAdvanceDays"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/branches/{id}": {
       "patch": {
         "summary": "Update branch settings/policies (MANAGER+, telegramChatId ADMIN only)",
@@ -8781,26 +8929,6 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 79
-                  },
-                  "bookingCutoffHours": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 720
-                  },
-                  "modifyCutoffMinutes": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 43200
-                  },
-                  "cancelCutoffMinutes": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 43200
-                  },
-                  "maxAdvanceDays": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 30
                   },
                   "bookingMode": {
                     "type": "string",

@@ -15,7 +15,7 @@ import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
-import { activityLogs, adminUsers, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults, telegramChannels, telegramLogs, userBranchPermissions } from '../../infra/db/schema/index.js';
+import { activityLogs, adminUsers, bookingPolicy, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults, telegramChannels, telegramLogs, userBranchPermissions } from '../../infra/db/schema/index.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { createAdminSession } from '../auth/session.js';
@@ -35,6 +35,7 @@ describe('payment providers: console switch with connection check, guest choice,
   let clock: FixedClockAdapter;
   let adminCookie: string;
   let viewerCookie: string;
+  let managerCookie: string;
   let appSecret: string;
   let manageSecret: string;
   let branchId: string;
@@ -49,8 +50,9 @@ describe('payment providers: console switch with connection check, guest choice,
     await runMigrations(db);
     const [b] = await db
       .insert(branches)
-      .values({ slug: 'myeongdong-central', nameI18n: { en: 'Myeongdong Central', ko: '명동' }, address: 'Seoul', maxPax: 30, bookingCutoffHours: 1 })
+      .values({ slug: 'myeongdong-central', nameI18n: { en: 'Myeongdong Central', ko: '명동' }, address: 'Seoul', maxPax: 30 })
       .returning();
+    await db.update(bookingPolicy).set({ bookingCutoffHours: 1 });
     for (let dow = 0; dow <= 6; dow++) {
       await db.insert(branchOperatingHours).values({ branchId: b!.id, dayOfWeek: dow, isClosed: false, openTime: '11:30:00', closeTime: '22:00:00' });
     }
@@ -78,7 +80,7 @@ describe('payment providers: console switch with connection check, guest choice,
       },
       logger: false,
     });
-    const session = async (email: string, role: 'ADMIN' | 'VIEWER') => {
+    const session = async (email: string, role: 'ADMIN' | 'MANAGER' | 'VIEWER') => {
       const [u] = await db.insert(adminUsers).values({ email, name: role, role, approvalStatus: 'APPROVED' }).returning();
       await db.insert(userBranchPermissions).values({ userId: u!.id, branchId: b!.id });
       const { rawToken } = await createAdminSession(db, { userId: u!.id, ip: '127.0.0.1', userAgent: 'vitest', now: clock.now() });
@@ -86,6 +88,7 @@ describe('payment providers: console switch with connection check, guest choice,
     };
     adminCookie = await session('admin@wangbijib.com', 'ADMIN');
     viewerCookie = await session('viewer@wangbijib.com', 'VIEWER');
+    managerCookie = await session('manager@wangbijib.com', 'MANAGER');
   }, 60_000);
 
   afterAll(async () => {
@@ -408,33 +411,47 @@ describe('payment providers: console switch with connection check, guest choice,
     void branchId;
   });
 
-  it('booking window: 30 days is the cap; PayPal cannot be switched on while a branch is over 21 days, nor a branch raised over 21 while PayPal is on', async () => {
-    const patchBranch = (maxAdvanceDays: number) =>
-      app.inject({ method: 'PATCH', url: `/api/v1/admin/branches/${branchId}`, headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN }, payload: { maxAdvanceDays } });
+  it('booking policy (all branches): 30 days is the cap; PayPal cannot be switched on while it is over 21 days, nor raised over 21 while PayPal is on', async () => {
+    const patchPolicy = (payload: Record<string, unknown>, cookie = adminCookie) =>
+      app.inject({ method: 'PATCH', url: '/api/v1/admin/booking-policy', headers: { cookie, origin: CONSOLE_ORIGIN }, payload });
+    const readPolicy = async () => (await app.inject({ method: 'GET', url: '/api/v1/public/booking-policy' })).json().data;
+    const policyLogs = () => db.select().from(activityLogs).where(eq(activityLogs.action, 'BOOKING_POLICY_UPDATE'));
+    expect(await readPolicy()).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 21 });
+    expect((await patchPolicy({ maxAdvanceDays: 14 }, managerCookie)).statusCode).toBe(403);
+
     expect((await setEnabled('stripe', true)).statusCode).toBe(200);
-    expect((await patchBranch(31)).statusCode).toBe(400);
+    expect((await patchPolicy({ maxAdvanceDays: 31 })).statusCode).toBe(400);
     // Stripe re-holds the card, so the full 30 days is fine while it is the provider.
-    const ok30 = await patchBranch(30);
+    const ok30 = await patchPolicy({ maxAdvanceDays: 30 });
     expect(ok30.statusCode, ok30.body).toBe(200);
-    expect(ok30.json().data.maxAdvanceDays).toBe(30);
+    expect(ok30.json().data).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 30 });
+    const [log] = await policyLogs();
+    expect(log).toMatchObject({ targetType: 'BOOKING_POLICY', changesJson: { maxAdvanceDays: { before: 21, after: 30 } } });
+    // The public branch list still carries the shared values; an old client's per-branch field is ignored.
+    const listed = (await app.inject({ method: 'GET', url: '/api/v1/public/branches' })).json().data[0];
+    expect(listed).toMatchObject({ maxAdvanceDays: 30, bookingCutoffHours: 1 });
+    const oldClient = await app.inject({ method: 'PATCH', url: `/api/v1/admin/branches/${branchId}`, headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN }, payload: { maxAdvanceDays: 7 } });
+    expect(oldClient.statusCode).toBe(200);
+    expect(oldClient.json().data).not.toHaveProperty('maxAdvanceDays');
+    expect((await readPolicy()).maxAdvanceDays).toBe(30);
 
     const blocked = await setEnabled('paypal', true);
     expect(blocked.statusCode).toBe(409);
-    expect(blocked.json().error).toMatchObject({
-      code: 'CONFLICT',
-      details: { reason: 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED', branches: [{ id: branchId, slug: 'myeongdong-central', nameKo: '명동', maxAdvanceDays: 30 }] },
-    });
+    expect(blocked.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED', maxAdvanceDays: 21 } });
     expect(await publicProviders()).toEqual(['stripe']);
 
-    expect((await patchBranch(21)).statusCode).toBe(200);
+    expect((await patchPolicy({ maxAdvanceDays: 21 })).statusCode).toBe(200);
     expect((await setEnabled('paypal', true)).statusCode).toBe(200);
-    const raised = await patchBranch(22);
+    const raised = await patchPolicy({ maxAdvanceDays: 22 });
     expect(raised.statusCode).toBe(400);
     expect(raised.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED', maxAdvanceDays: 21 } });
-    const [b] = await db.select().from(branches).where(eq(branches.id, branchId));
-    expect(b!.maxAdvanceDays).toBe(21);
-    expect((await patchBranch(14)).statusCode).toBe(200);
-    expect((await patchBranch(21)).statusCode).toBe(200);
+    expect((await readPolicy()).maxAdvanceDays).toBe(21);
+    // Other fields stay editable while PayPal is on; a patch that changes nothing writes no log.
+    expect((await patchPolicy({ modifyCutoffMinutes: 60 })).json().data.modifyCutoffMinutes).toBe(60);
+    const before = (await policyLogs()).length;
+    expect((await patchPolicy({ maxAdvanceDays: 21, modifyCutoffMinutes: 60 })).statusCode).toBe(200);
+    expect(await policyLogs()).toHaveLength(before);
+    expect((await patchPolicy({ modifyCutoffMinutes: 30 })).statusCode).toBe(200);
   });
 });
 

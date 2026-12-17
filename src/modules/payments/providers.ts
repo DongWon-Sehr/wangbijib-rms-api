@@ -1,6 +1,6 @@
-import { and, asc, eq, gt, ne } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
-import { branches, CHECKOUT_PROVIDERS, paymentProviderSettings, type CheckoutProvider } from '../../infra/db/schema/index.js';
+import { bookingPolicy, CHECKOUT_PROVIDERS, paymentProviderSettings, type CheckoutProvider } from '../../infra/db/schema/index.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ConflictError, DomainError, ValidationError } from '../../infra/http/errors.js';
 import { writeActivityLog } from '../audit/activity-log.js';
@@ -81,18 +81,13 @@ export async function setProviderEnabled(
         set: { enabled, updatedAt: now, ...(checkedAt ? { checkedAt } : {}) },
       });
     if (!enabled) return [];
-    // Checked after the upsert locked the PayPal row, so a branch PATCH (which reads that row FOR SHARE) cannot slip past.
+    // Checked after the upsert locked the PayPal row, so a booking-policy PATCH (which reads that row FOR SHARE) cannot slip past.
     if (code === 'paypal') {
-      const tooFar = await tx
-        .select({ id: branches.id, slug: branches.slug, nameI18n: branches.nameI18n, maxAdvanceDays: branches.maxAdvanceDays })
-        .from(branches)
-        .where(gt(branches.maxAdvanceDays, PAYPAL_MAX_ADVANCE_DAYS))
-        .orderBy(asc(branches.displayOrder));
-      if (tooFar.length) {
-        throw new ConflictError('CONFLICT', `PayPal needs every branch's booking window at ${PAYPAL_MAX_ADVANCE_DAYS} days or less.`, {
+      const [policy] = await tx.select({ maxAdvanceDays: bookingPolicy.maxAdvanceDays }).from(bookingPolicy);
+      if (policy && policy.maxAdvanceDays > PAYPAL_MAX_ADVANCE_DAYS) {
+        throw new ConflictError('CONFLICT', `PayPal needs the booking window at ${PAYPAL_MAX_ADVANCE_DAYS} days or less.`, {
           reason: PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED,
           maxAdvanceDays: PAYPAL_MAX_ADVANCE_DAYS,
-          branches: tooFar.map((b) => ({ id: b.id, slug: b.slug, nameKo: b.nameI18n.ko || b.slug, maxAdvanceDays: b.maxAdvanceDays })),
         });
       }
     }

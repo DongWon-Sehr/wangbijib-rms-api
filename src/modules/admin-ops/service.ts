@@ -50,7 +50,6 @@ import {
 import { deriveEmailBounceStatus } from '../notifications/status-helper.js';
 import { addDaysYmd, formatKstDate, getKstDayOfWeek, isValidYmd, kstDateTimeToUtc, toHHMM } from '../slots/policy.js';
 import { loadEffectiveSlots } from '../slots/effective.js';
-import { PAYPAL_MAX_ADVANCE_DAYS, PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED } from '../payments/providers.js';
 import { sanitizeTemplateHtml } from './sanitize-template-html.js';
 
 // 7.1 Branches & Operating Hours
@@ -87,10 +86,6 @@ export async function listAdminBranches(db: Db, principal: AdminPrincipal) {
     isNew: b.isNew,
     displayOrder: b.displayOrder,
     maxPax: b.maxPax,
-    bookingCutoffHours: b.bookingCutoffHours,
-    modifyCutoffMinutes: b.modifyCutoffMinutes,
-    cancelCutoffMinutes: b.cancelCutoffMinutes,
-    maxAdvanceDays: b.maxAdvanceDays,
     bookingMode: b.bookingMode,
     ...(principal.role === 'ADMIN' ? { telegramChatId: b.telegramChatId } : {}),
     operatingHours: (hoursMap.get(b.id) ?? []).map((h) => ({
@@ -131,10 +126,6 @@ export async function updateAdminBranch(
     'promoTextI18n',
     'isNew',
     'maxPax',
-    'bookingCutoffHours',
-    'modifyCutoffMinutes',
-    'cancelCutoffMinutes',
-    'maxAdvanceDays',
     'bookingMode',
     'telegramChatId',
   ] as const;
@@ -143,24 +134,7 @@ export async function updateAdminBranch(
     if (body[k] !== undefined) patch[k] = body[k];
   }
 
-  const updated = await db.transaction(async (tx) => {
-    if (typeof patch.maxAdvanceDays === 'number' && patch.maxAdvanceDays > PAYPAL_MAX_ADVANCE_DAYS) {
-      // FOR SHARE waits for a concurrent PayPal switch-on (which re-checks branches after locking this row).
-      const [paypal] = await tx
-        .select({ enabled: paymentProviderSettings.enabled })
-        .from(paymentProviderSettings)
-        .where(eq(paymentProviderSettings.code, 'paypal'))
-        .for('share');
-      if (paypal?.enabled) {
-        throw new ValidationError(`While PayPal takes deposits, the booking window can be at most ${PAYPAL_MAX_ADVANCE_DAYS} days.`, {
-          reason: PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED,
-          maxAdvanceDays: PAYPAL_MAX_ADVANCE_DAYS,
-        });
-      }
-    }
-    const [row] = await tx.update(branches).set(patch).where(eq(branches.id, branchId)).returning();
-    return row;
-  });
+  const [updated] = await db.update(branches).set(patch).where(eq(branches.id, branchId)).returning();
 
   await writeActivityLog(db, {
     actorType: 'ADMIN',

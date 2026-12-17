@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Db } from '../../infra/db/client.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
 import { listPublicBranches } from './repo.js';
 import { listPublicBranchesResponseSchema } from './schemas.js';
 
@@ -27,6 +28,8 @@ export const publicBranchRoutes: FastifyPluginAsyncZod<PublicBranchRoutesOptions
       opts.rateLimiter.enforce(RATE_LIMITS.publicBranchesIp, req.ip, reply);
       if (!opts.db) throw new Error('Database not configured');
       const rows = await listPublicBranches(opts.db);
+      // Shared by every branch; still sent per branch for booking-site compatibility.
+      const policy = await getBookingPolicy(opts.db);
       return {
         data: rows.map((b) => ({
           id: b.id,
@@ -40,10 +43,7 @@ export const publicBranchRoutes: FastifyPluginAsyncZod<PublicBranchRoutesOptions
           googleMapLink: b.googleMapLink,
           googleMapEmbedUrl: b.googleMapEmbedUrl,
           maxPax: b.maxPax,
-          bookingCutoffHours: b.bookingCutoffHours,
-          modifyCutoffMinutes: b.modifyCutoffMinutes,
-          cancelCutoffMinutes: b.cancelCutoffMinutes,
-          maxAdvanceDays: b.maxAdvanceDays,
+          ...policy,
           promoTextI18n: b.promoTextI18n,
           operatingHours: b.operatingHours.map((h) => ({
             dayOfWeek: h.dayOfWeek,

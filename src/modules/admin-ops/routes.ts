@@ -10,6 +10,7 @@ import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { CARD_PAYMENT_REPORT_URL, isEmbeddable } from './external-report.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
 import { getSiteSettings, setAllLocationsMap } from './site-settings.js';
+import { getBookingPolicy, updateBookingPolicy } from './booking-policy.js';
 
 // Editor HTML (inline styles, pasted mail markup) runs long; 100k chars stays far below the body limit.
 const TEMPLATE_BODY_MAX = 100_000;
@@ -75,6 +76,13 @@ const partialI18nSchema = z.object({
   ja: z.string().max(500).optional(),
   zh: z.string().max(500).optional(),
 });
+// Booking rules shared by every branch (ADMIN only).
+const bookingPolicySchema = z.object({
+  bookingCutoffHours: z.number().int().min(0).max(720),
+  modifyCutoffMinutes: z.number().int().min(0).max(43_200),
+  cancelCutoffMinutes: z.number().int().min(0).max(43_200),
+  maxAdvanceDays: z.number().int().min(1).max(30),
+});
 const branchPatchSchema = z.object({
   nameI18n: z
     .object({
@@ -91,10 +99,6 @@ const branchPatchSchema = z.object({
   promoTextI18n: partialI18nSchema.nullable().optional(),
   isNew: z.boolean().optional(),
   maxPax: z.number().int().min(0).max(79).optional(),
-  bookingCutoffHours: z.number().int().min(0).max(720).optional(),
-  modifyCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
-  cancelCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
-  maxAdvanceDays: z.number().int().min(1).max(30).optional(),
   bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
   telegramChatId: z.string().trim().min(1).max(64).nullable().optional(),
 });
@@ -178,6 +182,36 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     async (req) => {
       const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       return { data: await setAllLocationsMap(opts.db!, principal, req.body.allLocationsMap, opts.clock) };
+    },
+  );
+
+  app.get(
+    '/api/v1/public/booking-policy',
+    {
+      schema: {
+        tags: ['public'],
+        summary: 'Booking rules shared by every branch (cutoffs and booking window)',
+        response: { 200: z.object({ data: bookingPolicySchema }) },
+      },
+    },
+    async () => {
+      if (!opts.db) throw new Error('Database not configured');
+      return { data: await getBookingPolicy(opts.db) };
+    },
+  );
+  app.patch(
+    '/api/v1/admin/booking-policy',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Update the booking rules shared by every branch; at most 21 days while PayPal is on (ADMIN)',
+        body: bookingPolicySchema.partial(),
+        response: { 200: z.object({ data: bookingPolicySchema }) },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await updateBookingPolicy(opts.db!, principal, req.body, opts.clock, opts.eventBus) };
     },
   );
 
