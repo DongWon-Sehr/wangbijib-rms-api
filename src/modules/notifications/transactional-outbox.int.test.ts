@@ -9,6 +9,7 @@ import {
   createAdmin,
   sessionCookie,
   startHarness,
+  waitForOutboxIdle,
   type Harness,
 } from '../../test-support/harness.js';
 import { enqueueOutboxJob, processOutboxBatch, type OutboxDeps } from './outbox.js';
@@ -47,9 +48,17 @@ describe('transactional outbox for reservation notifications', () => {
     await h?.close();
   });
 
-  // Drain the fire-and-forget post-commit trigger so later assertions are deterministic.
+  // Drain the outbox and wait out the fire-and-forget post-commit trigger so later assertions are deterministic.
+  // The loop alone returns while that trigger's batch still holds claimed rows; a fake-provider failNext set after
+  // it then fails the earlier reservation mail instead of the intended one.
   async function drain() {
+    // New jobs default to the DB's real now(); once real time passes the fake clock they would never be due.
+    await h.db
+      .update(outboxJobs)
+      .set({ nextAttemptAt: h.clock.now() })
+      .where(and(eq(outboxJobs.status, 'PENDING'), eq(outboxJobs.attempts, 0)));
     while ((await processOutboxBatch(deps)) > 0);
+    await waitForOutboxIdle(h.db, h.clock);
   }
 
   // Makes every TELEGRAM_SEND insert fail, so the domain transaction aborts after the EMAIL_SEND row was written.
@@ -206,6 +215,7 @@ describe('transactional outbox for reservation notifications', () => {
       .select()
       .from(emailLogs)
       .where(and(eq(emailLogs.reservationId, id), eq(emailLogs.status, 'FAILED')));
+    expect(failed!.systemTemplateCode).toBe('BOOKING_MODIFIED');
     expect(failed!.errorMessage!.startsWith(long.slice(0, 8192))).toBe(true);
     expect(failed!.errorMessage!.endsWith(`…[truncated ${long.length - 8192} chars]`)).toBe(true);
     const [dead] = await h.db
