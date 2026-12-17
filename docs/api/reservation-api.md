@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.85
-**최근작성일:** 2026.12.17 14:01:39
+**버전:** Draft 0.86
+**최근작성일:** 2026.12.17 14:13:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -2122,7 +2122,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 
 ### 11.1 보안 원칙
 
-- **CORS:** 운영 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발 `dev-booking.`·`dev-admin.`) Origin만 명시적으로 허용하며, 커스텀 요청 헤더 `Idempotency-Key`, `X-Booking-Session`을 허용 헤더에 포함한다. 허용 Origin 응답에는 `Access-Control-Expose-Headers: Date`를 붙여 Booking이 서버 `Date` 헤더로 PayPal 10분 결제 카운트다운의 클라이언트 시계 오차를 보정할 수 있게 한다. SSE(`GET /admin/events`) 응답도 같은 CORS 헤더(`Access-Control-Allow-Origin`·`Access-Control-Allow-Credentials`)를 포함한다.
+- **CORS:** 운영 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발 `dev-booking.`·`dev-admin.`) Origin만 명시적으로 허용하며, 커스텀 요청 헤더 `Idempotency-Key`, `X-Booking-Session`, `X-Manage-Token`(관리 페이지 availability 조회)을 허용 헤더에 포함한다. 허용 Origin 응답에는 `Access-Control-Expose-Headers: Date`를 붙여 Booking이 서버 `Date` 헤더로 PayPal 10분 결제 카운트다운의 클라이언트 시계 오차를 보정할 수 있게 한다. SSE(`GET /admin/events`) 응답도 같은 CORS 헤더(`Access-Control-Allow-Origin`·`Access-Control-Allow-Credentials`)를 포함한다.
 - **비회원 관리 토큰:** `HMAC-SHA256(MANAGE_TOKEN_SECRET, id:manage_token_version)` 기반 무상태 토큰으로 DB에 저장하지 않는다. 링크 재발송(이메일 기준 목록 발송)과 예약 조회(예약번호 + 이메일 또는 전화번호)는 같은 토큰을 다시 전달하고, 관리자 이메일 교정·고객 이메일 수정·1년 PII 마스킹 시에만 버전을 올려 기존 링크를 무효화하며, 예약번호 단독 또는 이메일·전화번호 단독으로 토큰을 얻거나 조회·변경·취소할 수 없다.
 - **동시성 제어:** 예약 생성·변경 시 PostgreSQL 트랜잭션과 슬롯 단위 Advisory Lock(`pg_advisory_xact_lock`)으로 오버부킹을 원천 차단하고(고객 예약 생성은 고객 이메일·전화번호 Advisory Lock을 함께 잡아 고객당 활성 예약 1건 제한을 보장), 관리자 동시 수정은 `version` 낙관적 락으로 보호한다.
 - **감사 추적:** 관리자 변경 요청(예약 수정, 상태/예약금 변경, 슬롯/지점/사용자 설정, 메일·텔레그램 발송)은 `activity_logs`에 수행자(`actor_id`)와 변경 diff(`changesJson`)를 함께 기록한다.

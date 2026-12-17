@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.61
-**최근작성일:** 2026.12.17 14:01:39
+**버전:** Draft 0.62
+**최근작성일:** 2026.12.17 14:13:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -314,7 +314,7 @@ erDiagram
 
 #### `booking_policy` (전 지점 공통 예약 정책, 2026.12.17)
 
-예약 마감·사전 예약 일수는 지점별이 아니라 전 지점 공통 1행이다. 마이그레이션 `0028_booking_policy` 가 테이블을 만들고, 기존 지점 값 중 가장 엄격한 값(마감은 최댓값, 사전 예약 일수는 최솟값, 지점이 없으면 기본값)으로 1행을 넣는다. `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)과 그 `CHECK` 는 이번에 지우지 않고 남겨 두며, 0.26.0 부터 앱은 읽지도 쓰지도 않는다(Drizzle 스키마에는 deprecated 주석과 함께 유지). 배포는 구 컨테이너가 도는 중에 마이그레이션을 돌리고 `/health` 실패 시 이전 이미지로 자동 롤백하는데, 같은 마이그레이션에서 열을 지우면 롤백된 구 이미지가 없는 열을 조회해 예약 흐름이 `500` 이 되기 때문이다(Expand-Contract, [infrastructure.md](infrastructure.md)). 0.26.0 이 운영에서 안정화된 뒤 다음 릴리스에서 네 열과 `CHECK` 를 삭제한다. `ADMIN` 만 `PATCH /admin/booking-policy` 로 수정한다.
+예약 마감·사전 예약 일수는 지점별이 아니라 전 지점 공통 1행이다. 마이그레이션 `0028_booking_policy` 가 테이블을 만들고, 기존 지점 값 중 가장 엄격한 값(마감은 최댓값, 사전 예약 일수는 최솟값, 지점이 없으면 기본값)으로 1행을 넣는다. `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)과 그 `CHECK` 는 이번에 지우지 않고 남겨 두며, 0.26.0 부터 앱은 읽지도 쓰지도 않는다(Drizzle 스키마에는 deprecated 주석과 함께 유지). 배포는 구 컨테이너가 도는 중에 마이그레이션을 돌리고 `/health` 실패 시 이전 이미지로 자동 롤백하는데, 같은 마이그레이션에서 열을 지우면 롤백된 구 이미지가 없는 열을 조회해 예약 흐름이 `500` 이 되기 때문이다(Expand-Contract, [infrastructure.md](infrastructure.md)). 0.26.0 은 지점 행 전체를 조회하므로 삭제도 두 릴리스로 나눈다. 0.26.0 이 운영에서 안정화된 뒤 다음 릴리스는 Drizzle 스키마에서만 네 열과 `CHECK` 를 지우고 DROP 마이그레이션은 만들지 않으며(`drizzle-kit generate` 가 만든 DROP 은 빼거나 생성하지 않음), 그 다음 릴리스에서 DROP 마이그레이션으로 실제 열을 지운다. 그래야 어느 단계에서 롤백해도 이전 이미지가 조회하는 열이 남아 있다. `ADMIN` 만 `PATCH /admin/booking-policy` 로 수정한다.
 
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|

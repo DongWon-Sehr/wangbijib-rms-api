@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 
 const ALLOW_METHODS = 'GET, POST, PATCH, PUT, DELETE, OPTIONS';
-const ALLOW_HEADERS = 'Content-Type, Idempotency-Key, X-Booking-Session';
+const ALLOW_HEADERS = 'Content-Type, Idempotency-Key, X-Booking-Session, X-Manage-Token';
 // Booking reads `Date` to correct its PayPal payment countdown for client clock skew.
 const EXPOSE_HEADERS = 'Date';
 
