@@ -8534,11 +8534,6 @@
                       }
                     ]
                   },
-                  "displayOrder": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 999
-                  },
                   "maxPax": {
                     "type": "integer",
                     "minimum": 0,
@@ -8782,11 +8777,6 @@
                   "isNew": {
                     "type": "boolean"
                   },
-                  "displayOrder": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 999
-                  },
                   "maxPax": {
                     "type": "integer",
                     "minimum": 0,
@@ -8849,6 +8839,44 @@
             "required": true
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/branches/order": {
+      "put": {
+        "summary": "Set the booking-site branch order: every branch id once, in the new order (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "branchIds": {
+                    "minItems": 1,
+                    "maxItems": 999,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  }
+                },
+                "required": [
+                  "branchIds"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Default Response"
