@@ -288,6 +288,28 @@ describe('POST /api/v1/public/reservations (PostgreSQL integration & concurrency
     expect(custConflict).toHaveLength(2);
   });
 
+  it('keeps the branch promotion the guest booked with, even after the branch changes it', async () => {
+    await db
+      .update(branches)
+      .set({ promoTextI18n: { en: 'Free Grilling Cheese', ko: '치즈구이 무료' } })
+      .where(eq(branches.slug, 'jongno'));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/public/reservations',
+      headers: makeHeaders(),
+      remoteAddress: nextIp(),
+      payload: makePayload({ branchSlug: 'jongno', guestEmail: 'promo@example.com', guestPhone: '+14155550111' }),
+    });
+    expect(res.statusCode).toBe(201);
+    const { reservationCode, manageToken } = res.json().data;
+    const [row] = await db.select().from(reservations).where(eq(reservations.reservationCode, reservationCode));
+    expect(row!.promoText).toBe('Free Grilling Cheese'); // English only
+
+    await db.update(branches).set({ promoTextI18n: null }).where(eq(branches.slug, 'jongno'));
+    const manage = await app.inject({ method: 'GET', url: `/api/v1/public/manage/${manageToken}` });
+    expect(manage.json().data.promoText).toBe('Free Grilling Cheese');
+  });
+
   it('rejects invalid headers, validation errors, Turnstile failure, cutoff, walk-in, and 9+ pax', async () => {
     // Missing session -> 401
     const noSession = await app.inject({

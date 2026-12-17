@@ -72,6 +72,8 @@ export const reservations = pgTable(
     guestPhone: text().notNull(),
     guestCountryCode: varchar({ length: 7 }).notNull().default('UNKNOWN'),
     notes: text(),
+    // Branch promotion (English) shown when the guest booked online, kept even if the branch changes it later.
+    promoText: text(),
     internalNotes: text(),
     privateNotes: text(),
     searchText: text().generatedAlwaysAs(

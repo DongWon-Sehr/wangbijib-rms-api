@@ -1221,6 +1221,12 @@
                             "null"
                           ]
                         },
+                        "promoText": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -1473,6 +1479,7 @@
                         "guestEmail",
                         "guestPhone",
                         "notes",
+                        "promoText",
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
@@ -1699,6 +1706,12 @@
                               "type": "string"
                             },
                             "notes": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "promoText": {
                               "type": [
                                 "string",
                                 "null"
@@ -1968,6 +1981,7 @@
                             "guestEmail",
                             "guestPhone",
                             "notes",
+                            "promoText",
                             "status",
                             "depositStatus",
                             "totalAuthorizedAmountUsd",
@@ -3303,6 +3317,12 @@
                               "null"
                             ]
                           },
+                          "promoText": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "internalNotes": {
                             "type": [
                               "string",
@@ -3348,6 +3368,7 @@
                           "telegramLastSentAt",
                           "version",
                           "notes",
+                          "promoText",
                           "internalNotes",
                           "privateNotes",
                           "createdAt",
@@ -3655,6 +3676,12 @@
                             "null"
                           ]
                         },
+                        "promoText": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "internalNotes": {
                           "type": [
                             "string",
@@ -4004,6 +4031,7 @@
                         "telegramLastSentAt",
                         "version",
                         "notes",
+                        "promoText",
                         "internalNotes",
                         "privateNotes",
                         "createdAt",
@@ -4227,6 +4255,12 @@
                                     "null"
                                   ]
                                 },
+                                "promoText": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
                                 "internalNotes": {
                                   "type": [
                                     "string",
@@ -4272,6 +4306,7 @@
                                 "telegramLastSentAt",
                                 "version",
                                 "notes",
+                                "promoText",
                                 "internalNotes",
                                 "privateNotes",
                                 "createdAt",
@@ -4461,6 +4496,12 @@
                           "maximum": 9007199254740991
                         },
                         "notes": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "promoText": {
                           "type": [
                             "string",
                             "null"
@@ -4815,6 +4856,7 @@
                         "telegramLastSentAt",
                         "version",
                         "notes",
+                        "promoText",
                         "internalNotes",
                         "privateNotes",
                         "createdAt",
@@ -5089,6 +5131,12 @@
                             "null"
                           ]
                         },
+                        "promoText": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "internalNotes": {
                           "type": [
                             "string",
@@ -5438,6 +5486,7 @@
                         "telegramLastSentAt",
                         "version",
                         "notes",
+                        "promoText",
                         "internalNotes",
                         "privateNotes",
                         "createdAt",
@@ -5815,6 +5864,12 @@
                             "null"
                           ]
                         },
+                        "promoText": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "internalNotes": {
                           "type": [
                             "string",
@@ -6171,6 +6226,7 @@
                         "telegramLastSentAt",
                         "version",
                         "notes",
+                        "promoText",
                         "internalNotes",
                         "privateNotes",
                         "createdAt",
@@ -6408,6 +6464,12 @@
                           "maximum": 9007199254740991
                         },
                         "notes": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "promoText": {
                           "type": [
                             "string",
                             "null"
@@ -6762,6 +6824,7 @@
                         "telegramLastSentAt",
                         "version",
                         "notes",
+                        "promoText",
                         "internalNotes",
                         "privateNotes",
                         "createdAt",

@@ -215,6 +215,31 @@ describe('depositTelegramTitle (deposit result Telegram title)', () => {
   });
 });
 
+describe('promotion the guest booked with (reservations.promo_text)', () => {
+  const ctx = {
+    customerName: 'A',
+    pax: 2,
+    reservationCode: 'WBJ-ABC234',
+    reservationDate: 'Dec 26',
+    reservationTime: '6:00 PM',
+    branchNameEn: 'Jongno',
+    branchAddress: '',
+  };
+  const preset = MAIL_TEMPLATE_PRESETS.reservation_details.html;
+  it('shows the Promotion row only when the reservation has one', () => {
+    const withPromo = renderWith('BOOKING_CONFIRMED', { ...ctx, promo: 'Free <Cheese>' }, { subject: 'x', bodyHtml: preset });
+    expect(withPromo.html).toContain('Promotion');
+    expect(withPromo.html).toContain('Free &lt;Cheese&gt;');
+    const without = renderWith('BOOKING_CONFIRMED', ctx, { subject: 'x', bodyHtml: preset });
+    expect(without.html).not.toContain('Promotion');
+  });
+  it('adds a 프로모션 line to the Telegram message when set', () => {
+    const base = { title: '신규 예약' as const, branchNameKo: '왕비집 종로점', reservationCode: 'WBJ-ABC234', reservedDate: '2026-12-26', slotTime: '18:00', pax: 2, guestName: 'A', guestPhone: '+821012345678', depositStatus: 'NA' };
+    expect(formatReservationTelegramText({ ...base, promoText: 'Free Cheese' })).toContain('- 프로모션: Free Cheese');
+    expect(formatReservationTelegramText(base)).not.toContain('프로모션');
+  });
+});
+
 describe('consoleLinkLine (Telegram console deep link)', () => {
   it('links https, prints copyable text for local http (Telegram will not link localhost), drops other schemes', () => {
     expect(consoleLinkLine('https://console.example.com/reservations/r1')).toBe(

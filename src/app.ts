@@ -40,7 +40,8 @@ import { paymentRoutes } from './modules/payments/routes.js';
 import { publicManageRoutes } from './modules/reservations/manage-routes.js';
 import { publicReservationRoutes } from './modules/reservations/routes.js';
 import { publicSlotRoutes } from './modules/slots/routes.js';
-import { systemRoutes } from './modules/system/routes.js';
+import { registerLifecycleAlerts } from './modules/system/lifecycle-alert.js';
+import { systemRoutes, version } from './modules/system/routes.js';
 import { setMailAssetOrigin } from './modules/notifications/templates.js';
 import { safeErrorText } from './infra/logger/safe-error.js';
 
@@ -211,6 +212,7 @@ export async function buildApp(deps: AppDeps) {
     app.addHook('onClose', async () => {
       await scheduler.stop();
     });
+    registerLifecycleAlerts(app, notificationConfig.outbox, env.APP_ENV, version);
   }
 
   await app.register(systemRoutes, { checkDb: deps.checkDb });

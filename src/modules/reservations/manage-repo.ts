@@ -70,6 +70,7 @@ export async function findUpcomingActiveReservationsByEmail(
       branchNameEn: sql<string>`${branches.nameI18n}->>'en'`,
       branchAddress: branches.address,
       branchGoogleLink: branches.googleMapLink,
+      promoText: reservations.promoText,
       depositAmount: reservations.depositAmount,
       depositStatus: reservations.depositStatus,
       notes: reservations.notes,
