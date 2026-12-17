@@ -286,11 +286,11 @@ describe('Route rate limits (reservation-api.md 11.2, PostgreSQL integration)', 
   it('admin API: 300 req / 1 min per session (reservation-api.md 11.2)', async () => {
     const adminId = await createAdmin(h, 'ADMIN');
     const cookie = await sessionCookie(h, adminId);
-    const { last } = await burst(h, 301, () => ({
-      method: 'GET',
-      url: '/api/v1/admin/auth/me',
-      headers: { cookie, origin: CONSOLE_ORIGIN },
-    }));
-    expect429(last);
-  }, 30_000);
+    const req: InjectOptions = { method: 'GET', url: '/api/v1/admin/auth/me', headers: { cookie, origin: CONSOLE_ORIGIN } };
+    // The limit is counted synchronously in onRequest, so the 300 allowed calls can run at once: 301 sequential
+    // session lookups took over 30 s under full-suite load.
+    const allowed = await Promise.all(Array.from({ length: 300 }, () => h.app.inject(req)));
+    expect(allowed.map((r) => r.statusCode)).toEqual(Array(300).fill(200));
+    expect429(await h.app.inject(req));
+  });
 });
