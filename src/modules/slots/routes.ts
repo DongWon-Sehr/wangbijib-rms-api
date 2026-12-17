@@ -2,11 +2,16 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { Db } from '../../infra/db/client.js';
 import { assertBookingSession, issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { NotFoundError, ValidationError } from '../../infra/http/errors.js';
+import { parseManageToken, verifyManageToken } from '../../infra/http/manage-token.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { BotProtectionPort } from '../../ports/bot-protection.port.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { and, eq } from 'drizzle-orm';
+import { reservations } from '../../infra/db/schema/index.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
+import { diffCalendarDays } from '../payments/policy.js';
 import { findVisibleBranchBySlug } from '../branches/repo.js';
-import { assertAvailabilityPreconditions, evaluateAvailability } from './policy.js';
+import { assertAvailabilityPreconditions, evaluateAvailability, formatKstDate } from './policy.js';
 import { loadBranchAvailabilityData } from './repo.js';
 import {
   availabilityHeadersSchema,
@@ -20,6 +25,7 @@ import {
 export interface PublicSlotRoutesOptions {
   db?: Db;
   appSecret: string;
+  manageTokenSecret: string;
   clock: ClockPort;
   botProtection: BotProtectionPort;
   rateLimiter: RateLimiter;
@@ -77,10 +83,18 @@ export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = 
       opts.rateLimiter.enforce(RATE_LIMITS.availabilitySession, token!, reply);
 
       if (!opts.db) throw new Error('Database not configured');
-      const branch = await findVisibleBranchBySlug(opts.db, req.params.slug);
-      if (!branch) {
+      const found = await findVisibleBranchBySlug(opts.db, req.params.slug);
+      if (!found) {
         throw new NotFoundError('Branch not found.');
       }
+      const policy = await getBookingPolicy(opts.db);
+      // Manage page (reservation-api.md 4.2): a valid manage token opens its own booking's date even if the window was
+      // shortened after it was made, matching the same-date change rule of PATCH /public/manage/:token. No other date.
+      const manageToken = req.headers['x-manage-token'];
+      if (manageToken && (await isOwnConfirmedDate(opts.db, opts.manageTokenSecret, manageToken, found.id, req.query.date))) {
+        policy.maxAdvanceDays = Math.max(policy.maxAdvanceDays, diffCalendarDays(req.query.date, formatKstDate(now)));
+      }
+      const branch = { ...found, ...policy };
 
       assertAvailabilityPreconditions({
         now,
@@ -104,3 +118,14 @@ export const publicSlotRoutes: FastifyPluginAsyncZod<PublicSlotRoutesOptions> = 
     },
   );
 };
+
+async function isOwnConfirmedDate(db: Db, secret: string, token: string, branchId: string, date: string): Promise<boolean> {
+  const parsed = parseManageToken(token);
+  if (!parsed) return false;
+  const [r] = await db
+    .select({ id: reservations.id, version: reservations.manageTokenVersion, reservedDate: reservations.reservedDate })
+    .from(reservations)
+    .where(and(eq(reservations.id, parsed.reservationId), eq(reservations.branchId, branchId), eq(reservations.status, 'CONFIRMED')))
+    .limit(1);
+  return !!r && r.reservedDate === date && verifyManageToken(secret, token, r.id, r.version);
+}

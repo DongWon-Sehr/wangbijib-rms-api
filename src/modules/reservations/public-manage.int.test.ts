@@ -90,6 +90,7 @@ describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)',
     expect(allowed.headers['access-control-allow-origin']).toBe(fixtureEnvSource.BOOKING_ORIGIN);
     expect(allowed.headers['access-control-allow-headers']).toContain('X-Booking-Session');
     expect(allowed.headers['access-control-allow-headers']).toContain('Idempotency-Key');
+    expect(allowed.headers['access-control-allow-headers']).toContain('X-Manage-Token');
 
     const denied = await app.inject({
       method: 'OPTIONS',

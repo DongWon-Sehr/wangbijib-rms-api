@@ -18,6 +18,7 @@ import {
   activityLogs,
   adminUsers,
   branchOperatingHours,
+  bookingPolicy,
   branches,
   outboxJobs,
   reservationPayments,
@@ -61,9 +62,9 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
         nameI18n: { en: 'Myeongdong Central', ko: '왕비집 명동 중앙점' },
         address: 'Seoul',
         maxPax: 30,
-        bookingCutoffHours: 1,
       })
       .returning();
+    await db.update(bookingPolicy).set({ bookingCutoffHours: 1 });
     branchId = b!.id;
     for (let dow = 0; dow <= 6; dow++) {
       await db.insert(branchOperatingHours).values({
@@ -466,6 +467,41 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     });
     expect(cancel.statusCode).toBe(200);
     expect(payment.voidedIds.length + payment.capturedIds.length).toBe(before);
+  });
+
+  it('PayPal on, visit past 21 days: a change that needs a new deposit is refused (DEPOSIT_CHANGE_CONTACT_STORE); a same-date change still works after the window shrank', async () => {
+    // Booked 25 days ahead while Stripe allowed a 30-day window; then the window went to 21 and PayPal came on.
+    const s = await seed({ reservedDate: '2026-12-30', pax: 6 });
+    await db.update(bookingPolicy).set({ maxAdvanceDays: 21 });
+    // Manage page slot lookup: the manage token opens the booking's own date only; anonymous or other dates stay out of range.
+    const session = issueBookingSessionToken(appSecret, clock.now()).bookingSessionToken;
+    const avail = (date: string, manageToken?: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/api/v1/public/branches/myeongdong-central/availability?date=${date}&pax=6`,
+        headers: { 'x-booking-session': session, ...(manageToken ? { 'x-manage-token': manageToken } : {}) },
+      });
+    const own = await avail('2026-12-30', s.token);
+    expect(own.statusCode, own.body).toBe(200);
+    expect(own.json().data.slots.length).toBeGreaterThan(0);
+    expect((await avail('2026-12-30')).json().error.code).toBe('DATE_OUT_OF_RANGE');
+    expect((await avail('2026-12-29', s.token)).json().error.code).toBe('DATE_OUT_OF_RANGE');
+    expect((await avail('2026-12-30', `${s.token}x`)).json().error.code).toBe('DATE_OUT_OF_RANGE');
+    // A date move out of the window that would also need a new hold reports the range first.
+    const growMoved = await patch(s.token, { version: 1, pax: 12, reservedDate: '2026-12-29' });
+    expect(growMoved.json().error.code).toBe('DATE_OUT_OF_RANGE');
+    const grow = await patch(s.token, { version: 1, pax: 12 });
+    expect(grow.statusCode, grow.body).toBe(409);
+    expect(grow.json().error.code).toBe('DEPOSIT_CHANGE_CONTACT_STORE');
+    expect(await reservationRow(s.id)).toMatchObject({ pax: 6, version: 1 });
+    expect(await paymentsOf(s.id)).toHaveLength(0);
+    // No new deposit and the date stays: allowed even though the visit is beyond today's 21-day window.
+    const small = await patch(s.token, { version: 1, pax: 7 });
+    expect(small.statusCode, small.body).toBe(200);
+    expect(await reservationRow(s.id)).toMatchObject({ pax: 7 });
+    // Moving to another date beyond the window is still out of range.
+    const moved = await patch(s.token, { version: 2, reservedDate: '2026-12-29' });
+    expect(moved.json().error.code).toBe('DATE_OUT_OF_RANGE');
   });
 
   it('rejects email changes combined with re-authorization, and maps createOrder failures to 502', async () => {

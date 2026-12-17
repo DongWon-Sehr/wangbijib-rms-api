@@ -1,0 +1,2 @@
+ALTER TABLE "branches" DROP CONSTRAINT "chk_branches_max_advance_days";--> statement-breakpoint
+ALTER TABLE "branches" ADD CONSTRAINT "chk_branches_max_advance_days" CHECK ("branches"."max_advance_days" >= 1 AND "branches"."max_advance_days" <= 30);

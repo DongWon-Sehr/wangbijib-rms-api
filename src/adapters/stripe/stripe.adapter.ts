@@ -42,6 +42,9 @@ const usd = (c: number) => c / 100;
  * Status lookups answer in the port's PayPal vocabulary so the reconcile code needs no provider branch.
  * Webhooks are verified in the Stripe webhook route (`verifyStripeSignature`), which keeps the raw body.
  */
+/** Stripe cancelled the uncaptured hold itself: 'automatic' before API version 2025-03-31.basil, 'expired' from it on. */
+export const isStripeHoldExpired = (reason: string | null | undefined): boolean => reason === 'automatic' || reason === 'expired';
+
 export class StripePaymentAdapter implements PaymentProviderPort {
   constructor(
     private readonly secretKey: string,
@@ -274,7 +277,7 @@ export class StripePaymentAdapter implements PaymentProviderPort {
     if (pi.status === 'requires_capture') return { status: 'CREATED' };
     if (pi.status === 'succeeded') return { status: 'CAPTURED' };
     // Stripe cancels an uncaptured hold itself when the card authorization runs out.
-    if (pi.status === 'canceled') return { status: pi.cancellation_reason === 'automatic' ? 'EXPIRED' : 'VOIDED' };
+    if (pi.status === 'canceled') return { status: isStripeHoldExpired(pi.cancellation_reason) ? 'EXPIRED' : 'VOIDED' };
     return { status: 'PENDING' };
   }
 

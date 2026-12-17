@@ -2,6 +2,7 @@ import { and, asc, eq, gt, isNotNull, or, sql } from 'drizzle-orm';
 import { VISIT_DONE_AFTER_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservationPayments, reservations } from '../../infra/db/schema/index.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
 import type { Tx } from './repo.js';
 
 export async function findReservationWithBranchById(dbOrTx: Db | Tx, reservationId: string) {
@@ -41,7 +42,9 @@ export async function findReservationWithBranchById(dbOrTx: Db | Tx, reservation
     )
     .orderBy(asc(reservationPayments.createdAt));
 
-  return { ...row, transferredToBranchNameI18n, payments };
+  // Booking rules are shared by every branch (booking_policy); merged in so callers read them off the branch.
+  const branch = { ...row.branch, ...(await getBookingPolicy(dbOrTx)) };
+  return { ...row, branch, transferredToBranchNameI18n, payments };
 }
 
 export async function findReservationByCode(db: Db, reservationCode: string) {

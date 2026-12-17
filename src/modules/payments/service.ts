@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, inArray, isNull, sql, TransactionRollbackError } from 'drizzle-orm';
-import { verifyStripeSignature } from '../../adapters/stripe/stripe.adapter.js';
+import { isStripeHoldExpired, verifyStripeSignature } from '../../adapters/stripe/stripe.adapter.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
@@ -47,6 +47,7 @@ import {
   runDepositOutbox,
 } from './deposit-actions.js';
 import { expirePendingPaymentsJob } from './jobs.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
 
 // 409 for a new request against a deposit that is already settled (payment-and-deposit-policy.md 6.2).
 function assertDepositNotSettled(depositStatus: string, alreadyProcessed: string[]): void {
@@ -493,16 +494,17 @@ export async function authorizeAdditionalPublicReservation(
     notes?: string | null;
   };
   const b = row.branch;
+  const policy = await getBookingPolicy(deps.db);
   const nextDate = changes.reservedDate ?? r.reservedDate;
   const nextSlotSec = changes.slotTime ? `${changes.slotTime}:00` : r.slotTime;
   const nextPax = changes.pax ?? r.pax;
 
   let updated: typeof reservations.$inferSelect;
   try {
-    if (now.getTime() > r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000) {
+    if (now.getTime() > r.reservedAt.getTime() - policy.modifyCutoffMinutes * 60_000) {
       throw new ConflictError(
         'CUTOFF_EXCEEDED',
-        `Modifications must be made at least ${b.modifyCutoffMinutes} minutes before the visit time.`,
+        `Modifications must be made at least ${policy.modifyCutoffMinutes} minutes before the visit time.`,
       );
     }
     updated = await deps.db.transaction(async (tx) => {
@@ -517,7 +519,7 @@ export async function authorizeAdditionalPublicReservation(
           branchSlug: b.slug,
           reservedDate: nextDate,
           slotTime: nextSlotSec,
-          bookingCutoffHours: b.bookingCutoffHours,
+          bookingCutoffHours: policy.bookingCutoffHours,
           ...slotData,
         });
       }
@@ -1311,7 +1313,7 @@ export async function handleStripeWebhook(
         ? // The card was saved but the browser never reported it: confirm the reservation it left open.
           [['CHECKOUT.ORDER.APPROVED', { id }]]
         : payload.type === 'payment_intent.canceled'
-        ? [[pi.cancellation_reason === 'automatic' ? 'PAYMENT.AUTHORIZATION.EXPIRED' : 'PAYMENT.AUTHORIZATION.VOIDED', { id }]]
+        ? [[isStripeHoldExpired(pi.cancellation_reason as string | null | undefined) ? 'PAYMENT.AUTHORIZATION.EXPIRED' : 'PAYMENT.AUTHORIZATION.VOIDED', { id }]]
         : [];
   return processPaymentWebhook(deps, { provider: 'stripe', id: payload.id, type: payload.type, payload: payload as Record<string, unknown>, steps });
 }

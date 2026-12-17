@@ -8,6 +8,7 @@ import {
   branches,
   emailLogs,
   mailTemplates,
+  paymentProviderSettings,
   publicHolidays,
   reservationPayments,
   reservations,
@@ -85,10 +86,6 @@ export async function listAdminBranches(db: Db, principal: AdminPrincipal) {
     isNew: b.isNew,
     displayOrder: b.displayOrder,
     maxPax: b.maxPax,
-    bookingCutoffHours: b.bookingCutoffHours,
-    modifyCutoffMinutes: b.modifyCutoffMinutes,
-    cancelCutoffMinutes: b.cancelCutoffMinutes,
-    maxAdvanceDays: b.maxAdvanceDays,
     bookingMode: b.bookingMode,
     ...(principal.role === 'ADMIN' ? { telegramChatId: b.telegramChatId } : {}),
     operatingHours: (hoursMap.get(b.id) ?? []).map((h) => ({
@@ -129,10 +126,6 @@ export async function updateAdminBranch(
     'promoTextI18n',
     'isNew',
     'maxPax',
-    'bookingCutoffHours',
-    'modifyCutoffMinutes',
-    'cancelCutoffMinutes',
-    'maxAdvanceDays',
     'bookingMode',
     'telegramChatId',
   ] as const;
@@ -141,11 +134,7 @@ export async function updateAdminBranch(
     if (body[k] !== undefined) patch[k] = body[k];
   }
 
-  const [updated] = await db
-    .update(branches)
-    .set(patch)
-    .where(eq(branches.id, branchId))
-    .returning();
+  const [updated] = await db.update(branches).set(patch).where(eq(branches.id, branchId)).returning();
 
   await writeActivityLog(db, {
     actorType: 'ADMIN',
@@ -160,7 +149,9 @@ export async function updateAdminBranch(
   });
 
   eventBus.emit({ type: 'SLOT_CHANGED', branchId, occurredAt: now.toISOString() });
-  return updated!;
+  // The four deprecated booking-rule columns (now booking_policy) stay out of the response.
+  const { bookingCutoffHours: _c, modifyCutoffMinutes: _m, cancelCutoffMinutes: _x, maxAdvanceDays: _d, ...branch } = updated!;
+  return branch;
 }
 
 // Booking-site branch order (reservation-api.md 7, admin branch/slot API table): the full list in the new order, renumbered 1..n in one transaction.
