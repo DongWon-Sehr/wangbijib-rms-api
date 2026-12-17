@@ -191,6 +191,12 @@ const ROUTES: Record<string, RouteSpec> = {
     doc: '지점 관리 (생성)',
     payload: () => ({ slug: `matrix-${randomUUID().slice(0, 6)}`, nameI18n: { en: 'Matrix', ko: '매트릭스' } }),
   },
+  'PUT /api/v1/admin/branches/order': {
+    min: 'ADMIN',
+    doc: '지점 노출 순서',
+    // An unknown id passes the guard and stops at BRANCH_LIST_MISMATCH (400), so nothing is reordered.
+    payload: () => ({ branchIds: [randomUUID()] }),
+  },
   'GET /api/v1/admin/slots/effective': {
     min: 'VIEWER',
     doc: '슬롯 (조회만)',

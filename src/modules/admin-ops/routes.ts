@@ -35,6 +35,7 @@ import {
   previewMailTemplate,
   updateSystemMailTemplate,
   listTelegramChannels,
+  reorderAdminBranches,
   patchSlotOverrides,
   replaceOperatingHours,
   replaceSlotDefaults,
@@ -89,7 +90,6 @@ const branchPatchSchema = z.object({
   descriptionI18n: partialI18nSchema.optional(),
   promoTextI18n: partialI18nSchema.nullable().optional(),
   isNew: z.boolean().optional(),
-  displayOrder: z.number().int().min(0).max(999).optional(),
   maxPax: z.number().int().min(0).max(79).optional(),
   bookingCutoffHours: z.number().int().min(0).max(720).optional(),
   modifyCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
@@ -137,7 +137,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
           }),
           address: z.string().max(300).optional(),
           googleMapLink: httpsUrlSchema.nullable().optional(),
-          displayOrder: z.number().int().min(0).max(999).optional(),
           maxPax: z.number().int().min(0).max(79).optional(),
           bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
         }),
@@ -203,6 +202,21 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         opts.eventBus,
       );
       return { data };
+    },
+  );
+
+  app.put(
+    '/api/v1/admin/branches/order',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Set the booking-site branch order: every branch id once, in the new order (ADMIN)',
+        body: z.object({ branchIds: z.array(uuidSchema).min(1).max(999) }),
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await reorderAdminBranches(opts.db!, principal, req.body.branchIds, opts.clock) };
     },
   );
 

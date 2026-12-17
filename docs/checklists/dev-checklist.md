@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.100
-**최근작성일:** 2026.12.17 01:09:32
+**버전:** Draft 0.101
+**최근작성일:** 2026.12.17 10:39:17
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -227,6 +227,7 @@
 - [x] 활동 로그 필터(`actorId`·`targetType`·`targetId`·`status`·`search`·`dateFrom`·`dateTo`) 및 응답 `actorId`·`ip`·`changesJson` (8.4절), 감사 `action` 이름 정본(4.4절) 정렬, 모든 HTTP 요청 감사 로그에 `ip` 자동 기록
 - [x] `POST /admin/branches`, `GET /admin/slots/effective`, `GET /admin/emails/bounced` (7·8.2절)
 - [x] 텔레그램 채널 설정 API(`ADMIN`)
+- [x] 예약 사이트 지점 노출 순서 저장 `PUT /admin/branches/order`(v0.25.0, `ADMIN`, 2026.12.17): 전 지점 ID 를 새 순서대로 받아 한 트랜잭션에서 `displayOrder` 1부터 다시 매김, 감사 로그 `BRANCH_REORDER`, 누락·중복·없는 ID `400 BRANCH_LIST_MISMATCH`. `POST`·`PATCH /admin/branches` 의 `displayOrder` 제거, 신규 지점은 맨 뒤 (`admin-ops-users-analytics.int.test.ts`, 권한 매트릭스)
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 

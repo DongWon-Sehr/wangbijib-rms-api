@@ -194,6 +194,37 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
     });
   });
 
+  describe('PUT /admin/branches/order', () => {
+    const listOrder = async () => {
+      const res = await app.inject({ method: 'GET', url: '/api/v1/admin/branches', headers: { cookie: adminCookie } });
+      return (res.json().data as Array<{ id: string; displayOrder: number }>).map((b) => [b.id, b.displayOrder] as const);
+    };
+    const putOrder = (cookie: string, branchIds: string[]) =>
+      app.inject({ method: 'PUT', url: '/api/v1/admin/branches/order', headers: mutate(cookie), payload: { branchIds } });
+
+    it('renumbers every branch 1..n in the given order, puts a new branch last, and rejects partial lists and non-ADMIN', async () => {
+      const ids = (await listOrder()).map(([id]) => id);
+      const reversed = [...ids].reverse();
+      const res = await putOrder(adminCookie, reversed);
+      expect(res.statusCode).toBe(200);
+      expect(await listOrder()).toEqual(reversed.map((id, i) => [id, i + 1]));
+      const [log] = await db.select().from(activityLogs).where(eq(activityLogs.action, 'BRANCH_REORDER'));
+      expect(log!.changesJson).toEqual({ before: ids, after: reversed });
+
+      const added = await createBranch('order-last');
+      expect((await listOrder()).at(-1)).toEqual([added.id, reversed.length + 1]);
+
+      const stale = await putOrder(adminCookie, reversed); // misses the branch just added
+      expect(stale.statusCode).toBe(400);
+      expect(stale.json().error.details.reason).toBe('BRANCH_LIST_MISMATCH');
+      const dup = await putOrder(adminCookie, [...reversed, reversed[0]!]);
+      expect(dup.statusCode).toBe(400);
+
+      const manager = await makeUser('MANAGER', 'APPROVED', [added.id]);
+      expect((await putOrder(manager.cookie, [...reversed, added.id])).statusCode).toBe(403);
+    });
+  });
+
   describe('user management (security policy 1.2-1.3)', () => {
     it('pre-registers an APPROVED user, rejects duplicate email and non-ADMIN callers', async () => {
       const res = await app.inject({

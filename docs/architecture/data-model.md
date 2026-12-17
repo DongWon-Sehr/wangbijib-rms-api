@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.56
-**최근작성일:** 2026.12.17 07:24:46
+**버전:** Draft 0.57
+**최근작성일:** 2026.12.17 10:39:17
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -67,7 +67,7 @@ erDiagram
 | `description_i18n` | `JSONB` | `NOT NULL DEFAULT '{}'` | 다국어 지점 소개 문구 (`{"en": "...", "ko": "..."}`) |
 | `promo_text_i18n` | `JSONB` | `NULL` | 다국어 지점 프로모션 배너 문구 (`{"en": "...", "ko": "..."}`, 미사용 시 `NULL`) |
 | `is_new` | `BOOLEAN` | `NOT NULL DEFAULT false` | 신규 오픈 배지(`✨ Newly Opened`) 표시 여부 |
-| `display_order` | `SMALLINT` | `NOT NULL DEFAULT 0` | 예약 화면 지점 목록 노출 순서 (오름차순) |
+| `display_order` | `SMALLINT` | `NOT NULL DEFAULT 0` | 예약 화면 지점 목록 노출 순서 (오름차순, 같으면 `slug` 순). 콘솔 지점 목록의 순서 편집(`PUT /admin/branches/order`, `ADMIN`)이 전 지점을 1부터 다시 매기고, 신규 지점은 기존 최댓값 + 1(맨 뒤) |
 | `max_pax` | `SMALLINT` | `NOT NULL DEFAULT 20 CHECK (max_pax >= 0 AND max_pax <= 79)` | 지점별 1팀 최대 예약 인원 (워크인 전용·비활성 지점은 `0`) |
 | `booking_cutoff_hours` | `INTEGER` | `NOT NULL DEFAULT 6 CHECK (booking_cutoff_hours >= 0)` | **신규 예약 마감 기준** (방문 시각 N시간 전, 기본 6시간 전) |
 | `modify_cutoff_minutes` | `INTEGER` | `NOT NULL DEFAULT 30 CHECK (modify_cutoff_minutes >= 0)` | **고객 셀프 변경 마감 기준** (기존 방문 시각 N분 전, 기본 30분 전) |

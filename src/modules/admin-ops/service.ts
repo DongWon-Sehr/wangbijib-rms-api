@@ -128,7 +128,6 @@ export async function updateAdminBranch(
     'descriptionI18n',
     'promoTextI18n',
     'isNew',
-    'displayOrder',
     'maxPax',
     'bookingCutoffHours',
     'modifyCutoffMinutes',
@@ -162,6 +161,38 @@ export async function updateAdminBranch(
 
   eventBus.emit({ type: 'SLOT_CHANGED', branchId, occurredAt: now.toISOString() });
   return updated!;
+}
+
+// Booking-site branch order (reservation-api.md 7.1): the full list in the new order, renumbered 1..n in one transaction.
+export async function reorderAdminBranches(db: Db, principal: AdminPrincipal, branchIds: string[], clock: ClockPort) {
+  const now = clock.now();
+  await db.transaction(async (tx) => {
+    const rows = await tx
+      .select({ id: branches.id, displayOrder: branches.displayOrder })
+      .from(branches)
+      .orderBy(asc(branches.displayOrder), asc(branches.slug));
+    const known = new Set(rows.map((r) => r.id));
+    // A stale list (a branch added or a duplicate) would leave a branch out of the order: reject it.
+    if (new Set(branchIds).size !== branchIds.length || branchIds.length !== known.size || !branchIds.every((id) => known.has(id))) {
+      throw new ValidationError('branchIds must list every branch exactly once.', { reason: 'BRANCH_LIST_MISMATCH' });
+    }
+    const before = rows.map((r) => r.id);
+    for (const [i, id] of branchIds.entries()) {
+      await tx.update(branches).set({ displayOrder: i + 1, updatedAt: now }).where(eq(branches.id, id));
+    }
+    await writeActivityLog(tx, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      action: 'BRANCH_REORDER',
+      targetType: 'BRANCH',
+      targetId: null,
+      targetSummary: `지점 노출 순서 (${branchIds.length}개)`,
+      changes: { before, after: branchIds },
+    });
+  });
+  return listAdminBranches(db, principal);
 }
 
 export async function replaceOperatingHours(
@@ -1321,7 +1352,6 @@ export async function createAdminBranch(
     nameI18n: { en: string; ko: string; ja?: string | undefined; zh?: string | undefined };
     address?: string | undefined;
     googleMapLink?: string | null | undefined;
-    displayOrder?: number | undefined;
     maxPax?: number | undefined;
     bookingMode?: 'ONLINE' | 'WALK_IN_ONLY' | 'HIDDEN' | undefined;
   },
@@ -1337,7 +1367,8 @@ export async function createAdminBranch(
         nameI18n: JSON.parse(JSON.stringify(input.nameI18n)) as I18nText, // drops undefined ja/zh keys
         address: input.address ?? '',
         googleMapLink: input.googleMapLink ?? null,
-        ...(input.displayOrder !== undefined ? { displayOrder: input.displayOrder } : {}),
+        // New branches go last in the booking-site order.
+        displayOrder: sql`(SELECT COALESCE(MAX(${branches.displayOrder}), 0) + 1 FROM ${branches})`,
         ...(input.maxPax !== undefined ? { maxPax: input.maxPax } : {}),
         // Hidden from the public site until hours/slots are reviewed, unless the caller says otherwise.
         bookingMode: input.bookingMode ?? 'HIDDEN',
