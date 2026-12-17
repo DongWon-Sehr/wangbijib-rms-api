@@ -94,7 +94,7 @@ const branchPatchSchema = z.object({
   bookingCutoffHours: z.number().int().min(0).max(720).optional(),
   modifyCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
   cancelCutoffMinutes: z.number().int().min(0).max(43_200).optional(),
-  maxAdvanceDays: z.number().int().min(1).max(26).optional(),
+  maxAdvanceDays: z.number().int().min(1).max(30).optional(),
   bookingMode: z.enum(['ONLINE', 'WALK_IN_ONLY', 'HIDDEN']).optional(),
   telegramChatId: z.string().trim().min(1).max(64).nullable().optional(),
 });

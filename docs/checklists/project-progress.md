@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.70  
-**최근작성일:** 2026.12.17 10:48:22
+**버전:** Draft 0.71  
+**최근작성일:** 2026.12.17 11:50:20
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,6 +52,7 @@
 
 **최근 작업 (2026.12.17)**
 
+- 🔄 사전 예약 일수 30일 + PayPal 21일 안전 장치 (api 0.26.0, dev 반영 예정): 지점 최대 사전 예약 일수를 30일까지 설정 가능. PayPal 이 결제사로 켜져 있는 동안은 21일을 넘길 수 없음(21일 초과 지점이 있으면 PayPal 켜기 거절, PayPal 사용 중 21일 초과 수정 거절 — 오류에 `PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED`). Stripe 가승인 자동 취소 사유 `expired`(API 버전 2025-03-31.basil) 도 만료로 처리. 문서 용어 "셀프" → "고객"
 - 🔄 예약 사이트 지점 노출 순서 편집 (api 0.25.0 · console 0.26.0 · booking 0.11.1, dev 반영 예정): 콘솔 지점 목록 화면에서 `ADMIN` 이 순서 편집으로 전 지점 순서를 한 번에 바꾸면 예약 사이트 지점 목록이 그 순서로 표시(예약 사이트는 `ONLINE` 지점 뒤에 `WALK_IN_ONLY` 지점, `HIDDEN` 은 표시 안 함) — api `PUT /admin/branches/order`(전 지점 ID 한 번씩, `displayOrder` 1부터 다시 매김, 감사 로그 `BRANCH_REORDER`, 목록이 어긋나면 `400 BRANCH_LIST_MISMATCH`). 지점 수정·추가에서는 노출 순서 입력을 없애고 신규 지점은 맨 뒤. booking 은 API 타입만 재생성(화면 변화 없음)
 - ✅ `[시스템] API 서버 시작/종료` 텔레그램 (api 0.24.0, api #166/#168, dev·운영 반영 2026.12.17): API 서버가 시작·종료될 때 알림 채널에 환경·버전을 담아 발송
 - ✅ 예약에 적용된 프로모션 저장 (api 0.23.0 · console 0.25.0 · booking 0.11.0, api #165/#168, console #132/#134, booking #105/#107, 마이그레이션 `0026`, dev·운영 반영 2026.12.17): 온라인 예약 생성 시 지점 프로모션 문구(영문)를 `reservations.promo_text` 로 복사해 이후 지점 문구가 바뀌어도 유지, 배포 시점의 방문 예정 온라인 예약에 현재 문구를 채움. 메일 `[[promo]]`(예약 상세 표 `Promotion` 행), 텔레그램 `- 프로모션:` 줄, 콘솔 예약 상세 `프로모션 (예약 시 적용)`, 예약 사이트 관리 화면 예약 카드에 표시
@@ -109,7 +110,7 @@
 - ✅ 변경 메일 상세 표 헤더(2026.12.15, api 0.10.1, `feat/change-mail-details-header`, 마이그레이션 `0021_change_mail_details_header`·`0022_mail_drop_kst`): `BOOKING_MODIFIED` 예약 상세 표에 `Updated reservation` 헤더 행(`What changed` 와 같은 스타일), 고객 메일 `KST` 표기 제거, 텔레그램 수동 재발송 API 삭제(콘솔 0.12.0 과 함께 배포), 메일 발송 로그 요약을 모든 역할에 공개 — console 0.12.0 · booking 0.8.0 과 함께 운영 반영 2026.12.15
 - ✅ 텔레그램 지연·미도착 수정(2026.12.15, api 0.9.2): 운영 발송 실패 `fetch failed (ETIMEDOUT)` 의 원인은 텔레그램 서버까지의 연결 시간(약 250ms)이 Node 기본 연결 시도 제한(250ms)과 겹친 것. 제한을 2.5초로 늘리고 텔레그램 요청은 시도당 5초 제한, 연결 실패는 1회 즉시 재시도, Node 이미지 `node:22.24.0-alpine3.25` 고정 — 운영 반영 2026.12.15
 - ✅ booking 체크리스트 항목 정리(2026.12.15, booking 0.6.3, `fix/booking-checklist-items`): CI 가 api 저장소 `dev` 브랜치의 `openapi.json` 으로 `pnpm api:check` 실행(타입 재생성: `DEPOSIT_HOLD_PLACED`), Step 4 결제 영역 전용 `ErrorBoundary`(결제 오류 안내·새로고침·뒤로, 재가승인 모달 안에서도 동작, 접근 가능한 이름용 모달 제목 유지) — 운영 반영 2026.12.15
-- ✅ console 체크리스트 항목 정리(2026.12.15, console 0.11.0, `feat/console-checklist-items`): CI `api:check`(같은 기준), 지점 등록 대화상자(`POST /admin/branches`, `ADMIN` 전용), 지점 수정에 다국어 이름·소개·프로모션, 주소, 지도 링크, 노출 순서, 신규 오픈 배지, 셀프 변경·취소 마감 추가(`slug` 는 읽기 전용: api `PATCH /admin/branches/:id` 가 `slug` 를 받지 않음), `MANUAL` 공휴일 이름 수정, 메일 편집기 변수 `cancel_reason` — 운영 반영 2026.12.15. 남음: 해외 카드 결제 통계 직접 구현 — 데이터가 외부 Apps Script·Google 계정에만 있고 이 시스템에는 테이블·API 가 없음
+- ✅ console 체크리스트 항목 정리(2026.12.15, console 0.11.0, `feat/console-checklist-items`): CI `api:check`(같은 기준), 지점 등록 대화상자(`POST /admin/branches`, `ADMIN` 전용), 지점 수정에 다국어 이름·소개·프로모션, 주소, 지도 링크, 노출 순서, 신규 오픈 배지, 고객 변경·취소 마감 추가(`slug` 는 읽기 전용: api `PATCH /admin/branches/:id` 가 `slug` 를 받지 않음), `MANUAL` 공휴일 이름 수정, 메일 편집기 변수 `cancel_reason` — 운영 반영 2026.12.15. 남음: 해외 카드 결제 통계 직접 구현 — 데이터가 외부 Apps Script·Google 계정에만 있고 이 시스템에는 테이블·API 가 없음
 - 🔄 결제사 선택(2026.12.14, api·console·booking `feat/payment-providers`): PayPal·Stripe 를 콘솔에서 켜고 끄기(연동 확인 후, 이후 한 번에 한 곳만 켜짐) — 코드·테스트 완료, Stripe 운영 키·웹훅 설정 후 2026.12.14 운영에서 켬. 운영 실카드로 카드 저장·날짜 변경·자동 가승인·가승인 완료 메일·즉시 가승인·고객 취소 50% 부분 승인 확인. 남은 확인: 환불, Stripe 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인
 - ✅ 문서 점검에서 나온 코드 문제 수정(2026.12.14, api `fix/audit-findings`): 기본 슬롯 저장 시 날짜 오버라이드 보존, PayPal `422` 결제수단 거절 `CAPTURE_DECLINED` 기록, `prod` PayPal 키 필수, 메일 템플릿 HTML 허용 목록 정리, 1년 비식별화에 고객 수행 로그 포함
 - ✅ 문서 전면 점검(2026.12.14, api #98 · console #58 · booking #53): 세 저장소 문서를 현재 코드와 대조해 어긋난 내용 정리(api `docs/sync-with-code`, console `fix/no-show-window`, booking #53) — 만들지 않은 기능은 "구현 예정"으로 표시
@@ -153,7 +154,7 @@
 | 설계 문서 확정 · 3개 레포 브랜치 규칙(`dev`·`main` PR 전용) | ✅ | 2026.12.04 |
 | API 0단계 · dev 서버 첫 자동 배포 | ✅ | 2026.12.04 |
 | API 1단계 (고객 예약 API) | ✅ | 2026.12.04 |
-| booking 1단계 (고객 예약 웹 · 셀프 관리) | ✅ | 2026.12.05 |
+| booking 1단계 (고객 예약 웹 · 고객 예약 관리) | ✅ | 2026.12.05 |
 | booking dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |
 | API 2단계 (관리자 로그인 · 예약 관리 API) | ✅ | 2026.12.05 |
 | console dev 첫 배포 (Cloudflare Pages) | ✅ | 2026.12.05 |

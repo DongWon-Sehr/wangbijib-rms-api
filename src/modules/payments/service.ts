@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, inArray, isNull, sql, TransactionRollbackError } from 'drizzle-orm';
-import { verifyStripeSignature } from '../../adapters/stripe/stripe.adapter.js';
+import { isStripeHoldExpired, verifyStripeSignature } from '../../adapters/stripe/stripe.adapter.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branches,
@@ -1311,7 +1311,7 @@ export async function handleStripeWebhook(
         ? // The card was saved but the browser never reported it: confirm the reservation it left open.
           [['CHECKOUT.ORDER.APPROVED', { id }]]
         : payload.type === 'payment_intent.canceled'
-        ? [[pi.cancellation_reason === 'automatic' ? 'PAYMENT.AUTHORIZATION.EXPIRED' : 'PAYMENT.AUTHORIZATION.VOIDED', { id }]]
+        ? [[isStripeHoldExpired(pi.cancellation_reason as string | null | undefined) ? 'PAYMENT.AUTHORIZATION.EXPIRED' : 'PAYMENT.AUTHORIZATION.VOIDED', { id }]]
         : [];
   return processPaymentWebhook(deps, { provider: 'stripe', id: payload.id, type: payload.type, payload: payload as Record<string, unknown>, steps });
 }

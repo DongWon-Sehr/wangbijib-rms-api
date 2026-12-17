@@ -48,7 +48,7 @@ export const branches = pgTable(
     check('chk_branches_booking_cutoff_hours', sql`${t.bookingCutoffHours} >= 0`),
     check('chk_branches_modify_cutoff_minutes', sql`${t.modifyCutoffMinutes} >= 0`),
     check('chk_branches_cancel_cutoff_minutes', sql`${t.cancelCutoffMinutes} >= 0`),
-    check('chk_branches_max_advance_days', sql`${t.maxAdvanceDays} >= 1 AND ${t.maxAdvanceDays} <= 26`),
+    check('chk_branches_max_advance_days', sql`${t.maxAdvanceDays} >= 1 AND ${t.maxAdvanceDays} <= 30`),
     check('chk_branches_booking_mode', sql`${t.bookingMode} IN ('ONLINE', 'WALK_IN_ONLY', 'HIDDEN')`),
   ],
 );

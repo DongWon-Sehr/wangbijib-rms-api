@@ -1,10 +1,17 @@
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, gt, ne } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
-import { CHECKOUT_PROVIDERS, paymentProviderSettings, type CheckoutProvider } from '../../infra/db/schema/index.js';
+import { branches, CHECKOUT_PROVIDERS, paymentProviderSettings, type CheckoutProvider } from '../../infra/db/schema/index.js';
 import type { ClockPort } from '../../ports/clock.port.js';
-import { DomainError, ValidationError } from '../../infra/http/errors.js';
+import { ConflictError, DomainError, ValidationError } from '../../infra/http/errors.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import type { AdminPrincipal } from '../auth/session.js';
+
+/**
+ * Longest booking window allowed while PayPal takes deposits. PayPal keeps an authorization about 29 days
+ * from booking and this app never reauthorizes, so the visit must fall well inside that; 21 is the safety margin.
+ */
+export const PAYPAL_MAX_ADVANCE_DAYS = 21;
+export const PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED = 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED';
 
 export type PaymentChecks = Partial<Record<CheckoutProvider, () => Promise<void>>>;
 // Apps built without checks (tests): PayPal only, always passing.
@@ -74,6 +81,21 @@ export async function setProviderEnabled(
         set: { enabled, updatedAt: now, ...(checkedAt ? { checkedAt } : {}) },
       });
     if (!enabled) return [];
+    // Checked after the upsert locked the PayPal row, so a branch PATCH (which reads that row FOR SHARE) cannot slip past.
+    if (code === 'paypal') {
+      const tooFar = await tx
+        .select({ id: branches.id, slug: branches.slug, nameI18n: branches.nameI18n, maxAdvanceDays: branches.maxAdvanceDays })
+        .from(branches)
+        .where(gt(branches.maxAdvanceDays, PAYPAL_MAX_ADVANCE_DAYS))
+        .orderBy(asc(branches.displayOrder));
+      if (tooFar.length) {
+        throw new ConflictError('CONFLICT', `PayPal needs every branch's booking window at ${PAYPAL_MAX_ADVANCE_DAYS} days or less.`, {
+          reason: PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED,
+          maxAdvanceDays: PAYPAL_MAX_ADVANCE_DAYS,
+          branches: tooFar.map((b) => ({ id: b.id, slug: b.slug, nameKo: b.nameI18n.ko || b.slug, maxAdvanceDays: b.maxAdvanceDays })),
+        });
+      }
+    }
     return tx
       .update(paymentProviderSettings)
       .set({ enabled: false, updatedAt: now })

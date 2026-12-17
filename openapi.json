@@ -8800,7 +8800,7 @@
                   "maxAdvanceDays": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 26
+                    "maximum": 30
                   },
                   "bookingMode": {
                     "type": "string",

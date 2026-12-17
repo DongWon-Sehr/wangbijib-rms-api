@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.37
-**최근작성일:** 2026.12.17 09:56:29
+**버전:** Draft 0.38
+**최근작성일:** 2026.12.17 11:50:20
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -209,7 +209,7 @@ PostgreSQL 커넥션 풀 고갈, Advisory Lock 장기 점유, 외부 API 지연�
 - 슬롯 경합 제어는 32-bit `hashtext`의 충돌 가능성을 제거한 **64-bit `hashtextextended(..., 0)`** 를 사용한다.
 - 잠금 키 형식: `${branchId}:${reservedDate}:${slotTime}` (예: `550e8400-...:2026-12-24:18:00:00`).
 - **다중 슬롯 변경 시 데드락 방지:** 예약의 날짜·시간 변경(`PATCH`)이나 관리자 지점 이동(`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성 + 활성 결제 행 재연결을 한 트랜잭션으로 처리)처럼 기존 슬롯과 신규 슬롯 2개를 함께 검증·갱신할 때는 두 슬롯 키를 **사전순(`localeCompare`가 아닌 UTF-8 코드포인트 오름차순 `a < b ? -1 : 1`)으로 정렬** 하고 중복을 제거한 뒤 순차적으로 `pg_advisory_xact_lock`을 획득한다.
-- **고객 식별 잠금 (고객당 방문 예정 활성 예약 1건 제한):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키에 더해 `cust-email:${normalizedEmail}`, `cust-phone:${e164Phone}` 키를 **슬롯 키와 한 배열로 합쳐 같은 바이트 순서로 정렬** 한 뒤 순차 획득하고, 잠금 안에서 동일 이메일 또는 전화번호의 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)을 검사해 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 같은 고객의 동시 제출이 모두 통과하지 못한다. 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정과 고객 셀프 이메일 변경도 공용 `assertNoOtherActiveReservation` (`reservations/repo.ts`, 자기 예약 제외)으로 같은 잠금·검사를 하며, 관리자 경로는 결제 대기 건도 차단한다(만료시키지 않음). 고객 잠금 키는 슬롯 키와 한 배열로 정렬해 획득한다. 레거시 CSV 이관은 해당 행을 거부한다. 지점 이동은 검사하지 않는다.
+- **고객 식별 잠금 (고객당 방문 예정 활성 예약 1건 제한):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키에 더해 `cust-email:${normalizedEmail}`, `cust-phone:${e164Phone}` 키를 **슬롯 키와 한 배열로 합쳐 같은 바이트 순서로 정렬** 한 뒤 순차 획득하고, 잠금 안에서 동일 이메일 또는 전화번호의 활성 예약(`CONFIRMED` + `reserved_at > NOW()` 또는 미만료 `PENDING_PAYMENT`)을 검사해 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 같은 고객의 동시 제출이 모두 통과하지 못한다. 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정과 고객 이메일 변경도 공용 `assertNoOtherActiveReservation` (`reservations/repo.ts`, 자기 예약 제외)으로 같은 잠금·검사를 하며, 관리자 경로는 결제 대기 건도 차단한다(만료시키지 않음). 고객 잠금 키는 슬롯 키와 한 배열로 정렬해 획득한다. 레거시 CSV 이관은 해당 행을 거부한다. 지점 이동은 검사하지 않는다.
 
 ```sql
 SELECT pg_advisory_xact_lock(hashtextextended($1, 0));
@@ -399,6 +399,6 @@ flowchart LR
 
 | 테스트 계층 | 도구 / 환경 | 주요 검증 대상 |
 |---|---|---|
-| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 예약금 산정(1~79인 구간), 신규 마감(6시간) / 셀프 변경 마감(30분) / 셀프 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일이면 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
+| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 예약금 산정(1~79인 구간), 신규 마감(6시간) / 고객 변경 마감(30분) / 고객 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일이면 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
 | **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 9종 배치 잡·`outbox_jobs` 재시도 |
 | **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +2일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`paypal_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |

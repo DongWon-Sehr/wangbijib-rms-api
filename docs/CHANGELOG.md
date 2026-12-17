@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.22  
-**최근작성일:** 2026.12.17 10:39:17
+**버전:** Draft 0.23  
+**최근작성일:** 2026.12.17 11:50:20
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v0.26.0 (2026.12.17): 지점 최대 사전 예약 일수 상한 26 → 30(마이그레이션 `0027_branches_max_advance_days_30`, 기본값 21 유지). PayPal 안전 장치(21일, PayPal 가승인은 예약 시점부터 약 29일 유지·재승인 없음): 21일 초과 지점이 있으면 PayPal 켜기 `409 CONFLICT`(`details.reason = "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED"`, `details.branches` 에 지점 목록), PayPal 사용 중 지점을 21일 초과로 수정하면 `400 VALIDATION_ERROR`(같은 `reason`). Stripe 가승인 자동 취소는 `cancellation_reason` 이 `automatic`·`expired`(API 버전 2025-03-31.basil 이후) 둘 다 만료로 처리. 문서 용어 "셀프" → "고객" — dev 반영, 운영 배포 전
 - v0.25.0 (2026.12.17): 예약 사이트 지점 노출 순서 저장 `PUT /admin/branches/order`(`ADMIN` 전용, 본문 `branchIds` = 전 지점 ID를 새 순서대로 한 번씩, `HIDDEN` 포함) — 한 트랜잭션에서 `displayOrder` 를 1부터 다시 매기고 감사 로그 `BRANCH_REORDER`(이전·이후 순서) 1건. 누락·중복·없는 ID 는 `400 VALIDATION_ERROR`(`details.reason = "BRANCH_LIST_MISMATCH"`), 응답은 새 순서의 지점 목록. `POST`·`PATCH /admin/branches` 는 `displayOrder` 를 더 받지 않고(넣어도 무시), 신규 지점은 맨 뒤(기존 최댓값 + 1). 콘솔 0.26.0 지점 목록 순서 편집과 함께 배포 — dev 반영, 운영 배포 전
 - v0.24.0 (2026.12.17): API 서버가 시작·종료될 때 알림 채널에 `[시스템] API 서버 시작`/`[시스템] API 서버 종료` 텔레그램(환경·버전 표시)을 보낸다
 - v0.23.0 (2026.12.17): 예약에 적용된 프로모션 저장 — `reservations.promo_text`(마이그레이션 `0026`) 추가, 온라인 예약 생성 시 지점 프로모션 문구(영문)를 복사해 이후 지점 문구가 바뀌어도 유지(직원 입력 예약은 없음, 지점 이동은 원래 값 유지). 배포 시점의 방문 예정 온라인 예약에 현재 문구를 채움. 메일 변수 `[[promo]]` 와 예약 상세 표 `Promotion` 행(값 없으면 숨김, 기존 템플릿에도 추가), 텔레그램 `- 프로모션:` 줄, 관리 조회·관리자 예약 응답 `promoText`
@@ -44,4 +45,4 @@
 - v0.3.1 (2026.12.14): 점검에서 나온 5건 수정 — 기본 슬롯을 저장하면 그 지점의 날짜 지정 마감·재오픈이 지워지던 문제, PayPal 승인 거절을 `CAPTURE_DECLINED` 로 기록, 운영에서 PayPal 키가 없으면 부팅하지 않음(가짜 결제로 도는 것 방지), 메일 템플릿 HTML 정리를 허용 목록 방식으로, 1년 비식별화에 고객이 직접 한 작업 로그의 이메일·이름·IP 포함.
 - v0.3.0 (2026.12.14): 해외 카드 결제 통계 임시 페이지(Apps Script) 주소와 지금 화면에 띄울 수 있는지를 알려 주는 API(`GET /admin/analytics/card-payments`).
 - v0.2.0 (2026.12.14): 앱 버전을 `GET /health` 의 `version` 으로 내려 줌(콘솔이 표시). 이때부터 PR 마다 버전을 올림.
-- v0.1.0 (2026.12.04): 첫 구축(2026.12.04~12.13, PR 마다 버전을 올리기 전) — 공개 예약·셀프 관리 API, 관리자 로그인(Google·Kakao 가입 신청 + 승인)과 권한, 예약·캘린더·슬롯·공휴일·통계·감사 로그 API, 실시간 갱신(SSE), 9인 이상 PayPal 예약금 가승인·위약금·환불, Brevo 메일·텔레그램 알림과 자동 발송 메일 템플릿, 배치 작업, 암호화 백업, 레거시 데이터 이관 스크립트. DB 마이그레이션 `0000`~`0011`. 첫 운영 배포 2026.12.07.
+- v0.1.0 (2026.12.04): 첫 구축(2026.12.04~12.13, PR 마다 버전을 올리기 전) — 공개 예약·고객 예약 관리 API, 관리자 로그인(Google·Kakao 가입 신청 + 승인)과 권한, 예약·캘린더·슬롯·공휴일·통계·감사 로그 API, 실시간 갱신(SSE), 9인 이상 PayPal 예약금 가승인·위약금·환불, Brevo 메일·텔레그램 알림과 자동 발송 메일 템플릿, 배치 작업, 암호화 백업, 레거시 데이터 이관 스크립트. DB 마이그레이션 `0000`~`0011`. 첫 운영 배포 2026.12.07.

@@ -122,6 +122,8 @@ describe('StripePaymentAdapter (mocked fetch)', () => {
     expect(await auth({ status: 'succeeded' })).toBe('CAPTURED');
     expect(await auth({ status: 'canceled', cancellation_reason: 'requested_by_customer' })).toBe('VOIDED');
     expect(await auth({ status: 'canceled', cancellation_reason: 'automatic' })).toBe('EXPIRED');
+    // API version 2025-03-31.basil renamed the reason for an authorization that ran out.
+    expect(await auth({ status: 'canceled', cancellation_reason: 'expired' })).toBe('EXPIRED');
     expect(await auth({ status: 'processing' })).toBe('PENDING');
 
     const cap = async (ch: object) => {

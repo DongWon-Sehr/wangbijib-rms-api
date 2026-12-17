@@ -190,6 +190,13 @@
       "when": 1797459603044,
       "tag": "0026_reservation_promo_text",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797475590630,
+      "tag": "0027_branches_max_advance_days_30",
+      "breakpoints": true
     }
   ]
 }

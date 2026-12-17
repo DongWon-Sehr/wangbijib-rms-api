@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.41
-**최근작성일:** 2026.12.17 10:48:22
+**버전:** Draft 0.42
+**최근작성일:** 2026.12.17 11:50:20
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -134,7 +134,7 @@
 
 ---
 
-## 3. 비회원 셀프 관리 토큰(`/r/:token`) 보안 정책
+## 3. 비회원 고객 예약 관리 토큰(`/r/:token`) 보안 정책
 
 1. **토큰 형식 (HMAC 무상태 토큰, DB 미저장):**
    - 토큰 = `base64url(reservation_id) + "." + manage_token_version + "." + base64url(HMAC-SHA256(MANAGE_TOKEN_SECRET, reservation_id + ":" + manage_token_version))` (서명부 256-bit).
@@ -143,7 +143,7 @@
 2. **무효화 (`manage_token_version + 1`):**
    - 아래 이벤트에서만 `manage_token_version`을 1 올려 기존 관리 링크를 즉시 무효화한다.
      1. 관리자의 이메일 오타 교정 및 재발송 (`POST /admin/reservations/:id/email/correct-and-resend`) — 오타 주소 수신자의 기존 링크 차단
-     2. 고객의 이메일 셀프 교정 (`PATCH /public/manage/:token`의 `guestEmail`) — 이전 주소로 발송된 기존 링크 차단
+     2. 고객의 이메일 직접 교정 (`PATCH /public/manage/:token`의 `guestEmail`) — 이전 주소로 발송된 기존 링크 차단
      3. 1년 경과 PII 마스킹 배치
    - 무효화된 구 토큰으로 접근 시 `404 INVALID_MANAGE_TOKEN`을 반환한다.
 3. **예약 조회 (`POST /public/manage/lookup`) — 2요소 확인:**
@@ -161,7 +161,7 @@
      - **Cloudflare Turnstile** 봇 검증 필수
      - **Rate Limit:** IP 기준 및 이메일 기준 각각 **5 req / 15분** 제한 + 동일 이메일 재발송 쿨다운(3분)
      - **대상 예약이 없으면 `404 RESERVATION_LOOKUP_FAILED` (v0.12.0, 사용자 결정 2026.12.15):** 메일 없이 조회 실패와 같은 오류를 돌려 예약 사이트가 `예약 정보가 없습니다` 를 보여 준다. 이메일별 예약 유무가 드러나는 대신 고객 안내를 택했고, 대량 확인은 Turnstile·위 Rate Limit 으로 늦춘다(위험 수용). 쿨다운 중이면 대상이 있을 때 메일 없이 같은 `200` 을 준다.
-5. **고객 이메일 셀프 교정 (`PATCH /public/manage/:token`의 `guestEmail`):**
+5. **고객 이메일 직접 교정 (`PATCH /public/manage/:token`의 `guestEmail`):**
    - 이메일 링크·예약 조회 어느 경로로 들어온 관리 화면에서도 가능하며, 방문 시각 전까지 수정할 수 있다(30분 변경 마감 미적용). 성명·전화번호는 직원만 수정한다.
    - 변경 시 정규화·검증 후 `guest_email` 갱신(바운스 상태는 `email_logs`에서 조회 시 산출), **`manage_token_version + 1`** (기존 링크 무효화), 새 관리 링크가 담긴 `BOOKING_CONFIRMED`를 새 주소로 발송(outbox), 활동 로그 `RESERVATION_UPDATE`(행위자 `GUEST`, `changes_json.guestEmail` 전후 값 — 콘솔 예약 알림 피드 노출)를 기록하고 `version`도 1 올린다. `EMAIL_CORRECT_RESEND`는 관리자 이메일 교정 재발송에만 사용한다.
    - 응답에 새 `manageToken`을 포함해 현재 세션이 이어지도록 한다(클라이언트가 `/r/:newToken`으로 URL 교체).
@@ -223,7 +223,7 @@
   - 계정/보안/배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`
   - 이관: `LEGACY_RESERVATION_IMPORT` (콘솔 레거시 예약 CSV `apply`, `target_type = 'RESERVATION'`, `target_summary` = `레거시 예약 가져오기 · 신규 N건 · 기존 N건 · 거부 N건`, `changes_json`은 건수만. 실패한 `apply`도 `status = 'FAILURE'`·`details` = 오류 코드로 기록하며 `changes_json`에는 오류 코드와 세부값(누락 컬럼명·레거시 ID·건수)만. `preview`는 기록하지 않음)
 - **기록 범위:** 데이터를 추가·수정·삭제하는 모든 작업(관리자·고객·배치·Webhook)을 기록한다. 조회(`GET`)와 DB를 바꾸지 않는 요청(레거시 이관 `preview`, 관리 링크 조회, 예약 세션 발급)은 기록하지 않으며, 개인별 UI 상태(예약 읽음, 예약 알림 확인 시각)와 만료 세션·멱등 키 정리 같은 내부 정리 작업도 제외한다. 실패해 롤백된 작업은 원칙적으로 남지 않지만, 레거시 이관 `apply` 실패는 `status = 'FAILURE'`로 별도 기록한다. 관리 링크 재발송은 메일을 실제로 보낸 경우에만 `MANAGE_LINK_RESEND`로 기록한다(미등록 이메일·쿨다운 중 요청은 기록 없음).
-- **고객 셀프 작업 (`actor_type = GUEST`):** 고객 온라인 예약 생성(`RESERVATION_CREATE`, 9인+는 PayPal 가승인 확정 시), 셀프 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 셀프 취소(`RESERVATION_CANCEL`), 관리 링크 재발송(`MANAGE_LINK_RESEND`)은 `actor_email`·`actor_name`에 예약자 정보를 담아 기록한다.
+- **고객 작업 (`actor_type = GUEST`):** 고객 온라인 예약 생성(`RESERVATION_CREATE`, 9인+는 PayPal 가승인 확정 시), 고객 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 고객 취소(`RESERVATION_CANCEL`), 관리 링크 재발송(`MANAGE_LINK_RESEND`)은 `actor_email`·`actor_name`에 예약자 정보를 담아 기록한다.
 - **레거시 이관 로그:** 이관된 `activity_logs`는 원래의 `action`/`target_type` 이름을 그대로 유지한다. 신규 서비스 오픈일 이전 행은 레거시 기록이며 위 표준 목록에 없는 이름을 사용할 수 있다.
 - **변경 Diff 전용 저장 (`changes_json JSONB`):** 감사 로그는 전체 레코드 스냅샷 대신 **실제로 변경된 필드의 diff만 단일 `changes_json` 컬럼에 기록** 한다. 불필요한 PII 중복 저장을 제거하고 1년 비식별화 마스킹 범위를 최소화한다.
 - **기록 시점 제외 민감 키 목록:** `changes_json` 생성 유틸리티는 아래 키를 DB 기록 시점에 자동 제외한다(치환 없이 키 자체를 삭제).

@@ -97,9 +97,10 @@ describe('payment providers: console switch with connection check, guest choice,
   const setEnabled = (code: string, enabled: boolean, cookie = adminCookie) =>
     app.inject({ method: 'PATCH', url: `/api/v1/admin/payment-providers/${code}`, headers: { cookie, origin: CONSOLE_ORIGIN }, payload: { enabled } });
   const publicProviders = async () => (await app.inject({ method: 'GET', url: '/api/v1/public/payment-providers' })).json().data.providers;
-  const book = (extra: Record<string, unknown> = {}) =>
+  const book = (extra: Record<string, unknown> = {}, remoteAddress?: string) =>
     app.inject({
       method: 'POST',
+      ...(remoteAddress ? { remoteAddress } : {}),
       url: '/api/v1/public/reservations',
       headers: { 'x-booking-session': issueBookingSessionToken(appSecret, clock.now()).bookingSessionToken, 'idempotency-key': randomUUID() },
       payload: {
@@ -199,6 +200,30 @@ describe('payment providers: console switch with connection check, guest choice,
     expect((await send(good)).json()).toMatchObject({ duplicate: true });
     // Other routes still parse JSON bodies normally.
     expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+  });
+
+  it.each(['automatic', 'expired'])('Stripe webhook: a hold Stripe cancelled itself (cancellation_reason %s) is EXPIRED', async (reason) => {
+    expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+    // Own client address: the booking rate limit is per IP and the later tests book a lot.
+    const pending = (await book({ reservedDate: '2026-12-06' }, `10.0.0.${reason.length}`)).json().data;
+    const piId = pending.stripe.paymentIntentId;
+    const t = Math.floor(clock.now().getTime() / 1000);
+    const send = (type: string, object: Record<string, unknown>) => {
+      const body = JSON.stringify({ id: `evt_${randomUUID()}`, type, data: { object } });
+      const sig = `t=${t},v1=${createHmac('sha256', WHSEC).update(`${t}.${body}`).digest('hex')}`;
+      return app.inject({ method: 'POST', url: '/api/v1/webhooks/stripe', headers: { 'content-type': 'application/json', 'stripe-signature': sig }, payload: body });
+    };
+    expect((await send('payment_intent.amount_capturable_updated', { id: piId })).json()).toMatchObject({ processed: true });
+    const [held] = await db.select().from(reservationPayments).where(eq(reservationPayments.orderId, piId));
+    expect(held!.status).toBe('AUTHORIZED');
+    // Real Stripe holds use the PaymentIntent id as the authorization id; the fake adapter mints its own.
+    // 'automatic' before Stripe API version 2025-03-31.basil, 'expired' from it on.
+    const cancel = await send('payment_intent.canceled', { id: held!.authorizationId, status: 'canceled', cancellation_reason: reason });
+    expect(cancel.json()).toMatchObject({ processed: true });
+    const [r] = await db.select().from(reservations).where(eq(reservations.id, held!.reservationId));
+    expect(r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'EXPIRED' });
+    const [p] = await db.select().from(reservationPayments).where(eq(reservationPayments.id, held!.id));
+    expect(p!.status).toBe('EXPIRED');
   });
 
   it('Stripe, visit more than 3 days away: the card is saved, the hold comes 3 days before; a refusal keeps the reservation and asks the guest to pay again', async () => {
@@ -381,6 +406,35 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(guestMails).toHaveLength(0);
     clock.set('2026-12-05T01:00:00Z');
     void branchId;
+  });
+
+  it('booking window: 30 days is the cap; PayPal cannot be switched on while a branch is over 21 days, nor a branch raised over 21 while PayPal is on', async () => {
+    const patchBranch = (maxAdvanceDays: number) =>
+      app.inject({ method: 'PATCH', url: `/api/v1/admin/branches/${branchId}`, headers: { cookie: adminCookie, origin: CONSOLE_ORIGIN }, payload: { maxAdvanceDays } });
+    expect((await setEnabled('stripe', true)).statusCode).toBe(200);
+    expect((await patchBranch(31)).statusCode).toBe(400);
+    // Stripe re-holds the card, so the full 30 days is fine while it is the provider.
+    const ok30 = await patchBranch(30);
+    expect(ok30.statusCode, ok30.body).toBe(200);
+    expect(ok30.json().data.maxAdvanceDays).toBe(30);
+
+    const blocked = await setEnabled('paypal', true);
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error).toMatchObject({
+      code: 'CONFLICT',
+      details: { reason: 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED', branches: [{ id: branchId, slug: 'myeongdong-central', nameKo: '명동', maxAdvanceDays: 30 }] },
+    });
+    expect(await publicProviders()).toEqual(['stripe']);
+
+    expect((await patchBranch(21)).statusCode).toBe(200);
+    expect((await setEnabled('paypal', true)).statusCode).toBe(200);
+    const raised = await patchBranch(22);
+    expect(raised.statusCode).toBe(400);
+    expect(raised.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED', maxAdvanceDays: 21 } });
+    const [b] = await db.select().from(branches).where(eq(branches.id, branchId));
+    expect(b!.maxAdvanceDays).toBe(21);
+    expect((await patchBranch(14)).statusCode).toBe(200);
+    expect((await patchBranch(21)).statusCode).toBe(200);
   });
 });
 
