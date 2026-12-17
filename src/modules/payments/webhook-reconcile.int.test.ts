@@ -25,6 +25,7 @@ import {
 } from '../../infra/db/schema/index.js';
 import { AuthorizationNotHeldError } from '../../ports/payment.port.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
+import { waitForOutboxIdle } from '../../test-support/harness.js';
 import { processOutboxBatch } from '../notifications/outbox.js';
 import { createPayPalOutboxHandler } from './outbox-handler.js';
 
@@ -144,19 +145,18 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
       supplementary_data: { related_ids: { order_id: payment.orderId } },
     });
     expect(r.json()).toMatchObject({ processed: true });
-    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    await waitForOutboxIdle(db, clock, payment.reservationId);
+    expect((await pay(payment.id)).status).toBe('VOIDED');
     expect(paypal.voidedIds).toContain('AUTH-LATE-1');
     expect((await res(reservation.id)).depositStatus).toBe('EXPIRED');
     expect(await audit('PAYMENT_LATE_AUTH_VOIDED', payment.id)).toHaveLength(1);
-    await vi.waitFor(async () => {
-      const mails = await db
-        .select()
-        .from(outboxJobs)
-        .where(and(eq(outboxJobs.reservationId, reservation.id), eq(outboxJobs.jobType, 'EMAIL_SEND')));
-      expect(mails.map((m) => (m.payloadJson as { systemTemplateCode: string }).systemTemplateCode)).toEqual([
-        'PAYMENT_EXPIRED_VOIDED',
-      ]);
-    });
+    const mails = await db
+      .select()
+      .from(outboxJobs)
+      .where(and(eq(outboxJobs.reservationId, reservation.id), eq(outboxJobs.jobType, 'EMAIL_SEND')));
+    expect(mails.map((m) => (m.payloadJson as { systemTemplateCode: string }).systemTemplateCode)).toEqual([
+      'PAYMENT_EXPIRED_VOIDED',
+    ]);
   });
 
   it('AUTHORIZATION.CREATED within TTL is left to the authorize call', async () => {
@@ -375,7 +375,8 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
 
     const retried = await send();
     expect(retried.json()).toMatchObject({ duplicate: false, processed: true });
-    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    await waitForOutboxIdle(db, clock, payment.reservationId);
+    expect((await pay(payment.id)).status).toBe('VOIDED');
     const [done] = await db.select().from(webhookEvents).where(eq(webhookEvents.externalEventId, body.id));
     expect(done!.status).toBe('PROCESSED');
     expect((await send()).json()).toMatchObject({ duplicate: true, processed: false });
@@ -408,7 +409,8 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
       supplementary_data: { related_ids: { order_id: payment.orderId } },
     });
     expect(r.json()).toMatchObject({ processed: true });
-    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    await waitForOutboxIdle(db, clock, payment.reservationId);
+    expect((await pay(payment.id)).status).toBe('VOIDED');
     expect(paypal.voidedIds).toContain('AUTH-FAILED-1');
   });
 
@@ -426,7 +428,8 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     });
     expect(r.statusCode).toBe(409);
     expect(r.json().error.code).toBe('PAYMENT_TTL_EXPIRED');
-    await vi.waitFor(async () => expect((await pay(payment.id)).status).toBe('VOIDED'));
+    await waitForOutboxIdle(db, clock, payment.reservationId);
+    expect((await pay(payment.id)).status).toBe('VOIDED');
     expect(paypal.voidedIds).toContain(payment.orderId);
     expect(await audit('PAYMENT_LATE_AUTH_VOIDED', payment.id)).toHaveLength(1);
     // The webhook for the same hold arriving later does not void it twice.
