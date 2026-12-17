@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.105
-**최근작성일:** 2026.12.17 14:13:24
+**버전:** Draft 0.106
+**최근작성일:** 2026.12.17 16:09:51
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -16,16 +16,16 @@
 
 ---
 
-## 현재 상태 및 인수인계 (2026.12.15 점검 기준)
+## 현재 상태 및 인수인계 (2026.12.17 점검 기준)
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신은 api 0.21.0 · console 0.24.0 · booking 0.10.1(운영 반영 2026.12.16). Stripe(두 번째 예약금 결제사)는 2026.12.14 운영에서 켰다(운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). 2026.12.15 운영 반영된 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · 0.9.1(#129, 마이그레이션 `0019`) · 0.9.2(#130) · 0.9.3 · console 0.10.0(#85) · 0.11.0(#87) · booking 문서 #83 · 0.6.3(#85) · api 0.10.1(#137, 마이그레이션 `0021`·`0022`) · api 0.11.0(#139, 릴리스 #140) · console 0.12.0 · console 0.13.0 · booking 0.8.0(버전별 내용은 [CHANGELOG.md](../CHANGELOG.md)). 1~5단계 api 코드는 남은 일 없음 — 마지막 항목인 4절 취소 메일 예약금 안내 시점 변경(2026.12.08 결정)은 2026.12.15 구현(v0.9.1, 마이그레이션 `0019_cancel_mail_reason`), 운영 반영 2026.12.15. 화면 쪽 남은 일은 각 레포 체크리스트(console: 해외 카드 통계 직접 구현, booking: Squarespace 전환). 그 밖에는 사용자 작업(PayPal Sandbox Void·수동 환불 확인, Stripe 환불·대시보드 직접 승인/환불·3-D Secure·노쇼 승인 확인, prod 백업 타이머·복구 검증, BIMI, 레거시 CSV 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환(Squarespace 링크 교체·Elfsight 제거)이다.
-- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200·0.21.0, 마이그레이션은 배포 때마다 적용 — 저장소·dev·운영 모두 `0000`~`0025`(`0024_legacy_pending_deposit` 는 v0.16.0, `0025_branches_drop_holiday_sunday` 는 v0.21.0, 운영 반영 2026.12.16)). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인: 콘솔 [해제] Void·수동 환불). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송(로컬 실행 API 는 `[LOCAL]`).
+- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신은 api 0.26.0 · console 0.26.0 · booking 0.12.0(운영 반영 2026.12.17, api 0.25.0 포함). 공식 오픈 2026.12.16(Squarespace 헤더·모바일 메뉴 → `booking.`), 2026.12.05부터 실제 예약 유입. Stripe(두 번째 예약금 결제사)는 2026.12.14 운영에서 켰고 현재 운영 결제사는 Stripe(PayPal 꺼 둠, 운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). 2026.12.15 운영 반영된 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · 0.9.1(#129, 마이그레이션 `0019`) · 0.9.2(#130) · 0.9.3 · console 0.10.0(#85) · 0.11.0(#87) · booking 문서 #83 · 0.6.3(#85) · api 0.10.1(#137, 마이그레이션 `0021`·`0022`) · api 0.11.0(#139, 릴리스 #140) · console 0.12.0 · console 0.13.0 · booking 0.8.0(버전별 내용은 [CHANGELOG.md](../CHANGELOG.md)). 1~5단계 api 코드는 남은 일 없음 — 마지막 항목인 4절 취소 메일 예약금 안내 시점 변경(2026.12.08 결정)은 2026.12.15 구현(v0.9.1, 마이그레이션 `0019_cancel_mail_reason`), 운영 반영 2026.12.15. 화면 쪽 남은 일은 각 레포 체크리스트(console: 해외 카드 통계 직접 구현, booking: Squarespace 전환). 그 밖에는 사용자 작업(백업 복구 검증, BIMI 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환 마무리(Google 비즈니스 프로필 링크, Elfsight 해지 — 홈페이지 본문 예약 버튼은 2026.12.17 `booking.` 으로 교체 완료)이다. 레거시 CSV 이관(4,224건)·PayPal Sandbox 잔여 확인(종료)·Stripe 잔여 확인은 끝났다.
+- **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200·0.26.0, 마이그레이션은 배포 때마다 적용 — 저장소·dev·운영 모두 `0000`~`0028`(`0026_reservation_promo_text` 는 v0.23.0, `0027_branches_max_advance_days_30`·`0028_booking_policy` 는 v0.26.0, 운영 반영 2026.12.17)). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인이던 콘솔 [해제] Void·수동 환불은 운영이 Stripe 라 종료, 2026.12.17). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송(로컬 실행 API 는 `[LOCAL]`).
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 예약금 스텝바 추가).
   - `console`: `https://dev-admin.wangbijib-restaurant.com` 운영 중(응답 확인 2026.12.15). Google/Kakao OAuth 콜백 실제 로그인 최종 확인은 사용자 작업.
-- **prod 서버:** 첫 `main` 릴리스 완료(2026.12.07, api #76 — 이후 릴리스 #78 ~ #160, 2026.12.16 운영 반영으로 `https://api.wangbijib-restaurant.com/health` 0.21.0). prod `<배포 경로>/.env`·시드 파일 작성, Brevo·PayPal Live 웹훅 등록, UptimeRobot prod 감시 등록의 현재 상태는 [setup-checklist.md](setup-checklist.md) 기준으로 확인한다.
+- **prod 서버:** 첫 `main` 릴리스 완료(2026.12.07, api #76 — 2026.12.17 운영 반영으로 `https://api.wangbijib-restaurant.com/health` 0.26.0). prod `<배포 경로>/.env`·시드 파일 작성, Brevo·PayPal Live·Stripe 웹훅 등록, UptimeRobot prod 감시 등록 완료, `PAYMENT_TEST_EMAILS` 비움. 백업·호스트 점검 타이머 설치, 2026.12.07부터 매일 R2 업로드 정상 — 복구 검증은 아직(6절).
 - **로컬 실행:** Node 22(`nvm use` / `/Users/dongwonsehr/.nvm/versions/node/v22.23.5/bin`), `pnpm install` → `pnpm db:up`(로컬 Postgres 컨테이너) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. 로컬 `.env`는 `DATABASE_URL=postgresql://…@localhost:5432/…`. 로컬 API 의 배치 작업은 기동 시와 watch 재시작마다 실행되므로, Drizzle 스키마를 고친 뒤 `pnpm db:generate`/`pnpm db:migrate` 전이면 테이블 전체 열을 조회하는 작업(`auto-void-visited-deposits` `src/modules/payments/jobs.ts:103`, `hold-saved-cards` 같은 파일 `:180`)이 실패해 `[LOCAL]` 경보를 보낸다 — 서버 문제가 아니다. 생성·마이그레이션을 하거나, 스키마를 고치는 동안 로컬 API 를 멈춰 둔다.
 - **검증 명령:** `pnpm typecheck`, `pnpm test`(Testcontainers라 Docker 필요), `pnpm openapi:check`(API 스키마 변경 시 `pnpm openapi:export` 후 `openapi.json` 커밋), 스키마 변경 시 `pnpm db:generate --name <이름>`.
 - **배포:** `dev` 머지 시 `.github/workflows/deploy.yml`이 자동 배포, 결과는 텔레그램 테스트 채널로 알림. 서버 수동 작업은 Tailscale SSH(`ssh wangbijib-rms-dev-api`)로 `<배포 경로>`에서 `docker compose …`(`COMPOSE_FILE` 지정됨).
@@ -49,9 +49,9 @@
     - ~~Rate limit 문서 불일치 (reservation-api.md 11.2)~~ — 해결(PayPal authorize 15회/10분·관리자 300회/1분은 #44/#45에서 적용됨, 테스트 payload가 스키마 검증 400에 걸려 실패했던 것 — 수정). 원 기록: ~~OAuth start가 문서 30회/5분이 아닌 20회/15분~~ — 해결: 전용 버킷 `oauthStartIp` 30회/5분(콜백은 `adminAuthIp` 유지), `POST /public/reservations/:code/paypal/authorize` 15회/10분 미적용(`src/modules/payments/routes.ts:68`), `/api/v1/admin/*` 세션당 300회/1분 미적용 — `rate-limit.int.test.ts`.
     - ~~문서 공백~~ — 결정·반영: 멱등 실패 키는 재실행 허용으로 확정(reservation-api.md 1.5 문서화), `TELEGRAM_SEND` `DEAD`도 `[시스템]` 경보(경보는 outbox 밖 직접 발송·실패 삼킴이라 루프 없음), 자동 메일 `ko` 템플릿 구현(`reservations.locale = 'ko'`, 그 외 `en` 폴백), 메일 허용 목록은 PR #24 결정대로 두지 않음(`EMAIL_ALLOWLIST`·`EMAIL_WHITELIST_DOMAINS` 문서·`.env.example`·env 스키마에서 제거, `EMAIL_DRY_RUN`만). 원 기록: 멱등 요청 실패 시 동작(현재 `FAILED` 후 같은 키 재실행 허용) 미정의(reservation-api.md 1.5), `TELEGRAM_SEND` 작업 `DEAD` 시 `[시스템]` 경보 생략(문서는 예외 없음), 자동 메일 `ko` 로케일 미구현(notification 정책 4.1 — 현재 전부 `en` 폴백, `it.todo`), DevGuard 메일 허용 목록(`EMAIL_ALLOWLIST`) 문서 vs `EMAIL_DRY_RUN`만 검사하는 구현.
     - ~~Postgres 헬스체크 init 경합~~ — 해결: compose 3종 헬스체크 `pg_isready -h 127.0.0.1`(TCP), `ops/restore-db.sh`는 대기(`RESTORE_WAIT_SECONDS`, 기본 60초) 초과 시 종료 코드 1. 원 기록: `compose.{local,dev,prod}.yml`의 `pg_isready -U … -d …`는 소켓으로 검사하는데, 빈 볼륨 첫 기동 때 이미지 init 단계의 임시 서버(소켓 전용)에서도 성공한다. 그래서 init 재시작 직전에 `healthy`가 되어 `depends_on: service_healthy`·`pnpm db:up --wait` 직후의 첫 접속(마이그레이션 등)이 실패할 수 있다(`ops-host-scripts.int.test.ts`가 전체 테스트 부하에서 간헐 실패한 원인 — 테스트는 `-h 127.0.0.1` TCP 검사로 고침). → compose 헬스체크에 `-h 127.0.0.1` 추가 검토. 같은 이유로 `ops/restore-db.sh`는 대기 60초를 넘겨도 오류 없이 진행한다(대기 실패 시 명확한 오류 종료 검토).
-  - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(dev 서버도 아직 미설치). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
+  - **호스트 스크립트(6단계):** `ops/` 백업·복구 검증·호스트 점검 스크립트와 systemd 유닛 작성 완료. 배포는 `ops/`를 복사만 하며 타이머는 운영자가 서버에서 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 직접 설치해야 동작한다(prod 는 설치 완료 — 2026.12.07부터 매일 R2 업로드 정상. dev 서버 설치 여부는 기록 없음). 로컬 테스트는 Docker + `age` 필요(CI는 apt로 설치).
   - ~~사용자 승인 `PATCH` 호환 축소~~ — 해결(2026.12.05): `PATCH /admin/users/:id`의 `approvalStatus`는 비활성화·재활성화(`DISABLED`/`APPROVED`)만 허용(재활성화는 사유 필수, 역할·지점·`isSuperAdmin` 변경은 그대로 가능), 별칭 `GET /admin/analytics`와 레거시 응답 필드(`summary.depositAuthorizedUsd`, `byBranch[].count`·`pax`, `byCountry[].count`) 제거.
-  - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 CSV를 아직 받지 못해 합성 CSV로만 검증했으므로, 수령 후 드라이런 리포트로 날짜 표시 형식(로캘)·`Responses` 컬럼 위치를 먼저 확인한다(data-model.md 8.4절).
+  - **레거시 이관(6단계):** `src/scripts/migrate-legacy.ts` + `compose.prod.yml` `migration` 서비스(프로필, `up`으로 시작 안 함) 작성 완료. 실제 `reservation` 시트 CSV 는 콘솔 마이그레이션 메뉴로 운영에 이관 완료(5회 2026.12.06~12.16, 재업로드 포함, 4,224건). CLI 는 그 외 시트 이관 시에만 쓴다(data-model.md 8.4절).
   - **prod `.env` 필수값 추가:** `APP_ENV=prod`는 `EMAIL_WEBHOOK_SECRET` 없이 부팅되지 않는다(Brevo 바운스 Webhook 시크릿 헤더 검증). dev 서버는 이미 설정되어 있다. `DEV_LOGIN_ENABLED`는 로컬 QA·E2E 전용이며 `dev`·`prod`에서 켜면 부팅 실패(README 7절).
   - ~~공휴일 동기화 보완 필요~~ — 해결: 원본에서 사라진 `API` 행은 `is_active = false`, 다시 나타나면 재활성화. 관리자가 `API` 행 `is_active`를 바꾸면 `public_holidays.admin_override = true`(마이그레이션 `0006`)로 이후 동기화가 유지한다. `resultCode !== "00"`이면 기존 행을 건드리지 않고 실패, 페이지네이션(`totalCount`) 처리. 동기화 응답 `{ syncedCount, deactivatedCount }`, 목록에 `adminOverride` 추가(`jobs.int.test.ts`).
   - **예약 상세 결제 작업 상태 · 텔레그램 실패 필터:** `GET /admin/reservations/:id`에 `depositJobs[]`(예약금 `PAYPAL_*` outbox 작업의 `jobType`·`status`(`DEAD` 포함)·`attempts`·`nextAttemptAt`·`lastError`, 최신순), `GET /admin/reservations`에 `telegramStatus` 콤마 다중 필터(행 `telegramStatus`와 같은 파생 규칙) 추가(`admin-reservations.int.test.ts`) — console #24 반영.
@@ -69,7 +69,7 @@
 | 1 | 고객 예약 (예약금 없는 8인 이하) | api → booking |
 | 2 | 관리자 로그인 · 예약 관리 | api → console |
 | 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | api → console |
-| 4 | 9인 이상 예약금 (PayPal) | api → booking → console |
+| 4 | 9인 이상 예약금 (PayPal · Stripe) | api → booking → console |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | api → console |
 | 6 | 데이터 이관 · 운영 배포 · 전환 | 전체 |
 
@@ -160,7 +160,7 @@
 - [x] 변경 알림 전·후 비교(2026.12.15, v0.10.0, 마이그레이션 `0020_change_mail_summary` — 운영 반영 2026.12.15): `[변경]` 텔레그램(지점방·본사방)은 바뀐 줄만 `<s>이전</s> → 새 값` + 제목 아래 `- 변경 항목:` 줄(관리자 수정의 `변경 내역:` 줄 대체), 변경 메일 `BOOKING_MODIFIED` 는 새 변수 `[[change_summary]]`(바뀐 고객 노출 항목만 취소선 표) — `templates.unit.test.ts`, `notifications.unit.test.ts`, `admin-reservations.int.test.ts`. 콘솔 변수 칩 목록에 `change_summary`(계산 문단·본문 전용) 추가는 console 0.11.1
 - [ ] 발신자 프로필 사진(BIMI) — DMARC `p=quarantine` 이상, SVG Tiny PS 로고, `default._bimi` TXT, Gmail·Apple Mail은 VMC/CMC (setup-checklist, 사용자 작업)
 
-## 4. 9인 이상 예약금 (PayPal)
+## 4. 9인 이상 예약금 (PayPal · Stripe)
 
 - [x] PayPal Adapter (Orders v2 `AUTHORIZE`), 10분 TTL ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md))
 - [x] `POST /public/reservations/:code/paypal/authorize` (4.4절)
@@ -218,7 +218,7 @@
 - [x] 가승인 실패 후 재결제 기한 자동 취소(2026.12.14, 마이그레이션 `0016_deposit_auth_failed_deadline` — 배포된 `DEPOSIT_AUTH_FAILED` 메일 본문에 기한 문구 반영): 방문 2일 전 00:00 KST 까지 가승인이 없으면 `hold-saved-cards` 가 예약 취소, 관리 상세 `depositRetryDeadline`
 - [x] 예약 상세 `payments[].provider` 는 `ADMIN` 에게만 반환(2026.12.14)
 - [x] 배치 스케줄러 직렬 실행(2026.12.14): 작업마다 잠금용 DB 연결을 하나 잡고 일하는 데 하나를 더 쓰므로, 연결 수(10)만큼의 작업이 기동 시 동시에 시작하면 서로 기다려 API 가 멈춘다 — 한 번에 하나씩 실행하도록 변경(`scheduler.ts`). 배치 실패 경보는 원인(`cause`)을 SQL 본문보다 앞에 표시
-- [ ] Stripe 실제 연동 검증(구현 완료, 2026.12.14 운영에서 켬): 운영 실카드로 확인 완료(2026.12.14) — 카드 저장(방문 3일보다 먼 예약), 날짜 변경, 배치의 저장 카드 자동 가승인, 가승인 완료 메일, 즉시 가승인(방문 2일 전 예약), 고객 취소 50% 부분 승인($1 승인 · $1 해제). 남은 확인: 환불, Stripe 대시보드에서 직접 한 승인·환불의 웹훅 반영, 3-D Secure 카드, 노쇼 전액 승인
+- [x] Stripe 실제 연동 검증(구현 완료, 2026.12.14 운영에서 켬): 운영 실카드로 확인 완료(2026.12.14) — 카드 저장(방문 3일보다 먼 예약), 날짜 변경, 배치의 저장 카드 자동 가승인, 가승인 완료 메일, 즉시 가승인(방문 2일 전 예약), 고객 취소 50% 부분 승인($1 승인 · $1 해제). 환불·3-D Secure 카드·노쇼 전액 승인도 확인(사용자 확인 2026.12.17). Stripe 대시보드에서 직접 한 승인·환불의 웹훅 반영은 별도 기록 없음
 - [x] 문서 점검에서 나온 코드 문제 수정(2026.12.14): 기본 슬롯 저장 시 유지되는 시각의 날짜 오버라이드 보존 + 중복 시각 `400`, PayPal `422` 결제수단 거절 → `CAPTURE_DECLINED`, `prod` 필수 시크릿에 `PAYPAL_CLIENT_ID`·`PAYPAL_CLIENT_SECRET` 추가, 메일 템플릿 HTML 정리를 허용 목록(`sanitize-html`)으로 교체, 1년 비식별화에 고객 수행 로그의 `actor_email`·`actor_name`·`ip` 포함
 - [x] 예약금 승인 거절을 500이 아닌 `422 PAYMENT_AUTHORIZATION_FAILED` 로 응답(2026.12.14): 결제사가 승인되지 않은 주문이라고 답한 경우(카드 미입력·거절) (`payments.int.test.ts`)
 - [x] 예약 사이트 표시 옵션(2026.12.14): `site_settings`(마이그레이션 `0013`), `GET /public/site-settings`, `PATCH /admin/site-settings`(`ADMIN`), 활동 로그 (`payment-providers.int.test.ts`, 권한 매트릭스)
@@ -235,25 +235,25 @@
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
 - [x] 호스트 스크립트: `ops/backup-db.sh`, `ops/restore-db.sh`, `ops/check-host.sh`, `ops/install-systemd.sh`, `ops/systemd/*` ([infrastructure.md](../architecture/infrastructure.md) 5.3절) — CI `shellcheck`, `src/scripts/ops-host-scripts.int.test.ts`(백업 → 임시 컨테이너 복원 행 수 비교, 실패 경보, 디스크·재시작 경보)
-  - [ ] *(블로커 — prod 서버)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
+  - [x] *(prod 2026.12.07 완료 — 매일 R2 업로드 정상, dev VM 설치 여부는 기록 없음)* prod `.env`에 `R2_*`·`BACKUP_AGE_PUBLIC_KEY` 입력 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod`, 첫 수동 백업으로 R2 실업로드 확인 (rclone 업로드 경로는 로컬에서 실제 R2로 검증하지 못함). dev VM은 `--env dev`로 호스트 점검 타이머만 설치
 - [x] Google Sheets → PostgreSQL 1회 이관 스크립트, 드라이런 대조 리포트 ([data-model.md](../architecture/data-model.md) 8.4절) — `pnpm migrate:legacy --dry-run|--apply`, `prod` compose `migration` 서비스, 합성 CSV 테스트
   - [x] 레거시 예약금 매핑 정정(v0.11.0): `confirm` = Squarespace 예약금 미환불, `refund` = 환불 완료. 방문일이 실행일(KST) 이후인 `confirm` 은 `CAPTURED`, 지난 방문 `confirm`·`refund` 는 `VOIDED`. 이미 이관된 예약은 같은 CSV 재업로드로 4조건(기존 예약·방문일 오늘 이후·CSV `confirm`·예약과 레거시 결제 건 모두 `VOIDED`) 충족 건만 `CAPTURED` 로 정정(미리보기 `depositCorrections`·`pastVisitDepositConfirm`). `POST /admin/reservations/:id/deposit/legacy-refunded`(`ADMIN`, PG·메일·텔레그램 없음, `409 LEGACY_REFUND_NOT_ALLOWED`), PG 환불은 레거시 건 `409 LEGACY_REFUND_MANUAL`. 배치(자동 해제·저장 카드·결제 대기 만료) 미대상 확인 — `legacy-deposit.int.test.ts` ([data-model.md](../architecture/data-model.md) 8.2절, [reservation-api.md](../api/reservation-api.md) 6.9·8.6절)
   - [x] 예약금 실패 작업은 원래 버튼으로 다시 처리(v0.11.0): `POST .../deposit/retry`·`adminRetryDeposit` 삭제. 원래 버튼(`deposit/void`·`refund`·새 `deposit/capture`)을 다시 누르면 같은 `request_key` 의 `DEAD` 작업이 `PENDING` 으로 되살아나 새 제공사 키로 재실행(첫 시도부터 상태 조회). `void` 는 `CONFIRMED`·`CANCELLED`·`NO_SHOW` + `AUTHORIZED`, `capture` 는 `NO_SHOW` + `AUTHORIZED` 100%, 처리 중 작업이 있으면 `409 DEPOSIT_JOB_IN_PROGRESS`, `depositJobs[]` 최근 갱신순(첫 항목 = 현재 작업). 배치는 되살리지 않음. PayPal·Stripe 양쪽 `deposit-dead-rerun.int.test.ts` ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 6.4절, [reservation-api.md](../api/reservation-api.md) 6.9절)
   - [x] 이관 표시(v0.13.0): 모든 이관 예약의 `private_notes` 첫 줄 `[이관] 레거시 예약`(`LEGACY_PRIVATE_NOTE_MARKER`). 신규 적재는 표시 줄 + 원문, 같은 CSV 재업로드는 표시 줄이 없는 기존 예약에만 맨 앞에 추가(콘솔 수정 메모 유지, `version` 그대로, 한 번만). 미리보기 `privateNoteMarkers`(`{ id, reservationCode }[]`), 감사 로그 `privateNoteMarked`·`privateNoteMarkedIds` — `legacy-import.int.test.ts`
   - [x] 콘솔: 마이그레이션 미리보기에 `privateNoteMarkers` 건수 표시 (console 0.15.0)
   - [x] 예약금 미결제 레거시 예약 `레거시 대기`(v0.16.0, dev·운영 반영 2026.12.16): `deposit_status` 새 값 `LEGACY_PENDING`(마이그레이션 `0024_legacy_pending_deposit`), CSV `pending` + 9인 이상 확정 예약을 신규 적재·재업로드 보정(DB `NA`·이관 표시·결제 건 없음) 모두 `LEGACY_PENDING`. 기한 전 + 이메일 → `LEGACY_DEPOSIT_PENDING` 메일 1회(새 자동 메일, 시드로 자동 추가)·전날 10:00 KST 리마인더 1회(`send-legacy-deposit-reminders`)·관리 화면 `DEPOSIT_RETRY` 결제·기한 미결제 자동 취소(`DEPOSIT_UNPAID`). 기한·방문일 지남·이메일 없음 → 메일·자동 취소 없이 표시만(`legacyDepositManual`). 8인 이하로 줄이면 `NA`(고객·직원). 관리자 목록 `depositStatus` 필터가 모든 값 허용(`CARD_SAVED`·`AUTH_FAILED` 포함) — `legacy-pending-deposit.int.test.ts`
-  - [ ] 운영: 배포 후 콘솔 마이그레이션에서 현재 CSV 재업로드(`preview` 로 `레거시 대기` 건수·직원 연락 대상 확인 → `apply`), 자동 메일 `레거시 예약금 결제 요청` 문구 확인
-  - [ ] 운영: 콘솔 마이그레이션 메뉴에서 같은 CSV 로 `preview` → 정정·이관 표시 대상 확인 → `apply` (콘솔 화면은 console 레포)
-  - [ ] *(블로커 — 실제 CSV)* 레거시 시트 CSV 수령 후 로컬(또는 dev) 드라이런으로 날짜 로캘·컬럼·거부 행 확인 → 필요 시 파서 보완 → `prod`에서 `docker compose run --rm migration --dry-run` → `--apply`
+  - [ ] 운영: 배포 후 콘솔 마이그레이션에서 현재 CSV 재업로드(`preview` 로 `레거시 대기` 건수·직원 연락 대상 확인 → `apply`), 자동 메일 `레거시 예약금 결제 요청` 문구 확인 — 재업로드는 완료(2026.12.16), 메일 문구 확인 기록은 없음
+  - [x] 운영: 콘솔 마이그레이션 메뉴에서 같은 CSV 로 `preview` → 정정·이관 표시 대상 확인 → `apply` (콘솔 화면은 console 레포) — 2026.12.16 재업로드 완료
+  - [x] 실제 레거시 `reservation` 시트 CSV 이관 — CLI 대신 콘솔 마이그레이션 메뉴(같은 `importReservations`)로 미리보기 → 적재, 5회(2026.12.06~12.16, 재업로드 포함), 4,224건
   - [x] 콘솔 레거시 예약 CSV 업로드 API `POST /admin/migration/reservations`(`preview` 롤백 / `apply` 커밋, 슈퍼 관리자(`is_super_admin`) 전용, `GET /admin/auth/me` `isSuperAdmin`, 필수 컬럼 누락 `400 LEGACY_CSV_MISSING_COLUMNS`, CSV 메모리 전용·로그 미기록, DB 오류 `422 LEGACY_IMPORT_FAILED`, 감사 로그 `LEGACY_RESERVATION_IMPORT` 건수만) — CLI와 같은 `importReservations` 함수. 10분 단위가 아닌 시각은 정시로 보정해 `corrected`로 보고(CLI 공통, 기존 거부 규칙 대체) ([reservation-api.md](../api/reservation-api.md) 8.6절, [data-model.md](../architecture/data-model.md) 8.4절) — api #70 · console #43, dev·prod 배포
   - [x] 통계 예약율 제거 — `bookingRate`·`slotCapacity`·`totalSlotCapacity` 응답 삭제(유효 슬롯 조회 제거), `trend` 빈 구간 0 포함
   - [x] 이슈 알림 `upcomingVisits`(24시간 내 방문 예정) 제거 — counts·items·OpenAPI (텔레그램 자동 알림으로 대체)
   - [x] 감사 로그 범위 보강: 이관 `apply` 실패 `FAILURE` 기록(오류 코드·세부값만)·성공 `target_summary`, `RESERVATION_PURGE`(미결제 홀드 삭제 배치, 건수만), `EMAIL_BOUNCE`(Brevo 반송 Webhook) + 통합 테스트
   - [x] 원화 예약금 USD 환산: `deposit_amount >= 1000` 건은 실행일 기준 환율 1개(`krwPerUsd`, CLI `--krw-per-usd`)로 `round(krw / rate, 2)` 변환해 `deposit_amount`·이관 결제 `authorized_amount`에 저장, `internal_notes`에 `[이관] 예약금 원화 … (YYYY-MM-DD 기준 환율 …)` 줄 추가(신규 적재 시만). 환율 없는 미리보기는 `krwRateRequired: true` + 원문 금액, 환율 없는 `apply`는 `400 LEGACY_KRW_RATE_REQUIRED`(`details.count`, CLI 오류 종료). 리포트 `krwSuspects[].usd`·`krwConverted`, `depositAmounts`는 변환 후 기준 ([data-model.md](../architecture/data-model.md) 8.3절) — api #70, dev·prod 배포
   - [x] `pax` 전화번호 형식 값(숫자 7자리 이상): 거부 대신 `paxNeedsInput` 보고 → `paxOverrides[id]`(정수 1~100)로 인원 입력 후 적재, 원본 값은 빈 `guest_phone`으로 이동(있으면 유지) + 메모 줄. 미입력 `apply`는 `400 LEGACY_PAX_INPUT_REQUIRED`(`details.ids`). 콘솔 전용 — CLI는 종전대로 거부 — api #70 · console #43, dev·prod 배포
-- [x] prod 서버 `<배포 경로>/.env` 작성, 시드, `main` 배포 *(첫 운영 릴리스 2026.12.07 api #76, 직원 템플릿 시드 prod 실행 — 3절, 2026.12.16 운영 반영으로 `/health` 0.21.0)*
-  - [ ] prod 백업 타이머 확인 — 위 호스트 스크립트 블로커 항목(`install-systemd.sh --env prod`, R2 실업로드)과 함께 확인
-- [ ] 백업 복구 검증 (임시 컨테이너 복원)
+- [x] prod 서버 `<배포 경로>/.env` 작성, 시드, `main` 배포 *(첫 운영 릴리스 2026.12.07 api #76, 직원 템플릿 시드 prod 실행 — 3절, 2026.12.17 운영 반영으로 `/health` 0.26.0)*
+  - [x] prod 백업 타이머 확인 — 백업·호스트 점검 타이머 설치, 2026.12.07부터 매일 R2 업로드 정상
+- [ ] 백업 복구 검증 (임시 컨테이너 복원) — 운영자 맥에서 age 비밀키로 `ops/restore-db.sh` 실행, 아직 안 함
 - [ ] 전환 절차는 [setup-checklist.md](setup-checklist.md) 3절
 
 ## QA 결과 (2026.12.05 실스택 E2E · dev 배포 점검)
