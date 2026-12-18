@@ -3,7 +3,7 @@
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
 **버전:** Draft 0.47
-**최근작성일:** 2026.12.18 13:05:24
+**최근작성일:** 2026.12.18 15:34:53
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -96,8 +96,8 @@
 | **알림 / 메일 발송** | 오타 교정 재발송, 수동 메일 발송 (`send-template`) — 텔레그램은 자동 발송만(수동 재발송 v0.10.1 삭제) | 전 지점 | 할당 지점 | **불가** | 수동 발송은 DB 수동 템플릿(`templateId`) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
 | **지점 관리** | 지점 생성 (`POST /admin/branches`) | **전용** | **불가** | **불가** | - |
 | **지점 노출 순서** | 예약 사이트 지점 노출 순서 저장 (`PUT /admin/branches/order`) | **전용** | **불가** | **불가** | 전 지점 순서를 한 번에 바꾸므로 할당 지점만 가진 `MANAGER` 는 불가 |
-| **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고. 예약 마감·사전 예약 일수 등 **예약 정책(전 지점 공통)** 은 지점 수정에서 빠져 `ADMIN` 전용(아래 행) |
-| **예약 정책 (전 지점 공통)** | 신규 예약 마감·고객 변경 마감·고객 취소 마감·최대 사전 예약 일수 (`PATCH /admin/booking-policy`, 2026.12.17) | 수정 | **불가** | **불가** | 지점별 값이 아니므로 `MANAGER` 는 더 이상 지점 수정으로 바꿀 수 없음. 조회는 인증 없는 `GET /public/booking-policy`. PayPal 사용 중 사전 예약 일수 21 이하, 감사 로그 `BOOKING_POLICY_UPDATE` |
+| **지점 정책 · 영업시간 수정** | 지점 정보·정책(`PATCH /admin/branches/:id`), 요일별 영업시간·브레이크타임(`PUT /admin/branches/:id/operating-hours`) 수정 | 전 지점 | 할당 지점 | **불가** | `telegramChatId`는 아래 행 참고. 예약 마감·예약 가능 기간 등 **예약 정책(전 지점 공통)** 은 지점 수정에서 빠져 `ADMIN` 전용(아래 행) |
+| **예약 정책 (전 지점 공통)** | 신규 예약 마감·고객 변경 마감·고객 취소 마감·예약 가능 기간 (`PATCH /admin/booking-policy`, 2026.12.17) | 수정 | **불가** | **불가** | 지점별 값이 아니므로 `MANAGER` 는 더 이상 지점 수정으로 바꿀 수 없음. 조회는 인증 없는 `GET /public/booking-policy`. PayPal 사용 중 예약 가능 기간 21 이하, 감사 로그 `BOOKING_POLICY_UPDATE` |
 | **지점 텔레그램 채널 ID** | `branches.telegram_chat_id` 조회·수정 (`GET /admin/branches`의 `telegramChatId`, `PATCH /admin/branches/:id`의 `telegramChatId`) | **전용** | **불가** | **불가** | DB가 단일 기준(지점별 환경변수 없음). `MANAGER`/`VIEWER` 응답에서는 `telegramChatId` 필드 생략, 비 `ADMIN`이 `telegramChatId`를 보내면 `403 FORBIDDEN`. 초기값은 gitignore 대상 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재하며, 이후 변경은 `ADMIN`이 콘솔(지점 설정 또는 설정 "텔레그램" 탭)에서 수행(미설정 지점은 본사 예약 채널 단독 발송) |
 | **결제 연동 (PG 선택)** | 결제사(PayPal·Stripe) 켜기·끄기 (`GET /admin/payment-providers`, `PATCH /admin/payment-providers/:code`) — API 키는 서버 환경변수에만 두고 화면·DB 에 저장하지 않음 | 조회·수정 | **불가** | **불가** | 켤 때 실제 연동 확인 통과 필수, 마지막 1곳은 끌 수 없음, 감사 로그 `PAYMENT_PROVIDER_UPDATE` |
 | **예약 건의 결제사 표시** | 예약 상세 예약금 정보의 결제사(`payments[].provider`: PayPal·Stripe) — 정산·결제사 문의용 | 조회 | **불가** (`null`) | **불가** (`null`) | 직원은 예약금 상태만 보면 되므로 서버가 값을 내려 주지 않음 |
@@ -109,6 +109,7 @@
 | **공휴일 관리 · 동기화** | `POST /admin/holidays`, `PATCH /admin/holidays/:date`, `DELETE /admin/holidays/:date`(`MANUAL`만), `POST /admin/holidays/sync`(본문 `{ year }` 선택, 생략 시 현재 연도) | **전용** | **불가** | **불가** | 감사 로그 `HOLIDAY_UPSERT` / `HOLIDAY_DELETE` / `HOLIDAY_SYNC`, SSE `SLOT_CHANGED` 발행 |
 | **수동 메일 템플릿** | `mail_templates` 생성·수정·삭제 | 허용 | 허용 | 조회만 | 자동 메일은 아래 행 |
 | **메일 템플릿 미리보기 / 프리셋** | `POST /admin/mail-templates/preview`, `GET /admin/mail-template-presets` | 허용 | 허용 | 허용 | DB를 바꾸지 않는 렌더링·조회 |
+| **공용 메일 서명** | `GET /admin/mail-signature` 조회, `PUT /admin/mail-signature` 수정 (v1.4.0) | **전용** | 조회만 | 조회만 | 자동 메일에도 들어가므로 자동 메일 템플릿과 같은 `ADMIN` 전용 수정. 저장 시 템플릿과 같은 허용 목록 정리, 감사 로그 `MAIL_SIGNATURE_UPDATE` |
 | **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정·자동 발송 켜기/끄기(`isActive`) | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 13종 고정(생성·삭제 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
 | **예약 통계** | `GET /admin/analytics/overview` | 전 지점 | 할당 지점 | 할당 지점 | 최대 조회 366일 |
 | **해외 카드 결제 통계 (임시 외부 페이지)** | `GET /admin/analytics/card-payments` | 조회 | 조회 | 조회 | 외부 페이지 주소·삽입 가능 여부만 반환(지점 범위 없음 — 외부 페이지가 보여 주는 내용은 이 시스템 권한과 무관) |
