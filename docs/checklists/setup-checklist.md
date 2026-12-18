@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.41
-**최근작성일:** 2026.12.17 17:11:59
+**버전:** Draft 0.42
+**최근작성일:** 2026.12.18 10:24:07
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -38,8 +38,8 @@
   - `@BotFather` 봇 생성 → `TELEGRAM_BOT_TOKEN` 발급 및 로컬 `.env` 기입 완료
   - 테스트 채널(`TELEGRAM_CHAT_ID_TEST`) · 본사 예약 채널(`HQ`) · 지점별 비공개 채널 개설, 봇 관리자 등록 및 `chat_id` 확보 → 테스트 채널만 로컬 `.env` 기입 (본사·지점 chat ID는 환경변수가 아닌 DB `telegram_channels`·`branches.telegram_chat_id`에 저장)
   - [x] 로컬: `seed/telegram-channels.local.json` 작성(`HQ`·`ALERT`·지점별 chat ID, `chmod 600`, gitignore) 및 로컬 `.env`의 예전 채널 ID 항목 삭제 *(2026.12.04 완료)*
-  - [ ] 로컬: `pnpm db:seed` 실행 (`src/scripts/seed.ts`)
-  - [ ] *(오픈 전)* 기존 매장 카톡 단톡방 직원들을 각 지점 텔레그램 채널로 초대
+  - [x] 로컬: `pnpm db:seed` 실행 (`src/scripts/seed.ts`) *(로컬 실스택 QA 2026.12.05 가 시드된 지점·채널로 실행됨)*
+  - [x] 기존 매장 카톡 단톡방 직원들을 각 지점 텔레그램 채널로 초대 *(완료 — 사용자 확인 2026.12.18)*
   - [x] 본사 알림 채널(`ALERT`, `[업무]`/`[시스템]` 경보) 개설, 봇 관리자 등록 및 `chat_id` 확보 → `seed/telegram-channels.local.json`의 `ALERT`에 기입 *(2026.12.04 완료)*
 
 ---
@@ -72,7 +72,7 @@
   - [x] **호스트 방화벽 (`ufw` 미사용, OCI 기본 iptables 사용)** — 웹 포트만 허용, 공인 IP SSH 차단 확인, 영구 규칙 반영 *(`netfilter-persistent save` 사용 금지 — Tailscale 규칙까지 저장됨)*
   - [x] Tailscale SSH 접속 확인 후 **OCI Security List에서 TCP `22` 인바운드 삭제** (80·443 규칙이 없던 것도 이때 추가)
   - [x] `<배포 경로>/` 디렉터리 생성(`ubuntu`, `750`), `.env`(`600`)에 `COMPOSE_FILE` 지정 (`compose.prod.yml` / `compose.dev.yml`) *(2026.12.04 완료, prod·dev)*
-  - [ ] **인수인계 대비:** 서버 `~/.ssh/authorized_keys`에 등록된 키 목록 관리 — 담당자 교체 시 새 담당자 공개키 추가 후 기존 개인 키 삭제 (Tailscale 멤버 교체와 함께 진행)
+  - **인수인계 대비(운영 규칙):** 서버 `~/.ssh/authorized_keys`에 등록된 키 목록 관리 — 담당자 교체 시 새 담당자 공개키 추가 후 기존 개인 키 삭제 (Tailscale 멤버 교체와 함께 진행)
 - [x] **CI 배포 준비 (api 레포 `deploy.yml`)** *(2026.12.04 완료, dev 첫 배포 성공)* ([infrastructure.md](../architecture/infrastructure.md) 7.1절)
   - [x] Tailscale 콘솔 → Settings → Trust credentials(OAuth): `github-deploy-dev`(태그 `tag:ci-dev`)·`github-deploy-prod`(태그 `tag:ci-prod`) 2개, Custom scopes `Auth Keys: Write`만
   - [x] 배포 전용 SSH 키 dev·prod 분리 생성 → 공개키를 각 서버 `~ubuntu/.ssh/authorized_keys`에 `from="100.64.0.0/10"`(Tailscale 대역만) 제한으로 추가, 개인키는 GitHub 등록 후 맥에서 삭제
@@ -95,33 +95,33 @@
   - [x] age 비밀키 2차 보관 *(2026.12.04 완료)* — 유실 시 기존 백업 복구 불가
 - [x] **호스트 스크립트용 값 (서버 `.env`에 함께 입력)** ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
   - [x] `prod` 서버 `.env`: `R2_ENDPOINT`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일). `dev` 서버 `.env`: `TELEGRAM_CHAT_ID_ALERT`만
-  - [x] *(prod 설치 완료 — 백업·호스트 점검 타이머 동작, dev VM 설치 여부는 기록 없음)* 첫 배포 후 `<배포 경로>/ops/`에 스크립트·systemd 유닛이 복사되었는지 확인 → 운영자가 SSH로 `sudo <배포 경로>/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`, 호스트 점검만) 실행 → 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머 활성화 확인(`systemctl list-timers 'wangbijib-*'`). 배포는 `ops/`를 복사만 하므로 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행
+  - [x] *(prod 설치 완료 — 백업·호스트 점검 타이머 동작, dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`))* 첫 배포 후 `<배포 경로>/ops/`에 스크립트·systemd 유닛이 복사되었는지 확인 → 운영자가 SSH로 `sudo <배포 경로>/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`, 호스트 점검만) 실행 → 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머 활성화 확인(`systemctl list-timers 'wangbijib-*'`). 배포는 `ops/`를 복사만 하므로 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행
   - [x] `prod` 타이머 설치 직후 수동 1회 실행(`sudo systemctl start wangbijib-backup.service` → `journalctl -u wangbijib-backup -n 20`)으로 R2 `db/`·`dr-config/` 객체 생성 확인 *(2026.12.07부터 매일 R2 업로드 정상)*
-  - [ ] *(아직 안 함 — 오픈 후 최우선)* 운영자 맥에서 `ops/restore-db.sh --identity <age 비밀키> <내려받은 .dump.age>`로 복구 검증(최초 오픈 전 필수, 이후 분기 1회 — [infrastructure.md](../architecture/infrastructure.md) 5.2절)
-  - [ ] 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`도 함께 갱신
+  - [ ] *(아직 안 함 — 마지막에 실행 예정)* 운영자 맥에서 `ops/restore-db.sh --identity <age 비밀키> <내려받은 .dump.age>`로 복구 검증(최초 오픈 전 필수, 이후 분기 1회 — [infrastructure.md](../architecture/infrastructure.md) 5.2절) — 사용자 결정(2026.12.18): 남은 작업 중 마지막에 실행
+  - 운영 규칙: 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`도 함께 갱신
 - [x] **트랜잭션 이메일 서비스 가입 (Brevo 확정)** *(2026.12.02 완료)*
   - `wangbijib@gmail.com` Free 플랜 (일 300통 무료)
   - Squarespace DNS 4개 레코드 등록(Brevo code, DKIM 1/2, DMARC) → `<도메인>` **`Authenticated`** 완료
   - Sender 등록: `Wangbijib Reservation <noreply@<도메인>>`
   - Restricted API Key(`wangbijib-rms-api`, `Transactional email: All`, `Webhooks: Read`) 발급 → 로컬 `.env` 기입 완료
   - [ ] **발신자 프로필 사진 (받은편지함 아바타, 선택)** — Brevo에는 발신자 사진 설정이 없고, 수신 메일 앱이 BIMI로 표시한다. 메일 본문 로고는 코드로 적용 완료.
-    1. 벡터 로고 준비: 정사각형 배경의 SVG Tiny Portable/Secure(SVG Tiny PS) 형식(래스터 이미지 삽입 불가 → 현재 PNG 로고를 디자이너가 벡터로 다시 그려야 함), `https://<도메인>/…/bimi-logo.svg` 처럼 HTTPS로 공개
-    2. DMARC 강화: `_dmarc` TXT를 `p=none` → `p=quarantine`(또는 `reject`)·`pct=100`으로 변경. 변경 전 Brevo DMARC 리포트(`rua`)로 우리 도메인 명의로 보내는 다른 서비스가 모두 DKIM/SPF 정렬되는지 확인한다. 정렬 안 된 발송은 스팸함으로 간다
-    3. BIMI 레코드: `default._bimi` TXT `v=BIMI1; l=https://<로고 SVG 주소>; a=<인증서 PEM 주소>`
-    4. Gmail·Apple Mail 표시에는 VMC(상표 등록 필요) 또는 CMC(상표 불필요, 로고 1년 이상 공개 사용 이력 필요) 인증서가 필요하다(DigiCert·Sectigo 등, 연 수십만~100만 원대). 인증서 없이도 Yahoo·AOL 등 일부는 표시된다
+    - SPF: `@` TXT `v=spf1 include:spf.brevo.com ~all` 사용자 등록(Squarespace Domains) — 권한 NS 4개·1.1.1.1·8.8.8.8 조회 확인, SPF 레코드 1개·DNS 조회 1회 *(2026.12.18)*. DMARC는 2026.12.18 `p=quarantine; pct=100` 으로 강화(아래), Brevo DKIM(`brevo1`/`brevo2` CNAME) 정렬 통과
+    - [x] DMARC 강화(사용자): `_dmarc` 를 `v=DMARC1; p=quarantine; pct=100; rua=mailto:rua@dmarc.brevo.com` 로 바꾸기 전에 우리 도메인 명의로 보내는 다른 서비스가 없는지 확인 — Squarespace 폼·커머스 알림 발신자, Stripe 맞춤 이메일 도메인, Gmail "다른 주소로 메일 보내기", Elfsight. Brevo `rua` 리포트는 계정 소유자에게 보이지 않으므로(Brevo 커뮤니티 답변 2024.01.26) 위 서비스 점검 + 변경 후 Gmail "원본 보기"의 `DMARC: PASS` 로 확인한다. Brevo의 "DMARC 교체" 버튼은 누르지 않는다 — 적용 완료 2026.12.18: `p=quarantine; pct=100`(rua Brevo 유지), 다른 발신 서비스 없음 확인(발신 주소는 이번 프로젝트의 `noreply@` 하나, MX 없음 — 사용자 확인), Gmail 원본 보기 `DMARC: PASS` 확인(사용자). 권한 NS 4개·1.1.1.1·8.8.8.8 조회에서 DMARC 레코드 1개·새 값 확인. 문제 시 `p=none` 으로 되돌림, `p=reject` 는 선택
+    - BIMI 로고: SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함) — `assets/public/brand/wangbijib-bimi.svg`(검토 통과: SVG Tiny PS 규격·원형 안전 영역·원본 색 `#C16E36`/배경 `#FAF4EC`, 40–48px 받은편지함 아바타에서 심볼이 작게 보이는 점은 사용자 수용). 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 v1.1.0 에 추가(dev 반영 전·운영 배포 전), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 남은 일: v1.1.0 dev·운영 배포 후 로고 주소 응답 확인. Gmail 용 `a=<인증서 PEM 주소>` 는 유료 인증서와 함께 미룸(아래)
+    - 표시 조건: Apple Branded Mail 은 한국 미지원(support.apple.com/126603), Yahoo 는 대량 발송 기준이라 로고 표시 가능성 낮음, Gmail 은 유료 CMC/VMC 인증서(연 $1,000 이상) 필요 — 유료 인증서는 미룸
   - [x] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 (dev 2026.12.05, prod 동작 확인 — 2026.12.07 `delivered` 이벤트 수신) 및 Gmail·iCloud·Outlook 실계정 수신 테스트 *(클라이언트별 수신 테스트 기록은 따로 없음)*
 - [x] **Squarespace Domains DNS 레코드 추가**
   - [x] `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME` → 각 Pages 프로젝트) *(2026.12.15 DNS 조회 확인)*
   - [x] `api.` (`A` → `prod` VM Reserved IP), `dev-api.` (`A` → `dev` VM Reserved IP) *(2026.12.03 등록)*
-  - [x] Brevo 인증 레코드(`@` `brevo-code` TXT, `brevo1`/`brevo2._domainkey` DKIM CNAME, `_dmarc` TXT) *(2026.12.02 등록, 2026.12.04 DNS 조회 확인)* — SPF는 불필요(Brevo 반송 도메인 사용, DMARC는 DKIM으로 정렬)
+  - [x] Brevo 인증 레코드(`@` `brevo-code` TXT, `brevo1`/`brevo2._domainkey` DKIM CNAME, `_dmarc` TXT) *(2026.12.02 등록, 2026.12.04 DNS 조회 확인)* — SPF `v=spf1 include:spf.brevo.com ~all` 은 2026.12.18 추가(위 BIMI 항목)
 - [x] **공공데이터포털 특일정보 API 활용신청·키 발급** *(2026.12.03 승인)*
   - 공공데이터포털(`data.go.kr`) 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 → 서비스키를 `DATA_GO_KR_SERVICE_KEY`로 로컬·서버 `.env`에 기입 (`sync-public-holidays` 배치·콘솔 "지금 동기화"용)
   - [x] 서비스키(Decoding)를 로컬 `.env`에 기입 완료(로컬 테스트) *(2026.12.03)* — 서버 `.env`에는 API 첫 배포 시 기입 — 마이페이지에서 **Decoding 키** 사용(HTTP 클라이언트가 쿼리 파라미터를 다시 인코딩하므로 Encoding 키를 쓰면 이중 인코딩으로 인증 오류)
   - [x] 키 호출 확인 *(2026.12.03, 승인 후 약 1시간 뒤 정상 — 직후엔 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`)*: `getRestDeInfo?solYear=2027&_type=json` → 대체공휴일 포함 반환. 구현 메모: `locdate`는 숫자(`20270101`), **결과 1건이면 `items.item`이 배열이 아닌 객체**, `numOfRows=100`으로 `totalCount` 확인
 - [x] **외부 업타임 모니터링 가입 (UptimeRobot)** *(2026.12.04 가입, 왕비집 계정 Free)*
   - [x] dev `https://dev-api.<도메인>/health` Monitor 등록(5분 간격, 이메일 알림) *(2026.12.04)* — 웹의 New monitor 화면이 열렸다 목록으로 되돌아가는 문제로 API(`POST https://api.uptimerobot.com/v2/newMonitor`, Main API key)로 등록. prod도 같은 방법 사용 가능
-  - [x] *(운영 등록 완료 — 사용자)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일 / 텔레그램 알림 채널)
-  - [ ] *(선택)* UptimeRobot 텔레그램 알림 연결: Integrations(Alert contacts) → Telegram → UptimeRobot 봇을 테스트 채널(추후 개발 알림 채널)에 연결 → 각 Monitor 알림 대상으로 선택. 현재는 이메일 알림만 등록. 메시지 형식은 UptimeRobot 고정([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절)
+  - [x] *(운영 등록 완료 — 사용자)* `https://api.<도메인>/health` 5분 간격 Monitor 등록 및 장애 알림 연결(이메일)
+  - [x] *(선택)* UptimeRobot 텔레그램 알림 연결 — 연결 안 함(사용자 결정 2026.12.18): 텔레그램 연동은 유료(Solo 이상). 무료인 이메일 + UptimeRobot 앱 푸시로 받음(앱 설정은 사용자)
 
 ---
 
@@ -132,20 +132,20 @@
   - 최대 사전 예약 기간 `max_advance_days` 기본 21(3주)·상한 30 확정(전 지점 공통 `booking_policy`, `ADMIN` 만 수정), PayPal 사용 중에는 21 이하 → PayPal 29일 만료 대비 8일 여유 확보 (예약금 예약 날짜 연기가 만료 범위를 넘을 때만 카드 재승인)
   - 마감 기준 확정: 신규 예약 `booking_cutoff_hours = 6`(방문 6시간 전) / 고객 변경 `modify_cutoff_minutes = 30`(30분 전) / 고객 취소 `cancel_cutoff_minutes = 1`(1분 전) — 전 지점 공통(`booking_policy`)
   - 슬롯 단위 확정: **10분 단위 슬롯·기본 정원 1팀** (지점별 `slot_defaults`, `capacity` 기본 `1`)
-- [ ] **지점별 운영 규칙 최종 검수**
+- [x] **지점별 운영 규칙 최종 검수** — 완료(사용자 확인 2026.12.18 — 운영 콘솔 현재 설정 기준)
   - 지점별 `maxPax`, 브레이크타임, 프로모션 문구 최종 확인
-- [ ] **약관 · 개인정보처리방침 문구 확정 (영문 / 국문)**
+- [x] **약관 · 개인정보처리방침 문구 확정 (영문 / 국문)** — 현재 예약 사이트 약관(동의 버전 `2026-12-v3`, Stripe 수탁사 포함) 문구로 확정(사용자 결정 2026.12.18)
   - 최소 개인정보 수집 고지, 보관·파기 기간(방문 1년 후 비식별화), 지각 자동 취소 없음(매장이 방문 시각 10분 후 ~ D+1(KST) 구간에서만 노쇼 수동 마킹) 및 노쇼 예약금 청구 동의
-  - 현황(2026.12.17): 예약 사이트에 고객 약관 모달 있음. 결제 처리자 목록에 Stripe 추가는 booking 0.12.1 에서 진행 중
+  - 현황(2026.12.18): 예약 사이트에 고객 약관 모달 있음. 결제 처리자 목록에 Stripe 추가는 booking 0.13.0 에서 완료(운영 반영 2026.12.17, `POLICY_VERSION` `2026-12-v3`). 현재 문구로 확정(사용자 결정 2026.12.18)
 - [ ] **전환(컷오버) 및 레거시 종료 (Phase 5)**
   - 매장 직원 대상 신규 콘솔(`admin.`) 안내 및 Google/Kakao 가입 승인 테스트
-  - [ ] *(아직 — 새 시스템으로 첫 일반 예약·단체(9인+) 예약이 들어오는 것을 확인한 뒤 공지 예정)* 직원 역할별 권한 브리핑 — 레거시 어드민은 서버에서 권한을 강제하지 않았으므로, 신규 콘솔에서 할 수 있는 일·없는 일을 역할별로 안내 (`VIEWER` 읽기 전용, `MANAGER` 할당 지점만, 예약금 환불 등 금전 처리·사용자 관리 제한)
-  - [ ] 마이그레이션 드라이런 대조 리포트 확인 — Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 이관되지 않은 행(`Group Reservation` 행, 지점명 불일치 행 등) 출력 → 추가 이관 여부 운영자 판단 ([data-model.md](../architecture/data-model.md) 8.3절)
-  - [ ] 마이그레이션 드라이런 `deposit_amount` 분포 확인 — 원화 의심 값(예: `>= 1000`) 수동 검토 후 정제
+  - [ ] *(아직 — 새 시스템으로 첫 일반 예약·단체(9인+) 예약이 들어오는 것을 확인한 뒤 공지 예정)* 직원 역할별 권한 브리핑 — 레거시 어드민은 서버에서 권한을 강제하지 않았으므로, 신규 콘솔에서 할 수 있는 일·없는 일을 역할별로 안내 (`VIEWER` 읽기 전용, `MANAGER` 할당 지점만, 예약금 처리는 `MANAGER` 이상, 복구·삭제·사용자 관리는 `ADMIN` 전용) — 브리핑 문서: console `docs/policies/staff-role-guide.md`(2026.12.18 작성)
+  - [x] 마이그레이션 드라이런 대조 리포트 확인 — Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 이관되지 않은 행(`Group Reservation` 행, 지점명 불일치 행 등) 출력 → 추가 이관 여부 운영자 판단 ([data-model.md](../architecture/data-model.md) 8.3절) — 해당 없음: 추가 이관 없음(사용자 결정 2026.12.18), `reservation` 시트는 콘솔 업로드로 이관 완료(4,224건)
+  - [x] 마이그레이션 드라이런 `deposit_amount` 분포 확인 — 원화 의심 값(예: `>= 1000`) 수동 검토 후 정제 — 해당 없음: 추가 이관 없음(사용자 결정 2026.12.18), `reservation` 시트는 콘솔 업로드로 이관 완료(4,224건)
   - [x] *(5회 2026.12.06~12.16, 재업로드 포함, 4,224건)* 예약 시트: `reservation` 시트 CSV를 내려받아 콘솔 **마이그레이션** 메뉴(슈퍼 관리자로 로그인 — `BOOTSTRAP_ADMIN_EMAIL` 계정은 로그인·배포 마이그레이션 시 자동 부여, 그 외는 콘솔 사용자 관리에서 부여)에서 업로드 → **미리보기** 리포트(거부 행·시각 보정 `corrected`·원화 의심) 확인 → **적재** → 같은 파일 재업로드 시 `inserted 0` 확인 → 내려받은 CSV는 PC에서 삭제(서버에는 남지 않음) ([reservation-api.md](../api/reservation-api.md) 8.6절)
-  - [ ] 그 외 시트(`branch`·`user`·`user_branch_permission`·`mail_template`·`activity_log`·`Responses`)를 이관할 경우: 시트별 CSV 내보내기 → `prod` 서버 `<배포 경로>/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음)
-  - [ ] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절)
-  - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증
+  - [x] 그 외 시트(`branch`·`user`·`user_branch_permission`·`mail_template`·`activity_log`·`Responses`)를 이관할 경우: 시트별 CSV 내보내기 → `prod` 서버 `<배포 경로>/seed/legacy/<시트명>.csv`에 직접 업로드(`chmod 600`, 저장소·CI·채팅에 올리지 않음) — 해당 없음: 추가 이관 없음(사용자 결정 2026.12.18), `reservation` 시트는 콘솔 업로드로 이관 완료(4,224건)
+  - [x] `docker compose run --rm migration --dry-run` 리포트 확인(거부 행·원화 의심·`Responses` 미적재) → 정제 → `docker compose run --rm migration --apply` → 리포트 `inserted` 건수와 시트 건수 대조 → CSV 삭제 ([data-model.md](../architecture/data-model.md) 8.4절) — 해당 없음: 추가 이관 없음(사용자 결정 2026.12.18), `reservation` 시트는 콘솔 업로드로 이관 완료(4,224건)
+  - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증 — 완료: 콘솔 업로드로 `reservation` 시트 이관(4,224건), 추가 이관 없음(사용자 결정 2026.12.18)
   - [x] Cloudflare Turnstile 위젯 허용 호스트 정리 — 운영·dev 위젯은 공용이 아니라 사이트 키가 다른 별도 위젯. 운영 위젯은 운영 호스트만(로컬 주소는 처음부터 없어 `127.0.0.1` 제거 불필요), dev 위젯은 dev·로컬 호스트만 남김(운영 호스트 2026.12.17 제거, 로컬 테스트용 `localhost`·`127.0.0.1` 유지)
   - [x] *(Stripe 운영 실카드로 대체 확인 — 가승인·50% 부분 승인·환불·3-D Secure·노쇼 전액 승인, `PAYMENT_TEST_EMAILS` 비움. 아래 PayPal 절차는 PayPal 을 다시 켤 때 참고)* **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — `PAYMENT_TEST_EMAILS` 오버라이드로 예약금을 `$2`로 낮춰 본인 실제 카드로 진행한다(실제 청구 최대 `$2` + PayPal 수수료, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절). 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
     1. 준비: 서버 `<배포 경로>/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `PROD WARNING: payment test deposit override active for 1 email(s)` ERROR 와 알림 채널 텔레그램 `[시스템] 운영 서버에 결제 테스트 이메일…` 수신 확인(v0.14.0 부터 운영은 `PAYPAL_ENV=live`·`TURNSTILE_SECRET_KEY` 가 없으면 부팅하지 않고, `PAYMENT_TEST_DEPOSIT_USD` 는 정수만)
@@ -163,8 +163,9 @@
       3. 기존 Reservations 페이지(Elfsight 포함)의 URL slug를 `/reservations-old`로 바꾸거나 비활성화(Disabled) — **삭제하지 않는다** (같은 주소에 페이지가 있으면 URL 매핑보다 페이지가 우선함)
       4. Settings → Developer Tools(Advanced) → **URL Mappings** 에 `/reservations -> https://booking.<도메인> 301` 추가
     - [x] 확인: 시크릿 창에서 데스크톱·모바일 메뉴 클릭과 `https://www.<도메인>/reservations` 직접 접속이 모두 같은 탭에서 `booking.`으로 이동하는지 확인 — 2026.12.17 공개 HTML 기준 홈페이지 예약 링크 7개 모두 `booking.`. `/reservations` 직접 접속도 2026.12.17 URL 매핑 적용 후 `booking.` 으로 301 이동(사용자 확인)
-    - [ ] 롤백 절차: URL 매핑 한 줄 삭제 → 기존 페이지 slug `/reservations` 복원(또는 활성화) → 내비게이션 Link를 기존 페이지로 되돌림
-  - [ ] 전환 후 외부 링크 교체(리다이렉트로 동작은 하지만 한 단계 줄이기 위해): Google 비즈니스 프로필(지도) 예약 링크, Instagram 등 SNS 프로필 링크, 안내 메일·템플릿 내 예약 링크 — Instagram 예약 링크·Gmail 서명 링크 교체 완료, Google 비즈니스 프로필은 아직
-  - [ ] 전환 안정화(수일 모니터링) 후 **Elfsight 위젯 제거 · 구독 해지** 및 기존 Google Sheets / GAS 아카이브 — Elfsight 구독은 아직 유지 중
+    - 롤백 절차(필요 시 참고): URL 매핑 한 줄 삭제 → 기존 페이지 slug `/reservations` 복원(또는 활성화) → 내비게이션 Link를 기존 페이지로 되돌림
+  - [ ] 전환 후 외부 링크 교체(리다이렉트로 동작은 하지만 한 단계 줄이기 위해): Google 비즈니스 프로필(지도) 예약 링크, Instagram 등 SNS 프로필 링크, 안내 메일·템플릿 내 예약 링크 — Instagram 예약 링크·Gmail 서명 링크 교체 완료, Google 비즈니스 프로필은 아직 — 변경 안내 공지 완료(2026.12.18), 반영 확인 대기
+  - [ ] 전환 안정화(수일 모니터링) 후 **Elfsight 위젯 제거 · 구독 해지** 및 기존 Google Sheets / GAS 아카이브 — Elfsight 구독은 아직 유지 중 — 2026.12 말까지 지켜본 뒤 해지 예정(사용자 결정 2026.12.18)
   - [x] ~~현재 주의: 운영 Squarespace 헤더 버튼 `Reservations`가 `https://dev-booking.<도메인>/`을 가리키고 있음(2026.12.05 확인) — 실제 고객이 dev 환경에서 예약할 수 있으므로 운영 전환 전까지 버튼을 숨기거나 기존 예약 페이지로 되돌린다~~ — 해소: 2026.12.15 공개 페이지 HTML 의 예약 링크는 모두 `/reservations`(기존 Elfsight 페이지), `dev-booking.` 링크 없음
-  - [ ] 메인 사이트 담당자 확인 요청: 헤더 Instagram 아이콘이 Squarespace 기본값(`instagram.com/squarespace`)으로 연결됨, 영업시간 표기 불일치(푸터 11AM / 흐르는 문구 11:30AM), 사이트 제목 미설정("— Your Site Title"), 교차 도메인 분석 도구(GA4 등) 설정 여부
+  - [x] 메인 사이트 담당자 확인 요청: 헤더 Instagram 아이콘이 Squarespace 기본값(`instagram.com/squarespace`)으로 연결됨, 영업시간 표기 불일치(푸터 11AM / 흐르는 문구 11:30AM) — 문제 아님(사용자 확인 2026.12.18, 의도된 설정 — 예: Instagram 통계에서 유입 경로 확인용 태그). 2026.12.18 공개 HTML 기준 사이트 제목은 설정됨(`Wangbijib Seoul | …`), GA4 태그 있음
+  - [ ] 교차 도메인 분석 도구 설정 여부 확인(메인 사이트 담당자)
