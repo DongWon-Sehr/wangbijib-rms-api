@@ -198,6 +198,7 @@ export function formatAdminSummary(
     depositStatus: row.depositStatus,
     totalAuthorizedAmountUsd: row.depositStatus === 'AUTHORIZED' ? Number(row.depositAmount) : 0,
     depositAmountUsd: Number(row.depositAmount),
+    depositDueAt: row.depositStatus === 'DEPOSIT_PENDING' && row.depositDueAt ? row.depositDueAt.toISOString() : null,
     depositCapturedAmountUsd: null as number | null,
     depositExpiresAt: null as string | null,
     isRead,

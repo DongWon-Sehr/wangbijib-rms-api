@@ -204,6 +204,13 @@
       "when": 1797482467119,
       "tag": "0028_booking_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797565959417,
+      "tag": "0029_deposit_pending",
+      "breakpoints": true
     }
   ]
 }

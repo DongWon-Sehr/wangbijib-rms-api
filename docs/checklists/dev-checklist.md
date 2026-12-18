@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.108
-**최근작성일:** 2026.12.18 11:31:24
+**버전:** Draft 0.110
+**최근작성일:** 2026.12.18 14:04:48
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -143,7 +143,7 @@
 - [x] `outbox_jobs` 및 배치 스케줄러 리더 락 (backend-architecture 6절)
 - [x] Brevo Adapter + `DevGuardEmailAdapter`, 예약 확정·변경·취소 메일 ([notification-and-template-policy.md](../policies/notification-and-template-policy.md))
 - [x] 텔레그램 Adapter + `DevGuardTelegramAdapter`, `BRANCH`·`HQ`·`ALERT` 발송, `telegram_logs` (수동 재발송은 v0.10.1 에서 삭제 — 자동 발송만)
-- [x] 텔레그램 알림 채널 재분류(v1.2.0, 사용자 결정 2026.12.18, dev 반영 전): 기술 경보(서버 시작·종료, 배치 실패, outbox `DEAD`, PG-DB 불일치, PayPal 가승인 만료, 운영 결제 테스트 이메일, 호스트 스크립트)는 DEV 방(`TELEGRAM_CHAT_ID_TEST`, `sendDevAlertTelegram`, `target_type = 'DEV'`, 운영은 `[PROD]` 접두어, 비어 있으면 시스템알림 폴백), 관리자 운영 알림(가입 승인 대기·리마인더· **가입 승인 완료/거절 신규**, 메일 반송, 지연 승인 자동 해제, 가승인 상태 이상)은 시스템알림(`ALERT`), 예약금 매입 거절·환불·저장 카드 가승인 재시도 중단은 지점 + 통합 예약알림 예약 메시지. 배치 실패 사유가 빈칸이 되지 않게 오류 코드·내부 오류로 대신(`safeErrorText`). 운영·dev 서버 .env 에 TELEGRAM_CHAT_ID_TEST(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18. 알림 제목 규칙 `[분류] 대상 - 상태`(`[예약]`·`[어드민]`·`[서버]`·`[배치]`·`[배포]`, 사용자 결정 2026.12.18 — 호스트 스크립트·배포 알림 포함)과 예약방 지점 표기(`shortBranchName`) 반영. 콘솔 채널 이름 "통합 예약알림"·"시스템알림" 은 콘솔 별도 변경
+- [x] 텔레그램 알림 채널 재분류(v1.2.0, 사용자 결정 2026.12.18, api #180 · 릴리스 #182, dev·운영 반영 2026.12.18): 기술 경보(서버 시작·종료, 배치 실패, outbox `DEAD`, PG-DB 불일치, PayPal 가승인 만료, 운영 결제 테스트 이메일, 호스트 스크립트)는 DEV 방(`TELEGRAM_CHAT_ID_TEST`, `sendDevAlertTelegram`, `target_type = 'DEV'`, 운영은 `[PROD]` 접두어, 비어 있으면 시스템알림 폴백), 관리자 운영 알림(가입 승인 대기·리마인더· **가입 승인 완료/거절 신규**, 메일 반송, 지연 승인 자동 해제, 가승인 상태 이상)은 시스템알림(`ALERT`), 예약금 매입 거절·환불·저장 카드 가승인 재시도 중단은 지점 + 통합 예약알림 예약 메시지. 배치 실패 사유가 빈칸이 되지 않게 오류 코드·내부 오류로 대신(`safeErrorText`). 운영·dev 서버 .env 에 TELEGRAM_CHAT_ID_TEST(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18. 알림 제목 규칙 `[분류] 대상 - 상태`(`[예약]`·`[어드민]`·`[서버]`·`[배치]`·`[배포]`, 사용자 결정 2026.12.18 — 호스트 스크립트·배포 알림 포함)과 예약방 지점 표기(`shortBranchName`) 반영. 콘솔 채널 이름 "통합 예약알림"·"시스템알림" 은 콘솔 별도 변경
 - [x] Brevo 바운스 Webhook (9절) — 배포 후 Brevo에 URL 등록 (setup-checklist)
 - [x] SSE `GET /admin/events` (backend-architecture 5.5절)
 - [x] 보안 보강: SSE 응답 CORS 헤더 유지, 로그아웃·계정 비활성·세션 폐기 시 스트림 종료, 세션당 동시 SSE 5개, `/api/v1/admin/*` 세션당 300회/분, Brevo Webhook 시크릿 검증(prod 필수), `Access-Control-Expose-Headers: Date`, 로컬 전용 dev-login (`security.int.test.ts`)
@@ -198,11 +198,11 @@
 - [x] 로컬 `FakePaymentAdapter` 주문·가승인·승인·환불 ID에 프로세스별 접두어 추가(`FAKE-ORDER-<run>-<seq>`) — API 재시작 후 첫 9인+ 예약이 `reservation_payments` 유니크 충돌로 `502 PAYMENT_PROVIDER_ERROR`가 되던 문제(QA 실스택 E2E에서 발견)
 - [x] Outbox Split-brain 정합화: 재시도 작업은 PayPal 호출 전 `getAuthorization`/`getCapture`로 실제 상태 조회 후 DB만 수렴(`PAYMENT_RECONCILE`), 불일치는 `[시스템]` `PG_DB_MISMATCH` (결제 정책 6.4절)
   - [x] PayPal Sandbox 웹훅 구독·수신 확인 — dev `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신(2026.12.05). `PAYMENT.CAPTURE.REFUNDED` 필드는 수동 환불 확인 때 함께 본다
-- [ ] 직원 생성 9인+ 예약금 결제 요청 + 상태 `DEPOSIT_PENDING` 이름 변경 + 지점 이동 결제 대기 이어받기(버그) — 구현 예정(결정 2026.12.18, 작업 대기). 정책: [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절, [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.1절
-  - [ ] api: 콘솔 9인 이상 생성·8인 이하 → 9인 이상 수정 시 `DEPOSIT_PENDING`(금액 `calcDepositUsd`, 기한 방문 2일 전 00:00 KST) + 결제 안내 메일, 기한 지남·이메일 없음은 시스템 알림 `직원 연락 필요`; 상태값 `LEGACY_PENDING` → `DEPOSIT_PENDING` 마이그레이션(이관 구분은 비공개 메모 이관 표시); 리마인더·자동 취소 잡 대상 확장; 템플릿 이름 "예약금 결제 요청"·본문 첫 문장 "예약해 주셔서 감사합니다"로 통일(코드값 rename 여부는 구현 때 결정); OpenAPI enum 갱신
-  - [ ] api 버그: 레거시 대기 예약을 지점 이동하면 새 예약이 `NA` 가 되어 예약금·리마인더·자동 취소가 사라짐(`src/modules/admin-reservations/command-service.ts` transfer — `carriesDeposit` 가 `AUTHORIZED`·`CARD_SAVED` 만 이어받음) → 결제 대기 상태·금액·기한 이어받기
-  - [ ] console: 상태 이름 `레거시 대기` → `결제 대기`, 예약금 필터·배지·안내 문구 (console dev-checklist)
-  - [ ] booking: 관리 화면 `LEGACY_PENDING` "previous website" 문구 일반화 (booking dev-checklist)
+- [x] 직원 생성 9인+ 예약금 결제 요청 + 상태 `DEPOSIT_PENDING` 이름 변경 + 지점 이동 결제 대기 이어받기(버그) — api v1.3.0 · console 1.1.0 · booking 1.0.2(api #183 · console #147 · booking #120, dev·운영 반영 2026.12.18, 결정 2026.12.18 · 기한·2시간 규칙은 같은 날 대표 결정으로 "방문 2일 전 00:00 / 전날 10:00 리마인더" 안을 대체). 정책: [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절, [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.1절
+  - [x] api(v1.3.0, api #183, dev·운영 반영 2026.12.18): 콘솔 9인 이상 생성·8인 이하 → 9인 이상 수정 시 예약 `CONFIRMED` + `DEPOSIT_PENDING`(금액 `calcDepositUsd`, 기한 `deposit_due_at` = 요청 + 1시간, 방문일 무관) + 결제 안내 메일(정확한 KST 기한), 리마인더 없음, 기한 지나면 `hold-saved-cards`(5분)가 자동 취소(`DEPOSIT_UNPAID`); 이메일 없음은 메일 없이 지점·본사 `⚠️ 예약금 미결제`(직원 연락 필요, 결제 링크 전달 안내) + 같은 자동 취소; 추가 결제가 생기는 변경(9인 이상 생성, 8인 이하→9인 이상, 고객의 구간 상승 19→20 등)은 방문 2시간 전부터 `422 DEPOSIT_REQUEST_TOO_LATE`(콘솔 생성·수정, 고객 `PATCH /public/manage/:token`); 상태값 `LEGACY_PENDING` → `DEPOSIT_PENDING` 마이그레이션 `0029_deposit_pending`(이관 행은 기한 방문 2일 전 00:00 KST 를 `deposit_due_at` 에 채우고 리마인더·자동 취소 규칙 그대로, 이관 구분은 비공개 메모 이관 표시); 템플릿 이름 "예약금 결제 요청"·본문 첫 문장 "thank you for your reservation"·굵은 안내 "by the payment deadline"(콘솔에서 고치지 않은 운영 행만 갱신, 코드값 `LEGACY_DEPOSIT_PENDING` 유지); 템플릿 꺼짐은 이메일 없음과 같게; 메일 키 요청마다(`legacy-deposit-pending:<id>:<기한 epoch>`); 결제 대기 중 인원 변경 시 금액 재계산·8인 이하면 `NA`; `legacy-paid` 는 이관 예약만; 콘솔 응답 `depositDueAt` 추가; OpenAPI 갱신 (`staff-deposit-request.int.test.ts`)
+  - [x] api 버그(v1.3.0, api #183, dev·운영 반영 2026.12.18): 결제 대기 예약을 지점 이동하면 새 예약이 `NA` 가 되어 예약금·리마인더·자동 취소가 사라지던 문제 → 상태·금액·기한(`deposit_due_at`)을 이어받고 새 관리 링크로 결제 안내 메일 재발송. 가승인 실패(`AUTH_FAILED`) 예약도 같이 이어받음(거절 결제 행 이동, `DEPOSIT_AUTH_FAILED` 재발송)(`src/modules/admin-reservations/command-service.ts` transfer)
+  - [x] console(1.1.0, console #147): 상태 이름 `레거시 대기` → `결제 대기`, 예약금 필터·배지·안내 문구, `depositDueAt` 표시, `DEPOSIT_REQUEST_TOO_LATE` 메시지 (console dev-checklist)
+  - [x] booking(1.0.2, booking #120): 관리 화면 결제 대기(`DEPOSIT_PENDING`) "previous website" 문구 일반화, 기한(`depositRetryDeadline`) 시각 표시, `DEPOSIT_REQUEST_TOO_LATE` 안내 (booking dev-checklist)
 
 ## 5. 운영 기능
 

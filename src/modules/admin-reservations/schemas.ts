@@ -79,6 +79,8 @@ export const adminReservationSummarySchema = z.object({
   depositStatus: z.enum(DEPOSIT_STATUSES),
   totalAuthorizedAmountUsd: z.number(),
   depositAmountUsd: z.number(),
+  // DEPOSIT_PENDING only: pay by this time or the reservation is auto-cancelled (payment-and-deposit-policy.md 3.6).
+  depositDueAt: z.string().nullable(),
   depositCapturedAmountUsd: z.number().nullable(),
   depositExpiresAt: z.string().nullable(),
   isRead: z.boolean(),

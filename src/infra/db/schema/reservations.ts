@@ -51,8 +51,9 @@ export const DEPOSIT_STATUSES = [
   'TRANSFERRED',
   'CARD_SAVED',
   'AUTH_FAILED',
-  // Imported from the old site with the deposit never paid: paid on the manage page like AUTH_FAILED (data-model.md 8.2).
-  'LEGACY_PENDING',
+  // 9+ deposit owed and requested by mail (staff-made, or imported from the old site unpaid): paid on the manage page
+  // like AUTH_FAILED (payment-and-deposit-policy.md 3.6, data-model.md 8.2).
+  'DEPOSIT_PENDING',
 ] as const;
 export type DepositStatus = (typeof DEPOSIT_STATUSES)[number];
 
@@ -83,6 +84,8 @@ export const reservations = pgTable(
     status: text({ enum: RESERVATION_STATUSES }).notNull(),
     depositStatus: text({ enum: DEPOSIT_STATUSES }).notNull().default('NA'),
     depositAmount: numeric({ precision: 10, scale: 2 }).notNull().default('0'),
+    // DEPOSIT_PENDING only: pay by this time or the reservation is auto-cancelled (payment-and-deposit-policy.md 3.6).
+    depositDueAt: timestamp({ withTimezone: true }),
     manageTokenVersion: integer().notNull().default(1),
     createdByAdminId: uuid().references((): AnyPgColumn => adminUsers.id, { onDelete: 'set null' }),
     pendingExpiresAt: timestamp({ withTimezone: true }),
@@ -108,7 +111,7 @@ export const reservations = pgTable(
     ),
     check(
       'chk_reservations_deposit_status',
-      sql`${t.depositStatus} IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED','LEGACY_PENDING')`,
+      sql`${t.depositStatus} IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED','DEPOSIT_PENDING')`,
     ),
     check('chk_reservations_deposit_amount', sql`${t.depositAmount} >= 0`),
     check(

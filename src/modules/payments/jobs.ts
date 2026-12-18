@@ -14,7 +14,8 @@ import {
 } from '../notifications/outbox.js';
 import { enqueueReservationEventNotifications, type NotificationRuntimeConfig } from '../notifications/service.js';
 import { enqueueDepositVoid } from './deposit-actions.js';
-import { depositRetryDeadline, savedCardHoldAt } from './policy.js';
+import { depositRetryDeadline, owedDepositDeadline, savedCardHoldAt } from './policy.js';
+import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 
 // Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past the payment TTL (PAYMENT_TTL_MS, set at creation).
 export async function expirePendingPaymentsJob(
@@ -313,7 +314,7 @@ export async function holdSavedCardsJob(
     });
   }
 
-  // Hold refused (or a legacy deposit never paid) and not paid by the end of the free-cancellation period: cancel,
+  // Hold refused (or a requested deposit, DEPOSIT_PENDING, never paid) and not paid by the end of the free-cancellation period: cancel,
   // free of charge.
   const unpaid = await db
     .select({ reservation: reservations, branch: branches })
@@ -322,17 +323,18 @@ export async function holdSavedCardsJob(
     .where(
       and(
         eq(reservations.status, 'CONFIRMED'),
-        inArray(reservations.depositStatus, ['AUTH_FAILED', 'LEGACY_PENDING']),
-        // A legacy row is cancelled only if the guest got the payment-link mail; the rest are staff's (data-model.md 8.2).
-        sql`(${reservations.depositStatus} <> 'LEGACY_PENDING' OR EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-pending:' || ${reservations.id}))`,
+        inArray(reservations.depositStatus, ['AUTH_FAILED', 'DEPOSIT_PENDING']),
+        // Staff-requested DEPOSIT_PENDING always (no email: staff passed the link on); an imported one only if the guest
+        // got the payment-link mail, the rest are staff's (data-model.md 8.2).
+        sql`(${reservations.depositStatus} <> 'DEPOSIT_PENDING' OR position(${LEGACY_PRIVATE_NOTE_MARKER} in coalesce(${reservations.privateNotes}, '')) = 0 OR EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-pending:' || ${reservations.id}))`,
         // A hold stopped for a provider error (stopSavedCardHold) is staff's to handle, not the guest's fault.
         sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.raw_payload->>'holdRetryStopped' = 'true')`,
       ),
     );
   let cancelled = 0;
   for (const { reservation: r, branch } of unpaid) {
-    if (depositRetryDeadline(r.reservedDate).getTime() > now.getTime()) continue;
-    const legacy = r.depositStatus === 'LEGACY_PENDING';
+    if (owedDepositDeadline(r).getTime() > now.getTime()) continue;
+    const legacy = r.depositStatus === 'DEPOSIT_PENDING';
     const done = await db.transaction(async (tx) => {
       const [res] = await tx
         .update(reservations)
@@ -353,7 +355,7 @@ export async function holdSavedCardsJob(
         targetSummary: `${r.reservationCode} / ${r.guestName} (${r.pax})`,
         changes: { status: { before: 'CONFIRMED', after: 'CANCELLED' } },
         details: legacy
-          ? 'Legacy reservation deposit was not paid before free cancellation ended'
+          ? 'Requested deposit was not paid before free cancellation ended'
           : 'Deposit hold was refused and not paid again before free cancellation ended',
       });
       await enqueueReservationEventNotifications(tx, notifications, {
@@ -362,7 +364,7 @@ export async function holdSavedCardsJob(
         emailTemplate: 'BOOKING_CANCELLED',
         telegramTitle: '예약 취소',
         extraTelegramLine: legacy
-          ? '레거시 예약금이 기한(방문 3일 전 23:59)까지 결제되지 않아 자동 취소했습니다.'
+          ? '예약금이 결제 기한까지 결제되지 않아 자동 취소했습니다.'
           : '예약금 가승인 실패 후 기한(방문 3일 전 23:59)까지 재결제가 없어 자동 취소했습니다.',
         penaltyRate: 0,
         penaltyAmountUsd: 0,

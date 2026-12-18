@@ -161,7 +161,8 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     const created = res1.json().data;
     expect(created.status).toBe('CONFIRMED');
     expect(created.pax).toBe(85);
-    expect(created.depositStatus).toBe('NA');
+    // 9+ owes the deposit tiers even when staff create it (payment-and-deposit-policy.md 3.6).
+    expect(created).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 800 });
 
     // Replay returns same reservation
     const res2 = await app.inject({

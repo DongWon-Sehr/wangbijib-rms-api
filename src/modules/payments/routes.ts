@@ -311,13 +311,13 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     },
   );
 
-  // POST /api/v1/admin/reservations/:id/deposit/legacy-paid (ADMIN): a LEGACY_PENDING guest paid on the old Squarespace link.
+  // POST /api/v1/admin/reservations/:id/deposit/legacy-paid (ADMIN): an imported DEPOSIT_PENDING guest paid on the old Squarespace link.
   app.post(
     '/api/v1/admin/reservations/:id/deposit/legacy-paid',
     {
       schema: {
         tags: ['Admin Payments'],
-        summary: 'Mark a LEGACY_PENDING deposit as paid on the old Squarespace link (ADMIN)',
+        summary: 'Mark an imported legacy DEPOSIT_PENDING deposit as paid on the old Squarespace link (ADMIN)',
         params: z.object({ id: uuidSchema }),
         body: z.object({ amountUsd: z.number().positive().max(10000) }),
         response: {

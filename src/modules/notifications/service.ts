@@ -32,7 +32,8 @@ import { assertBranchAccess, hasRole } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { normalizeGuestEmail } from '../reservations/policy.js';
 import { assertNoOtherActiveReservation, customerLockKeys } from '../reservations/repo.js';
-import { depositRetryDeadline, savedCardHoldAt } from '../payments/policy.js';
+import { deadlineForDisplay, owedDepositDeadline, savedCardHoldAt } from '../payments/policy.js';
+import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { toHHMM } from '../slots/policy.js';
 import {
   enqueueOutboxJob,
@@ -159,6 +160,7 @@ export async function enqueueReservationEventNotifications(
       depositAmountUsd: Number(reservation.depositAmount),
       depositStatus: reservation.depositStatus,
       depositHoldAt: savedCardHoldAt(reservation.reservedDate),
+      depositDueAt: owedDepositDeadline(reservation),
       cancelReason: reservation.cancelReason,
       ...(input.penaltyRate !== undefined ? { penaltyRate: input.penaltyRate } : {}),
       ...(input.penaltyAmountUsd !== undefined ? { penaltyAmountUsd: input.penaltyAmountUsd } : {}),
@@ -351,7 +353,7 @@ async function collectNotificationItems(
         const wantTg = !opts.category || opts.category === 'failedTelegram';
         const depIds =
           !opts.category || opts.category === 'unpaidDeposits'
-            ? resRows.filter((r) => r.reservation.depositStatus === 'LEGACY_PENDING' || r.reservation.depositStatus === 'AUTH_FAILED').map((r) => r.reservation.id)
+            ? resRows.filter((r) => r.reservation.depositStatus === 'DEPOSIT_PENDING' || r.reservation.depositStatus === 'AUTH_FAILED').map((r) => r.reservation.id)
             : [];
         const [eLogs, tLogs, tgJobAt, legacyMails, failedPays] = await Promise.all([
           !opts.category || opts.category === 'bouncedEmails'
@@ -413,16 +415,16 @@ async function collectNotificationItems(
           if (depIds.includes(r.reservation.id)) {
             const res = r.reservation;
             const pay = failedPays.find((p) => p.reservationId === res.id);
-            const deadline = depositRetryDeadline(res.reservedDate);
+            const deadline = owedDepositDeadline(res);
             // Same rule as the auto-cancel job (payments/jobs.ts): a legacy row whose payment-link mail went out, or a
             // refused hold not stopped for our own provider error, is the guest's to pay until the deadline.
             const guestPays =
               now < deadline &&
-              (res.depositStatus === 'LEGACY_PENDING'
-                ? legacyMailAt.has(res.id)
+              (res.depositStatus === 'DEPOSIT_PENDING'
+                ? legacyMailAt.has(res.id) || !res.privateNotes?.includes(LEGACY_PRIVATE_NOTE_MARKER)
                 : !failedPays.some((p) => p.reservationId === res.id && (p.raw as { holdRetryStopped?: boolean } | null)?.holdRetryStopped === true));
-            // Shown as D-3 23:59 KST like the guest mail and Telegram (the deadline itself is D-2 00:00).
-            const due = new Date(deadline.getTime() + 9 * 3600_000 - 60_000).toISOString();
+            // Shown like the guest mail (a 00:00 KST deadline reads as 23:59 the day before).
+            const due = new Date(deadlineForDisplay(deadline).getTime() + 9 * 3600_000).toISOString();
             items.push({
               id: `deposit:${res.id}`,
               category: 'unpaidDeposits',
@@ -673,6 +675,7 @@ export async function correctEmailAndResend(
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
     depositHoldAt: savedCardHoldAt(row.reservation.reservedDate),
+    depositDueAt: owedDepositDeadline(row.reservation),
     manageUrl,
     logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,
@@ -804,6 +807,7 @@ export async function sendManualTemplateEmail(
     depositAmountUsd: Number(row.reservation.depositAmount),
     depositStatus: row.reservation.depositStatus,
     depositHoldAt: savedCardHoldAt(row.reservation.reservedDate),
+    depositDueAt: owedDepositDeadline(row.reservation),
     manageUrl,
     logoUrl: brandLogoUrl(),
       bookingUrl: cfg.bookingOrigin,

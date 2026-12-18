@@ -1260,7 +1260,7 @@
                             "TRANSFERRED",
                             "CARD_SAVED",
                             "AUTH_FAILED",
-                            "LEGACY_PENDING"
+                            "DEPOSIT_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -1750,7 +1750,7 @@
                                 "TRANSFERRED",
                                 "CARD_SAVED",
                                 "AUTH_FAILED",
-                                "LEGACY_PENDING"
+                                "DEPOSIT_PENDING"
                               ]
                             },
                             "totalAuthorizedAmountUsd": {
@@ -3263,7 +3263,7 @@
                               "TRANSFERRED",
                               "CARD_SAVED",
                               "AUTH_FAILED",
-                              "LEGACY_PENDING"
+                              "DEPOSIT_PENDING"
                             ]
                           },
                           "totalAuthorizedAmountUsd": {
@@ -3271,6 +3271,12 @@
                           },
                           "depositAmountUsd": {
                             "type": "number"
+                          },
+                          "depositDueAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "depositCapturedAmountUsd": {
                             "type": [
@@ -3367,6 +3373,7 @@
                           "depositStatus",
                           "totalAuthorizedAmountUsd",
                           "depositAmountUsd",
+                          "depositDueAt",
                           "depositCapturedAmountUsd",
                           "depositExpiresAt",
                           "isRead",
@@ -3622,7 +3629,7 @@
                             "TRANSFERRED",
                             "CARD_SAVED",
                             "AUTH_FAILED",
-                            "LEGACY_PENDING"
+                            "DEPOSIT_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -3630,6 +3637,12 @@
                         },
                         "depositAmountUsd": {
                           "type": "number"
+                        },
+                        "depositDueAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "depositCapturedAmountUsd": {
                           "type": [
@@ -4031,6 +4044,7 @@
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
+                        "depositDueAt",
                         "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
@@ -4202,7 +4216,7 @@
                                     "TRANSFERRED",
                                     "CARD_SAVED",
                                     "AUTH_FAILED",
-                                    "LEGACY_PENDING"
+                                    "DEPOSIT_PENDING"
                                   ]
                                 },
                                 "totalAuthorizedAmountUsd": {
@@ -4210,6 +4224,12 @@
                                 },
                                 "depositAmountUsd": {
                                   "type": "number"
+                                },
+                                "depositDueAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 },
                                 "depositCapturedAmountUsd": {
                                   "type": [
@@ -4306,6 +4326,7 @@
                                 "depositStatus",
                                 "totalAuthorizedAmountUsd",
                                 "depositAmountUsd",
+                                "depositDueAt",
                                 "depositCapturedAmountUsd",
                                 "depositExpiresAt",
                                 "isRead",
@@ -4448,7 +4469,7 @@
                             "TRANSFERRED",
                             "CARD_SAVED",
                             "AUTH_FAILED",
-                            "LEGACY_PENDING"
+                            "DEPOSIT_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -4456,6 +4477,12 @@
                         },
                         "depositAmountUsd": {
                           "type": "number"
+                        },
+                        "depositDueAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "depositCapturedAmountUsd": {
                           "type": [
@@ -4857,6 +4884,7 @@
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
+                        "depositDueAt",
                         "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
@@ -5079,7 +5107,7 @@
                             "TRANSFERRED",
                             "CARD_SAVED",
                             "AUTH_FAILED",
-                            "LEGACY_PENDING"
+                            "DEPOSIT_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -5087,6 +5115,12 @@
                         },
                         "depositAmountUsd": {
                           "type": "number"
+                        },
+                        "depositDueAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "depositCapturedAmountUsd": {
                           "type": [
@@ -5488,6 +5522,7 @@
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
+                        "depositDueAt",
                         "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
@@ -5813,7 +5848,7 @@
                             "TRANSFERRED",
                             "CARD_SAVED",
                             "AUTH_FAILED",
-                            "LEGACY_PENDING"
+                            "DEPOSIT_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -5821,6 +5856,12 @@
                         },
                         "depositAmountUsd": {
                           "type": "number"
+                        },
+                        "depositDueAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "depositCapturedAmountUsd": {
                           "type": [
@@ -6229,6 +6270,7 @@
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
+                        "depositDueAt",
                         "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
@@ -6419,7 +6461,7 @@
                             "TRANSFERRED",
                             "CARD_SAVED",
                             "AUTH_FAILED",
-                            "LEGACY_PENDING"
+                            "DEPOSIT_PENDING"
                           ]
                         },
                         "totalAuthorizedAmountUsd": {
@@ -6427,6 +6469,12 @@
                         },
                         "depositAmountUsd": {
                           "type": "number"
+                        },
+                        "depositDueAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "depositCapturedAmountUsd": {
                           "type": [
@@ -6828,6 +6876,7 @@
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
                         "depositAmountUsd",
+                        "depositDueAt",
                         "depositCapturedAmountUsd",
                         "depositExpiresAt",
                         "isRead",
@@ -8115,7 +8164,7 @@
     },
     "/api/v1/admin/reservations/{id}/deposit/legacy-paid": {
       "post": {
-        "summary": "Mark a LEGACY_PENDING deposit as paid on the old Squarespace link (ADMIN)",
+        "summary": "Mark an imported legacy DEPOSIT_PENDING deposit as paid on the old Squarespace link (ADMIN)",
         "tags": [
           "Admin Payments"
         ],

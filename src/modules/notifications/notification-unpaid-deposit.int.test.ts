@@ -1,4 +1,5 @@
 // 시스템 알림 (bell) unpaidDeposits items and who sees pendingApprovalUsers (reservation-api.md 6.2).
+import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminUsers, outboxJobs, reservationPayments, reservations } from '../../infra/db/schema/index.js';
@@ -24,7 +25,7 @@ const items = async (cookie: string, q = '') =>
   (await call(cookie, 'GET', `/items${q}`)).json().data.items as { id: string; category: string; summary: string; reservationId: string | null }[];
 
 let n = 0;
-const unpaid = async (code: string, reservedDate: string, depositStatus: 'LEGACY_PENDING' | 'AUTH_FAILED', branchId = BRANCH) =>
+const unpaid = async (code: string, reservedDate: string, depositStatus: 'DEPOSIT_PENDING' | 'AUTH_FAILED', branchId = BRANCH) =>
   (
     await h.db
       .insert(reservations)
@@ -38,6 +39,8 @@ const unpaid = async (code: string, reservedDate: string, depositStatus: 'LEGACY
         guestName: `Guest${++n}`,
         guestEmail: `g${n}@example.com`,
         guestPhone: '+14155550111',
+        // Imported rows (legacy marker): only those whose payment-link mail went out are the guest's to pay.
+        ...(depositStatus === 'DEPOSIT_PENDING' ? { privateNotes: LEGACY_PRIVATE_NOTE_MARKER } : {}),
         guestCountryCode: 'US',
         status: 'CONFIRMED',
         depositStatus,
@@ -57,7 +60,7 @@ const failedHold = (reservationId: string, stopped = false) =>
 describe('bell unpaidDeposits', () => {
   it('two summaries by the auto-cancel rule, branch scope, gone after payment / cancel / dismiss', async () => {
     // Guest can pay: legacy row whose payment-link mail was queued; refused hold before the deadline.
-    const legacyMailed = await unpaid('WBJ-UD0001', '2027-01-10', 'LEGACY_PENDING');
+    const legacyMailed = await unpaid('WBJ-UD0001', '2027-01-10', 'DEPOSIT_PENDING');
     await h.db.insert(outboxJobs).values({
       jobType: 'EMAIL_SEND',
       reservationId: legacyMailed.id,
@@ -67,13 +70,13 @@ describe('bell unpaidDeposits', () => {
     const refused = await unpaid('WBJ-UD0002', '2027-01-10', 'AUTH_FAILED');
     await failedHold(refused.id);
     // Staff: legacy without mail; hold stopped for our provider error; deadline (D-2 00:00) passed, visit tomorrow.
-    const legacyManual = await unpaid('WBJ-UD0003', '2027-01-10', 'LEGACY_PENDING');
+    const legacyManual = await unpaid('WBJ-UD0003', '2027-01-10', 'DEPOSIT_PENDING');
     const stopped = await unpaid('WBJ-UD0004', '2026-12-25', 'AUTH_FAILED');
     await failedHold(stopped.id, true);
-    const lateLegacy = await unpaid('WBJ-UD0005', '2026-12-25', 'LEGACY_PENDING');
+    const lateLegacy = await unpaid('WBJ-UD0005', '2026-12-25', 'DEPOSIT_PENDING');
     // Not shown: visit passed, other branch.
-    await unpaid('WBJ-UD0006', '2026-12-23', 'LEGACY_PENDING');
-    await unpaid('WBJ-UD0007', '2027-01-10', 'LEGACY_PENDING', OTHER_BRANCH);
+    await unpaid('WBJ-UD0006', '2026-12-23', 'DEPOSIT_PENDING');
+    await unpaid('WBJ-UD0007', '2027-01-10', 'DEPOSIT_PENDING', OTHER_BRANCH);
 
     const got = Object.fromEntries((await items(manager, '?category=unpaidDeposits')).map((i) => [i.id, i]));
     expect(Object.keys(got).sort()).toEqual(
