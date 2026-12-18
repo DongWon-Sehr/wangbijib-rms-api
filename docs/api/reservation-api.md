@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.91
-**최근작성일:** 2026.12.18 16:30:42
+**버전:** Draft 0.92
+**최근작성일:** 2026.12.18 17:08:41
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1798,7 +1798,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 - **Request (`PUT`):** `{ "bodyHtml": "<table>…</table>" }`
 - **Response `200 OK` (둘 다):** `{ "data": { "bodyHtml": "<정리된 HTML>", "updatedAt": "2026-12-18T06:30:00.000Z" } }` — 행이 없으면 `bodyHtml: ""`, `updatedAt: null`.
-- **변수:** 서명 안에 다른 변수(`[[branch_name_en]]` 등)를 쓸 수 있고, 템플릿 본문과 같은 규칙으로 치환된다. 제목의 `[[signature]]` 는 빈 값. 자동 메일 `variables[]` 에 `signature` 가 들어 있다.
+- **변수 없음 (v1.4.2):** 서명은 적은 HTML 그대로 들어간다. 서명 안의 `[[...]]`·`data-if` 는 처리하지 않는다. 제목의 `[[signature]]` 는 빈 값. 자동 메일 `variables[]` 에 `signature` 가 들어 있다.
 - **이미지:** api 자산 이미지는 상대 경로 `src="/api/v1/assets/brand/<파일>"` 로 저장한다. 발송·미리보기 때 환경별 `API_BASE_URL` 절대 주소로 바뀐다. 기본 서명 로고는 `/api/v1/assets/brand/wangbijib-signature-logo.jpg`. 편집 화면에서 그대로 보여 줄 때는 콘솔이 같은 접두사를 자기 API 주소로 바꿔 표시한다.
 
 ### 8.2 바운스 이메일 조회 (`/api/v1/admin/emails/bounced`)

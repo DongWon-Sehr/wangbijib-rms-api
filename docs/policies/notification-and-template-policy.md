@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.56
-**최근작성일:** 2026.12.18 16:30:42
+**버전:** Draft 0.57
+**최근작성일:** 2026.12.18 17:08:41
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -232,7 +232,7 @@
 | `[[alt_branch_address]]` | 대체 안내 지점 주소 | 선택 `altBranchId` | HTML 이스케이프 |
 | `[[alt_branch_google_link]]` | 대체 안내 지점 Google Maps URL | 선택 `altBranchId` | `https://` 검증 + URL 인코딩 |
 | `[[custom_note]]` | 수동 발송 시 관리자 추가 문구 | 요청 `variables.customNote` | **HTML 이스케이프 필수** |
-| `[[signature]]` | 공용 메일 서명 (블록, v1.4.0) — 자동·수동 템플릿 모두 사용. 관리자 `시스템 설정 → 서명 관리` 에서 하나만 관리한다(`mail_signature` 1행, `GET`/`PUT /admin/mail-signature`). 발송·미리보기 때 다른 변수보다 먼저 서명 HTML 로 바뀌므로 서명 안의 변수(`[[branch_name_en]]` 등)도 같은 규칙으로 치환·이스케이프된다. 서명 안의 `[[signature]]` 는 빈 값. 서명의 api 자산 이미지(`src="/api/v1/assets/..."`, 상대 경로로 저장)는 발송 시 환경별 `API_BASE_URL` 절대 주소로 바뀐다 | `mail_signature.body_html` (저장 시 템플릿과 같은 `sanitizeTemplateHtml`) | 본문 HTML 전용 (제목에서는 빈 값) |
+| `[[signature]]` | 공용 메일 서명 (블록, v1.4.0) — 자동·수동 템플릿 모두 사용. 관리자 `시스템 설정 → 서명 관리` 에서 하나만 관리한다(`mail_signature` 1행, `GET`/`PUT /admin/mail-signature`). 발송·미리보기 때 서명 HTML 이 그대로 들어간다 — 서명 안의 `[[...]]`·`data-if` 는 처리하지 않는다(v1.4.2, 오너 결정 2026.12.18 "변수 안 씀"). 서명의 api 자산 이미지(`src="/api/v1/assets/..."`, 상대 경로로 저장)는 발송 시 환경별 `API_BASE_URL` 절대 주소로 바뀐다 | `mail_signature.body_html` (저장 시 템플릿과 같은 `sanitizeTemplateHtml`) | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[reservation_details]]` | 예약 상세 표 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[manage_button]]` | 예약 관리 버튼 (블록, 하위 호환 전용 — 변수 목록에서 제외, 새 템플릿은 프리셋 블록 사용) | 코드 생성 HTML (`manage_url`) | 본문 HTML 전용 (제목에서는 빈 값) |
 | `[[deposit_notice]]` | 예약금 안내 문단 (블록, 자동 메일 전용) — `BOOKING_CONFIRMED`·`BOOKING_MODIFIED` 는 카드만 저장된 예약의 가승인 일시·자동 취소 안내, `DEPOSIT_CAPTURED` 는 일부 청구 시 잔여 홀드 해제 문장, 그 외 빈 값. `BOOKING_CANCELLED` 에서는 뺐다(예약금 결과는 결제사 성공 후 `DEPOSIT_*` 메일로 안내, 2026.12.08 결정) | 코드 계산 HTML | 본문 HTML 전용 (제목에서는 빈 값) |
