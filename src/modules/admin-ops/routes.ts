@@ -674,7 +674,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     },
   );
 
-  // 8.1.2 Shared mail signature: [[signature]] in any template body (manual and automatic) expands to it.
+  // 8.1.2 Shared mail signature: [[signature]] in any template body (manual and automatic) is replaced by it as is.
   const mailSignatureSchema = z.object({ data: z.object({ bodyHtml: z.string(), updatedAt: z.string().nullable() }) });
   app.get(
     '/api/v1/admin/mail-signature',
