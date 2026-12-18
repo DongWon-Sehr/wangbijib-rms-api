@@ -3821,6 +3821,14 @@
                                   "null"
                                 ]
                               },
+                              "paymentJobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYMENT_VOID",
+                                  "PAYMENT_CAPTURE",
+                                  "PAYMENT_REFUND"
+                                ]
+                              },
                               "jobType": {
                                 "type": "string",
                                 "enum": [
@@ -3862,6 +3870,7 @@
                             "required": [
                               "id",
                               "paymentId",
+                              "paymentJobType",
                               "jobType",
                               "status",
                               "attempts",
@@ -4661,6 +4670,14 @@
                                   "null"
                                 ]
                               },
+                              "paymentJobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYMENT_VOID",
+                                  "PAYMENT_CAPTURE",
+                                  "PAYMENT_REFUND"
+                                ]
+                              },
                               "jobType": {
                                 "type": "string",
                                 "enum": [
@@ -4702,6 +4719,7 @@
                             "required": [
                               "id",
                               "paymentId",
+                              "paymentJobType",
                               "jobType",
                               "status",
                               "attempts",
@@ -5299,6 +5317,14 @@
                                   "null"
                                 ]
                               },
+                              "paymentJobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYMENT_VOID",
+                                  "PAYMENT_CAPTURE",
+                                  "PAYMENT_REFUND"
+                                ]
+                              },
                               "jobType": {
                                 "type": "string",
                                 "enum": [
@@ -5340,6 +5366,7 @@
                             "required": [
                               "id",
                               "paymentId",
+                              "paymentJobType",
                               "jobType",
                               "status",
                               "attempts",
@@ -6040,6 +6067,14 @@
                                   "null"
                                 ]
                               },
+                              "paymentJobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYMENT_VOID",
+                                  "PAYMENT_CAPTURE",
+                                  "PAYMENT_REFUND"
+                                ]
+                              },
                               "jobType": {
                                 "type": "string",
                                 "enum": [
@@ -6081,6 +6116,7 @@
                             "required": [
                               "id",
                               "paymentId",
+                              "paymentJobType",
                               "jobType",
                               "status",
                               "attempts",
@@ -6653,6 +6689,14 @@
                                   "null"
                                 ]
                               },
+                              "paymentJobType": {
+                                "type": "string",
+                                "enum": [
+                                  "PAYMENT_VOID",
+                                  "PAYMENT_CAPTURE",
+                                  "PAYMENT_REFUND"
+                                ]
+                              },
                               "jobType": {
                                 "type": "string",
                                 "enum": [
@@ -6694,6 +6738,7 @@
                             "required": [
                               "id",
                               "paymentId",
+                              "paymentJobType",
                               "jobType",
                               "status",
                               "attempts",
@@ -7584,9 +7629,9 @@
         }
       }
     },
-    "/api/v1/public/reservations/{code}/paypal/authorize": {
+    "/api/v1/public/reservations/{code}/payment/authorize": {
       "post": {
-        "summary": "Authorize PayPal deposit order and confirm 9+ guest reservation",
+        "summary": "Authorize the deposit (PayPal order or Stripe intent) and confirm a 9+ guest reservation",
         "tags": [
           "Public Payments"
         ],
@@ -7691,7 +7736,115 @@
         }
       }
     },
-    "/api/v1/public/manage/{token}/paypal/authorize-additional": {
+    "/api/v1/public/reservations/{code}/paypal/authorize": {
+      "post": {
+        "summary": "Deprecated alias of POST /public/reservations/:code/payment/authorize (removed in release 2)",
+        "tags": [
+          "Public Payments"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "orderId"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 32
+            },
+            "in": "path",
+            "name": "code",
+            "required": true
+          }
+        ],
+        "deprecated": true,
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "reservationCode": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "CONFIRMED"
+                          ]
+                        },
+                        "depositStatus": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHORIZED",
+                            "CARD_SAVED"
+                          ]
+                        },
+                        "totalAuthorizedAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "depositHoldAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "manageToken": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "reservationCode",
+                        "status",
+                        "depositStatus",
+                        "totalAuthorizedAmountUsd",
+                        "depositExpiresAt",
+                        "depositHoldAt",
+                        "manageToken"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/manage/{token}/payment/authorize-additional": {
       "post": {
         "summary": "Authorize replacement deposit order for pax increase or date extension",
         "tags": [
@@ -7729,6 +7882,117 @@
             "required": true
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "reservationCode": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "reservedDate": {
+                          "type": "string"
+                        },
+                        "slotTime": {
+                          "type": "string"
+                        },
+                        "pax": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "depositStatus": {
+                          "type": "string"
+                        },
+                        "totalAuthorizedAmountUsd": {
+                          "type": "number"
+                        },
+                        "depositExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "depositHoldAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "reservationCode",
+                        "status",
+                        "reservedDate",
+                        "slotTime",
+                        "pax",
+                        "depositStatus",
+                        "totalAuthorizedAmountUsd",
+                        "depositExpiresAt",
+                        "depositHoldAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/manage/{token}/paypal/authorize-additional": {
+      "post": {
+        "summary": "Deprecated alias of POST /public/manage/:token/payment/authorize-additional (removed in release 2)",
+        "tags": [
+          "Public Payments"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "orderId"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 200
+            },
+            "in": "path",
+            "name": "token",
+            "required": true
+          }
+        ],
+        "deprecated": true,
         "responses": {
           "200": {
             "description": "Default Response",
@@ -9673,7 +9937,7 @@
                       "PAYMENT_EXPIRED_VOIDED",
                       "DEPOSIT_AUTH_FAILED",
                       "DEPOSIT_HOLD_PLACED",
-                      "LEGACY_DEPOSIT_PENDING"
+                      "DEPOSIT_REQUESTED"
                     ]
                   }
                 },
@@ -9851,7 +10115,7 @@
                 "PAYMENT_EXPIRED_VOIDED",
                 "DEPOSIT_AUTH_FAILED",
                 "DEPOSIT_HOLD_PLACED",
-                "LEGACY_DEPOSIT_PENDING"
+                "DEPOSIT_REQUESTED"
               ]
             },
             "in": "path",
@@ -9862,6 +10126,113 @@
         "responses": {
           "200": {
             "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/mail-signature": {
+      "get": {
+        "summary": "Get the shared mail signature HTML",
+        "tags": [
+          "Admin Operations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bodyHtml": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "bodyHtml",
+                        "updatedAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save the shared mail signature HTML (ADMIN; it is sent in automatic mails too)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bodyHtml": {
+                    "type": "string",
+                    "maxLength": 100000
+                  }
+                },
+                "required": [
+                  "bodyHtml"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "bodyHtml": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "bodyHtml",
+                        "updatedAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           }
         }
       }

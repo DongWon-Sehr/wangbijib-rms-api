@@ -239,7 +239,7 @@ export class StripePaymentAdapter implements PaymentProviderPort {
     } catch (err) {
       // 402 = the card refused the capture (Stripe `card_error`): a final decline, not a retry.
       if (err instanceof ExternalProviderError && err.httpStatus === 402) {
-        return { captureId: '', capturedAmountUsd: 0, paypalFeeUsd: null, netAmountUsd: null, declined: true, raw: { error: err.message } };
+        return { captureId: '', capturedAmountUsd: 0, providerFeeUsd: null, netAmountUsd: null, declined: true, raw: { error: err.message } };
       }
       throw err;
     }
@@ -249,7 +249,7 @@ export class StripePaymentAdapter implements PaymentProviderPort {
     return {
       captureId: charge.id,
       capturedAmountUsd: usd(data.amount_received ?? cents(input.amountUsd)),
-      paypalFeeUsd: bt?.fee != null ? usd(bt.fee) : null,
+      providerFeeUsd: bt?.fee != null ? usd(bt.fee) : null,
       netAmountUsd: bt?.net != null ? usd(bt.net) : null,
       declined: false,
       raw: data,

@@ -31,7 +31,7 @@ import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { createAdminSession } from '../auth/session.js';
 import { processOutboxBatch } from '../notifications/outbox.js';
 import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './jobs.js';
-import { createPayPalOutboxHandler } from './outbox-handler.js';
+import { createPaymentOutboxHandler } from './outbox-handler.js';
 import { calcCancelPenaltyRate, calcDepositUsd, calcReauthorizationAmountUsd } from './policy.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
@@ -256,10 +256,10 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(refused.statusCode).toBe(422);
     expect(refused.json().error.code).toBe('PAYMENT_AUTHORIZATION_FAILED');
 
-    // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED
+    // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED (1.4.0 path; step 1c above used the deprecated /paypal/ alias)
     const authRes = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/reservations/${created.reservationCode}/paypal/authorize`,
+      url: `/api/v1/public/reservations/${created.reservationCode}/payment/authorize`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: created.paypal.orderId },
     });
@@ -399,7 +399,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
       telegram: telegramAdapter,
       eventBus,
       clock,
-      paypalJobHandler: createPayPalOutboxHandler(db, paymentAdapter, eventBus, clock),
+      paymentJobHandler: createPaymentOutboxHandler(db, paymentAdapter, eventBus, clock),
     };
     const count = await autoVoidVisitedDepositsJob(db, clock, outboxDeps);
     expect(count).toBe(1);

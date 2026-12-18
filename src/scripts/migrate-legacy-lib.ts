@@ -425,7 +425,7 @@ async function importAll(tx: Tx, dir: string, mode: MigrationReport['mode'], krw
 
 // 8. reservation sheet -> reservations (+ legacy VOIDED reservation_payments). Shared by the CLI and the
 // admin console upload (POST /api/v1/admin/migration/reservations). No events or telegram; the only guest mail is the
-// LEGACY_DEPOSIT_PENDING payment link (console upload only, markLegacyDepositsPending).
+// DEPOSIT_REQUESTED payment link (console upload only, markLegacyDepositsPending).
 // KRW suspects are converted with krwPerUsd (memo appended); without it, apply throws KrwRateRequiredError.
 // A phone number in pax waits for paxOverrides[id] (console); without it the row is listed in paxNeedsInput and apply throws.
 export async function importReservations(
@@ -747,7 +747,7 @@ async function markLegacyDepositsPending(
       await enqueueReservationEventNotifications(tx, notifications, {
         reservation: updated,
         branch,
-        emailTemplate: 'LEGACY_DEPOSIT_PENDING',
+        emailTemplate: 'DEPOSIT_REQUESTED',
         emailRequestKey: `legacy-deposit-pending:${r.id}`,
       });
       stats.legacyDepositPending.push({ ...base, amount, existing: !newRes.has(r.id) });

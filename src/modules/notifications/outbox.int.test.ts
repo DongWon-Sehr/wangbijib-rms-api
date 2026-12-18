@@ -210,7 +210,7 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
     const ran: string[] = [];
     const slow: OutboxDeps = {
       ...deps,
-      paypalJobHandler: async (j) => {
+      paymentJobHandler: async (j) => {
         ran.push(j.id);
         if (j.id !== first) return;
         // The first job outlasts the batch lock and another worker reclaims the second one meanwhile.

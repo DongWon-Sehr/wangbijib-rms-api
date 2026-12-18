@@ -40,7 +40,6 @@ export const adminUsers = pgTable(
     approvedAt: timestamp({ withTimezone: true }),
     rejectedReason: text(),
     rejectedAt: timestamp({ withTimezone: true }),
-    activityFeedSeenAt: timestamp({ withTimezone: true }),
     // Per-admin "clear all" of the header popovers: items at or before these times are hidden for this admin only.
     activityFeedClearedAt: timestamp({ withTimezone: true }),
     notificationItemsClearedAt: timestamp({ withTimezone: true }),
@@ -111,7 +110,11 @@ export const reservationReads = pgTable(
     reservationId: uuid().notNull().references(() => reservations.id, { onDelete: 'cascade' }),
     readAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.reservationId] })],
+  (t) => [
+    primaryKey({ columns: [t.userId, t.reservationId] }),
+    // Reservation deletes (retention) cascade here; the PK leads with user_id.
+    index('idx_reservation_reads_reservation').on(t.reservationId),
+  ],
 );
 
 // data-model.md 3.2: per-admin dismissal of one header notification (item_key = the API item id, e.g. `bounce:<uuid>`,

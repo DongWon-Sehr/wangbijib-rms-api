@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, ne, or, sql } from 'drizzle-orm';
 import { isVisitDone } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
@@ -105,12 +105,13 @@ async function requestDeposit(
   if (!cfg) return;
   const open = now < reservation.depositDueAt;
   // A template turned off in the console is handled like a missing email, so nothing is cancelled unannounced.
-  const mailable = open && reservation.guestEmail && (await loadSystemTemplate(db, 'LEGACY_DEPOSIT_PENDING'));
+  const mailable = open && reservation.guestEmail && (await loadSystemTemplate(db, 'DEPOSIT_REQUESTED'));
   if (mailable) {
     await notifyReservation(db, cfg, reservation.id, {
-      emailTemplate: 'LEGACY_DEPOSIT_PENDING',
-      // One mail per request (a party back to 9+ after dropping to 8 is asked again); imported rows keep the bare key.
-      emailRequestKey: `legacy-deposit-pending:${reservation.id}:${reservation.depositDueAt.getTime()}`,
+      emailTemplate: 'DEPOSIT_REQUESTED',
+      // One mail per request (a party back to 9+ after dropping to 8 is asked again). Imported rows use the bare
+      // `legacy-deposit-pending:<id>` key; staff requests before 1.4.0 used that prefix with the deadline too.
+      emailRequestKey: `deposit-request:${reservation.id}:${reservation.depositDueAt.getTime()}`,
       sendTelegram: false,
     });
     return;
@@ -529,7 +530,14 @@ export async function updateAdminReservation(
       await tx
         .update(outboxJobs)
         .set({ status: 'DONE', lastError: 'Cancelled: deposit no longer required', updatedAt: now })
-        .where(and(eq(outboxJobs.reservationId, existing.id), eq(outboxJobs.status, 'PENDING'), like(outboxJobs.requestKey, `legacy-deposit-pending:${existing.id}%`)));
+        .where(
+          and(
+            eq(outboxJobs.reservationId, existing.id),
+            eq(outboxJobs.status, 'PENDING'),
+            // The import mail and pre-1.4.0 staff requests carry the legacy prefix (release 2 renames the staff ones).
+            or(like(outboxJobs.requestKey, `deposit-request:${existing.id}%`), like(outboxJobs.requestKey, `legacy-deposit-pending:${existing.id}%`)),
+          ),
+        );
     }
 
     const changes: Record<string, { before: unknown; after: unknown }> = {};

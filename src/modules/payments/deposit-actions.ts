@@ -3,8 +3,11 @@ import type { Db } from '../../infra/db/client.js';
 import {
   branches,
   outboxJobs,
+  PAYMENT_JOB_DB_TYPES,
+  paymentJobDbType,
   reservationPayments,
   reservations,
+  toPaymentJobType,
   type CaptureReason,
   type PaymentStatus,
 } from '../../infra/db/schema/index.js';
@@ -60,7 +63,7 @@ export async function enqueueDepositVoid(
   },
 ): Promise<void> {
   await enqueueOutboxJob(db, {
-    jobType: 'PAYPAL_VOID',
+    jobType: paymentJobDbType('PAYMENT_VOID'),
     ...(input.reviveDead ? { reviveDead: true } : {}),
     reservationId: input.reservationId,
     paymentId: input.payment.id,
@@ -90,7 +93,7 @@ export async function enqueueDepositCapture(
 ): Promise<{ amountUsd: number }> {
   const amountUsd = Number(((Number(input.payment.authorizedAmount) * input.penaltyRate) / 100).toFixed(2));
   await enqueueOutboxJob(db, {
-    jobType: 'PAYPAL_CAPTURE',
+    jobType: paymentJobDbType('PAYMENT_CAPTURE'),
     ...(input.reviveDead ? { reviveDead: true } : {}),
     reservationId: input.reservationId,
     paymentId: input.payment.id,
@@ -160,14 +163,14 @@ export async function assertNoDepositJobInProgress(db: Pick<Db, 'select'>, payme
     .where(
       and(
         eq(outboxJobs.paymentId, paymentId),
-        inArray(outboxJobs.jobType, ['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND']),
+        inArray(outboxJobs.jobType, PAYMENT_JOB_DB_TYPES),
         inArray(outboxJobs.status, ['PENDING', 'RUNNING']),
       ),
     )
     .limit(1);
   if (busy) {
     throw new ConflictError('DEPOSIT_JOB_IN_PROGRESS', 'A deposit job for this payment is still being processed.', {
-      jobType: busy.jobType,
+      jobType: toPaymentJobType(busy.jobType),
     });
   }
 }

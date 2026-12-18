@@ -162,6 +162,8 @@ const ROUTES: Record<string, RouteSpec> = {
     params: () => ({ code: 'VISIT_REMINDER' }),
     payload: () => ({ subject: 'S', bodyHtml: '<p>B</p>' }),
   },
+  'GET /api/v1/admin/mail-signature': { min: 'VIEWER', doc: '공용 메일 서명 (조회만)' },
+  'PUT /api/v1/admin/mail-signature': { min: 'ADMIN', doc: '공용 메일 서명', payload: () => ({ bodyHtml: '<p>S</p>' }) },
   'GET /api/v1/admin/payment-providers': { min: 'ADMIN', doc: '결제 연동(PG) 설정 조회' },
   'PATCH /api/v1/admin/payment-providers/{code}': {
     min: 'ADMIN',
