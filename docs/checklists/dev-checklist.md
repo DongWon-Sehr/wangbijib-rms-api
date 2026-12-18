@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.113
-**최근작성일:** 2026.12.18 16:30:42
+**버전:** Draft 0.114
+**최근작성일:** 2026.12.18 16:37:36
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -242,7 +242,7 @@
 - [x] 릴리스 1 — 예약 사이트 전환(booking 1.0.3, booking #123, 같은 날 병렬): 결제 승인 호출을 `/payment/authorize`·`/payment/authorize-additional` 로 변경, API 타입 재생성 — booking 레포
 - [x] 공용 메일 서명 + `[[signature]]` (api 1.4.0, 릴리스 1, api #186, dev·운영 반영 2026.12.18, 마이그레이션 `0031_mail_signature`, 오너 요청 2026.12.18): `mail_signature` 1행, `GET /admin/mail-signature`(`VIEWER`)·`PUT`(`ADMIN`, `sanitizeTemplateHtml`, 감사 로그 `MAIL_SIGNATURE_UPDATE`), `expandSignature` 가 자동 메일 로드(`loadSystemTemplate`)·수동 발송·미리보기에서 변수 치환 전에 서명을 넣음(서명 안 변수 치환, api 자산 상대 `src` → `API_BASE_URL` 절대 주소), 자동 메일 `variables[]` 에 `signature`. 서명 로고 Gmail `mail-sig` → `assets/public/brand/wangbijib-signature-logo.jpg`. 마이그레이션: 저장된 템플릿의 서명 표만 `[[signature]]` 로(본문 유지·재실행 안전·중첩/경계 불명은 건너뜀+`NOTICE`), 서명 초기값은 서명을 고친 템플릿 1개면 그 서명 아니면 시드. 시드 JSON 의 `지점 변경 문의` 도 `[[signature]]` (`mail-signature.int.test.ts`)
 - [x] 콘솔(console 1.2.0, console #150): `시스템 설정 → 서명 관리` 페이지(`GET`/`PUT /admin/mail-signature`, 저장은 `ADMIN`)와 템플릿 편집기의 `[[signature]]` 변수 칩 — console 레포
-- [x] 릴리스 2 — api 1.4.1 (2026.12.18, dev 반영 전, 마이그레이션 `0032_provider_neutral_contract`, data-model.md 10절): 운영·dev `CHECK` 열별 값 집계(읽기 전용, 개인정보 없음) 확인 결과 목록 밖 값 없음 → `provider_fee` 재복사·`paypal_fee` DROP, `branches` 네 열·`CHECK`·`activity_feed_seen_at` DROP, 남은 `PAYPAL_*` 작업·옛 직원 요청 키·`LEGACY_DEPOSIT_PENDING`(메일 행·`email_logs`)·`PAYPAL_AUTH_EXPIRED` UPDATE, `chk_outbox_jobs_job_type` 를 `PAYMENT_*` 만으로 좁힘, `CHECK` 11개 `VALIDATE`(재실행 안전). 코드: `PAYMENT_*` 로 저장, 옛 이름 허용(`LEGACY_PAYMENT_JOB_TYPES`·`RENAMED_SYSTEM_CODES`)·deprecated 응답 필드(`paypalFeeUsd`·`jobType`)·옛 경로 `/paypal/…` 제거. 받아들인 위험: 릴리스 2 직후 롤백은 `chk_outbox_jobs_job_type` 수동 완화 필요(1.4.0 이 `PAYPAL_*` 로 씀). 콘솔·예약 사이트 `schema.d.ts` 는 다음 PR 의 api:check 에서 차이가 나므로 재생성(런타임 영향 없음). 테스트 `migrations.0032.int.test.ts`
+- [x] 릴리스 2 — api 1.4.1 (api #189, dev·운영 반영 2026.12.18, 마이그레이션 `0032_provider_neutral_contract`, data-model.md 10절): 운영·dev `CHECK` 열별 값 집계(읽기 전용, 개인정보 없음) 확인 결과 목록 밖 값 없음 → `provider_fee` 재복사·`paypal_fee` DROP, `branches` 네 열·`CHECK`·`activity_feed_seen_at` DROP, 남은 `PAYPAL_*` 작업·옛 직원 요청 키·`LEGACY_DEPOSIT_PENDING`(메일 행·`email_logs`)·`PAYPAL_AUTH_EXPIRED` UPDATE, `chk_outbox_jobs_job_type` 를 `PAYMENT_*` 만으로 좁힘, `CHECK` 11개 `VALIDATE`(재실행 안전). 코드: `PAYMENT_*` 로 저장, 옛 이름 허용(`LEGACY_PAYMENT_JOB_TYPES`·`RENAMED_SYSTEM_CODES`)·deprecated 응답 필드(`paypalFeeUsd`·`jobType`)·옛 경로 `/paypal/…` 제거. 받아들인 위험: 릴리스 2 직후 롤백은 `chk_outbox_jobs_job_type` 수동 완화 필요(1.4.0 이 `PAYPAL_*` 로 씀). 콘솔·예약 사이트 `schema.d.ts` 는 다음 PR 의 api:check 에서 차이가 나므로 재생성(런타임 영향 없음). 테스트 `migrations.0032.int.test.ts`
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
