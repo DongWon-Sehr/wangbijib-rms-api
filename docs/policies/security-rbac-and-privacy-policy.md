@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.44
-**최근작성일:** 2026.12.17 14:01:39
+**버전:** Draft 0.45
+**최근작성일:** 2026.12.18 09:34:36
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -81,7 +81,7 @@
 | **GNB 알림(Bell)** | `GET /admin/notifications/counts`, `GET /admin/notifications/items` | 전 지점 | 할당 지점 | 할당 지점 | 조회 전용, 할당 지점 예약만 집계 |
 | **예약 상세 알림 로그** | `GET /admin/reservations/:id`의 `emailLogs`/`telegramLogs` | 메일 로그 요약 전 지점, 상세·텔레그램 로그는 **슈퍼 관리자 전용** | 메일 로그 요약만 | 메일 로그 요약만 | 메일 로그 요약 = `id`·`templateId`·`systemTemplateCode`·`status`·`sentAt`·`bouncedAt`·`createdAt`(v0.10.1), 상세 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 와 `telegramLogs` 는 슈퍼 관리자만(그 외 키 없음·빈 배열). 또 `lastEmailSentAt`·`lastTelegramSentAt`·`branchTelegramChannelUnset` 요약만 제공 |
 | **실시간 이벤트 구독 (SSE)** | `GET /api/v1/admin/events` | 전 지점 | 할당 지점 | 할당 지점 | 활성 세션 쿠키 필수, `branchIds` 스코프 필터링, 세션 무효화·`DISABLED` 시 즉시 종료 |
-| **예약 수동 생성** | `POST /admin/reservations` (전화·현장·80인+ 대형 단체 예약 입력) | 전 지점 | 할당 지점 | **불가** (`403`) | 즉시 `CONFIRMED`, 예약금 미적용, `policy_version = NULL`, 정원·`maxPax` 초과는 `allowOverbooking` + `reason` 필수(최대 100인) |
+| **예약 수동 생성** | `POST /admin/reservations` (전화·현장·80인+ 대형 단체 예약 입력) | 전 지점 | 할당 지점 | **불가** (`403`) | 즉시 `CONFIRMED`, 예약금 미적용(현재 동작 — **구현 예정(결정 2026.12.18):** 9인 이상이면 결제 대기 `DEPOSIT_PENDING` + 예약금 결제 안내 메일, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절), `policy_version = NULL`, 정원·`maxPax` 초과는 `allowOverbooking` + `reason` 필수(최대 100인) |
 | **예약 수정 / 상태** | 일시·인원·연락처·상태(`NO_SHOW`/`CANCELLED`) 변경 | 전 지점 | 할당 지점 | **불가** (`403`) | 취소·노쇼 예약금 처리는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로만 수행(`NO_SHOW`는 항상 `CAPTURE_100`); `AUTHORIZED` 0~2일 전 취소 시 `VOID` / `CAPTURE_50` / `CAPTURE_100` 예외 선택(`reason` 필수)은 `MANAGER` 이상 허용; `NO_SHOW` 마킹은 방문 시각 +10분 ~ 방문일 D+1(KST) 사이만 허용; `NO_SHOW` → `CONFIRMED` 노쇼 복구와 `CANCELLED` → `CONFIRMED` 취소 복구(지점 이동 취소 제외, 슬롯 재검증)는 `ADMIN` 전용·`reason` 필수 |
 | **예약 지점 이동** | `POST /admin/reservations/:id/transfer` (원래 예약 취소 + 대상 지점 새 예약 생성) | 전 지점 | **원래 지점과 대상 지점 모두 할당된 경우만** | **불가** (`403`) | 한쪽 지점만 권한이면 `403 FORBIDDEN_BRANCH`. `reason`(5자 이상)·`Idempotency-Key` 필수, 가승인은 새 예약으로 이전(`Void` 없음), 감사 로그 `RESERVATION_TRANSFER`. `PATCH /admin/reservations/:id`로는 지점 변경 불가 |
 | **예약 삭제** | `DELETE /admin/reservations/:id` (테스트 예약 등 영구 삭제, 통계에서도 빠짐) | 전 지점 | **불가** (`403`) | **불가** (`403`) | 가승인·저장 카드·받은 예약금이 남았거나 결제 진행 중이면 `409 CONFLICT`(먼저 취소·환불), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 증빙 ID·금액 포함), 기존 감사 로그는 PII 마스킹 후 보관 ([reservation-api.md](../api/reservation-api.md) 6.13절) |
@@ -109,7 +109,7 @@
 | **공휴일 관리 · 동기화** | `POST /admin/holidays`, `PATCH /admin/holidays/:date`, `DELETE /admin/holidays/:date`(`MANUAL`만), `POST /admin/holidays/sync`(본문 `{ year }` 선택, 생략 시 현재 연도) | **전용** | **불가** | **불가** | 감사 로그 `HOLIDAY_UPSERT` / `HOLIDAY_DELETE` / `HOLIDAY_SYNC`, SSE `SLOT_CHANGED` 발행 |
 | **수동 메일 템플릿** | `mail_templates` 생성·수정·삭제 | 허용 | 허용 | 조회만 | 자동 메일은 아래 행 |
 | **메일 템플릿 미리보기 / 프리셋** | `POST /admin/mail-templates/preview`, `GET /admin/mail-template-presets` | 허용 | 허용 | 허용 | DB를 바꾸지 않는 렌더링·조회 |
-| **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정·자동 발송 켜기/끄기(`isActive`) | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 10종 고정(생성·삭제 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
+| **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정·자동 발송 켜기/끄기(`isActive`) | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 13종 고정(생성·삭제 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
 | **예약 통계** | `GET /admin/analytics/overview` | 전 지점 | 할당 지점 | 할당 지점 | 최대 조회 366일 |
 | **해외 카드 결제 통계 (임시 외부 페이지)** | `GET /admin/analytics/card-payments` | 조회 | 조회 | 조회 | 외부 페이지 주소·삽입 가능 여부만 반환(지점 범위 없음 — 외부 페이지가 보여 주는 내용은 이 시스템 권한과 무관) |
 | **사용자·권한·승인** | `/admin/users/*` (가입 승인·거절·역할·지점·비활성화) | **전용** | **불가** | **불가** | `user_branch_permissions(user_id, branch_id)` `DELETE` 회수 + 마지막 `ADMIN` 보호. `POST /admin/users`는 이메일·이름·역할·지점을 지정해 `APPROVED` 계정을 직접 생성한다(감사 로그 `USER_CREATE`, 1.2절) |
@@ -184,7 +184,7 @@
 ### 4.1 수집 최소화 및 동의 증빙
 
 - **수집 항목 최소화:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone` 3종과 선택 입력 `notes`만 수집한다. 신용카드 번호·CVC 등 민감 결제정보는 PayPal JS SDK(Stripe 는 Stripe.js)가 직접 처리하며 당사 서버·DB를 통과하거나 저장되지 않는다. 결제사가 알려 주는 카드 브랜드와 끝 4자리(`reservation_payments.card_brand`·`card_last4`)만 보관하고, Stripe 에 저장한 카드는 더 쓸 일이 없어지면 Stripe 에서 삭제한다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절).
-- **약관 및 개인정보 수집·이용 동의 증빙:** 예약 생성(`POST /public/reservations`) 시 이용약관·예약금 정책·개인정보처리방침 동의를 필수로 검증하고, DB `reservations` 테이블에 **`policy_version`** (API 필드 `policyVersion`, 형식 예: `"2026-12-v1"`)과 **`policy_agreed_at`** (`TIMESTAMPTZ`)을 영구 증빙으로 저장한다. 관리자 수동 생성 예약(`POST /admin/reservations`)은 고객 온라인 동의 절차가 없으므로 두 컬럼을 `NULL`로 둔다.
+- **약관 및 개인정보 수집·이용 동의 증빙:** 예약 생성(`POST /public/reservations`) 시 이용약관·예약금 정책·개인정보처리방침 동의를 필수로 검증하고, DB `reservations` 테이블에 **`policy_version`** (API 필드 `policyVersion`, 형식 예: `"2026-12-v3"`)과 **`policy_agreed_at`** (`TIMESTAMPTZ`)을 영구 증빙으로 저장한다. 관리자 수동 생성 예약(`POST /admin/reservations`)은 고객 온라인 동의 절차가 없으므로 두 컬럼을 `NULL`로 둔다.
 
 ### 4.2 1년 자동 비식별화 배치 정책
 
