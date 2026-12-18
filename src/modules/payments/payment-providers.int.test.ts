@@ -180,7 +180,7 @@ describe('payment providers: console switch with connection check, guest choice,
     // Same authorize endpoint for both: the order id is the PaymentIntent id.
     const auth = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/reservations/${viaStripe.reservationCode}/paypal/authorize`,
+      url: `/api/v1/public/reservations/${viaStripe.reservationCode}/payment/authorize`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: viaStripe.stripe.paymentIntentId },
     });
@@ -232,7 +232,7 @@ describe('payment providers: console switch with connection check, guest choice,
   it('Stripe, visit more than 3 days away: the card is saved, the hold comes 3 days before; a refusal keeps the reservation and asks the guest to pay again', async () => {
     expect((await setEnabled('stripe', true)).statusCode).toBe(200);
     const authorize = (code: string, orderId: string) =>
-      app.inject({ method: 'POST', url: `/api/v1/public/reservations/${code}/paypal/authorize`, headers: { 'idempotency-key': randomUUID() }, payload: { orderId } });
+      app.inject({ method: 'POST', url: `/api/v1/public/reservations/${code}/payment/authorize`, headers: { 'idempotency-key': randomUUID() }, payload: { orderId } });
     const cfg: NotificationRuntimeConfig = {
       manageTokenSecret: manageSecret,
       bookingOrigin: 'https://booking.example.com',
@@ -346,7 +346,7 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(retry.stripe.holdAt).toBeNull();
     const paid = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/manage/${s.token}/paypal/authorize-additional`,
+      url: `/api/v1/public/manage/${s.token}/payment/authorize-additional`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: retry.stripe.paymentIntentId },
     });
