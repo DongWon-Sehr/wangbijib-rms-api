@@ -110,14 +110,15 @@ function formatUsd(amount?: number): string {
 
 /**
  * Replaces [[key]] tokens. Block tokens ([[reservation_details]], [[manage_button]], [[deposit_notice]])
- * render HTML only, so they are empty in subjects. [[signature]] is inlined before this (expandSignature),
- * so here it is only left in subjects, where it renders empty.
+ * render HTML only, so they are empty in subjects. [[signature]] is the shared signature HTML (signatureFor), inserted
+ * as is: like every value here it is not scanned again, so `[[...]]` or data-if inside it stays untouched.
  */
 export function renderVariables(
   template: string,
   ctx: TemplateContext,
   isHtml: boolean,
   depositNoticeHtml = '',
+  signatureHtml = '',
 ): string {
   const esc = (v: string) => (isHtml ? escapeHtml(v) : v);
   const notesRendered = ctx.notes
@@ -166,6 +167,7 @@ export function renderVariables(
         ? 'This reservation was cancelled automatically because the deposit was not paid by the deadline (11:59 PM Korea time, 3 days before the visit). Nothing was charged. You are welcome to book again.'
         : '',
     change_summary: isHtml ? changeSummaryTable(ctx.changes ?? []) : '',
+    signature: isHtml ? signatureHtml : '',
     deposit_notice: isHtml && depositNoticeHtml
       ? `<p style="margin:12px 0;padding:12px;background:#faf8f5;border-radius:8px;font-size:13px;">${depositNoticeHtml}</p>`
       : '',
@@ -452,11 +454,11 @@ function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { c
 export function renderSystemEmail(
   code: SystemEmailTemplateCode,
   ctx: TemplateContext,
-  template: { subject: string; bodyHtml: string },
+  template: { subject: string; bodyHtml: string; signatureHtml?: string },
 ): { subject: string; html: string } {
   const { ctx: c, depositNotice } = systemContext(code, ctx);
   const subject = renderVariables(template.subject, c, false);
-  const body = renderVariables(template.bodyHtml, c, true, depositNotice);
+  const body = renderVariables(template.bodyHtml, c, true, depositNotice, template.signatureHtml);
   return { subject, html: wrapBrandEmailHtml(subject, body, c.logoUrl) };
 }
 

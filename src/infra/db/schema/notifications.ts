@@ -59,7 +59,7 @@ export const mailTemplates = pgTable('mail_templates', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-// One shared mail signature: [[signature]] in any template body expands to this HTML before variables render.
+// One shared mail signature: [[signature]] in any template body is replaced by this HTML, as is (no variables).
 export const mailSignature = pgTable(
   'mail_signature',
   {

@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
-import { expandSignature, getMailSignature } from '../notifications/signature.js';
+import { getMailSignature, signatureFor } from '../notifications/signature.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -663,8 +663,8 @@ export async function previewMailTemplate(
     customNote: '(직원 추가 메모 예시)',
   };
   const subjectDraft = draft.subject;
-  // Same strip as save; the stored signature is already clean, so it is inlined after.
-  const bodyDraft = await expandSignature(db, sanitizeTemplateHtml(draft.bodyHtml));
+  const bodyDraft = sanitizeTemplateHtml(draft.bodyHtml); // same strip as save
+  const signatureHtml = await signatureFor(db, bodyDraft);
   if (draft.systemCode) {
     // Sample a partial charge, the automatic cancel and a date+pax change so [[deposit_notice]] / [[cancel_reason]] /
     // [[change_summary]] show.
@@ -681,11 +681,11 @@ export async function previewMailTemplate(
         penaltyAmountUsd: 50,
         releaseAmountUsd: 50,
       },
-      { subject: subjectDraft, bodyHtml: bodyDraft },
+      { subject: subjectDraft, bodyHtml: bodyDraft, signatureHtml },
     );
   }
   const subject = renderVariables(subjectDraft, ctx, false);
-  const body = renderVariables(bodyDraft, ctx, true);
+  const body = renderVariables(bodyDraft, ctx, true, '', signatureHtml);
   return { subject, html: wrapBrandEmailHtml(subject, body, ctx.logoUrl) };
 }
 
