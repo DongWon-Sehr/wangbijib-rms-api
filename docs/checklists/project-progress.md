@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.76  
-**최근작성일:** 2026.12.18 10:24:07
+**버전:** Draft 0.77  
+**최근작성일:** 2026.12.18 11:31:24
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,6 +52,7 @@
 
 **최근 작업 (2026.12.18)**
 
+- [ ] 텔레그램 알림 채널 재분류 + 가입 승인 완료·거절 알림 (api v1.2.0, dev 반영 전): 기술 경보 → DEV 방(운영 `[PROD]`), 관리자 운영 알림 → 시스템알림, 예약금 매입 거절·환불·재시도 중단 → 지점 + 통합 예약알림. 알림 제목 `[분류] 대상 - 상태`, 예약방 지점 표기 "왕비집 명동"/"왕비집" 떼기. 운영·dev 서버 .env 에 TELEGRAM_CHAT_ID_TEST(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18 ([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절)
 - [ ] 직원 생성 9인+ 예약 예약금 결제 요청 — 구현 예정(결정 2026.12.18, 작업 대기): 콘솔에서 9인 이상으로 만들거나 9인 이상으로 수정하면 결제 대기 + 예약금 결제 안내 메일(템플릿 "예약금 결제 요청"으로 이름 변경, 본문 첫 문장 "예약해 주셔서 감사합니다"), 상태 `LEGACY_PENDING` → `DEPOSIT_PENDING`, 지점 이동 시 결제 대기 이어받기(현재 버그) — api·console·booking ([dev-checklist.md](dev-checklist.md) 4절)
 
 **최근 작업 (2026.12.17)**
@@ -143,7 +144,7 @@
 
 | 환경 | 대상 | 상태 | 배포 방식 |
 |---|---|:---:|---|
-| api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 테스트 채널 알림(`[Github]`) |
+| api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 DEV 채널 알림(`[DEV] ✅ [배포] API - 성공`, v1.2.0 전 `[Github]`) |
 | api prod 서버 | `https://api.<도메인>` | ✅ 운영 중 | `main` 머지(릴리스 PR) 시 자동 배포 — 첫 배포 2026.12.07 (#76), 운영 최신 1.0.0(2026.12.17 정식 1.0.0 릴리스, 기능 변경 없음) |
 | booking dev / prod | `dev-booking.` / `booking.` | ✅ dev·prod 배포 | GitHub Actions → Cloudflare Pages (`main` 첫 배포 2026.12.07, #37, 운영 최신 1.0.0(2026.12.17)) — 고객 오픈 2026.12.16 |
 | console dev / prod | `dev-admin.` / `admin.` | ✅ dev·prod 배포 | GitHub Actions → Cloudflare Pages (`main` 첫 배포 2026.12.07 #48, 운영 최신 1.0.0(2026.12.17)) |

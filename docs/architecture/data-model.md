@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.63
-**최근작성일:** 2026.12.18 09:35:07
+**버전:** Draft 0.64
+**최근작성일:** 2026.12.18 11:31:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -127,7 +127,7 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 
-- **동기화 규칙:** `API` 행만 UPSERT하고 `MANUAL` 행은 절대 덮어쓰거나 삭제하지 않는다. 원본 응답에서 사라진 `API` 행은 삭제하지 않고 `is_active = false`로 전환하며, 원본에 다시 나타나면 `is_active = true`로 되돌린다. 단 `admin_override = true` 행은 `is_active`를 바꾸지 않는다(관리자 보정 우선). 실패 시 기존 행을 유지하고 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도한다.
+- **동기화 규칙:** `API` 행만 UPSERT하고 `MANUAL` 행은 절대 덮어쓰거나 삭제하지 않는다. 원본 응답에서 사라진 `API` 행은 삭제하지 않고 `is_active = false`로 전환하며, 원본에 다시 나타나면 `is_active = true`로 되돌린다. 단 `admin_override = true` 행은 `is_active`를 바꾸지 않는다(관리자 보정 우선). 실패 시 기존 행을 유지하고 DEV 채널 `[배치] 자동 작업 - 실패` 알림 후 다음 실행에서 재시도한다.
 - **관리 규칙:** `MANUAL` 행은 추가·수정·삭제, `API` 행은 비활성화·재활성화만 허용한다(모든 변경 `ADMIN` 전용, 감사 대상 `HOLIDAY`).
 
 > **슬롯 단위 및 정원 기준:** 예약 슬롯은 **10분 단위** (`11:30`, `11:40`, `11:50`, …)로 운영하며, 현재 운영 정원은 슬롯당 **1팀** 이다(`0`=마감, `1`=오픈; 정원 초과는 관리자 `allowOverbooking` + 사유 입력 시에만 예외). 정원 컬럼은 정수(`>= 0`)로 두어 향후 증설 시 값만 변경한다. 정원은 **방문 시작 시각 기준 팀 수** 만 계산하며, 식사 시간(테이블 점유 시간)은 현재 모델에 반영하지 않는다(추후 검토).
@@ -287,7 +287,7 @@ erDiagram
 | `penalty_rate` | `SMALLINT` | `NULL` | 적용된 취소·노쇼 위약금 비율 (`0`·`50`·`100`. `0`: 정상 방문·D-3 이전 취소·관리자 면제 `Void`, `50`: D-2 취소 50% `Partial Capture`, `100`: D-1·당일 취소 또는 노쇼 100% `Full Capture`) |
 | `capture_reason` | `TEXT` | `NULL` | 예약금 승인 사유 (`NO_SHOW`: 노쇼 확정, `LATE_CANCEL_50`: D-2 취소 50% 위약금, `LATE_CANCEL_100`: D-1·당일 취소 100% 위약금, `ADMIN_MANUAL`: 관리자 취소 예외로 `CAPTURE_50`/`CAPTURE_100`을 직접 선택한 승인 — 임의 금액 승인 없음) |
 | `currency` | `CHAR(3)` | `NOT NULL DEFAULT 'USD'` | 통화 코드 |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'CREATED'` | 결제 트랜잭션 상태 (`CREATED`, `AUTHORIZED`, `CAPTURED`, `VOIDED`, `EXPIRED`, `PARTIALLY_REFUNDED`, `REFUNDED`, `FAILED`, `CAPTURE_DECLINED`, `VOID_PENDING`, `CARD_SAVED`(Stripe 카드 저장, 가승인 대기). `PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `CAPTURE_DECLINED`: 승인 거절 — 종결 상태, 매장 손실로 처리, `VOID_PENDING`: 증원 재가승인으로 교체되어 PayPal 해제 대기 중 — outbox 성공 시 `VOIDED`, `DEAD` 시 알림 채널 `[시스템]` 경보 후 이 상태 유지) |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'CREATED'` | 결제 트랜잭션 상태 (`CREATED`, `AUTHORIZED`, `CAPTURED`, `VOIDED`, `EXPIRED`, `PARTIALLY_REFUNDED`, `REFUNDED`, `FAILED`, `CAPTURE_DECLINED`, `VOID_PENDING`, `CARD_SAVED`(Stripe 카드 저장, 가승인 대기). `PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `CAPTURE_DECLINED`: 승인 거절 — 종결 상태, 매장 손실로 처리, `VOID_PENDING`: 증원 재가승인으로 교체되어 PayPal 해제 대기 중 — outbox 성공 시 `VOIDED`, `DEAD` 시 DEV 채널 `[배치] 알림 발송 작업 - 최종 실패` 후 이 상태 유지) |
 | `pending_changes_json` | `JSONB` | `NULL` | `INCREMENTAL` 증원 재가승인 대기 중 기존 확정 예약을 덮어쓰지 않고 임시 보관하는 변경 예정 스냅샷 (`pax`, `reservedDate`, `slotTime`, `notes`). 재가승인 확정 시 `reservations`에 원자적 반영 |
 | `base_version` | `INTEGER` | `NULL` | `INCREMENTAL` 주문 생성 시점의 `reservations.version`. 확정 시 현재 `version`과 다르면(대기 중 다른 변경 발생) 반영하지 않고 `409 VERSION_CONFLICT` 반환(이미 승인된 가승인은 `Void`) |
 | `pending_expires_at` | `TIMESTAMPTZ` | `NULL` | `INCREMENTAL` 증원 재가승인 주문(`status = 'CREATED'`)의 결제 대기 만료 시각 (`NOW() + 10분`). 만료·가승인 실패 시 해당 결제 건만 `EXPIRED` 전환하며 기존 확정 예약과 기존 가승인은 유지 |
@@ -462,10 +462,10 @@ erDiagram
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 발송 로그 ID |
-| `reservation_id` | `UUID` | `NULL FK -> reservations(id) ON DELETE CASCADE` | 대상 예약 ID (가입 승인 대기·PG-DB 불일치 등 예약과 무관한 알림 채널 경보는 `NULL`) |
-| `target_type` | `TEXT` | `NOT NULL` | 발송 대상 채널 구분 (`BRANCH`: 담당 지점 채널, `HQ`: 본사 예약 채널, `ALERT`: 본사 알림 채널 — `telegram_channels`의 `ALERT` 미설정(`chat_id IS NULL`)으로 예약 채널에 폴백 발송해도 `ALERT` 유지) |
+| `reservation_id` | `UUID` | `NULL FK -> reservations(id) ON DELETE CASCADE` | 대상 예약 ID (시스템알림(`ALERT`)·DEV 채널(`DEV`) 경보는 예약과 연결돼도 항상 `NULL`) |
+| `target_type` | `TEXT` | `NOT NULL` | 발송 대상 채널 구분 (`BRANCH`: 담당 지점 채널, `HQ`: 통합 예약알림, `ALERT`: 시스템알림 — `telegram_channels`의 `ALERT` 미설정(`chat_id IS NULL`)으로 `HQ`에 폴백 발송해도 `ALERT` 유지, `DEV`: DEV 채널(`TELEGRAM_CHAT_ID_TEST`, 기술 경보, v1.2.0 — 환경변수가 비어 시스템알림으로 폴백하면 `ALERT`). DB `CHECK` 없음, 마이그레이션 불필요) |
 | `chat_id` | `TEXT` | `NOT NULL` | 발송 대상 Telegram Chat ID |
-| `event_type` | `TEXT` | `NOT NULL` | 알림 이벤트 유형 (예약 알림은 메일 템플릿 코드와 같은 `BOOKING_*` 명명: `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `BOOKING_RESTORED`(취소 복구) 등; 운영 경보 `USER_PENDING_APPROVAL`, `USER_PENDING_REMINDER`, `OUTBOX_JOB_DEAD`). 호스트 스크립트 경보(DB 백업 실패 등)는 Bot API로 직접 발송하며 `telegram_logs`에 기록하지 않는다 |
+| `event_type` | `TEXT` | `NOT NULL` | 알림 이벤트 유형 (예약 알림은 메일 템플릿 코드와 같은 `BOOKING_*` 명명: `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `BOOKING_RESTORED`(취소 복구) 등; 시스템알림 `USER_SIGNUP_PENDING`, `USER_PENDING_REMINDER`, `USER_APPROVED`, `USER_REJECTED`, `EMAIL_BOUNCED`, `PAYMENT_EXPIRED_VOIDED`, `PAYMENT_AUTH_NOT_HELD`; DEV `OUTBOX_JOB_DEAD`, `BATCH_JOB_FAILED`, `PG_DB_MISMATCH`, `SERVER_STARTED`·`SERVER_STOPPED`, `PAYPAL_AUTH_EXPIRED`, `PAYMENT_TEST_EMAILS_IN_PROD`; 지점·통합 예약알림 예약금 `CAPTURE_DECLINED`, `DEPOSIT_REFUNDED`, `SAVED_CARD_HOLD_STOPPED`). 호스트 스크립트 경보(DB 백업 실패 등)는 Bot API로 직접 발송하며 `telegram_logs`에 기록하지 않는다 |
 | `status` | `TEXT` | `NOT NULL` | 발송 결과 상태 (`SENT`, `FAILED`, `SKIPPED`) |
 | `error_message` | `TEXT` | `NULL` | 실패 시 오류 상세 메시지 (제공사 응답 포함 전체, 8KB 초과 시 `…[truncated N chars]` 표시와 함께 절단) |
 | `sent_at` | `TIMESTAMPTZ` | `NULL` | 발송 성공 시각 |
@@ -475,13 +475,13 @@ erDiagram
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
-| `code` | `TEXT` | `PK CHECK (code IN ('HQ','ALERT'))` | 채널 코드 (`HQ`: 본사 예약 채널, `ALERT`: 본사 알림 채널 `[업무]`/`[시스템]`) |
+| `code` | `TEXT` | `PK CHECK (code IN ('HQ','ALERT'))` | 채널 코드 (`HQ`: 통합 예약알림, `ALERT`: 시스템알림 `[어드민]`·`[예약]` — `[서버]`·`[배치]` 기술 알림은 DEV 채널 환경변수 `TELEGRAM_CHAT_ID_TEST`, 미설정 시 이 채널) |
 | `chat_id` | `TEXT` | `NULL` | Telegram Chat ID (`NULL`이면 미설정 — `ALERT`는 `HQ`로 폴백, `HQ`는 발송 생략) |
 | `updated_by` | `UUID` | `NULL FK -> admin_users(id) ON DELETE SET NULL` | 마지막 수정 관리자 (시드 적재 시 `NULL`) |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 마지막 수정 시각 |
 
 - **Source of Truth:** 본사 채널 ID는 환경변수가 아닌 이 테이블에만 저장한다(지점 채널은 `branches.telegram_chat_id`). 조회·수정은 `ADMIN` 전용(`GET /admin/telegram-channels`, `PATCH /admin/telegram-channels/:code`)이며 수정 시 `activity_logs`(`TELEGRAM_CHANNEL_UPDATE`, `target_type = 'TELEGRAM'`)에 기록한다.
-- **런타임 규칙:** `ALERT`가 `NULL`이면 알림 채널 메시지를 태그를 유지한 채 `HQ`로 발송한다. `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며, 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
+- **런타임 규칙:** `ALERT`가 `NULL`이면 시스템알림 메시지를 태그를 유지한 채 `HQ`로 발송한다. `HQ`가 `NULL`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며, 콘솔이 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
 - **비운영 가드레일:** `APP_ENV !== 'prod'`에서는 이 테이블 값과 무관하게 환경변수 `TELEGRAM_CHAT_ID_TEST`로 강제 리다이렉트한다.
 
 ---
@@ -530,7 +530,7 @@ DB 상태 변경과 외부 호출 사이의 유실·불일치(split-brain)를 �
 | `payment_id` | `UUID` | `NULL` | PayPal 작업 대상 `reservation_payments.id` |
 | `payload_json` | `JSONB` | `NOT NULL` | 실행 파라미터 (승인 금액·`final_capture`·`penalty_rate`·`capture_reason`, 메일 템플릿 코드·수신자, 텔레그램 대상·본문 등) |
 | `request_key` | `TEXT` | `NOT NULL UNIQUE` | 외부 멱등 키 (예약금 작업은 PayPal·Stripe 공통 `void:{paymentId}`, `capture:{paymentId}`, `refund:{paymentId}` — PayPal `PayPal-Request-Id`, Stripe `Idempotency-Key` / 메일·텔레그램: 작업 ID). 직원이 `DEAD` 예약금 작업을 원래 버튼으로 다시 실행하면 같은 행을 되살리고 제공사 키는 `payload_json.providerRequestId`(`{request_key}:{새 id}`)를 쓴다 |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'PENDING'` | `PENDING`, `RUNNING`, `DONE`, `DEAD`. `DEAD`: 영구 오류(4xx) 또는 최대 시도 초과 — 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`). 예약금 작업은 콘솔에서 원래 결제 버튼을 다시 누르면 `PENDING`(시도 0)으로 되살아남(payment-and-deposit-policy.md 6.4절) |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'PENDING'` | `PENDING`, `RUNNING`, `DONE`, `DEAD`. `DEAD`: 영구 오류(4xx) 또는 최대 시도 초과 — DEV 채널 `[배치] 알림 발송 작업 - 최종 실패`(`OUTBOX_JOB_DEAD`). 예약금 작업은 콘솔에서 원래 결제 버튼을 다시 누르면 `PENDING`(시도 0)으로 되살아남(payment-and-deposit-policy.md 6.4절) |
 | `attempts` | `SMALLINT` | `NOT NULL DEFAULT 0` | 시도 횟수 (최대 8회) |
 | `next_attempt_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 다음 시도 시각 (지수 백오프: 1분 → 2분 → 4분 … 최대 1시간) |
 | `locked_until` | `TIMESTAMPTZ` | `NULL` | `RUNNING` 작업 점유 만료 시각 (프로세스 중단 시 자동 회수) |

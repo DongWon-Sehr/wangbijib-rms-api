@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.45
-**최근작성일:** 2026.12.18 09:34:36
+**버전:** Draft 0.46
+**최근작성일:** 2026.12.18 11:31:24
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -52,7 +52,7 @@
 - **거절 사유 (내부 전용):** 거절 시 `reason`(5자 이상) 필수이며 `admin_users.rejected_reason`·`rejected_at`에 저장하고 감사 로그 `USER_REJECT`에 사유를 기록한다. `approved_by`는 승인·거절 공통 "처리자"를 뜻한다. 거절 사유는 콘솔 사용자 탭에서 `ADMIN`에게만 노출하며 신청자에게는 공개하지 않는다. `REJECTED` → `PENDING`/`APPROVED` 전환 시 `rejected_reason`·`rejected_at`은 `NULL`로 초기화한다(이력은 감사 로그에 보존).
 - **신청자 안내 (이메일 미발송):** 거절·비활성화 시 이메일을 보내지 않는다. 신청자가 다음 로그인 시 콘솔 `/denied` 화면에서 `REJECTED`는 "가입이 거절되었습니다. 본사 관리자에게 문의하세요.", `DISABLED`는 별도 비활성화 안내 문구를 본다(사유 비노출).
 - **가입 대기 정리 및 거절 계정 삭제 (배치 `purge-rejected-users`, 서버 기동 시 + 1시간 간격 실행 — 조건을 만족한 행만 처리하므로 반복 실행해도 결과 동일):**
-  - `PENDING` 7일 경과: 본사 알림 채널(`[업무]`) 리마인더 1회 발송(`telegram_logs.event_type = 'USER_PENDING_REMINDER'`, `reservation_id = NULL`, 계정당 1회).
+  - `PENDING` 7일 경과: 시스템알림 `[어드민] 가입 신청 - 7일째 승인대기` 1회 발송(`telegram_logs.event_type = 'USER_PENDING_REMINDER'`, `reservation_id = NULL`, 계정당 1회).
   - `PENDING` 30일 경과: `SYSTEM` 행위자로 자동 `REJECTED` 전환(`rejected_reason = '가입 승인 기한 만료(30일)'`, 감사 로그 `USER_REJECT`).
   - `REJECTED` + `rejected_at < NOW() - INTERVAL '90 days'`: 해당 사용자가 행위자인 `activity_logs` 행의 `actor_email`·`actor_name`과 해당 사용자가 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary`를 마스킹(`actor_id`·`target_id` 유지)한 뒤 `admin_users` 행을 물리 삭제한다(`user_oauth_accounts`·`admin_sessions`는 CASCADE). 감사 로그 `PII_ANONYMIZE`(`SYSTEM`)를 기록한다.
 
@@ -90,7 +90,7 @@
 | **`notes` (고객 요청)** | 고객 요청 원문 열람 / 수정 | **열람만 (수정 불가)** | **열람만 (수정 불가)** | **열람만 (수정 불가)** | 고객 원문 보존 원칙 |
 | **`internal_notes` / `private_notes`** | 직원 공유 메모 / 내부 전용 비공개 메모 | 열람 · 수정 | 열람 · 수정 | **열람만 (읽기 전용)** | **`private_notes`는 관리자 간 열람 분기 없음** |
 | **예약금 해제 / 노쇼 승인** | `POST .../deposit/void` (정상 방문 해제, 또는 해제·승인 작업이 `DEAD` 로 남은 `CANCELLED`·`NO_SHOW` 홀드 해제 — 예약 상태 유지), `.../capture` (`NO_SHOW` 승인 작업 `DEAD` 후 100% 다시 승인) | 전 지점 | 할당 지점 | **불가** | `Idempotency-Key` 필수. 실패(`DEAD`) 작업은 이 버튼을 다시 눌러 재실행(별도 재시도 API 없음). 취소·노쇼 승인 자체는 상태 변경(`depositAction`)으로만 |
-| **예약금 환불** | `POST .../deposit/refund` (승인 완료 건 100% / 50% 사후 수동 환불) | 전 지점 | 할당 지점 | **불가** | `refundRate` (`100` \| `50`) 명시 선택 + 이중 확인 + `reason` 사유 필수 + 감사 로그 + 알림 채널 `[업무]` 알림 |
+| **예약금 환불** | `POST .../deposit/refund` (승인 완료 건 100% / 50% 사후 수동 환불) | 전 지점 | 할당 지점 | **불가** | `refundRate` (`100` \| `50`) 명시 선택 + 이중 확인 + `reason` 사유 필수 + 감사 로그 + 지점·통합 예약알림 `예약금 환불` 메시지(v1.2.0) |
 | **레거시 예약금 환불 기록** | `POST .../deposit/legacy-refunded` (Squarespace 에서 직접 환불한 이관 `CAPTURED` 건을 `REFUNDED` 로 기록) | 전 지점 | **불가** | **불가** | `Idempotency-Key` 필수, PG 호출·고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_REFUND` |
 | **레거시 예약금 결제 기록** | `POST .../deposit/legacy-paid` (`LEGACY_PENDING` 고객이 이전 Squarespace 링크로 낸 예약금을 `legacy_squarespace` `CAPTURED` 로 기록) | 전 지점 | **불가** | **불가** | `Idempotency-Key` 필수, PG 호출·고객 메일·텔레그램 없음, 감사 로그 `PAYMENT_LEGACY_PAID` |
 | **알림 / 메일 발송** | 오타 교정 재발송, 수동 메일 발송 (`send-template`) — 텔레그램은 자동 발송만(수동 재발송 v0.10.1 삭제) | 전 지점 | 할당 지점 | **불가** | 수동 발송은 DB 수동 템플릿(`templateId`) 또는 확정 메일 재발송(`systemTemplate: "BOOKING_CONFIRMED"`) 중 1개 |
@@ -102,7 +102,7 @@
 | **결제 연동 (PG 선택)** | 결제사(PayPal·Stripe) 켜기·끄기 (`GET /admin/payment-providers`, `PATCH /admin/payment-providers/:code`) — API 키는 서버 환경변수에만 두고 화면·DB 에 저장하지 않음 | 조회·수정 | **불가** | **불가** | 켤 때 실제 연동 확인 통과 필수, 마지막 1곳은 끌 수 없음, 감사 로그 `PAYMENT_PROVIDER_UPDATE` |
 | **예약 건의 결제사 표시** | 예약 상세 예약금 정보의 결제사(`payments[].provider`: PayPal·Stripe) — 정산·결제사 문의용 | 조회 | **불가** (`null`) | **불가** (`null`) | 직원은 예약금 상태만 보면 되므로 서버가 값을 내려 주지 않음 |
 | **예약 사이트 표시 옵션** | 전 지점 지도 켜기·끄기 (`PATCH /admin/site-settings`) | 수정 | **불가** | **불가** | 조회는 인증 없는 `GET /public/site-settings` |
-| **본사 텔레그램 채널 ID** | `telegram_channels`(`HQ` 예약 채널·`ALERT` 알림 채널) 조회·수정 (`GET /admin/telegram-channels`, `PATCH /admin/telegram-channels/:code`) | **전용** | **불가** | **불가** | 환경변수 없이 DB가 단일 기준. 초기값은 시드 파일에서 `NULL`일 때만 적재. 수정 시 감사 로그 `TELEGRAM_CHANNEL_UPDATE`(`target_type = 'TELEGRAM'`) |
+| **본사 텔레그램 채널 ID** | `telegram_channels`(`HQ` 통합 예약알림·`ALERT` 시스템알림) 조회·수정 (`GET /admin/telegram-channels`, `PATCH /admin/telegram-channels/:code`) | **전용** | **불가** | **불가** | 환경변수 없이 DB가 단일 기준. 초기값은 시드 파일에서 `NULL`일 때만 적재. 수정 시 감사 로그 `TELEGRAM_CHANNEL_UPDATE`(`target_type = 'TELEGRAM'`) |
 | **슬롯 목록 / 정원 / 오버라이드** | `slot_defaults`(지점 슬롯 목록, `PUT /admin/slots/defaults?branchId=` 전체 교체), `slot_overrides` 조회·저장 | 전 지점 | 할당 지점 | 조회만 | 전역 시간대 마스터 없음. 콘솔 "선택 지점에 일괄 적용"은 지점별 `PUT` 호출(지점마다 권한 검사) |
 | **유효 슬롯 조회** | `GET /admin/slots/effective` (지점·날짜별 유효 정원·예약 팀 수) | 전 지점 | 할당 지점 | 할당 지점 | 조회 전용, 최대 조회 42일 |
 | **공휴일 조회** | `GET /admin/holidays?year=` | 허용 | 허용 | 허용 | 전 지점 공통 마스터(`public_holidays`) |
@@ -254,4 +254,4 @@
 | **개발용 로그인 (`DEV_LOGIN_ENABLED`)** | `POST /admin/auth/dev-login`(OAuth 없는 QA/E2E 로그인)은 `APP_ENV = local`이면서 `DEV_LOGIN_ENABLED = true`일 때만 라우트를 등록한다. `local` 외 환경에서 `true`면 부팅 실패. |
 | **CI/CD 배포 접속 (Tailscale 사설망)** | OCI VM의 SSH 포트(`22/tcp`)는 공용 인터넷(`0.0.0.0/0`)에 개방하지 않는다. GitHub Actions 배포 파이프라인은 **Tailscale OAuth client** (태그 `tag:ci-prod` / `tag:ci-dev`)로 사설망에 임시 합류한 뒤, VM의 Tailscale IP로 **일반 SSH(배포 전용 키)** 접속해 이미지를 풀·배포한다. ACL은 `ci-prod`→`prod-vm:22`, `ci-dev`→`dev-vm:22`만 허용한다. (`prod`/`dev` GitHub Environments 분리, 서버 `.env` 권한 `chmod 600`) |
 | **암호화 R2 백업 (RPO 24h) 및 복구 점검** | - **주기:** 매일 새벽 `04:00 KST` (`postgres-prod` `pg_dump --format=custom`, **RPO 24시간** ).<br>- **암호화 전송:** 덤프 직후 외부 업로드 전 로컬에서 **`age`로 암호화** 한 파일만 Cloudflare R2에 업로드한다(복호화 키는 VM 외부 오프라인 시크릿 저장소에 별도 보관).<br>- **보관:** R2 Lifecycle 규칙으로 최근 30일 보관 후 자동 삭제.<br>- **복구 리허설:** 서비스 전환 전 1회 필수 및 이후 **분기 1회** 격리된 임시 PostgreSQL 컨테이너에 암호화 백업을 복호화·복원하여 스키마·행 수·무결성을 점검하고 결과를 기록한다. |
-| **호스트 스크립트(`ops/`) 공개 저장소 관리** | - 백업·호스트 점검·복구 스크립트(`ops/backup-db.sh`, `ops/check-host.sh`, `ops/restore-db.sh`, `ops/restart-api.sh`, `ops/install-systemd.sh`, 공통 `ops/lib.sh`, 서버 초기 설정 `ops/setup-host.sh`)와 systemd 유닛(`ops/systemd/*`)은 `wangbijib-rms-api`의 `ops/`에 커밋되어 있으며, 저장소가 공개이므로 **시크릿을 절대 포함하지 않는다.** R2 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`는 VM의 `<배포 경로>/.env`(`chmod 600`, gitignore)에서만 읽는다(템플릿 `.env.example`).<br>- 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿 값을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 상세: [infrastructure.md](../architecture/infrastructure.md) 5.3절 |
+| **호스트 스크립트(`ops/`) 공개 저장소 관리** | - 백업·호스트 점검·복구 스크립트(`ops/backup-db.sh`, `ops/check-host.sh`, `ops/restore-db.sh`, `ops/restart-api.sh`, `ops/install-systemd.sh`, 공통 `ops/lib.sh`, 서버 초기 설정 `ops/setup-host.sh`)와 systemd 유닛(`ops/systemd/*`)은 `wangbijib-rms-api`의 `ops/`에 커밋되어 있으며, 저장소가 공개이므로 **시크릿을 절대 포함하지 않는다.** R2 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_TEST`(DEV 채널)·`TELEGRAM_CHAT_ID_ALERT`는 VM의 `<배포 경로>/.env`(`chmod 600`, gitignore)에서만 읽는다(템플릿 `.env.example`).<br>- 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿 값을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 상세: [infrastructure.md](../architecture/infrastructure.md) 5.3절 |
