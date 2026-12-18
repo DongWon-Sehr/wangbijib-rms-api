@@ -47,6 +47,10 @@ export interface OutboxDeps {
   /** Appends a console reservation link to alerts that pass a reservationId. */
   consoleOrigin?: string;
   paypalJobHandler?: (job: typeof outboxJobs.$inferSelect) => Promise<void>;
+  /** DEV chat (TELEGRAM_CHAT_ID_TEST) for technical alerts; empty → 시스템알림 (ALERT). */
+  devChatId?: string | undefined;
+  /** APP_ENV; 'prod' prefixes DEV-chat alerts with [PROD]. */
+  appEnv?: string;
 }
 
 const MAX_ATTEMPTS = 8;
@@ -116,8 +120,35 @@ export async function enqueueOutboxJob(
   return id;
 }
 
+type AlertDeps = Pick<OutboxDeps, 'db' | 'telegram' | 'clock' | 'consoleOrigin' | 'devChatId' | 'appEnv'>;
+
+// 시스템알림 (admin-facing operations alert): telegram_channels ALERT, falling back to HQ.
 export async function sendSystemAlertTelegram(
-  deps: Pick<OutboxDeps, 'db' | 'telegram' | 'clock' | 'consoleOrigin'>,
+  deps: AlertDeps,
+  eventType: string,
+  text: string,
+  parseMode?: 'HTML',
+  reservationId?: string | null,
+): Promise<void> {
+  await sendAlertTelegram(deps, 'ALERT', eventType, text, parseMode, reservationId);
+}
+
+// DEV chat (developer-facing technical alert): TELEGRAM_CHAT_ID_TEST. Without it the alert goes to 시스템알림 so it is
+// never lost. Non-prod's DevGuard adapter already sends everything to that chat with [DEV]; prod marks it [PROD].
+export async function sendDevAlertTelegram(
+  deps: AlertDeps,
+  eventType: string,
+  text: string,
+  parseMode?: 'HTML',
+  reservationId?: string | null,
+): Promise<void> {
+  if (!deps.devChatId) return sendSystemAlertTelegram(deps, eventType, text, parseMode, reservationId);
+  await sendAlertTelegram(deps, 'DEV', eventType, deps.appEnv === 'prod' ? `[PROD] ${text}` : text, parseMode, reservationId);
+}
+
+async function sendAlertTelegram(
+  deps: AlertDeps,
+  target: 'ALERT' | 'DEV',
   eventType: string,
   text: string,
   parseMode?: 'HTML',
@@ -130,10 +161,13 @@ export async function sendSystemAlertTelegram(
     text += `\n\n${consoleLinkLine(`${deps.consoleOrigin.replace(/\/$/, '')}/reservations/${reservationId}`)}`;
   }
   try {
-    const channels = await deps.db.select().from(telegramChannels);
-    const alertChat = channels.find((c) => c.code === 'ALERT')?.chatId ?? null;
-    const hqChat = channels.find((c) => c.code === 'HQ')?.chatId ?? null;
-    const targetChat = alertChat ?? hqChat;
+    let targetChat: string | null = deps.devChatId ?? null;
+    if (target === 'ALERT') {
+      const channels = await deps.db.select().from(telegramChannels);
+      const alertChat = channels.find((c) => c.code === 'ALERT')?.chatId ?? null;
+      const hqChat = channels.find((c) => c.code === 'HQ')?.chatId ?? null;
+      targetChat = alertChat ?? hqChat;
+    }
     if (!targetChat) return;
 
     const now = deps.clock.now();
@@ -142,11 +176,11 @@ export async function sendSystemAlertTelegram(
         chatId: targetChat,
         text,
         ...(parseMode ? { parseMode } : {}),
-        targetLabel: 'ALERT',
+        targetLabel: target,
       });
       await deps.db.insert(telegramLogs).values({
         reservationId: null,
-        targetType: 'ALERT',
+        targetType: target,
         chatId: targetChat,
         eventType,
         status: res.skipped ? 'SKIPPED' : 'SENT',
@@ -155,7 +189,7 @@ export async function sendSystemAlertTelegram(
     } catch (err) {
       await deps.db.insert(telegramLogs).values({
         reservationId: null,
-        targetType: 'ALERT',
+        targetType: target,
         chatId: targetChat,
         eventType,
         status: 'FAILED',
@@ -344,10 +378,10 @@ export async function processOutboxBatch(
       // Every DEAD job alerts, TELEGRAM_SEND included. The alert is a direct send (never an outbox job) that
       // swallows its own failure, so a broken bot cannot loop alerts back into the outbox.
       if (dead) {
-        await sendSystemAlertTelegram(
+        await sendDevAlertTelegram(
           deps,
           'OUTBOX_JOB_DEAD',
-          `[시스템] Outbox 작업 DEAD\n작업: ${job.jobType}\nID: ${job.id}\n사유: ${msg.slice(0, 500)}`, // Telegram caps a message at 4096 chars
+          `[배치] 알림 발송 작업 - 최종 실패\n작업: ${job.jobType}\nID: ${job.id}\n사유: ${msg.slice(0, 500)}`, // Telegram caps a message at 4096 chars
         );
       }
     }

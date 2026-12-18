@@ -332,15 +332,15 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(again.statusCode).toBe(409);
     expect(again.json().error.details.reason).toBe('ALREADY_PROCESSED');
 
-    // DEPOSIT_REFUNDED mail + BRANCH only (HQ gets nothing), ALERT [업무]
+    // DEPOSIT_REFUNDED mail + branch and 통합 예약알림 (HQ); no 시스템알림 (ALERT) copy.
     expect(await mails(r.id)).toContain('DEPOSIT_REFUNDED');
     const refundTg = (await depositTelegrams(r.id)).filter((t) => t.text.includes('환불'));
-    expect(refundTg.map((t) => t.targetType)).toEqual(['BRANCH']);
+    expect(refundTg.map((t) => t.targetType).sort()).toEqual(['BRANCH', 'HQ']);
     const alerts = await db
       .select()
       .from(telegramLogs)
       .where(and(eq(telegramLogs.targetType, 'ALERT'), eq(telegramLogs.eventType, 'DEPOSIT_REFUNDED')));
-    expect(alerts.length).toBeGreaterThanOrEqual(1);
+    expect(alerts).toHaveLength(0);
   });
 
   it('PayPal failure keeps the cancel and returns RETRYING; payment stays AUTHORIZED for retry', async () => {
@@ -372,7 +372,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect((await jobs(other.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!.status).toBe('DEAD');
   });
 
-  it('capture declined -> CAPTURE_DECLINED, audit + [업무] alert, no DEPOSIT_CAPTURED mail', async () => {
+  it('capture declined -> CAPTURE_DECLINED, audit + branch/HQ message (not ALERT), no DEPOSIT_CAPTURED mail', async () => {
     const r = await seedDeposit('2026-12-04');
     paypal.declineNextCapture = true;
     const res = await changeStatus(r.id, { status: 'NO_SHOW' });
@@ -386,14 +386,19 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
       .from(activityLogs)
       .where(and(eq(activityLogs.action, 'PAYMENT_CAPTURE_DECLINED'), eq(activityLogs.targetId, r.paymentId)));
     expect(log).toBeTruthy();
+    const declined = (await jobs(r.id))
+      .filter((j) => j.jobType === 'TELEGRAM_SEND')
+      .map((j) => j.payloadJson as { targetType: string; eventType: string; text: string })
+      .filter((p) => p.eventType === 'CAPTURE_DECLINED');
+    expect(declined.map((p) => p.targetType).sort()).toEqual(['BRANCH', 'HQ']);
+    expect(declined[0]!.text.split('\n')[0]).toContain('예약금 매입 거절');
+    expect(declined[0]!.text).toContain('재청구할 수 없습니다');
     const alerts = await db
       .select()
       .from(telegramLogs)
-      .where(eq(telegramLogs.eventType, 'CAPTURE_DECLINED'));
-    expect(alerts.length).toBeGreaterThanOrEqual(1);
-    const text = telegram.sent.map((m) => m.text).find((t) => t.includes('[업무] 예약금 매입 거절'))!;
-    expect(text).toMatch(/예약: WBJ-DEP\d{3} \(/);
-    expect(text).not.toMatch(/CAPTURE/);
+      .where(and(eq(telegramLogs.targetType, 'ALERT'), eq(telegramLogs.eventType, 'CAPTURE_DECLINED')));
+    expect(alerts).toHaveLength(0);
+    expect(await mails(r.id)).not.toContain('CAPTURE_DECLINED');
   });
 
   it('visit void via /deposit/void sends DEPOSIT_VOIDED; repeat with new key is 409 ALREADY_PROCESSED', async () => {

@@ -15,6 +15,7 @@ import {
   renderSystemEmail as renderWith,
   renderVariables,
   sanitizeHttpsUrl,
+  shortBranchName,
   type SystemEmailTemplateCode,
   type TemplateContext,
 } from './templates.js';
@@ -178,6 +179,24 @@ describe('Telegram reservation text (policy 3 예약 텔레그램 메시지 포�
     expect(text).not.toContain('<b>종로</b>');
     expect(text).not.toContain('javascript:');
     expect(text).not.toContain('예약금'); // NA → line omitted
+  });
+});
+
+describe('shortBranchName (reservation Telegram title branch label)', () => {
+  it.each([
+    ['왕비집 명동본점', '본점'],
+    ['왕비집 명동중앙점', '중앙점'],
+    ['왕비집 명동2호점', '2호점'],
+    ['왕비집 육호점', '육호점'],
+    ['왕비집 종로점', '종로점'],
+    ['왕비집 시청무교점', '시청무교점'],
+    ['한식왕비집 중앙점', '한식 중앙점'],
+    ['한식왕비집 을지로점', '한식 을지로점'],
+    ['한식왕비집 명동점', '한식 명동점'],
+    ['왕비집', '왕비집'],
+    ['Test Branch', 'Test Branch'],
+  ])('%s → %s', (name, short) => {
+    expect(shortBranchName(name)).toBe(short);
   });
 });
 

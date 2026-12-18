@@ -469,7 +469,8 @@ export type TelegramTitle =
   | '예약 취소 / 예약금 100% 환불'
   | `예약 취소 / 예약금 ${50 | 100}% 매입`
   | `예약금 ${50 | 100}% 매입`
-  | '예약금 환불';
+  | '예약금 환불'
+  | '예약금 매입 거절';
 
 export interface TelegramReservationMessageInput {
   title: TelegramTitle;
@@ -509,6 +510,7 @@ const TITLE_EMOJI: Record<string, string> = {
   '지점 이동': '🔵',
   '방문완료': '✅',
   '예약금 가승인 실패': '⚠️',
+  '예약금 매입 거절': '⚠️',
 };
 
 // Title of the deposit-result message, from what the outbox did and the reservation's state.
@@ -582,10 +584,17 @@ export function formatKoVisitDateTime(reservedDate: string, slotTime: string): s
   return `${reservedDate} (${KO_WEEKDAYS[getKstDayOfWeek(reservedDate)]}) ${formatTime12(slotTime)}`;
 }
 
+// Branch label in reservation Telegram titles (policy 1.2, 2026.12.18): "왕비집 명동중앙점" → "중앙점",
+// "왕비집 종로점" → "종로점", "한식왕비집 을지로점" → "한식 을지로점"; full name if nothing is left.
+export function shortBranchName(nameKo: string): string {
+  const short = nameKo.startsWith('왕비집 명동') ? nameKo.slice('왕비집 명동'.length) : nameKo.replace('왕비집', ' ');
+  return short.replace(/\s+/g, ' ').trim() || nameKo;
+}
+
 // Output is Telegram HTML (send with parseMode 'HTML'): every interpolated value is escaped.
 // Never includes privateNotes or customer manageUrl (notification-and-template-policy.md 2).
 export function formatReservationTelegramText(input: TelegramReservationMessageInput): string {
-  const shortBranch = input.branchNameKo.replace('왕비집', '').trim() || input.branchNameKo;
+  const shortBranch = shortBranchName(input.branchNameKo);
   const emoji = TITLE_EMOJI[input.title.split(' / ')[0]!] ?? '💳';
   const prev = input.previous;
   const changed: string[] = [];

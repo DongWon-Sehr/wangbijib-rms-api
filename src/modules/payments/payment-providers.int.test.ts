@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEmailAdapter } from '../../adapters/email/brevo.adapter.js';
 import { ExternalProviderError } from '../../ports/email.port.js';
@@ -377,7 +377,7 @@ describe('payment providers: console switch with connection check, guest choice,
 
     // A provider error (not a refused card) until free cancellation ends: retries stop, staff are alerted, and the
     // reservation is neither cancelled nor the guest mailed.
-    await db.insert(telegramChannels).values({ code: 'ALERT', chatId: '-100alert' }).onConflictDoNothing();
+    await db.insert(telegramChannels).values([{ code: 'HQ', chatId: '-100hq' }, { code: 'ALERT', chatId: '-100alert' }]).onConflictDoNothing();
     // Seeded directly: the public booking rate limit is used up by now.
     const [fr] = await db
       .insert(reservations)
@@ -404,7 +404,13 @@ describe('payment providers: console switch with connection check, guest choice,
     expect(s.pays[0]).toMatchObject({ status: 'FAILED', rawPayload: { holdRetryStopped: true } });
     expect(await job()).toMatchObject({ held: 0, cancelled: 0 });
     expect((await state(fourth.reservationCode)).r.status).toBe('CONFIRMED');
-    expect(await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'SAVED_CARD_HOLD_STOPPED'))).toHaveLength(1);
+    // Branch + 통합 예약알림 '예약금 가승인 실패' message (no ALERT, no guest mail).
+    const stopTg = (await db.select().from(outboxJobs)).filter((j) => j.reservationId === s.r.id && j.jobType === 'TELEGRAM_SEND')
+      .map((j) => j.payloadJson as { targetType: string; eventType: string; text: string });
+    expect(stopTg).toMatchObject([{ targetType: 'HQ', eventType: 'SAVED_CARD_HOLD_STOPPED' }]);
+    expect(stopTg[0]!.text).toContain('예약금 가승인 실패');
+    expect(stopTg[0]!.text).toContain('결제사 오류로 가승인을 하지 못했습니다');
+    expect(await db.select().from(telegramLogs).where(and(eq(telegramLogs.eventType, 'SAVED_CARD_HOLD_STOPPED'), eq(telegramLogs.targetType, 'ALERT')))).toHaveLength(0);
     const guestMails = (await db.select().from(outboxJobs)).filter((j) => j.reservationId === s.r.id && (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_AUTH_FAILED');
     expect(guestMails).toHaveLength(0);
     clock.set('2026-12-05T01:00:00Z');

@@ -29,11 +29,13 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import {
   enqueueOutboxJob,
+  sendDevAlertTelegram,
   sendSystemAlertTelegram,
   triggerOutboxImmediate,
   type OutboxDeps,
 } from '../notifications/outbox.js';
 import {
+  enqueueCaptureDeclinedNotifications,
   enqueueReservationEventNotifications,
   processWebhookEventOnce,
   type NotificationRuntimeConfig,
@@ -43,7 +45,6 @@ import {
   enqueueDepositCapture,
   enqueueDepositVoid,
   findActiveAuthorizedPayment,
-  reservationLabel,
   runDepositOutbox,
 } from './deposit-actions.js';
 import { expirePendingPaymentsJob } from './jobs.js';
@@ -715,7 +716,7 @@ async function alertAuthorizationNotHeld(
   await sendSystemAlertTelegram(
     deps.notifications.outbox,
     'PAYMENT_AUTH_NOT_HELD',
-    `[시스템] 예약금 가승인 상태 이상 (${err.status})\n예약번호: ${reservation.reservationCode}\nAuthorization ID: ${err.authorizationId}\n예약은 확정되지 않았습니다. 나중에 승인되면 자동으로 취소(void)됩니다.`,
+    `[예약] 예약금 - 가승인 미확정 (${err.status})\n예약번호: ${reservation.reservationCode}\nAuthorization ID: ${err.authorizationId}\n예약은 확정되지 않았습니다. 나중에 승인되면 자동으로 취소(void)됩니다.`,
     undefined,
     reservation.id,
   );
@@ -1196,14 +1197,9 @@ async function handleCaptureDeniedWebhook(
       targetSummary: `$${payment.authorizedAmount} USD`,
       details: 'PAYMENT.CAPTURE.DENIED webhook',
     });
+    await enqueueCaptureDeclinedNotifications(tx, deps.notifications, payment.reservationId, Number(payment.authorizedAmount));
   });
-  await sendSystemAlertTelegram(
-    deps.notifications.outbox,
-    'CAPTURE_DECLINED',
-    `[업무] 예약금 매입 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(deps.db, payment.reservationId)}\n금액: $${Number(payment.authorizedAmount).toFixed(2)} USD`,
-    undefined,
-    payment.reservationId,
-  );
+  triggerOutboxImmediate(deps.notifications.outbox);
   return true;
 }
 
@@ -1423,10 +1419,10 @@ async function applyPaymentWebhookSteps(
           details: 'PAYMENT.AUTHORIZATION.EXPIRED webhook',
         });
       }
-      await sendSystemAlertTelegram(
+      await sendDevAlertTelegram(
         deps.notifications.outbox,
         'PAYPAL_AUTH_EXPIRED',
-        `[시스템] ${event.provider === 'stripe' ? 'Stripe' : 'PayPal'} 가승인 만료 수신\nAuthorization ID: ${authId}`,
+        `[예약] 예약금 - ${event.provider === 'stripe' ? 'Stripe' : 'PayPal'} 가승인 만료\nAuthorization ID: ${authId}`,
       );
       processed = true;
     }

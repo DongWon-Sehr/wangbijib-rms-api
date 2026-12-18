@@ -12,21 +12,22 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { ExternalProviderError } from '../../ports/email.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { sendSystemAlertTelegram, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
-import { DEPOSIT_STATUS_KO, depositTelegramTitle } from '../notifications/templates.js';
+import { sendDevAlertTelegram, sendSystemAlertTelegram, triggerOutboxImmediate, type OutboxDeps } from '../notifications/outbox.js';
+import { depositTelegramTitle } from '../notifications/templates.js';
 import { formatKstDate } from '../slots/policy.js';
 import {
+  enqueueCaptureDeclinedNotifications,
   enqueueReservationEventNotifications,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
-import { reservationLabel, type DepositNotice } from './deposit-actions.js';
+import type { DepositNotice } from './deposit-actions.js';
 
 export function createPayPalOutboxHandler(
   db: Db,
   paymentPort: PaymentProviderPort,
   eventBus: AppEventBus,
   clock: ClockPort,
-  alertDeps?: Pick<OutboxDeps, 'db' | 'telegram' | 'clock' | 'consoleOrigin'>,
+  alertDeps?: Pick<OutboxDeps, 'db' | 'telegram' | 'clock' | 'consoleOrigin' | 'devChatId' | 'appEnv'>,
   // Lazy: the notification config embeds this handler, so it is resolved at call time.
   getNotifications?: () => NotificationRuntimeConfig | undefined,
 ) {
@@ -53,7 +54,7 @@ export function createPayPalOutboxHandler(
         ...row,
         emailTemplate: notice,
         ...amounts,
-        // Late-approval void: customer mail + [업무] alert only; refund: no HQ (ALERT [업무] instead).
+        // Late-approval void: customer mail + 시스템알림 [예약] alert only.
         sendTelegram: notice !== 'PAYMENT_EXPIRED_VOIDED',
         telegramTitle: depositTelegramTitle(
           notice,
@@ -62,7 +63,6 @@ export function createPayPalOutboxHandler(
           formatKstDate(clock.now()),
           amounts.penaltyRate,
         ),
-        telegramTargets: notice === 'DEPOSIT_REFUNDED' ? ['BRANCH'] : ['BRANCH', 'HQ'],
         extraTelegramLine: line,
       });
       triggerOutboxImmediate(cfg.outbox);
@@ -70,7 +70,7 @@ export function createPayPalOutboxHandler(
         await sendSystemAlertTelegram(
           alertDeps,
           'PAYMENT_EXPIRED_VOIDED',
-          `[업무] 지연 승인 가승인 자동 해제\n예약: ${row.reservation.reservationCode} (${row.branch.nameI18n.ko})\n금액: $${Number(row.reservation.depositAmount).toFixed(2)} USD`,
+          `[예약] 예약금 - 지연 승인 자동 해제\n예약: ${row.reservation.reservationCode} (${row.branch.nameI18n.ko})\n금액: $${Number(row.reservation.depositAmount).toFixed(2)} USD`,
           undefined,
           row.reservation.id,
         );
@@ -95,10 +95,10 @@ export function createPayPalOutboxHandler(
   async function alertMismatch(job: typeof outboxJobs.$inferSelect, paymentId: string, detail: string) {
     await reconcileAudit(job, paymentId, `mismatch: ${detail}`);
     if (alertDeps) {
-      await sendSystemAlertTelegram(
+      await sendDevAlertTelegram(
         alertDeps,
         'PG_DB_MISMATCH',
-        `[시스템] PG-DB 불일치 (${job.jobType})\n예약 ID: ${job.reservationId ?? '-'}\n${detail}`,
+        `[예약] 예약금 - PG·DB 불일치 (${job.jobType})\n예약 ID: ${job.reservationId ?? '-'}\n${detail}`,
         undefined,
         job.reservationId,
       );
@@ -247,14 +247,14 @@ export function createPayPalOutboxHandler(
           targetSummary: `$${amountUsd.toFixed(2)} USD`,
           details: `reservationId=${job.reservationId ?? '-'}`,
         });
-        if (alertDeps) {
-          await sendSystemAlertTelegram(
-            alertDeps,
-            'CAPTURE_DECLINED',
-            `[업무] 예약금 매입 거절 (카드사 거절, 재청구 불가)\n예약: ${await reservationLabel(db, job.reservationId)}\n금액: $${amountUsd.toFixed(2)} USD`,
-            undefined,
-            job.reservationId,
-          );
+        const cfg = getNotifications?.();
+        if (cfg && job.reservationId) {
+          try {
+            await enqueueCaptureDeclinedNotifications(db, cfg, job.reservationId, amountUsd);
+            triggerOutboxImmediate(cfg.outbox);
+          } catch {
+            // Same as notifyDeposit: a notification failure must not re-run a settled PayPal call.
+          }
         }
       } else {
         await db.transaction(async (tx) => {
@@ -344,16 +344,6 @@ export function createPayPalOutboxHandler(
       });
 
       await notifyDeposit(job, 'DEPOSIT_REFUNDED', { releaseAmountUsd: res.refundedAmountUsd });
-
-      if (alertDeps && job.reservationId) {
-        await sendSystemAlertTelegram(
-          alertDeps,
-          'DEPOSIT_REFUNDED',
-          `[업무] 예약금 환불 완료\n예약: ${await reservationLabel(db, job.reservationId)}\n환불액: $${res.refundedAmountUsd.toFixed(2)} USD (${DEPOSIT_STATUS_KO[nextStatus] ?? nextStatus})`,
-          undefined,
-          job.reservationId,
-        );
-      }
 
       eventBus.emit({
         type: 'PAYMENT_CHANGED',

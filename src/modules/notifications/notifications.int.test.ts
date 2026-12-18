@@ -161,7 +161,7 @@ describe('Stage 3 notifications, Brevo webhook, activity feed, no Telegram resen
     });
     expect(badSec.statusCode).toBe(401);
 
-    // 2. Valid bounce webhook marks email_log BOUNCED and sends [업무] alert
+    // 2. Valid bounce webhook marks email_log BOUNCED and sends the [예약] 고객 메일 - 반송 alert
     const bounceRes = await app.inject({
       method: 'POST',
       url: '/api/v1/webhooks/brevo',
