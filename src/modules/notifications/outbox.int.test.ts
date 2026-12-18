@@ -204,9 +204,9 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
   });
 
   it('a slow batch skips a later job another batch reclaimed after its lock ran out, and renews each job it runs', async () => {
-    const first = await enqueueOutboxJob(h.db, { jobType: 'PAYPAL_VOID', payload: { n: 1 }, nextAttemptAt: h.clock.now() });
+    const first = await enqueueOutboxJob(h.db, { jobType: 'PAYMENT_VOID', payload: { n: 1 }, nextAttemptAt: h.clock.now() });
     h.clock.set(new Date(h.clock.now().getTime() + 1000));
-    const second = await enqueueOutboxJob(h.db, { jobType: 'PAYPAL_VOID', payload: { n: 2 }, nextAttemptAt: h.clock.now() });
+    const second = await enqueueOutboxJob(h.db, { jobType: 'PAYMENT_VOID', payload: { n: 2 }, nextAttemptAt: h.clock.now() });
     const ran: string[] = [];
     const slow: OutboxDeps = {
       ...deps,
@@ -232,7 +232,7 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
   });
 
   it('an unknown job type without a handler is a permanent error → DEAD', async () => {
-    const id = await enqueueOutboxJob(h.db, { jobType: 'PAYPAL_VOID', payload: {}, nextAttemptAt: h.clock.now() });
+    const id = await enqueueOutboxJob(h.db, { jobType: 'PAYMENT_VOID', payload: {}, nextAttemptAt: h.clock.now() });
     await processOutboxBatch(deps);
     expect((await job(id)).status).toBe('DEAD');
   });

@@ -215,7 +215,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect((await reservation(r.id)).depositStatus).toBe('VOIDED');
 
     const all = await jobs(r.id);
-    const voidJob = all.find((j) => j.jobType === 'PAYPAL_VOID')!;
+    const voidJob = all.find((j) => j.jobType === 'PAYMENT_VOID')!;
     expect(voidJob).toMatchObject({ status: 'DONE', requestKey: `void:${r.paymentId}` });
     const cancelMail = all.find(
       (j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'BOOKING_CANCELLED',
@@ -243,7 +243,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(p.providerFee).not.toBeNull();
     expect((await reservation(r.id)).depositStatus).toBe('CAPTURED');
 
-    const captureJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!;
+    const captureJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYMENT_CAPTURE')!;
     expect(captureJob.requestKey).toBe(`capture:${r.paymentId}`);
     // BOOKING_CANCELLED commits with the status change (transactional outbox); DEPOSIT_CAPTURED follows PayPal.
     expect(await mails(r.id)).toEqual(['BOOKING_CANCELLED', 'DEPOSIT_CAPTURED']);
@@ -351,7 +351,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(res.json().data.status).toBe('CANCELLED');
     expect(res.json().data.depositProcessing).toBe('RETRYING');
     expect((await payment(r.paymentId)).status).toBe('AUTHORIZED');
-    const voidJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYPAL_VOID')!;
+    const voidJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYMENT_VOID')!;
     expect(voidJob.status).toBe('PENDING');
     expect(voidJob.lastError).toContain('timeout');
     // No DEPOSIT_VOIDED until the void succeeds.
@@ -369,7 +369,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     paypal.failNext = new ExternalProviderError('PayPal 422: {"details":[{"issue":"SOMETHING_ELSE"}]}', 422, true);
     await changeStatus(other.id, { status: 'NO_SHOW' });
     expect((await payment(other.paymentId)).status).toBe('AUTHORIZED');
-    expect((await jobs(other.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!.status).toBe('DEAD');
+    expect((await jobs(other.id)).find((j) => j.jobType === 'PAYMENT_CAPTURE')!.status).toBe('DEAD');
   });
 
   it('capture declined -> CAPTURE_DECLINED, audit + branch/HQ message (not ALERT), no DEPOSIT_CAPTURED mail', async () => {
@@ -521,7 +521,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/public/reservations/WBJ-LATE01/paypal/authorize',
+      url: '/api/v1/public/reservations/WBJ-LATE01/payment/authorize',
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: 'ORD-LATE' },
     });
@@ -531,7 +531,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     expect(await payment(p!.id)).toMatchObject({ status: 'EXPIRED', authorizationId: null });
     expect(await reservation(r!.id)).toMatchObject({ status: 'EXPIRED', depositStatus: 'EXPIRED' });
     expect(await mails(r!.id)).toEqual([]);
-    expect((await jobs(r!.id)).filter((j) => j.jobType === 'PAYPAL_VOID')).toHaveLength(0);
+    expect((await jobs(r!.id)).filter((j) => j.jobType === 'PAYMENT_VOID')).toHaveLength(0);
   });
 
   it('authorize amount mismatch -> 422 PAYMENT_AUTHORIZATION_FAILED and the hold is voided', async () => {
@@ -561,14 +561,14 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/v1/public/reservations/WBJ-MISM01/paypal/authorize',
+      url: '/api/v1/public/reservations/WBJ-MISM01/payment/authorize',
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: 'ORD-MISM' },
     });
     expect(res.statusCode).toBe(422);
     expect(res.json().error.code).toBe('PAYMENT_AUTHORIZATION_FAILED');
     expect((await reservation(r!.id)).status).toBe('PENDING_PAYMENT');
-    const voidJob = (await jobs(r!.id)).find((j) => j.jobType === 'PAYPAL_VOID');
+    const voidJob = (await jobs(r!.id)).find((j) => j.jobType === 'PAYMENT_VOID');
     expect(voidJob).toBeTruthy();
   });
 
@@ -576,7 +576,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     const call = () =>
       app.inject({
         method: 'POST',
-        url: '/api/v1/public/reservations/WBJ-NOPE00/paypal/authorize',
+        url: '/api/v1/public/reservations/WBJ-NOPE00/payment/authorize',
         headers: { 'idempotency-key': randomUUID() },
         payload: { orderId: 'ORD-NOPE' },
         remoteAddress: '10.9.9.9',

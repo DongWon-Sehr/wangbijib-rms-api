@@ -3,8 +3,7 @@ import type { Db } from '../../infra/db/client.js';
 import {
   branches,
   outboxJobs,
-  PAYMENT_JOB_DB_TYPES,
-  paymentJobDbType,
+  PAYMENT_JOB_TYPES,
   reservationPayments,
   reservations,
   toPaymentJobType,
@@ -63,7 +62,7 @@ export async function enqueueDepositVoid(
   },
 ): Promise<void> {
   await enqueueOutboxJob(db, {
-    jobType: paymentJobDbType('PAYMENT_VOID'),
+    jobType: 'PAYMENT_VOID',
     ...(input.reviveDead ? { reviveDead: true } : {}),
     reservationId: input.reservationId,
     paymentId: input.payment.id,
@@ -93,7 +92,7 @@ export async function enqueueDepositCapture(
 ): Promise<{ amountUsd: number }> {
   const amountUsd = Number(((Number(input.payment.authorizedAmount) * input.penaltyRate) / 100).toFixed(2));
   await enqueueOutboxJob(db, {
-    jobType: paymentJobDbType('PAYMENT_CAPTURE'),
+    jobType: 'PAYMENT_CAPTURE',
     ...(input.reviveDead ? { reviveDead: true } : {}),
     reservationId: input.reservationId,
     paymentId: input.payment.id,
@@ -163,7 +162,7 @@ export async function assertNoDepositJobInProgress(db: Pick<Db, 'select'>, payme
     .where(
       and(
         eq(outboxJobs.paymentId, paymentId),
-        inArray(outboxJobs.jobType, PAYMENT_JOB_DB_TYPES),
+        inArray(outboxJobs.jobType, PAYMENT_JOB_TYPES),
         inArray(outboxJobs.status, ['PENDING', 'RUNNING']),
       ),
     )

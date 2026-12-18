@@ -110,7 +110,7 @@ async function requestDeposit(
     await notifyReservation(db, cfg, reservation.id, {
       emailTemplate: 'DEPOSIT_REQUESTED',
       // One mail per request (a party back to 9+ after dropping to 8 is asked again). Imported rows use the bare
-      // `legacy-deposit-pending:<id>` key; staff requests before 1.4.0 used that prefix with the deadline too.
+      // `legacy-deposit-pending:<id>` key.
       emailRequestKey: `deposit-request:${reservation.id}:${reservation.depositDueAt.getTime()}`,
       sendTelegram: false,
     });
@@ -534,8 +534,8 @@ export async function updateAdminReservation(
           and(
             eq(outboxJobs.reservationId, existing.id),
             eq(outboxJobs.status, 'PENDING'),
-            // The import mail and pre-1.4.0 staff requests carry the legacy prefix (release 2 renames the staff ones).
-            or(like(outboxJobs.requestKey, `deposit-request:${existing.id}%`), like(outboxJobs.requestKey, `legacy-deposit-pending:${existing.id}%`)),
+            // The import mail carries the legacy prefix.
+            or(like(outboxJobs.requestKey, `deposit-request:${existing.id}%`), eq(outboxJobs.requestKey, `legacy-deposit-pending:${existing.id}`)),
           ),
         );
     }

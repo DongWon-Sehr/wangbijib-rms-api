@@ -196,7 +196,7 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     // The replaced order cannot be authorized.
     const stale = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/reservations/${first.reservationCode}/paypal/authorize`,
+      url: `/api/v1/public/reservations/${first.reservationCode}/payment/authorize`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: first.paypal.orderId },
     });
@@ -302,7 +302,7 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     const toPay = now.json().data;
     const auth = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/reservations/${toPay.reservationCode}/paypal/authorize`,
+      url: `/api/v1/public/reservations/${toPay.reservationCode}/payment/authorize`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: toPay.paypal.orderId },
     });
@@ -334,7 +334,7 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     try {
       const res = await app.inject({
         method: 'POST',
-        url: `/api/v1/public/reservations/${held.reservationCode}/paypal/authorize`,
+        url: `/api/v1/public/reservations/${held.reservationCode}/payment/authorize`,
         remoteAddress: `10.9.2.${ipSeq++}`,
         headers: { 'idempotency-key': randomUUID() },
         payload: { orderId: held.paypal.orderId },
@@ -360,7 +360,7 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     expect(row.status).toBe('EXPIRED');
     expect(pay.authorizationId).toBeTruthy();
     expect(['VOID_PENDING', 'VOIDED']).toContain(pay.status);
-    expect(jobs).toEqual([expect.objectContaining({ jobType: 'PAYPAL_VOID', requestKey: `void:${pay.id}` })]);
+    expect(jobs).toEqual([expect.objectContaining({ jobType: 'PAYMENT_VOID', requestKey: `void:${pay.id}` })]);
   });
 
   it('TTL expiry during the PayPal authorize call: no CONFIRMED row, new hold voided via outbox, 409', async () => {
@@ -378,7 +378,7 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     expect(res.json().error.code).toBe('PAYMENT_TTL_EXPIRED');
     expect(row.status).toBe('EXPIRED');
     expect(['VOID_PENDING', 'VOIDED']).toContain(pay.status);
-    expect(jobs).toEqual([expect.objectContaining({ jobType: 'PAYPAL_VOID' })]);
+    expect(jobs).toEqual([expect.objectContaining({ jobType: 'PAYMENT_VOID' })]);
   });
 
   it('TTL passing during the PayPal call before the expiry job runs still voids instead of confirming', async () => {

@@ -170,7 +170,7 @@ describe('legacy pending deposits', () => {
     expect(retry).toMatchObject({ requiresAdditionalDeposit: true, reauthorizationReason: 'DEPOSIT_RETRY', newDepositAmountUsd: 100 });
     const paid = await h.app.inject({
       method: 'POST',
-      url: `/api/v1/public/manage/${t}/paypal/authorize-additional`,
+      url: `/api/v1/public/manage/${t}/payment/authorize-additional`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: retry.paypal.orderId },
     });

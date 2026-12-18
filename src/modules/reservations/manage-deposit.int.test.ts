@@ -182,7 +182,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
 
   const patch = (token: string, payload: Record<string, unknown>) =>
     app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload });
-  // `payment` = the 1.4.0 path; `paypal` = its deprecated alias the booking site still calls until release 2.
+  // `paypal` = the pre-1.4.0 path, removed in 1.4.1.
   const authorizeAdditional = (token: string, orderId: string, key = randomUUID(), via: 'payment' | 'paypal' = 'payment') =>
     app.inject({
       method: 'POST',
@@ -309,9 +309,8 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const replay = await authorizeAdditional(s.token, second.json().data.paypal.orderId, key);
     expect(replay.statusCode).toBe(200);
     expect(replay.json().data.pax).toBe(25);
-    // The deprecated /paypal/ alias shares the idempotency scope: same key replays, nothing runs twice.
-    const aliasReplay = await authorizeAdditional(s.token, second.json().data.paypal.orderId, key, 'paypal');
-    expect([aliasReplay.statusCode, aliasReplay.json().data.pax]).toEqual([200, 25]);
+    // The pre-1.4.0 /paypal/ path is gone (release 2).
+    expect((await authorizeAdditional(s.token, second.json().data.paypal.orderId, key, 'paypal')).statusCode).toBe(404);
 
     expect(await reservationRow(s.id)).toMatchObject({
       pax: 25,
@@ -322,7 +321,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const voidJobs = await db
       .select()
       .from(outboxJobs)
-      .where(and(eq(outboxJobs.paymentId, s.paymentId!), eq(outboxJobs.jobType, 'PAYPAL_VOID')));
+      .where(and(eq(outboxJobs.paymentId, s.paymentId!), eq(outboxJobs.jobType, 'PAYMENT_VOID')));
     expect(voidJobs).toHaveLength(1);
     expect(voidJobs[0]!.payloadJson).toMatchObject({ keepReservationStatus: true });
     await vi.waitFor(async () => {
@@ -377,7 +376,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const jobs = await db
       .select()
       .from(outboxJobs)
-      .where(and(eq(outboxJobs.reservationId, s.id), eq(outboxJobs.jobType, 'PAYPAL_VOID')));
+      .where(and(eq(outboxJobs.reservationId, s.id), eq(outboxJobs.jobType, 'PAYMENT_VOID')));
     expect(jobs).toHaveLength(0);
   });
 
@@ -667,8 +666,8 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     if (rate === 0) {
       expect(pay.status).toBe('VOIDED');
       expect(payment.voidedIds).toContain(pay.authorizationId);
-      expect(jobs.filter((j) => j.jobType === 'PAYPAL_VOID')).toHaveLength(1);
-      expect(jobs.filter((j) => j.jobType === 'PAYPAL_CAPTURE')).toHaveLength(0);
+      expect(jobs.filter((j) => j.jobType === 'PAYMENT_VOID')).toHaveLength(1);
+      expect(jobs.filter((j) => j.jobType === 'PAYMENT_CAPTURE')).toHaveLength(0);
     } else {
       expect(pay).toMatchObject({
         status: 'CAPTURED',
@@ -677,7 +676,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
         captureReason: rate === 50 ? 'LATE_CANCEL_50' : 'LATE_CANCEL_100',
       });
       expect(payment.capturedIds).toContainEqual({ authorizationId: pay.authorizationId, amountUsd: rate * 2 });
-      const capture = jobs.filter((j) => j.jobType === 'PAYPAL_CAPTURE');
+      const capture = jobs.filter((j) => j.jobType === 'PAYMENT_CAPTURE');
       expect(capture).toHaveLength(1);
       expect(capture[0]!).toMatchObject({ status: 'DONE', requestKey: `capture:${s.paymentId}` });
     }
@@ -703,7 +702,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const replay = await cancel(s.token, key, 'Trip cancelled');
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toEqual(res.json());
-    expect((await jobsOf(s.id)).filter((j) => j.jobType.startsWith('PAYPAL_'))).toHaveLength(1);
+    expect((await jobsOf(s.id)).filter((j) => j.jobType.startsWith('PAYMENT_'))).toHaveLength(1);
     const again = await cancel(s.token);
     expect(again.statusCode).toBe(409);
     expect(again.json().error.code).toBe('ALREADY_CANCELLED');
@@ -716,7 +715,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe('CUTOFF_EXCEEDED');
     expect((await paymentsOf(s.id))[0]!.status).toBe('AUTHORIZED');
-    expect((await jobsOf(s.id)).filter((j) => j.jobType.startsWith('PAYPAL_'))).toHaveLength(0);
+    expect((await jobsOf(s.id)).filter((j) => j.jobType.startsWith('PAYMENT_'))).toHaveLength(0);
   });
 
   it('self-cancel with deposit: a failed 0% void sends no DEPOSIT_VOIDED', async () => {
@@ -752,7 +751,7 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const pays = await paymentsOf(s.id);
     expect(pays.find((p) => p.id === s.paymentId)!.status).toBe('AUTHORIZED');
     expect(pays.find((p) => p.orderId === pending.paypal.orderId)!.status).toBe('EXPIRED');
-    const capture = (await jobsOf(s.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!;
+    const capture = (await jobsOf(s.id)).find((j) => j.jobType === 'PAYMENT_CAPTURE')!;
     expect(capture.status).not.toBe('DONE');
     expect(capture.attempts).toBeGreaterThanOrEqual(1);
   });
