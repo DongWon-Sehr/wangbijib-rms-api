@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { and, eq, gte, inArray, notExists, sql } from 'drizzle-orm';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
+import { LEGACY_PRIVATE_NOTE_MARKER } from '../config/constants.js';
 import type { Db } from '../infra/db/client.js';
 import {
   activityLogs,
@@ -60,10 +61,10 @@ export interface MigrationReport {
     pastVisitDepositConfirm: number;
     /** Already-imported rows whose private_notes lacked LEGACY_PRIVATE_NOTE_MARKER: the marker line is prepended (8.2). */
     privateNoteMarkers: { id: string; reservationCode: string }[];
-    /** deposit_status pending, 9+ guests, deadline (visit - 3 days 23:59 KST) not passed: LEGACY_PENDING + payment-link
+    /** deposit_status pending, 9+ guests, deadline (visit - 3 days 23:59 KST) not passed: DEPOSIT_PENDING + payment-link
      *  mail, new rows and already-imported NA rows alike (8.2). Only with notifications (console upload). */
     legacyDepositPending: { id: string; reservationCode: string; branch: string; visitDate: string; amount: number; existing: boolean }[];
-    /** Same rows past the deadline, past the visit, or with no email: LEGACY_PENDING without a mail, so never
+    /** Same rows past the deadline, past the visit, or with no email: DEPOSIT_PENDING without a mail, so never
      *  auto-cancelled; staff contact the guest. */
     legacyDepositManual: { id: string; reservationCode: string; branch: string; visitDate: string; reason: LegacyManualReason }[];
   };
@@ -77,7 +78,7 @@ const STATUS: Record<string, 'CONFIRMED' | 'CANCELLED'> = { confirm: 'CONFIRMED'
 // (CAPTURED, refunded by staff via legacy-refunded); a past visit's confirm is treated as released (data-model.md 8.2).
 const DEPOSIT: Record<string, 'NA' | 'VOIDED'> = { '': 'NA', 'n/a': 'NA', pending: 'NA', confirm: 'VOIDED', refund: 'VOIDED' };
 // First line of every legacy reservation's private_notes (비공개 메모), so staff can tell imported rows apart.
-export const LEGACY_PRIVATE_NOTE_MARKER = '[이관] 레거시 예약';
+export { LEGACY_PRIVATE_NOTE_MARKER } from '../config/constants.js';
 const withMarker = (notes: string | null) => (notes ? `${LEGACY_PRIVATE_NOTE_MARKER}\n${notes}` : LEGACY_PRIVATE_NOTE_MARKER);
 const ROLES = new Set(['ADMIN', 'MANAGER', 'VIEWER']);
 // Legacy deposits were sometimes taken in KRW: any deposit_amount >= this is treated as KRW (data-model.md 8.3).
@@ -436,7 +437,7 @@ export async function importReservations(
     apply: boolean;
     paxOverrides?: Record<string, number> | undefined;
     rejectPhonePax?: boolean;
-    /** Console upload: legacy deposits never paid become LEGACY_PENDING with a payment-link mail. CLI: left NA. */
+    /** Console upload: legacy deposits never paid become DEPOSIT_PENDING with a payment-link mail. CLI: left NA. */
     notifications?: NotificationRuntimeConfig | undefined;
   },
 ): Promise<{ sheet: SheetReport; stats: ReservationStats; responseIds: Set<string> }> {
@@ -463,7 +464,7 @@ export async function importReservations(
   const resRows: (typeof reservations.$inferInsert & { id: string })[] = [];
   const paidAmount = new Map<string, { amount: number; status: 'VOIDED' | 'CAPTURED'; at: Date }>();
   const confirmIds: string[] = []; // deposit_status confirm: correction candidates when already imported
-  const pendingIds = new Set<string>(); // deposit_status pending of a confirmed reservation: LEGACY_PENDING candidates
+  const pendingIds = new Set<string>(); // deposit_status pending of a confirmed reservation: DEPOSIT_PENDING candidates
   const seen = new Set<string>();
   const responseIds = new Set<string>();
   const runDate = formatKstDate(new Date()); // the rate is the one on the execution date (KST); also "today" for deposits
@@ -699,7 +700,7 @@ export async function importReservations(
 }
 
 // 8.2 deposit_status pending: the guest never paid the Squarespace deposit. A party that needs a deposit under the new
-// rules (9+) becomes LEGACY_PENDING. Before the deadline (and with an email) it gets one payment-link mail, is paid on
+// rules (9+) becomes DEPOSIT_PENDING. Before the deadline (and with an email) it gets one payment-link mail, is paid on
 // the manage page like a refused saved-card hold (AUTH_FAILED, policy 3.6) and is auto-cancelled if unpaid by
 // depositRetryDeadline. Otherwise (deadline or visit passed, no email) no mail: the auto-cancel only takes rows whose
 // mail was queued, so staff handle these by phone. Uses the DB row (staff edits to pax/date count) and only a legacy row
@@ -735,7 +736,7 @@ async function markLegacyDepositsPending(
         r.reservedAt <= now ? 'PAST_VISIT' : depositRetryDeadline(r.reservedDate) <= now ? 'DEADLINE_PASSED' : !r.guestEmail ? 'NO_EMAIL' : null;
       const [updated] = await tx
         .update(reservations)
-        .set({ depositStatus: 'LEGACY_PENDING', depositAmount: amount.toFixed(2), updatedAt: now })
+        .set({ depositStatus: 'DEPOSIT_PENDING', depositAmount: amount.toFixed(2), depositDueAt: depositRetryDeadline(r.reservedDate), updatedAt: now })
         .where(and(eq(reservations.id, r.id), eq(reservations.depositStatus, 'NA')))
         .returning();
       if (!updated) continue;
