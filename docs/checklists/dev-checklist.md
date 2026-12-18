@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.108
-**최근작성일:** 2026.12.18 11:31:24
+**버전:** Draft 0.109
+**최근작성일:** 2026.12.18 13:11:46
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -198,11 +198,11 @@
 - [x] 로컬 `FakePaymentAdapter` 주문·가승인·승인·환불 ID에 프로세스별 접두어 추가(`FAKE-ORDER-<run>-<seq>`) — API 재시작 후 첫 9인+ 예약이 `reservation_payments` 유니크 충돌로 `502 PAYMENT_PROVIDER_ERROR`가 되던 문제(QA 실스택 E2E에서 발견)
 - [x] Outbox Split-brain 정합화: 재시도 작업은 PayPal 호출 전 `getAuthorization`/`getCapture`로 실제 상태 조회 후 DB만 수렴(`PAYMENT_RECONCILE`), 불일치는 `[시스템]` `PG_DB_MISMATCH` (결제 정책 6.4절)
   - [x] PayPal Sandbox 웹훅 구독·수신 확인 — dev `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신(2026.12.05). `PAYMENT.CAPTURE.REFUNDED` 필드는 수동 환불 확인 때 함께 본다
-- [ ] 직원 생성 9인+ 예약금 결제 요청 + 상태 `DEPOSIT_PENDING` 이름 변경 + 지점 이동 결제 대기 이어받기(버그) — 구현 예정(결정 2026.12.18, 작업 대기). 정책: [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절, [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.1절
-  - [ ] api: 콘솔 9인 이상 생성·8인 이하 → 9인 이상 수정 시 `DEPOSIT_PENDING`(금액 `calcDepositUsd`, 기한 방문 2일 전 00:00 KST) + 결제 안내 메일, 기한 지남·이메일 없음은 시스템 알림 `직원 연락 필요`; 상태값 `LEGACY_PENDING` → `DEPOSIT_PENDING` 마이그레이션(이관 구분은 비공개 메모 이관 표시); 리마인더·자동 취소 잡 대상 확장; 템플릿 이름 "예약금 결제 요청"·본문 첫 문장 "예약해 주셔서 감사합니다"로 통일(코드값 rename 여부는 구현 때 결정); OpenAPI enum 갱신
-  - [ ] api 버그: 레거시 대기 예약을 지점 이동하면 새 예약이 `NA` 가 되어 예약금·리마인더·자동 취소가 사라짐(`src/modules/admin-reservations/command-service.ts` transfer — `carriesDeposit` 가 `AUTHORIZED`·`CARD_SAVED` 만 이어받음) → 결제 대기 상태·금액·기한 이어받기
-  - [ ] console: 상태 이름 `레거시 대기` → `결제 대기`, 예약금 필터·배지·안내 문구 (console dev-checklist)
-  - [ ] booking: 관리 화면 `LEGACY_PENDING` "previous website" 문구 일반화 (booking dev-checklist)
+- [ ] 직원 생성 9인+ 예약금 결제 요청 + 상태 `DEPOSIT_PENDING` 이름 변경 + 지점 이동 결제 대기 이어받기(버그) — api 구현 완료(v1.3.0, dev 반영 전, 결정 2026.12.18 · 기한·2시간 규칙은 같은 날 대표 결정으로 "방문 2일 전 00:00 / 전날 10:00 리마인더" 안을 대체). 정책: [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절, [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.1절
+  - [x] api(v1.3.0, dev 반영 전): 콘솔 9인 이상 생성·8인 이하 → 9인 이상 수정 시 예약 `CONFIRMED` + `DEPOSIT_PENDING`(금액 `calcDepositUsd`, 기한 `deposit_due_at` = 요청 + 1시간, 방문일 무관) + 결제 안내 메일(정확한 KST 기한), 리마인더 없음, 기한 지나면 `hold-saved-cards`(5분)가 자동 취소(`DEPOSIT_UNPAID`); 이메일 없음은 메일 없이 지점·본사 `⚠️ 예약금 미결제`(직원 연락 필요, 결제 링크 전달 안내) + 같은 자동 취소; 추가 결제가 생기는 변경(9인 이상 생성, 8인 이하→9인 이상, 고객의 구간 상승 19→20 등)은 방문 2시간 전부터 `422 DEPOSIT_REQUEST_TOO_LATE`(콘솔 생성·수정, 고객 `PATCH /public/manage/:token`); 상태값 `LEGACY_PENDING` → `DEPOSIT_PENDING` 마이그레이션 `0029_deposit_pending`(이관 행은 기한 방문 2일 전 00:00 KST 를 `deposit_due_at` 에 채우고 리마인더·자동 취소 규칙 그대로, 이관 구분은 비공개 메모 이관 표시); 템플릿 이름 "예약금 결제 요청"·본문 첫 문장 "thank you for your reservation"·굵은 안내 "by the payment deadline"(콘솔에서 고치지 않은 운영 행만 갱신, 코드값 `LEGACY_DEPOSIT_PENDING` 유지); 템플릿 꺼짐은 이메일 없음과 같게; 메일 키 요청마다(`legacy-deposit-pending:<id>:<기한 epoch>`); 결제 대기 중 인원 변경 시 금액 재계산·8인 이하면 `NA`; `legacy-paid` 는 이관 예약만; 콘솔 응답 `depositDueAt` 추가; OpenAPI 갱신 (`staff-deposit-request.int.test.ts`)
+  - [x] api 버그(v1.3.0, dev 반영 전): 결제 대기 예약을 지점 이동하면 새 예약이 `NA` 가 되어 예약금·리마인더·자동 취소가 사라지던 문제 → 상태·금액·기한(`deposit_due_at`)을 이어받고 새 관리 링크로 결제 안내 메일 재발송. 가승인 실패(`AUTH_FAILED`) 예약도 같이 이어받음(거절 결제 행 이동, `DEPOSIT_AUTH_FAILED` 재발송)(`src/modules/admin-reservations/command-service.ts` transfer)
+  - [ ] console: 상태 이름 `레거시 대기` → `결제 대기`, 예약금 필터·배지·안내 문구, `depositDueAt` 표시, `DEPOSIT_REQUEST_TOO_LATE` 메시지 (console dev-checklist)
+  - [ ] booking: 관리 화면 결제 대기(`DEPOSIT_PENDING`) "previous website" 문구 일반화, 기한(`depositRetryDeadline`) 시각 표시, `DEPOSIT_REQUEST_TOO_LATE` 안내 (booking dev-checklist)
 
 ## 5. 운영 기능
 
