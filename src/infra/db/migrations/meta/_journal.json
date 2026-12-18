@@ -218,6 +218,13 @@
       "when": 1797571588911,
       "tag": "0030_provider_neutral_names",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797575402918,
+      "tag": "0031_mail_signature",
+      "breakpoints": true
     }
   ]
 }

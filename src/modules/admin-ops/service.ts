@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { expandSignature, getMailSignature } from '../notifications/signature.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -7,6 +8,7 @@ import {
   branchOperatingHours,
   branches,
   emailLogs,
+  mailSignature,
   mailTemplates,
   normalizeSystemCode,
   systemCodeVariants,
@@ -663,7 +665,8 @@ export async function previewMailTemplate(
     customNote: '(직원 추가 메모 예시)',
   };
   const subjectDraft = draft.subject;
-  const bodyDraft = sanitizeTemplateHtml(draft.bodyHtml); // same strip as save
+  // Same strip as save; the stored signature is already clean, so it is inlined after.
+  const bodyDraft = await expandSignature(db, sanitizeTemplateHtml(draft.bodyHtml));
   if (draft.systemCode) {
     // Sample a partial charge, the automatic cancel and a date+pax change so [[deposit_notice]] / [[cancel_reason]] /
     // [[change_summary]] show.
@@ -742,6 +745,27 @@ export async function updateSystemMailTemplate(
     ...(input.isActive !== undefined ? { details: input.isActive ? 'Automatic sending: on' : 'Automatic sending: off' } : {}),
   });
   return systemTemplateView(code, row);
+}
+
+// Shared mail signature ([[signature]] in any template body). Same allowlist as template bodies.
+export async function updateMailSignature(db: Db, principal: AdminPrincipal, bodyHtml: string, clock: ClockPort) {
+  const clean = sanitizeTemplateHtml(bodyHtml);
+  const now = clock.now();
+  await db
+    .insert(mailSignature)
+    .values({ id: true, bodyHtml: clean, updatedAt: now })
+    .onConflictDoUpdate({ target: mailSignature.id, set: { bodyHtml: clean, updatedAt: now } });
+  await writeActivityLog(db, {
+    actorType: 'ADMIN',
+    actorId: principal.id,
+    actorEmail: principal.email,
+    actorName: principal.name,
+    action: 'MAIL_SIGNATURE_UPDATE',
+    targetType: 'MAIL_SIGNATURE',
+    targetId: 'default',
+    targetSummary: '메일 서명',
+  });
+  return getMailSignature(db);
 }
 
 export async function listMailTemplates(db: Db) {

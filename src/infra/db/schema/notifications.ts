@@ -11,6 +11,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { inList } from './columns.js';
 import { reservations } from './reservations.js';
 
@@ -74,6 +75,17 @@ export const mailTemplates = pgTable('mail_templates', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// One shared mail signature: [[signature]] in any template body expands to this HTML before variables render.
+export const mailSignature = pgTable(
+  'mail_signature',
+  {
+    id: boolean('id').primaryKey().default(true),
+    bodyHtml: text('body_html').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('chk_mail_signature_single_row', sql`${t.id}`)],
+);
 
 export const emailLogs = pgTable(
   'email_logs',

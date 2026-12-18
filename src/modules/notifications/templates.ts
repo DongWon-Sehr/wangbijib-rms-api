@@ -110,7 +110,8 @@ function formatUsd(amount?: number): string {
 
 /**
  * Replaces [[key]] tokens. Block tokens ([[reservation_details]], [[manage_button]], [[deposit_notice]])
- * render HTML only, so they are empty in subjects.
+ * render HTML only, so they are empty in subjects. [[signature]] is inlined before this (expandSignature),
+ * so here it is only left in subjects, where it renders empty.
  */
 export function renderVariables(
   template: string,
@@ -208,7 +209,12 @@ export function setMailAssetOrigin(origin: string): void {
 // Email clients fetch the logo remotely (alt text covers blocked images). Sent mails and the console preview use the
 // same URL, served by this API from assets/public/brand (GET /api/v1/assets/brand/wangbijib-logo.png).
 export function brandLogoUrl(): string {
-  return `${mailAssetOrigin}/assets/brand/wangbijib-logo.png`;
+  return mailAssetUrl('brand/wangbijib-logo.png');
+}
+
+/** Absolute URL of a file under GET /api/v1/assets/ for this environment (API_BASE_URL). */
+export function mailAssetUrl(path: string): string {
+  return `${mailAssetOrigin}/assets/${path}`;
 }
 
 export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, logoUrl?: string): string {
@@ -331,7 +337,8 @@ export type MailTemplatePresetKey = keyof typeof MAIL_TEMPLATE_PRESETS;
 const CUSTOMER_VARS = ['customer_name', 'pax', 'reservation_code', 'reservation_date', 'reservation_time', 'notes', 'promo', 'manage_url', 'booking_url'];
 const BRANCH_VARS = ['branch_name_en', 'branch_name_ko', 'branch_address', 'branch_google_link'];
 const DEPOSIT_VARS = ['deposit_amount', 'deposit_status', 'penalty_rate', 'penalty_amount', 'release_amount'];
-const BASE_VARS = [...CUSTOMER_VARS, ...BRANCH_VARS, ...DEPOSIT_VARS];
+// signature: the shared mail signature (GET/PUT /admin/mail-signature), body only.
+const BASE_VARS = [...CUSTOMER_VARS, ...BRANCH_VARS, ...DEPOSIT_VARS, 'signature'];
 
 export interface SystemMailTemplateDef {
   name: string;
