@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.66
-**최근작성일:** 2026.12.18 15:34:53
+**버전:** Draft 0.67
+**최근작성일:** 2026.12.18 16:30:42
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -391,7 +391,6 @@ erDiagram
 | `approved_at` | `TIMESTAMPTZ` | `NULL` | 승인 처리 시각 |
 | `rejected_reason` | `TEXT` | `NULL` | 거절 사유 (5자 이상, 내부 전용 — `ADMIN` 사용자 탭에만 노출, 신청자 비노출; 30일 미승인 자동 거절은 `'가입 승인 기한 만료(30일)'`; `REJECTED` 해제 시 `NULL`) |
 | `rejected_at` | `TIMESTAMPTZ` | `NULL` | 거절 시각 (`REJECTED` 해제 시 `NULL`; 90일 경과 시 `purge-rejected-users` 배치가 행 물리 삭제) |
-| `activity_feed_seen_at` | `TIMESTAMPTZ` | `NULL` | **삭제 예정 (릴리스 2)** . 예전 헤더 "예약 알림" 피드 확인 시각(v0.18.0 부터 미사용 — 예약 알림 읽음은 `reservation_reads.read_at` 기준, 갱신하던 `POST /admin/notifications/activity/seen` 은 삭제됨). api 1.4.0 에서 Drizzle 스키마에서 뺐고 DB 열은 릴리스 2 가 지운다(10절) |
 | `activity_feed_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "예약 알림" 전체 비우기를 한 시각 — 이 시각 이전 피드 항목은 본인에게 숨김(`POST /admin/notifications/activity/clear`) |
 | `notification_items_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "시스템 알림" 전체 비우기를 한 시각 — 발생 시각이 이 시각 이전인 항목은 본인 목록·배지에서 숨김(`POST /admin/notifications/items/clear`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 가입 신청(생성) 시각 |
@@ -539,7 +538,7 @@ DB 상태 변경과 외부 호출 사이의 유실·불일치(split-brain)를 �
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 작업 ID |
-| `job_type` | `TEXT` | `NOT NULL CHECK` | 작업 유형 (`PAYMENT_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_REFUND` — 결제사 공통 예약금 작업, `EMAIL_SEND`, `TELEGRAM_SEND`). api 1.3.0 까지의 이름 `PAYPAL_VOID`·`PAYPAL_CAPTURE`·`PAYPAL_REFUND` 는 1.4.0(릴리스 1)이 **아직 그대로 저장** 하고 두 이름 모두 실행한다(1.3.0 컨테이너는 모르는 작업 유형을 실행 없이 `DONE` 처리하므로). 릴리스 2 가 행을 바꾸고 새 이름으로 쓰기 시작하며 `CHECK` 도 새 이름만 허용하도록 좁힌다(10절) |
+| `job_type` | `TEXT` | `NOT NULL CHECK` | 작업 유형 (`PAYMENT_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_REFUND` — 결제사 공통 예약금 작업, `EMAIL_SEND`, `TELEGRAM_SEND`). api 1.3.0 까지의 이름 `PAYPAL_VOID`·`PAYPAL_CAPTURE`·`PAYPAL_REFUND` 는 1.4.0(릴리스 1)이 그대로 저장했고, 1.4.1(릴리스 2, `0032`)이 남은 행을 새 이름으로 바꾸고 `CHECK` 를 새 이름만 허용하도록 좁혔다(10절) |
 | `reservation_id` | `UUID` | `NULL` | 연관 예약 ID (조회·콘솔 표시용, FK 없음) |
 | `payment_id` | `UUID` | `NULL` | 예약금 작업 대상 `reservation_payments.id` |
 | `payload_json` | `JSONB` | `NOT NULL` | 실행 파라미터 (승인 금액·`final_capture`·`penalty_rate`·`capture_reason`, 메일 템플릿 코드·수신자, 텔레그램 대상·본문 등) |
@@ -644,7 +643,7 @@ CREATE INDEX idx_reservation_reads_reservation
   ON reservation_reads (reservation_id);
 ```
 
-> **값 목록 `CHECK` (api 1.4.0, `0030_provider_neutral_names`):** 코드 상수로만 막던 텍스트 상태값을 DB 에서도 막는다 — `reservation_payments` 의 `provider`·`payment_kind`·`status`·`capture_reason`(NULL 허용), `outbox_jobs` 의 `job_type`(릴리스 2 까지 옛 `PAYPAL_*` 포함)·`status`, `email_logs.status`, `telegram_logs` 의 `target_type`·`status`, `webhook_events` 의 `provider`·`status`. 이름은 `chk_<테이블>_<열>` 이고 값은 Drizzle 스키마의 상수 배열(`PAYMENT_STATUSES` 등)에서 만든다. api 1.4.0 의 마이그레이션은 `NOT VALID` 로만 추가한다 — 새로 쓰거나 고치는 행은 바로 검사하지만 기존 행은 검사하지 않아, 운영에 예상 밖 옛 값이 있어도 마이그레이션(=배포)이 실패하지 않는다. 기존 행 검사(`VALIDATE CONSTRAINT`)는 릴리스 2 가 운영 값 사전 확인 후 실행한다(10절).
+> **값 목록 `CHECK` (api 1.4.0, `0030_provider_neutral_names`):** 코드 상수로만 막던 텍스트 상태값을 DB 에서도 막는다 — `reservation_payments` 의 `provider`·`payment_kind`·`status`·`capture_reason`(NULL 허용), `outbox_jobs` 의 `job_type`(1.4.1 부터 `PAYMENT_*`·`EMAIL_SEND`·`TELEGRAM_SEND` 만)·`status`, `email_logs.status`, `telegram_logs` 의 `target_type`·`status`, `webhook_events` 의 `provider`·`status`. 이름은 `chk_<테이블>_<열>` 이고 값은 Drizzle 스키마의 상수 배열(`PAYMENT_STATUSES` 등)에서 만든다. api 1.4.0 의 마이그레이션은 `NOT VALID` 로만 추가한다 — 새로 쓰거나 고치는 행은 바로 검사하지만 기존 행은 검사하지 않아, 운영에 예상 밖 옛 값이 있어도 마이그레이션(=배포)이 실패하지 않는다. 기존 행 검사(`VALIDATE CONSTRAINT`)는 운영 값 사전 확인(2026.12.18, 목록 밖 값 없음) 후 1.4.1 의 `0032` 가 실행해 11개 모두 검증됐다(10절).
 
 > **파생 알림·바운스 상태 계산 (요약 컬럼 없음):** `reservations`에 집계 컬럼을 두지 않고 조회 시점에 로그에서 계산한다. 관리자 목록의 `telegramStatus`·`emailBounceStatus` 필터는 `EXISTS`/`LATERAL` 서브쿼리로 구현하며 `idx_telegram_logs_res_created`·`idx_email_logs_res_recipient_created`를 사용한다.
 > - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 가장 최근 이벤트 발송 묶음(`telegram_logs`의 최신 `event_type` 1회 발송분)을 기준으로 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정) `SKIPPED`이며 실패로 세지 않는다.
@@ -903,53 +902,9 @@ WHERE branch_id = $1
 - API 는 `providerFeeUsd`+`paypalFeeUsd`, `paymentJobType`+`jobType` 을 함께 내려 옛 콘솔도 그대로 동작한다. 응답의 `systemTemplateCode`·자동 메일 목록 `code` 는 새 코드로 정규화한다.
 - 같은 릴리스의 콘솔은 `providerFeeUsd`·`paymentJobType`(`PAYMENT_*`)을 읽고, 예약 사이트는 결제 승인 호출을 `/payment/authorize`·`/payment/authorize-additional` 로 바꾼다(각자 API 타입 재생성).
 
-**릴리스 2 — 릴리스 1 이 운영에서 안정화된 뒤, api 만 (마이그레이션 `0032`, 릴리스 1 은 `0030`·`0031_mail_signature` 두 개):**
+**릴리스 2 — api 1.4.1, 마이그레이션 `0032_provider_neutral_contract` (릴리스 1 은 `0030`·`0031_mail_signature` 두 개). 진행 2026.12.18:** 운영·dev 사전 확인에서 11개 `CHECK` 열 모두 목록 밖 값이 없었다(운영 남은 옛 값: `PAYPAL_*` 작업 3건(모두 `DONE`), `LEGACY_DEPOSIT_PENDING` 메일 행 1·메일 로그 1, 옛 직원 요청 키 0, `paypal_fee` 만 있는 수수료 0, `PAYPAL_AUTH_EXPIRED` 0). 콘솔·예약 사이트의 `schema.d.ts` 는 다음 PR 에서 api:check 가 옛 경로·필드 차이를 잡으므로 재생성한다(런타임 영향 없음 — 둘 다 이미 새 경로·필드만 씀).
 - 사전 확인(운영, 읽기 전용 집계 — 개인정보 없음): `CHECK` 가 걸린 열마다 `SELECT <열>, count(*) FROM <테이블> GROUP BY 1` 로 목록 밖 값이 없는지 본다(`reservation_payments` provider·payment_kind·status·capture_reason, `outbox_jobs` job_type·status, `email_logs.status`, `telegram_logs` target_type·status, `webhook_events` provider·status). 목록 밖 값이 있으면 그 행 정리를 0031 에 먼저 넣는다.
 - 마이그레이션: `provider_fee` 재복사 후 `paypal_fee` DROP, `branches` 네 열·`CHECK`·`admin_users.activity_feed_seen_at` DROP, 남은 `PAYPAL_*` 작업·옛 직원 요청 키·`LEGACY_DEPOSIT_PENDING`(메일 행·`email_logs`)·`PAYPAL_AUTH_EXPIRED`(`telegram_logs`) UPDATE, `chk_outbox_jobs_job_type` 을 `PAYMENT_*` 만으로 좁힘, `CHECK` 11개 `VALIDATE`. 모든 문장은 다시 실행해도 안전하다.
 - 코드: 예약금 작업을 `PAYMENT_*` 로 저장(`paymentJobDbType`·`LEGACY_PAYMENT_JOB_TYPES` 제거), 옛 메일 코드·옛 키 접두사 조회(`RENAMED_SYSTEM_CODES`) 제거, 응답의 `paypalFeeUsd`·`jobType` 제거, 옛 결제 승인 경로 `/paypal/authorize`·`/paypal/authorize-additional` 제거, 시드 JSON 은 이미 새 코드.
-- **받아들인 위험:** 릴리스 2 뒤 `/health` 실패로 릴리스 1 이미지로 롤백되면, 1.4.0 이 `PAYPAL_*` 작업을 넣다가 좁혀진 `CHECK` 에 막혀 예약금 해제·승인·환불 요청이 실패한다(트랜잭션이 되돌려져 데이터는 남음). 이때는 수동으로 `chk_outbox_jobs_job_type` 에 `PAYPAL_*` 를 다시 허용해야 한다. 배포 중 잠깐 함께 도는 릴리스 1 컨테이너도 같은 이유로 그 사이 예약금 버튼 요청이 실패할 수 있다(직원이 다시 누르면 됨). 나머지(DROP 한 열, 바뀐 메일 코드·키)는 1.4.0 이 읽지 않거나 두 쪽을 모두 읽어 롤백해도 안전하다.
-- 초안 SQL(검증: 로컬 DB 사본에 0030 적용 + 옛 `PAYPAL_VOID` 대기 작업 1건 넣고 2회 실행 → 작업이 `PAYMENT_VOID` 로 바뀌고 `CHECK` 11개 모두 검증 완료, 이후 `PAYPAL_VOID` 삽입은 거부):
-
-```sql
--- Release 2 of the provider-neutral rename (data-model.md 10). Run only after the read-only prod pre-check (values per
--- CHECK column). Every statement can run again. Accepted trade-off: a rollback to the release-1 image needs a manual fix
--- (it writes PAYPAL_* job types, which the narrowed CHECK below refuses), and release-1 containers still serving during
--- the deploy overlap get the same refusal for a deposit action (rolled back, staff retries).
-ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_booking_cutoff_hours";
-ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_modify_cutoff_minutes";
-ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_cancel_cutoff_minutes";
-ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_max_advance_days";
-ALTER TABLE "branches" DROP COLUMN IF EXISTS "booking_cutoff_hours";
-ALTER TABLE "branches" DROP COLUMN IF EXISTS "modify_cutoff_minutes";
-ALTER TABLE "branches" DROP COLUMN IF EXISTS "cancel_cutoff_minutes";
-ALTER TABLE "branches" DROP COLUMN IF EXISTS "max_advance_days";
-ALTER TABLE "admin_users" DROP COLUMN IF EXISTS "activity_feed_seen_at";
--- Fees a 1.3.0 container wrote into paypal_fee after the 0030 backfill (deploy overlap or rollback).
-DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'reservation_payments' AND column_name = 'paypal_fee') THEN
-    UPDATE "reservation_payments" SET "provider_fee" = "paypal_fee" WHERE "provider_fee" IS NULL AND "paypal_fee" IS NOT NULL;
-  END IF;
-END $$;
-ALTER TABLE "reservation_payments" DROP COLUMN IF EXISTS "paypal_fee";
-UPDATE "outbox_jobs" SET "job_type" = 'PAYMENT_' || substr("job_type", 8), "updated_at" = now() WHERE "job_type" IN ('PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND');
--- Staff requests made before 1.4.0 (legacy-deposit-pending:<id>:<ms>); the import mail keeps its bare legacy-deposit-pending:<id>.
-UPDATE "outbox_jobs" SET "request_key" = 'deposit-request:' || substr("request_key", 24) WHERE "request_key" ~ '^legacy-deposit-pending:[0-9a-f-]{36}:[0-9]+$';
-UPDATE "mail_templates" SET "system_code" = 'DEPOSIT_REQUESTED', "updated_at" = now() WHERE "system_code" = 'LEGACY_DEPOSIT_PENDING' AND NOT EXISTS (SELECT 1 FROM "mail_templates" WHERE "system_code" = 'DEPOSIT_REQUESTED');
-UPDATE "email_logs" SET "system_template_code" = 'DEPOSIT_REQUESTED' WHERE "system_template_code" = 'LEGACY_DEPOSIT_PENDING';
-UPDATE "telegram_logs" SET "event_type" = 'PAYMENT_AUTH_EXPIRED' WHERE "event_type" = 'PAYPAL_AUTH_EXPIRED';
--- job_type: only the PAYMENT_* names from now on (after the UPDATE above, so existing rows pass).
-ALTER TABLE "outbox_jobs" DROP CONSTRAINT IF EXISTS "chk_outbox_jobs_job_type";
-ALTER TABLE "outbox_jobs" ADD CONSTRAINT "chk_outbox_jobs_job_type" CHECK ("outbox_jobs"."job_type" IN ('PAYMENT_VOID', 'PAYMENT_CAPTURE', 'PAYMENT_REFUND', 'EMAIL_SEND', 'TELEGRAM_SEND')) NOT VALID;
--- Existing rows against the CHECKs 0030 added NOT VALID (the pre-check found no value outside the lists).
-ALTER TABLE "outbox_jobs" VALIDATE CONSTRAINT "chk_outbox_jobs_job_type";
-ALTER TABLE "outbox_jobs" VALIDATE CONSTRAINT "chk_outbox_jobs_status";
-ALTER TABLE "email_logs" VALIDATE CONSTRAINT "chk_email_logs_status";
-ALTER TABLE "telegram_logs" VALIDATE CONSTRAINT "chk_telegram_logs_target_type";
-ALTER TABLE "telegram_logs" VALIDATE CONSTRAINT "chk_telegram_logs_status";
-ALTER TABLE "webhook_events" VALIDATE CONSTRAINT "chk_webhook_events_provider";
-ALTER TABLE "webhook_events" VALIDATE CONSTRAINT "chk_webhook_events_status";
-ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_provider";
-ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_payment_kind";
-ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_status";
-ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_capture_reason";
-```
+- **받아들인 위험:** 릴리스 2 뒤 `/health` 실패로 릴리스 1 이미지로 롤백되면, 1.4.0 이 `PAYPAL_*` 작업을 넣다가 좁혀진 `CHECK` 에 막혀 예약금 해제·승인·환불 요청이 실패한다(트랜잭션이 되돌려져 데이터는 남음). 이때는 수동으로 `chk_outbox_jobs_job_type` 에 `PAYPAL_*` 를 다시 허용해야 (`ALTER TABLE outbox_jobs DROP CONSTRAINT chk_outbox_jobs_job_type; ALTER TABLE outbox_jobs ADD CONSTRAINT chk_outbox_jobs_job_type CHECK (job_type IN ('PAYMENT_VOID','PAYMENT_CAPTURE','PAYMENT_REFUND','PAYPAL_VOID','PAYPAL_CAPTURE','PAYPAL_REFUND','EMAIL_SEND','TELEGRAM_SEND')) NOT VALID;`) 한다. 배포 중 잠깐 함께 도는 릴리스 1 컨테이너도 같은 이유로 그 사이 예약금 버튼 요청이 실패할 수 있다(직원이 다시 누르면 됨). 나머지(DROP 한 열, 바뀐 메일 코드·키)는 1.4.0 이 읽지 않거나 두 쪽을 모두 읽어 롤백해도 안전하다.
+- SQL: `src/infra/db/migrations/0032_provider_neutral_contract.sql`(초안 그대로, 머리말만 1.4.1 로). 검증: 통합 테스트 `migrations.0032.int.test.ts`(릴리스 1 상태로 되돌린 DB 에서 2회 실행 → 옛 값 변환·열 삭제·`CHECK` 11개 검증·`PAYPAL_VOID` 삽입 거부), 로컬 DB 사본 2회 실행.
