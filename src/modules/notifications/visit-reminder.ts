@@ -1,8 +1,9 @@
-import { and, between, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { VISIT_REMINDER_KST_TIME } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservations } from '../../infra/db/schema/index.js';
-import { depositRetryDeadline } from '../payments/policy.js';
+import { deadlineForDisplay, owedDepositDeadline } from '../payments/policy.js';
+import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
 import { triggerOutboxImmediate } from './outbox.js';
 import { enqueueReservationEventNotifications, loadSystemTemplate, type NotificationRuntimeConfig } from './service.js';
@@ -67,15 +68,14 @@ export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConf
 }
 
 /**
- * Legacy deposit reminder (LEGACY_DEPOSIT_PENDING sent again): a legacy reservation still owing its deposit gets one
- * reminder from VISIT_REMINDER_KST_TIME on the day before its last payment day (D-4; the deadline is D-3 23:59 KST),
- * or on the last day if that run was missed. Skipped when the first payment-link mail went out under 24 hours ago.
+ * Deposit request reminder (LEGACY_DEPOSIT_PENDING sent again): a DEPOSIT_PENDING reservation still owing its deposit gets one
+ * reminder from VISIT_REMINDER_KST_TIME on the day before its last payment day (the KST date of its deadline,
+ * deposit_due_at; imported rows: D-3, so from D-4), or later until the deadline if that run was missed. Skipped while
+ * the first payment-link mail is under 24 hours old. Staff-requested deposits (1-hour deadline) get none.
  * The outbox request key (per visit date) keeps it to one mail even with overlapping runs.
  */
 export async function sendLegacyDepositRemindersJob(db: Db, cfg: NotificationRuntimeConfig, limit = 200): Promise<{ sent: number }> {
   const now = cfg.outbox.clock.now();
-  const today = formatKstDate(now);
-  if (now < kstDateTimeToUtc(today, VISIT_REMINDER_KST_TIME)) return { sent: 0 };
   if (!(await loadSystemTemplate(db, 'LEGACY_DEPOSIT_PENDING'))) return { sent: 0 };
 
   const due = await db
@@ -85,8 +85,11 @@ export async function sendLegacyDepositRemindersJob(db: Db, cfg: NotificationRun
     .where(
       and(
         eq(reservations.status, 'CONFIRMED'),
-        eq(reservations.depositStatus, 'LEGACY_PENDING'),
-        between(reservations.reservedDate, addDaysYmd(today, 3), addDaysYmd(today, 4)),
+        eq(reservations.depositStatus, 'DEPOSIT_PENDING'),
+        // Imported rows only: a staff request has a 1-hour deadline and no reminder (payment-and-deposit-policy.md 3.6).
+        sql`position(${LEGACY_PRIVATE_NOTE_MARKER} in coalesce(${reservations.privateNotes}, '')) > 0`,
+        sql`${reservations.depositDueAt} > ${now.toISOString()}::timestamptz`,
+        sql`${reservations.depositDueAt} <= ${new Date(now.getTime() + 3 * 86_400_000).toISOString()}::timestamptz`,
         isNull(reservations.anonymizedAt),
         ne(reservations.guestEmail, ''),
         sql`NOT EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-reminder:' || ${reservations.id} || ':' || ${reservations.reservedDate})`,
@@ -97,7 +100,8 @@ export async function sendLegacyDepositRemindersJob(db: Db, cfg: NotificationRun
 
   let sent = 0;
   for (const { reservation, branch } of due) {
-    if (depositRetryDeadline(reservation.reservedDate) <= now) continue;
+    const lastDay = formatKstDate(deadlineForDisplay(owedDepositDeadline(reservation)));
+    if (now < kstDateTimeToUtc(addDaysYmd(lastDay, -1), VISIT_REMINDER_KST_TIME)) continue;
     await enqueueReservationEventNotifications(db, cfg, {
       reservation,
       branch,

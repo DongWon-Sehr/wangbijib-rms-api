@@ -1,9 +1,10 @@
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, ne, sql } from 'drizzle-orm';
 import { isVisitDone } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   branchOperatingHours,
   branches,
+  outboxJobs,
   publicHolidays,
   reservationPayments,
   isStaffVisibleStatus,
@@ -13,6 +14,7 @@ import {
 } from '../../infra/db/schema/index.js';
 import {
   ConflictError,
+  DomainError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
@@ -25,6 +27,7 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import {
   enqueueReservationEventNotifications,
+  loadSystemTemplate,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import { triggerOutboxImmediate } from '../notifications/outbox.js';
@@ -51,7 +54,14 @@ import {
   findActiveAuthorizedPayment,
   runDepositOutbox,
 } from '../payments/deposit-actions.js';
-import { calcCancelPenaltyRate, calcDepositUsd } from '../payments/policy.js';
+import {
+  calcCancelPenaltyRate,
+  calcDepositUsd,
+  DEPOSIT_REQUEST_MIN_LEAD_MS,
+  depositRequestDeadline,
+  owedDepositDeadline,
+} from '../payments/policy.js';
+import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { getAdminReservationDetail } from './query-service.js';
 
 type NotifyInput = Omit<
@@ -80,6 +90,53 @@ async function notifyReservation(
 function triggerOutbox(cfg: NotificationRuntimeConfig | undefined): void {
   if (cfg) triggerOutboxImmediate(cfg.outbox);
   cfg?.holdSavedCardsNow?.();
+}
+
+// A DEPOSIT_PENDING reservation (staff-made 9+, or moved by a branch transfer) gets the deposit payment request mail,
+// the same one and request key as an imported legacy deposit (payment-and-deposit-policy.md 3.6): the reminder,
+// auto-cancel and the console's unpaid list key on it. No email (or a moved row already past its deadline): no mail,
+// branch + HQ are told to call the guest.
+async function requestDeposit(
+  db: Pick<Db, 'select' | 'insert'>,
+  cfg: NotificationRuntimeConfig | undefined,
+  reservation: { id: string; guestEmail: string; depositDueAt: Date },
+  now: Date,
+): Promise<void> {
+  if (!cfg) return;
+  const open = now < reservation.depositDueAt;
+  // A template turned off in the console is handled like a missing email, so nothing is cancelled unannounced.
+  const mailable = open && reservation.guestEmail && (await loadSystemTemplate(db, 'LEGACY_DEPOSIT_PENDING'));
+  if (mailable) {
+    await notifyReservation(db, cfg, reservation.id, {
+      emailTemplate: 'LEGACY_DEPOSIT_PENDING',
+      // One mail per request (a party back to 9+ after dropping to 8 is asked again); imported rows keep the bare key.
+      emailRequestKey: `legacy-deposit-pending:${reservation.id}:${reservation.depositDueAt.getTime()}`,
+      sendTelegram: false,
+    });
+    return;
+  }
+  const due = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .format(reservation.depositDueAt)
+    .replace(',', '')
+    .replace('-', '/');
+  await notifyReservation(db, cfg, reservation.id, {
+    telegramTitle: '예약금 미결제',
+    telegramTargets: ['BRANCH', 'HQ'],
+    telegramEventType: 'DEPOSIT_PENDING_STAFF_CONTACT',
+    // Staff-requested rows are auto-cancelled at the deadline even without the mail; an imported row past it is not.
+    extraTelegramLine: open
+      ? `직원 연락 필요: ${reservation.guestEmail ? '결제 안내 메일 템플릿이 꺼져 있어' : '고객 이메일이 없어'} 결제 안내 메일을 보내지 못했습니다. ${due}까지 결제 링크를 전달해 주세요(미결제 시 자동 취소).`
+      : '직원 연락 필요: 결제 기한이 지나 결제 안내 메일을 보내지 않았습니다. 자동 취소되지 않으니 고객에게 연락해 주세요.',
+  });
+}
+
+// 9+ needs the deposit paid within an hour of the request, so it cannot be asked for less than 2 hours before the visit.
+function assertDepositRequestLead(reservedAt: Date, now: Date): void {
+  if (reservedAt.getTime() - now.getTime() < DEPOSIT_REQUEST_MIN_LEAD_MS) {
+    throw new DomainError(422, 'DEPOSIT_REQUEST_TOO_LATE', '방문 2시간 전부터는 9인 이상 예약(예약금 결제 필요)을 추가하거나 9인 이상으로 늘릴 수 없습니다.', {
+      reservedAt: reservedAt.toISOString(),
+    });
+  }
 }
 
 function assertOverbookingReason(allowOverbooking: boolean, reason?: string | null): void {
@@ -218,6 +275,9 @@ export async function createAdminReservation(
   const guestCountryCode = deriveGuestCountryCode(guestPhone);
   const slotTimeSql = `${body.slotTime}:00`;
   const now = clock.now();
+  const deposit = calcDepositUsd(body.pax);
+  if (deposit > 0) assertDepositRequestLead(kstDateTimeToUtc(body.reservedDate, slotTimeSql), now);
+  const depositDueAt = deposit > 0 ? depositRequestDeadline(now) : null;
 
   const createdId = await db.transaction(async (tx) => {
     const [branch] = await tx
@@ -262,8 +322,10 @@ export async function createAdminReservation(
           internalNotes: body.internalNotes ?? null,
           privateNotes: body.privateNotes ?? null,
           status: 'CONFIRMED',
-          depositStatus: 'NA',
-          depositAmount: '0',
+          // 9+ owes the online deposit tiers, paid from the mailed link (payment-and-deposit-policy.md 3.6).
+          depositStatus: deposit > 0 ? 'DEPOSIT_PENDING' : 'NA',
+          depositAmount: deposit.toFixed(2),
+          depositDueAt,
           createdByAdminId: principal.id,
         })
         .onConflictDoNothing({ target: reservations.reservationCode })
@@ -299,6 +361,7 @@ export async function createAdminReservation(
       emailTemplate: 'BOOKING_CONFIRMED',
       telegramTitle: '신규 예약',
     });
+    if (depositDueAt) await requestDeposit(tx, notifications, { id: inserted.id, guestEmail, depositDueAt }, now);
     return inserted.id;
   });
   triggerOutbox(notifications);
@@ -424,6 +487,13 @@ export async function updateAdminReservation(
       });
     }
 
+    // A party grown from 8 or fewer to 9+ by staff now owes the deposit (payment-and-deposit-policy.md 3.6). A visit
+    // already under way or past is only a headcount correction: no deposit.
+    const grows =
+      existing.status === 'CONFIRMED' && existing.depositStatus === 'NA' && calcDepositUsd(existing.pax) === 0 && calcDepositUsd(nextPax) > 0 && nextReservedAt > now;
+    if (grows) assertDepositRequestLead(nextReservedAt, now);
+    const startsDeposit = grows ? depositRequestDeadline(now) : null;
+
     const updatedRows = await tx
       .update(reservations)
       .set({
@@ -437,8 +507,13 @@ export async function updateAdminReservation(
         internalNotes: nextInternalNotes,
         privateNotes: nextPrivateNotes,
         // An owed deposit (refused hold, unpaid legacy deposit) is no longer owed once the party needs none.
-        ...((existing.depositStatus === 'AUTH_FAILED' || existing.depositStatus === 'LEGACY_PENDING') && calcDepositUsd(nextPax) === 0
-          ? { depositStatus: 'NA' as const, depositAmount: '0.00' }
+        ...((existing.depositStatus === 'AUTH_FAILED' || existing.depositStatus === 'DEPOSIT_PENDING') && calcDepositUsd(nextPax) === 0
+          ? { depositStatus: 'NA' as const, depositAmount: '0.00', depositDueAt: null }
+          : {}),
+        // Still owed: show what the guest will pay for the new party (deadline and mail unchanged).
+        ...(existing.depositStatus === 'DEPOSIT_PENDING' && calcDepositUsd(nextPax) > 0 ? { depositAmount: calcDepositUsd(nextPax).toFixed(2) } : {}),
+        ...(startsDeposit
+          ? { depositStatus: 'DEPOSIT_PENDING' as const, depositAmount: calcDepositUsd(nextPax).toFixed(2), depositDueAt: startsDeposit }
           : {}),
         version: existing.version + 1,
         updatedAt: now,
@@ -448,6 +523,13 @@ export async function updateAdminReservation(
 
     if (!updatedRows.length) {
       throw new ConflictError('VERSION_CONFLICT', 'Reservation version conflict.');
+    }
+    // No deposit needed any more: a payment-request mail not sent yet is dropped (DONE + reason, never sent).
+    if (existing.depositStatus === 'DEPOSIT_PENDING' && calcDepositUsd(nextPax) === 0) {
+      await tx
+        .update(outboxJobs)
+        .set({ status: 'DONE', lastError: 'Cancelled: deposit no longer required', updatedAt: now })
+        .where(and(eq(outboxJobs.reservationId, existing.id), eq(outboxJobs.status, 'PENDING'), like(outboxJobs.requestKey, `legacy-deposit-pending:${existing.id}%`)));
     }
 
     const changes: Record<string, { before: unknown; after: unknown }> = {};
@@ -498,6 +580,7 @@ export async function updateAdminReservation(
         previous: existing,
       });
     }
+    if (startsDeposit) await requestDeposit(tx, notifications, { id: existing.id, guestEmail: existing.guestEmail, depositDueAt: startsDeposit }, now);
   });
   triggerOutbox(notifications);
   return getAdminReservationDetail(db, principal, reservationId);
@@ -650,7 +733,7 @@ export async function changeAdminReservationStatus(
     } else if (
       body.depositAction &&
       body.status !== 'CONFIRMED' &&
-      !['NA', 'PENDING', 'AUTHORIZED', 'CARD_SAVED', 'AUTH_FAILED', 'LEGACY_PENDING'].includes(existing.depositStatus)
+      !['NA', 'PENDING', 'AUTHORIZED', 'CARD_SAVED', 'AUTH_FAILED', 'DEPOSIT_PENDING'].includes(existing.depositStatus)
     ) {
       throw new ConflictError('CONFLICT', `Deposit is already ${existing.depositStatus}.`, {
         reason: 'INVALID_DEPOSIT_STATE',
@@ -793,6 +876,10 @@ export async function transferAdminReservation(
 
     // A saved card waiting for its hold (CARD_SAVED) moves with the reservation like a hold does.
     const carriesDeposit = existing.depositStatus === 'AUTHORIZED' || existing.depositStatus === 'CARD_SAVED';
+    // An owed deposit stays owed on the new reservation with the same deadline; it is re-requested there (new manage link).
+    const owesDeposit = existing.depositStatus === 'DEPOSIT_PENDING' || existing.depositStatus === 'AUTH_FAILED';
+    // AUTH_FAILED has no stored deadline: it follows the (new) visit date like before.
+    const owedDueAt = existing.depositStatus === 'DEPOSIT_PENDING' ? owedDepositDeadline(existing) : null;
     const activePayment = carriesDeposit ? await findActiveAuthorizedPayment(tx, existing.id, existing.depositStatus as 'AUTHORIZED' | 'CARD_SAVED') : null;
     assertWithinAuthorizationValidity(activePayment, nextDate);
 
@@ -831,8 +918,9 @@ export async function transferAdminReservation(
           internalNotes: existing.internalNotes,
           privateNotes: existing.privateNotes,
           status: 'CONFIRMED',
-          depositStatus: carriesDeposit ? existing.depositStatus : 'NA',
-          depositAmount: carriesDeposit ? existing.depositAmount : '0',
+          depositStatus: carriesDeposit || owesDeposit ? existing.depositStatus : 'NA',
+          depositAmount: carriesDeposit || owesDeposit ? existing.depositAmount : '0',
+          depositDueAt: owedDueAt,
           createdByAdminId: principal.id,
           policyVersion: existing.policyVersion,
           policyAgreedAt: existing.policyAgreedAt,
@@ -866,6 +954,13 @@ export async function transferAdminReservation(
       throw new ConflictError('VERSION_CONFLICT', 'Reservation version conflict.');
     }
 
+    // A refused hold moves too, so the new reservation keeps its "stopped for our error" flag (no auto-cancel then).
+    if (existing.depositStatus === 'AUTH_FAILED') {
+      await tx
+        .update(reservationPayments)
+        .set({ reservationId: created.id, updatedAt: now })
+        .where(and(eq(reservationPayments.reservationId, existing.id), eq(reservationPayments.status, 'FAILED')));
+    }
     // Move the hold as-is to the new reservation (no PayPal call); pending re-auth orders die (policy 3.5).
     if (activePayment) {
       await tx
@@ -963,6 +1058,16 @@ export async function transferAdminReservation(
       telegramEventType,
       extraTelegramLine: `변경 내역: ${hqChanges.join(', ')}`,
     });
+    if (owedDueAt) await requestDeposit(tx, notifications, { id: created.id, guestEmail: existing.guestEmail, depositDueAt: owedDueAt }, now);
+    // A refused hold the guest still has to pay again: the same notice with the new manage link.
+    if (existing.depositStatus === 'AUTH_FAILED') {
+      const [stopped] = await tx
+        .select({ id: reservationPayments.id })
+        .from(reservationPayments)
+        .where(and(eq(reservationPayments.reservationId, created.id), sql`${reservationPayments.rawPayload}->>'holdRetryStopped' = 'true'`))
+        .limit(1);
+      if (!stopped) await notifyReservation(tx, notifications, created.id, { emailTemplate: 'DEPOSIT_AUTH_FAILED', sendTelegram: false });
+    }
     return { id: created.id };
   });
   triggerOutbox(notifications);

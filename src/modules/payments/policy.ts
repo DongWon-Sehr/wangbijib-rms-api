@@ -1,5 +1,5 @@
 import { DEPOSIT_MIN_PAX } from '../../config/constants.js';
-import { addDaysYmd, kstDateTimeToUtc } from '../slots/policy.js';
+import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
 
 // Real-card test override (PAYMENT_TEST_EMAILS / PAYMENT_TEST_DEPOSIT_USD, payment-and-deposit-policy.md 2.1.1).
 export interface PaymentTestDeposit {
@@ -53,6 +53,25 @@ export function savedCardHoldAt(reservedDateKst: string): Date {
 // reservation is cancelled, since no penalty could be charged from then on (payment-and-deposit-policy.md 3.6).
 export function depositRetryDeadline(reservedDateKst: string): Date {
   return kstDateTimeToUtc(addDaysYmd(reservedDateKst, -2), '00:00:00');
+}
+
+// A staff-requested deposit (DEPOSIT_PENDING: console create of 9+, or a party grown to 9+) is paid within 1 hour of
+// the request or the reservation is auto-cancelled; no reminder (payment-and-deposit-policy.md 3.6, owner 2026.12.18).
+export const DEPOSIT_REQUEST_TTL_MS = 3_600_000;
+// Such a request is refused when the visit starts in less than this.
+export const DEPOSIT_REQUEST_MIN_LEAD_MS = 2 * 3_600_000;
+export function depositRequestDeadline(requestedAt: Date): Date {
+  return new Date(requestedAt.getTime() + DEPOSIT_REQUEST_TTL_MS);
+}
+
+// When an owed deposit must be paid: the stored deadline (DEPOSIT_PENDING), else free cancellation's end (AUTH_FAILED).
+export function owedDepositDeadline(r: { depositStatus: string; depositDueAt: Date | null; reservedDate: string }): Date {
+  return (r.depositStatus === 'DEPOSIT_PENDING' && r.depositDueAt) || depositRetryDeadline(r.reservedDate);
+}
+
+// A deadline at 00:00 KST is shown as 11:59 PM the day before, like the deposit mails always did.
+export function deadlineForDisplay(deadline: Date): Date {
+  return formatKstDate(deadline) !== formatKstDate(new Date(deadline.getTime() - 1)) ? new Date(deadline.getTime() - 60_000) : deadline;
 }
 
 export function savesCardFirst(provider: 'paypal' | 'stripe', reservedDateKst: string, now: Date): boolean {

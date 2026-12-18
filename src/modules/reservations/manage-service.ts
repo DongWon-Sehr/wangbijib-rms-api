@@ -29,9 +29,10 @@ import {
   calcCancelPenaltyRate,
   calcDepositUsd,
   calcReauthorizationAmountUsd,
+  DEPOSIT_REQUEST_MIN_LEAD_MS,
   diffCalendarDays,
   type PaymentTestDeposit,
-  depositRetryDeadline, savedCardHoldAt,
+  owedDepositDeadline, savedCardHoldAt,
   savesCardFirst,
 } from '../payments/policy.js';
 import {
@@ -82,12 +83,12 @@ const activeAuthorization = (payments: LoadedReservation['payments']) =>
 const savedCardPayment = (payments: LoadedReservation['payments']) =>
   activeAuthorization(payments) ? null : (payments.find((p) => p.status === 'CARD_SAVED') ?? null);
 
-// Deposit owed but not held: a refused saved-card hold, or a legacy deposit never paid. Paid from the manage page
-// before depositRetryDeadline, else auto-cancelled (payment-and-deposit-policy.md 3.6).
-const awaitsDeposit = (depositStatus: string) => depositStatus === 'AUTH_FAILED' || depositStatus === 'LEGACY_PENDING';
-// A legacy deposit can be paid online only until the deadline; after it (or with no mail sent) staff call the guest.
-const canPayOwedDeposit = (r: { depositStatus: string; reservedDate: string }, now: Date) =>
-  r.depositStatus === 'AUTH_FAILED' || (r.depositStatus === 'LEGACY_PENDING' && now < depositRetryDeadline(r.reservedDate));
+// Deposit owed but not held: a refused saved-card hold, or a requested deposit (DEPOSIT_PENDING) never paid. Paid from the manage page
+// before its deadline (owedDepositDeadline), else auto-cancelled (payment-and-deposit-policy.md 3.6).
+const awaitsDeposit = (depositStatus: string) => depositStatus === 'AUTH_FAILED' || depositStatus === 'DEPOSIT_PENDING';
+// A requested deposit can be paid online only until the deadline; after it (or with no mail sent) staff call the guest.
+const canPayOwedDeposit = (r: { depositStatus: string; depositDueAt: Date | null; reservedDate: string }, now: Date) =>
+  r.depositStatus === 'AUTH_FAILED' || (r.depositStatus === 'DEPOSIT_PENDING' && now < owedDepositDeadline(r));
 
 const reservationSummary = (r: { reservationCode: string; guestName: string; pax: number }) =>
   `${r.reservationCode} / ${r.guestName} (${r.pax})`;
@@ -134,7 +135,7 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
     depositHoldAt: savedCard ? savedCardHoldAt(r.reservedDate).toISOString() : null,
     depositRetryDeadline:
-      isConfirmed && canPayOwedDeposit(r, now) ? depositRetryDeadline(r.reservedDate).toISOString() : null,
+      isConfirmed && canPayOwedDeposit(r, now) ? owedDepositDeadline(r).toISOString() : null,
     depositHoldAmountUsd: savedCard ? Number(savedCard.authorizedAmount) : null,
     payments: payments.map((p) => ({
       id: p.id,
@@ -258,6 +259,15 @@ export async function patchManageReservation(
     const savedCard = savedCardPayment(loaded.payments);
     const currentAuthorizedUsd = active ? Number(active.authorizedAmount) : savedCard ? Number(savedCard.authorizedAmount) : 0;
     const nextDepositUsd = calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd, r.guestEmail, deps.paymentTestDeposit);
+    // A change that makes the deposit bigger (8 -> 9+, or a tier up like 19 -> 20) needs a payment, so it is refused
+    // from 2 hours before the visit, as in the console (payment-and-deposit-policy.md 3.6, owner 2026.12.18).
+    const heldOrOwedUsd = active || savedCard ? currentAuthorizedUsd : Number(r.depositAmount);
+    if (
+      calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > heldOrOwedUsd &&
+      kstDateTimeToUtc(nextDate, nextSlotSec).getTime() - now.getTime() < DEPOSIT_REQUEST_MIN_LEAD_MS
+    ) {
+      throw new DomainError(422, 'DEPOSIT_REQUEST_TOO_LATE', 'Changes that need an additional deposit must be made at least 2 hours before the visit. Please contact the restaurant.');
+    }
     if (dateChanged && active && diffCalendarDays(r.reservedDate, formatKstDate(now)) <= 2) {
       throw new ConflictError(
         'MODIFY_RESTRICTED_PENALTY_WINDOW',

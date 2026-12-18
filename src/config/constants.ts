@@ -21,3 +21,7 @@ export function calcDepositUsd(pax: number): number {
 
 // Day-before visit reminder (VISIT_REMINDER) goes out from this KST time on the day before the visit.
 export const VISIT_REMINDER_KST_TIME = '10:00';
+
+// First line of private_notes on every reservation imported from the old site (migrate-legacy-lib.ts); tells an
+// imported DEPOSIT_PENDING from a staff-requested one (payment-and-deposit-policy.md 3.6).
+export const LEGACY_PRIVATE_NOTE_MARKER = '[이관] 레거시 예약';

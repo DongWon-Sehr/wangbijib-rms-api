@@ -1,6 +1,7 @@
 import { PAYMENT_TTL_MINUTES, VISIT_REMINDER_KST_TIME } from '../../config/constants.js';
 import { maskPhone } from '../auth/pii-masking.js';
 import { getKstDayOfWeek } from '../slots/policy.js';
+import { deadlineForDisplay } from '../payments/policy.js';
 
 export const SYSTEM_EMAIL_TEMPLATE_CODES = [
   'BOOKING_CONFIRMED',
@@ -36,6 +37,8 @@ export interface TemplateContext {
   depositStatus?: string;
   /** When the saved card will be held (shown only while depositStatus is CARD_SAVED). */
   depositHoldAt?: Date;
+  /** When an owed deposit (DEPOSIT_PENDING) must be paid: [[deposit_notice]] of LEGACY_DEPOSIT_PENDING. */
+  depositDueAt?: Date;
   cancelReason?: string | null;
   penaltyRate?: number;
   penaltyAmountUsd?: number;
@@ -400,8 +403,8 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
     variables: BASE_VARS,
   },
   LEGACY_DEPOSIT_PENDING: {
-    name: '레거시 예약금 결제 요청',
-    description: '이전 홈페이지에서 받은 9인 이상 예약 중 예약금을 아직 결제하지 않은 예약(레거시 대기)을 가져올 때 1회, 결제 기한(방문 3일 전 23:59) 전날 10:00 KST부터 리마인더로 1회 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 결제 기한 일시로 채워집니다.',
+    name: '예약금 결제 요청',
+    description: '예약금을 아직 결제하지 않은 9인 이상 예약(결제 대기)에 발송합니다 — 직원이 콘솔에서 9인 이상으로 만들거나 8인 이하에서 9인 이상으로 수정했을 때, 결제 대기 예약을 지점 이동했을 때, 이전 홈페이지 예약을 가져올 때 1회 발송합니다. 직원 요청의 결제 기한은 요청 후 1시간(리마인더 없음), 이관 예약은 방문 3일 전 23:59이며 이관 예약만 기한 전날 10:00 KST부터 리마인더로 1회 더 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 그 예약의 결제 기한 일시(KST)로 채워집니다.',
     variables: [...BASE_VARS, 'deposit_notice'],
   },
 };
@@ -419,14 +422,11 @@ function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { c
     };
   }
   if (code === 'LEGACY_DEPOSIT_PENDING') {
-    // depositHoldAt is D-3 12:00 KST: its date is the last day to pay (deadline D-2 00:00 KST, policy 3.6).
-    const day = ctx.depositHoldAt
-      ? new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', year: 'numeric' }).format(ctx.depositHoldAt)
+    // The reservation's own deadline (payment-and-deposit-policy.md 3.6); 00:00 KST reads as 11:59 PM the day before.
+    const when = ctx.depositDueAt
+      ? new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(deadlineForDisplay(ctx.depositDueAt))
       : null;
-    return {
-      ctx,
-      depositNotice: `<strong>Payment deadline:</strong> ${day ? `${day}, 11:59 PM (Korea time)` : '11:59 PM Korea time'}, 3 days before your visit.`,
-    };
+    return { ctx, depositNotice: `<strong>Payment deadline:</strong> ${when ? `${when} (Korea time)` : 'see the link below'}.` };
   }
   if (code === 'DEPOSIT_CAPTURED') {
     // Context has no capture reason (cancel vs no-show), so the fee name stays neutral.
@@ -463,6 +463,7 @@ export type TelegramTitle =
   | '취소 복구'
   | '예약금 가승인'
   | '예약금 가승인 실패'
+  | '예약금 미결제'
   | '예약금 100% 환불'
   | '방문완료 / 예약금 100% 환불'
   | `노쇼 / 가승인 ${50 | 100}% 매입`
@@ -510,6 +511,7 @@ const TITLE_EMOJI: Record<string, string> = {
   '지점 이동': '🔵',
   '방문완료': '✅',
   '예약금 가승인 실패': '⚠️',
+  '예약금 미결제': '⚠️',
   '예약금 매입 거절': '⚠️',
 };
 
@@ -547,7 +549,7 @@ export const DEPOSIT_STATUS_KO: Record<string, string> = {
   CAPTURE_DECLINED: '매입 거절',
   CARD_SAVED: '카드 등록 (방문 3일 전 가승인 예정)',
   AUTH_FAILED: '가승인 실패',
-  LEGACY_PENDING: '레거시 대기',
+  DEPOSIT_PENDING: '결제 대기',
 };
 
 // "가승인 $100.00" / "부분 매입 ($100.00 중 $50.00)" / "매입 $100.00" / "환불" / "매입 거절".
