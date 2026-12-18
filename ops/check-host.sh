@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: ops/check-host.sh   (prod·dev VM, run every 5 min by wangbijib-check-host.timer — infrastructure.md 5.3)
-# [시스템] Telegram alert when: disk usage of / >= DISK_ALERT_PERCENT (80), memory used >= MEM_ALERT_PERCENT (90),
+# [서버] Telegram alert when: disk usage of / >= DISK_ALERT_PERCENT (80), memory used >= MEM_ALERT_PERCENT (90),
 # a compose container's RestartCount increased, or a container became unhealthy.
 # Disk/memory/unhealthy alert once on entering the state (again only after it cleared); state in $APP_DIR/.state/.
 set -Eeuo pipefail
@@ -13,7 +13,7 @@ STATE_DIR="$APP_DIR/.state"
 STATE="$STATE_DIR/check-host.state"
 mkdir -p "$STATE_DIR"
 touch "$STATE"
-trap 'send_alert "호스트 점검 스크립트 오류 (종료 코드 $?)"' ERR
+trap 'send_alert "[서버] 호스트 점검 - 스크립트 오류 (종료 코드 $?)"' ERR
 
 cd "$APP_DIR"
 now=()      # current state lines: "alarm <key>" / "restarts <container-id> <count>"
@@ -52,4 +52,4 @@ for line in ${now[@]+"${now[@]}"}; do
 done
 
 printf '%s\n' ${now[@]+"${now[@]}"} > "$STATE"
-if (( ${#msgs[@]} > 0 )); then send_alert "$(printf '호스트 경고\n%s' "$(printf -- '- %s\n' "${msgs[@]}")")"; fi
+if (( ${#msgs[@]} > 0 )); then send_alert "$(printf '[서버] 호스트 - 경고\n%s' "$(printf -- '- %s\n' "${msgs[@]}")")"; fi

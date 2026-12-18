@@ -261,6 +261,29 @@ export async function enqueueReservationEventNotifications(
   }
 }
 
+// The card company refused the capture (payment policy 4.6.0): branch + 통합 예약알림 message, no guest mail.
+// Call inside the transaction that marks CAPTURE_DECLINED; the caller triggers the outbox after commit.
+export async function enqueueCaptureDeclinedNotifications(
+  db: Pick<Db, 'select' | 'insert'>,
+  cfg: NotificationRuntimeConfig,
+  reservationId: string,
+  amountUsd: number,
+): Promise<void> {
+  const [row] = await db
+    .select({ reservation: reservations, branch: branches })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+  if (!row) return;
+  await enqueueReservationEventNotifications(db, cfg, {
+    ...row,
+    telegramTitle: '예약금 매입 거절',
+    telegramEventType: 'CAPTURE_DECLINED',
+    extraTelegramLine: `카드사가 매입을 거절해 $${amountUsd.toFixed(2)} USD 를 청구하지 못했습니다. 재청구할 수 없습니다.`,
+  });
+}
+
 export async function getNotificationCounts(db: Db, principal: AdminPrincipal, clock: ClockPort) {
   const items = await collectNotificationItems(db, principal, clock, {});
   const counts = { bouncedEmails: 0, failedTelegram: 0, unpaidDeposits: 0, pendingApprovalUsers: 0 };
@@ -990,12 +1013,12 @@ async function applyBrevoEvent(
           occurredAt: now.toISOString(),
         });
 
-        // Order-guard: only send [업무] bounce alert if bounced email still matches current guestEmail
+        // Order-guard: only send the [예약] bounce alert if bounced email still matches current guestEmail
         if (isBounce && matchedLog.recipientEmail.toLowerCase() === res.guestEmail.toLowerCase()) {
           await sendSystemAlertTelegram(
             outboxDeps,
             'EMAIL_BOUNCED',
-            `[업무] 이메일 반송 발생\n예약번호: ${res.reservationCode}\n예약자: ${res.guestName}\n이메일: ${res.guestEmail}\n사유: ${reason}`,
+            `[예약] 고객 메일 - 반송\n예약번호: ${res.reservationCode}\n예약자: ${res.guestName}\n이메일: ${res.guestEmail}\n사유: ${reason}`,
             undefined,
             res.id,
           );

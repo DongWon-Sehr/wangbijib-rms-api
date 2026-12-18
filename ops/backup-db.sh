@@ -11,7 +11,7 @@ set -Eeuo pipefail
 PG_SERVICE="${PG_SERVICE:-postgres-prod}"
 STEP="config"
 WORK=""
-trap 'send_alert "일일 백업 실패 (단계: ${STEP}, 종료 코드 $?)"' ERR
+trap 'send_alert "[서버] DB 백업 - 실패 (단계: ${STEP}, 종료 코드 $?)"' ERR
 trap '[[ -z "$WORK" ]] || rm -rf "$WORK"' EXIT
 
 cd "$APP_DIR"

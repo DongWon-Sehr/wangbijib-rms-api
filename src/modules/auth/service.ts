@@ -23,7 +23,7 @@ export interface AuthServiceDeps {
   oauth: OAuthPort;
   appSecret: string;
   bootstrapAdminEmail?: string;
-  /** HQ/ALERT channel for the `[업무]` pending-signup alert (backend-architecture.md 6.2). */
+  /** HQ/ALERT channel for the `[어드민]` pending-signup alert (backend-architecture.md 6.2). */
   telegram?: TelegramNotifierPort;
   /** Console origin for the alert's approval-page link (https only). */
   consoleOrigin?: string;
@@ -183,7 +183,7 @@ export async function completeOAuthLogin(
     await sendSystemAlertTelegram(
       { db: deps.db, telegram: deps.telegram, clock: deps.clock },
       'USER_SIGNUP_PENDING',
-      `[업무] 관리자 가입 승인 대기\n이름: ${escapeHtml(user.name)}\n이메일: ${escapeHtml(user.email ?? '(미확인)')}\n가입 경로: ${escapeHtml(profile.provider)}\n${consoleUserApprovalLine(deps.consoleOrigin)}`,
+      `[어드민] 가입 신청 - 승인대기\n이름: ${escapeHtml(user.name)}\n이메일: ${escapeHtml(user.email ?? '(미확인)')}\n가입 경로: ${escapeHtml(profile.provider)}\n${consoleUserApprovalLine(deps.consoleOrigin)}`,
       'HTML',
     );
   }

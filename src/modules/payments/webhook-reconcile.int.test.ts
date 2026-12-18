@@ -50,7 +50,10 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
       .values({ slug: 'central', nameI18n: { en: 'Central', ko: '왕비집 중앙점' }, address: 'Seoul' })
       .returning();
     branchId = b!.id;
-    await db.insert(telegramChannels).values([{ code: 'ALERT', chatId: '-100alert' }]);
+    await db.insert(telegramChannels).values([
+      { code: 'HQ', chatId: '-100hq' },
+      { code: 'ALERT', chatId: '-100alert' },
+    ]);
 
     clock = new FixedClockAdapter(new Date('2026-12-05T01:00:00Z'));
     paypal = new FakePaymentAdapter();
@@ -197,7 +200,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     expect(await audit('PAYMENT_RECONCILE', payment.id)).toHaveLength(1);
   });
 
-  it('CAPTURE.DENIED marks CAPTURE_DECLINED with [업무] alert', async () => {
+  it('CAPTURE.DENIED marks CAPTURE_DECLINED with a branch/HQ message, not an ALERT', async () => {
     const { reservation, payment } = await seed();
     const r = await webhook('PAYMENT.CAPTURE.DENIED', {
       id: 'CAP-WH-DENIED',
@@ -207,8 +210,13 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     expect((await pay(payment.id)).status).toBe('CAPTURE_DECLINED');
     expect((await res(reservation.id)).depositStatus).toBe('CAPTURE_DECLINED');
     expect(await audit('PAYMENT_CAPTURE_DECLINED', payment.id)).toHaveLength(1);
+    const tg = (await db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, reservation.id)))
+      .filter((j) => j.jobType === 'TELEGRAM_SEND')
+      .map((j) => j.payloadJson as { targetType: string; eventType: string; text: string });
+    expect(tg).toMatchObject([{ targetType: 'HQ', eventType: 'CAPTURE_DECLINED' }]);
+    expect(tg[0]!.text.split('\n')[0]).toContain('예약금 매입 거절');
     const alerts = await db.select().from(telegramLogs).where(eq(telegramLogs.eventType, 'CAPTURE_DECLINED'));
-    expect(alerts.length).toBeGreaterThanOrEqual(1);
+    expect(alerts.filter((a) => a.targetType === 'ALERT')).toHaveLength(0);
   });
 
   it('CAPTURE.REFUNDED syncs partial then full refund from total_refunded_amount', async () => {

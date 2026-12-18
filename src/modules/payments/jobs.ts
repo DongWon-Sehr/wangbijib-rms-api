@@ -9,7 +9,6 @@ import { writeActivityLog } from '../audit/activity-log.js';
 import {
   processOutboxBatch,
   providerErrorText,
-  sendSystemAlertTelegram,
   triggerOutboxImmediate,
   type OutboxDeps,
 } from '../notifications/outbox.js';
@@ -218,7 +217,7 @@ export async function holdSavedCardsJob(
         // Still failing when free cancellation ends (D-2 00:00 KST): stop retrying and hand it to staff. The guest is
         // not mailed or cancelled for our error; the AUTH_FAILED reservation is kept out of the auto-cancel below.
         if (now.getTime() >= depositRetryDeadline(r.reservedDate).getTime()) {
-          if (await stopSavedCardHold(db, notifications, r, p.id, amountUsd, err, now)) failed += 1;
+          if (await stopSavedCardHold(db, notifications, r, row.branch, p.id, amountUsd, err, now)) failed += 1;
           continue;
         }
         outage ??= err;
@@ -405,6 +404,7 @@ async function stopSavedCardHold(
   db: Db,
   notifications: NotificationRuntimeConfig,
   r: typeof reservations.$inferSelect,
+  branch: typeof branches.$inferSelect,
   paymentId: string,
   amountUsd: number,
   err: unknown,
@@ -418,7 +418,11 @@ async function stopSavedCardHold(
       .where(and(eq(reservationPayments.id, paymentId), eq(reservationPayments.status, 'CARD_SAVED')))
       .returning({ id: reservationPayments.id });
     if (!pay) return false;
-    await tx.update(reservations).set({ depositStatus: 'AUTH_FAILED', updatedAt: now }).where(eq(reservations.id, r.id));
+    const [res] = await tx
+      .update(reservations)
+      .set({ depositStatus: 'AUTH_FAILED', updatedAt: now })
+      .where(eq(reservations.id, r.id))
+      .returning();
     await writeActivityLog(tx, {
       actorType: 'SYSTEM',
       action: 'PAYMENT_AUTHORIZE_FAILED',
@@ -427,16 +431,20 @@ async function stopSavedCardHold(
       targetSummary: `${r.reservationCode} / $${amountUsd.toFixed(2)} USD`,
       details: 'Hold on the saved card kept failing with a provider error until free cancellation ended; retries stopped, staff to contact the guest',
     });
+    // Same branch + 통합 예약알림 message as a refused hold, without the guest mail: staff call the guest.
+    if (res) {
+      await enqueueReservationEventNotifications(tx, notifications, {
+        reservation: res,
+        branch,
+        telegramTitle: '예약금 가승인 실패',
+        telegramTargets: ['BRANCH', 'HQ'],
+        telegramEventType: 'SAVED_CARD_HOLD_STOPPED',
+        extraTelegramLine: '결제사 오류로 가승인을 하지 못했습니다. 자동 취소되지 않으니 고객에게 연락해 주세요.',
+      });
+    }
     return true;
   });
   if (!stopped) return false;
-  await sendSystemAlertTelegram(
-    notifications.outbox,
-    'SAVED_CARD_HOLD_STOPPED',
-    `[업무] 저장 카드 예약금 가승인 재시도 중단\n예약번호: ${r.reservationCode}\n금액: $${amountUsd.toFixed(2)} USD\n사유: ${reason.slice(0, 300)}\n무료 취소 기한까지 결제사 오류로 가승인하지 못했습니다. 예약은 예약금 없이 유지되며 자동 취소되지 않습니다. 고객에게 연락해 주세요.`,
-    undefined,
-    r.id,
-  );
   notifications.outbox.eventBus.emit({ type: 'PAYMENT_CHANGED', branchId: r.branchId, reservationId: r.id, occurredAt: now.toISOString() });
   return true;
 }

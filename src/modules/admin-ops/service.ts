@@ -37,8 +37,10 @@ import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
 import { generateSlotTimes } from '../branches/policy.js';
 import { suggestEmailCorrection } from '../notifications/email-typo.js';
+import { sendSystemAlertTelegram, type OutboxDeps } from '../notifications/outbox.js';
 import {
   brandLogoUrl,
+  escapeHtml,
   formatDateEn,
   renderSystemEmail,
   renderVariables,
@@ -1153,6 +1155,33 @@ export async function changeAdminUser(
 
   eventBus.emit({ type: 'USER_APPROVAL_CHANGED', occurredAt: now.toISOString() });
   return getAdminUserView(db, userId);
+}
+
+// 시스템알림 for an approve/reject decision, same format as USER_SIGNUP_PENDING (notification-and-template-policy.md).
+export async function alertAdminUserDecision(
+  db: Db,
+  outbox: OutboxDeps | undefined,
+  user: Awaited<ReturnType<typeof getAdminUserView>>,
+  actor: AdminPrincipal,
+): Promise<void> {
+  if (!outbox) return;
+  const approved = user.approvalStatus === 'APPROVED';
+  const branchNames = user.role === 'ADMIN' || !user.branchIds.length
+    ? []
+    : (await db.select({ name: branches.nameI18n }).from(branches).where(inArray(branches.id, user.branchIds))).map((b) => b.name.ko);
+  const lines = [
+    approved ? '[어드민] 가입 신청 - 승인' : '[어드민] 가입 신청 - 거절',
+    `이름: ${user.name}`,
+    `이메일: ${user.email ?? '(미확인)'}`,
+    ...(approved ? [`역할: ${user.role}`, `지점: ${user.role === 'ADMIN' ? '전체' : branchNames.join(', ') || '-'}`] : [`사유: ${user.rejectedReason ?? '-'}`]),
+    `처리자: ${actor.name}${actor.email ? ` (${actor.email})` : ''}`,
+  ];
+  await sendSystemAlertTelegram(
+    outbox,
+    approved ? 'USER_APPROVED' : 'USER_REJECTED',
+    lines.map(escapeHtml).join('\n'),
+    'HTML',
+  );
 }
 
 // 8.4 Activity Logs

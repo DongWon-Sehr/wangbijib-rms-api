@@ -20,6 +20,7 @@ import {
   reservationPayments,
   reservations,
   publicHolidays,
+  telegramChannels,
   slotOverrides,
   userBranchPermissions,
   type AdminRole,
@@ -40,6 +41,7 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
   let adminCookie: string;
   let adminId: string;
   let seq = 0;
+  const telegram = new FakeTelegramAdapter();
 
   const mutate = (cookie: string) => ({ cookie, origin: CONSOLE_ORIGIN });
 
@@ -113,6 +115,7 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
     database = createDb(uri);
     db = database.db;
     await runMigrations(db);
+    await db.insert(telegramChannels).values({ code: 'ALERT', chatId: '-100alert' });
 
     const env = loadEnv({
       ...fixtureEnvSource,
@@ -132,7 +135,7 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
         botProtection: new BypassBotProtectionAdapter(),
         oauth: new FakeOAuthAdapter(),
         email: new FakeEmailAdapter(),
-        telegram: new FakeTelegramAdapter(),
+        telegram,
         payment: new FakePaymentAdapter(),
       },
       logger: false,
@@ -285,6 +288,12 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       expect(rejected.json().data).toMatchObject({ approvalStatus: 'REJECTED', rejectedReason: '사내 인사 정보에 없음' });
       expect(rejected.json().data.rejectedAt).toBeTruthy();
       expect((await lastLog(pending.id)).action).toBe('USER_REJECT');
+      // 시스템알림 (ALERT): rejection with reason and actor.
+      const rejectAlert = telegram.sent.at(-1)!;
+      expect(rejectAlert).toMatchObject({ chatId: '-100alert', parseMode: 'HTML' });
+      expect(rejectAlert.text).toContain('[어드민] 가입 신청 - 거절');
+      expect(rejectAlert.text).toContain('사유: 사내 인사 정보에 없음');
+      expect(rejectAlert.text).toContain('처리자: ');
 
       const again = await app.inject({
         method: 'POST',
@@ -340,6 +349,11 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       const log = await lastLog(pending.id);
       expect(log.action).toBe('USER_APPROVE');
       expect(log.changesJson).toMatchObject({ approvalStatus: { before: 'PENDING', after: 'APPROVED' } });
+      const approveAlert = telegram.sent.at(-1)!;
+      expect(approveAlert.chatId).toBe('-100alert');
+      expect(approveAlert.text).toContain('[어드민] 가입 신청 - 승인');
+      expect(approveAlert.text).toContain('역할: MANAGER');
+      expect(approveAlert.text).toContain('지점: 왕비집 hongdae점');
 
       const approveApproved = await app.inject({
         method: 'POST',

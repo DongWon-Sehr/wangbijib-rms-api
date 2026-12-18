@@ -3970,7 +3970,8 @@
                                 "enum": [
                                   "BRANCH",
                                   "HQ",
-                                  "ALERT"
+                                  "ALERT",
+                                  "DEV"
                                 ]
                               },
                               "eventType": {
@@ -4795,7 +4796,8 @@
                                 "enum": [
                                   "BRANCH",
                                   "HQ",
-                                  "ALERT"
+                                  "ALERT",
+                                  "DEV"
                                 ]
                               },
                               "eventType": {
@@ -5425,7 +5427,8 @@
                                 "enum": [
                                   "BRANCH",
                                   "HQ",
-                                  "ALERT"
+                                  "ALERT",
+                                  "DEV"
                                 ]
                               },
                               "eventType": {
@@ -6158,7 +6161,8 @@
                                 "enum": [
                                   "BRANCH",
                                   "HQ",
-                                  "ALERT"
+                                  "ALERT",
+                                  "DEV"
                                 ]
                               },
                               "eventType": {
@@ -6763,7 +6767,8 @@
                                 "enum": [
                                   "BRANCH",
                                   "HQ",
-                                  "ALERT"
+                                  "ALERT",
+                                  "DEV"
                                 ]
                               },
                               "eventType": {

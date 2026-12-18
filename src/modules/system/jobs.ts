@@ -84,7 +84,7 @@ export async function purgeRejectedUsersJob(
     await sendSystemAlertTelegram(
       { db, telegram, clock },
       PENDING_REMINDER_EVENT,
-      `[업무] 관리자 가입 승인 대기 7일 경과 (${toRemind.length}명)\n${lines.join('\n')}\n30일 경과 시 자동 거절됩니다.\n${consoleUserApprovalLine(consoleOrigin)}`,
+      `[어드민] 가입 신청 - 7일째 승인대기 (${toRemind.length}명)\n${lines.join('\n')}\n30일 경과 시 자동 거절됩니다.\n${consoleUserApprovalLine(consoleOrigin)}`,
       'HTML',
     );
   }
