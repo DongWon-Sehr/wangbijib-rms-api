@@ -72,5 +72,5 @@ export const RATE_LIMITS = {
   adminAuthIp: { scope: 'admin:auth:ip', limit: 20, windowMs: 15 * 60_000 },
   oauthStartIp: { scope: 'admin:oauth-start:ip', limit: 30, windowMs: 5 * 60_000 },
   adminSession: { scope: 'admin:session', limit: 300, windowMs: 60_000 },
-  paypalAuthorizeIp: { scope: 'pub:paypal:authorize:ip', limit: 15, windowMs: 10 * 60_000 },
+  paymentAuthorizeIp: { scope: 'pub:payment:authorize:ip', limit: 15, windowMs: 10 * 60_000 },
 } as const satisfies Record<string, RateLimitRule>;
