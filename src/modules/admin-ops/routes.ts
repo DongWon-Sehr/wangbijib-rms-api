@@ -16,6 +16,7 @@ import { getBookingPolicy, updateBookingPolicy } from './booking-policy.js';
 // Editor HTML (inline styles, pasted mail markup) runs long; 100k chars stays far below the body limit.
 const TEMPLATE_BODY_MAX = 100_000;
 import {
+  alertAdminUserDecision,
   changeAdminUser,
   createAdminBranch,
   createAdminUser,
@@ -818,6 +819,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         opts.clock,
         opts.eventBus,
       );
+      await alertAdminUserDecision(opts.db!, opts.notifications?.outbox, data, principal);
       return { data };
     },
   );
@@ -842,6 +844,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         opts.clock,
         opts.eventBus,
       );
+      await alertAdminUserDecision(opts.db!, opts.notifications?.outbox, data, principal);
       return { data };
     },
   );

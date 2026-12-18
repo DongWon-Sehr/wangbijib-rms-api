@@ -2,10 +2,10 @@ import Fastify from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const send = vi.fn(async () => {});
-vi.mock('../notifications/outbox.js', () => ({ sendSystemAlertTelegram: send }));
+vi.mock('../notifications/outbox.js', () => ({ sendDevAlertTelegram: send }));
 const { registerLifecycleAlerts } = await import('./lifecycle-alert.js');
 
-describe('API server start/stop [시스템] alert', () => {
+describe('API server start/stop [서버] alert', () => {
   beforeEach(() => send.mockClear());
 
   it.each(['dev', 'prod'])('%s: sends a start alert when ready and a stop alert on close, with env and version', async (appEnv) => {
@@ -13,9 +13,9 @@ describe('API server start/stop [시스템] alert', () => {
     const deps = {} as Parameters<typeof registerLifecycleAlerts>[1];
     registerLifecycleAlerts(app, deps, appEnv, '1.2.3');
     await app.ready();
-    expect(send).toHaveBeenCalledWith(deps, 'SERVER_STARTED', `[시스템] API 서버 시작\n환경: ${appEnv}\n버전: 1.2.3`);
+    expect(send).toHaveBeenCalledWith(deps, 'SERVER_STARTED', `[서버] API - 시작\n환경: ${appEnv}\n버전: 1.2.3`);
     await app.close();
-    expect(send).toHaveBeenLastCalledWith(deps, 'SERVER_STOPPED', `[시스템] API 서버 종료\n환경: ${appEnv}\n버전: 1.2.3`);
+    expect(send).toHaveBeenLastCalledWith(deps, 'SERVER_STOPPED', `[서버] API - 종료\n환경: ${appEnv}\n버전: 1.2.3`);
     expect(send).toHaveBeenCalledTimes(2);
   });
 

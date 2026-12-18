@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.64
-**최근작성일:** 2026.12.18 10:34:51
+**버전:** Draft 0.65
+**최근작성일:** 2026.12.18 11:31:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -251,13 +251,13 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 |---|---|---|
 | **10분 결제 TTL 만료 정리** | 매 1분 | ① 신규 예약: `reservations`의 `status = 'PENDING_PAYMENT' AND pending_expires_at <= NOW()` → `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`<br>② 증원 재가승인(교체) 주문: `reservation_payments`의 `payment_kind = 'INCREMENTAL' AND status = 'CREATED' AND pending_expires_at <= NOW()` → `status = 'EXPIRED'` (기존 확정 예약·기존 가승인 유지) |
 | **만료 세션·멱등성 키 정리 (`cleanup-expired-sessions`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | 만료/철회 후 30일 경과한 `admin_sessions` 및 만료된 `idempotency_keys` 삭제 |
-| **가입 대기 정리·거절 계정 삭제 (`purge-rejected-users`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `PENDING` 7일 경과 계정 알림 채널 `[업무]` 리마인더 1회(`USER_PENDING_REMINDER`), 30일 경과 `PENDING` 자동 `REJECTED`(`SYSTEM`, `USER_REJECT`), `rejected_at` 90일 경과 `REJECTED` 계정은 `activity_logs` 수행자 이메일·이름 및 해당 계정이 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹 후 `admin_users` 물리 삭제(`PII_ANONYMIZE`) |
+| **가입 대기 정리·거절 계정 삭제 (`purge-rejected-users`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `PENDING` 7일 경과 계정 시스템알림 `[어드민] 가입 신청 - 7일째 승인대기` 1회(`USER_PENDING_REMINDER`), 30일 경과 `PENDING` 자동 `REJECTED`(`SYSTEM`, `USER_REJECT`), `rejected_at` 90일 경과 `REJECTED` 계정은 `activity_logs` 수행자 이메일·이름 및 해당 계정이 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹 후 `admin_users` 물리 삭제(`PII_ANONYMIZE`) |
 | **1년 경과 PII 마스킹 (`anonymize-old-pii`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `reserved_date < today_kst - 1년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 |
 | **미결제 만료 예약 정리 (`purge-abandoned-holds`)** | 기동 직후 1회 + 1시간 간격 | `status = 'EXPIRED'`이고 30일(`ABANDONED_HOLD_RETENTION_DAYS`)이 지난 예약 중 가승인 이력이 없고 지점 이동 연결이 없는 건을 500건 단위로 삭제(`outbox_jobs`·`email_logs`·`reservation_payments` 포함), 삭제가 있으면 `activity_logs`(`RESERVATION_PURGE`) 1건 기록 |
 | **방문일 +2일 예약금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 2일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYPAL_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
-| **외부 호출 대기열 처리 (`process-outbox`)** | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`의 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송을 실행하고 실패 건은 지수 백오프 재시도(최대 8회), 한도 초과 시 `DEAD` + 알림 채널 `[시스템]` 경보. 재시작으로 중단된 PayPal 작업은 재호출 전 상태 조회로 DB를 수렴 |
+| **외부 호출 대기열 처리 (`process-outbox`)** | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`의 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송을 실행하고 실패 건은 지수 백오프 재시도(최대 8회), 한도 초과 시 `DEAD` + DEV 채널 `[배치] 알림 발송 작업 - 최종 실패`. 재시작으로 중단된 PayPal 작업은 재호출 전 상태 조회로 DB를 수렴 |
 | **방문 전날 리마인더 (`send-visit-reminders`)** | 매 1시간 | 방문 전날 `10:00 KST` 이후 다음 날 방문하는 `CONFIRMED` 예약(비익명화·이메일 보유)에 `VISIT_REMINDER` 메일 1통을 outbox로 적재. `reservations.reminder_sent_date` 선점으로 중복 방지, 방문일 변경 시 재발송. 방문 전날에 잡거나 방문일을 내일로 바꾼 예약은 제외 |
-| **공휴일 동기화 (`sync-public-holidays`)** | 매년 12월 1일 `05:00 KST`(다음 해) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)를 `DATA_GO_KR_SERVICE_KEY`로 조회해 `public_holidays`의 `API` 행 UPSERT(`MANUAL` 행 유지), 원본에서 사라진 `API` 행은 `is_active = false`. 실패 시 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도 |
+| **공휴일 동기화 (`sync-public-holidays`)** | 매년 12월 1일 `05:00 KST`(다음 해) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)를 `DATA_GO_KR_SERVICE_KEY`로 조회해 `public_holidays`의 `API` 행 UPSERT(`MANUAL` 행 유지), 원본에서 사라진 `API` 행은 `is_active = false`. 실패 시 DEV 채널 `[배치] 자동 작업 - 실패` 후 다음 실행에서 재시도 |
 
 ### 4.6 환경변수 관리 및 `dev` 오발송 차단 가드레일
 
@@ -282,11 +282,11 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 | `TRUST_PROXY` | 서버 `.env` | `true` 설정 (Caddy 리버스 프록시 뒤 실제 클라이언트 IP 판별, 로컬은 `false`) |
 | `LOG_LEVEL` | `.env` (서버·로컬) | Pino 로그 레벨 (`prod`: `info`, `dev`/`local`: `debug`) |
 | `COMPOSE_FILE` / `API_PROD_TAG` / `API_DEV_TAG` | 서버 `.env` | VM별 Compose 파일 지정(`compose.prod.yml` / `compose.dev.yml`), 배포 이미지 태그 고정 및 즉시 롤백용 (`<sha>`, `dev-<sha>`) |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID_TEST` | `.env` (서버·로컬) | 텔레그램 봇 토큰(`prod` 필수 시크릿)·비운영 테스트 채널(`DevGuardTelegramAdapter` 리다이렉트 대상, DB에 의존하지 않음). **본사 예약(`HQ`)·알림(`ALERT`)·지점별 Chat ID는 환경변수로 두지 않으며** DB(`telegram_channels`·`branches.telegram_chat_id`)에만 저장한다(초기값은 아래 시드 파일, 이후 `ADMIN` 전용 콘솔 설정 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID_TEST` | `.env` (서버·로컬) | 텔레그램 봇 토큰(`prod` 필수 시크릿)·DEV 채널(비운영은 `DevGuardTelegramAdapter` 리다이렉트 대상, 운영은 기술 알림 `[PROD] [서버] …` 등 발송 대상(v1.2.0), DB에 의존하지 않음 — 운영·dev 서버 모두 설정됨, 사용자 확인 2026.12.18). **본사 예약(`HQ`)·알림(`ALERT`)·지점별 Chat ID는 환경변수로 두지 않으며** DB(`telegram_channels`·`branches.telegram_chat_id`)에만 저장한다(초기값은 아래 시드 파일, 이후 `ADMIN` 전용 콘솔 설정 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
 | `EMAIL_DRY_RUN` | `.env` (`dev` 서버·로컬) | 비운영 환경 Brevo 오발송 차단 Dry-Run 제어 (`true` 기본, 허용 목록 없음) |
 | `DATA_GO_KR_SERVICE_KEY` | `.env` (서버·로컬) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 서비스키 — `sync-public-holidays` 배치·콘솔 "지금 동기화" 공휴일 조회용 (읽기 전용 공공 API라 `dev`에서도 실제 키 사용 가능). 포털 마이페이지의 **Decoding 키** 를 넣는다(HTTP 클라이언트가 쿼리 파라미터를 인코딩하므로 Encoding 키는 이중 인코딩으로 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`). 승인 직후 약 1시간은 같은 오류가 날 수 있다 |
 | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `prod` 서버 `.env` | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명. 호스트 스크립트(`ops/backup-db.sh`)만 읽고 앱 코드는 읽지 않는다. `dev` VM은 백업하지 않으므로 비운다 (5.3절) |
-| `TELEGRAM_CHAT_ID_ALERT` | 서버 `.env` | 백업 실패·디스크·컨테이너 재시작 경보를 보낼 본사 알림 채널 Chat ID의 **호스트 스크립트용 사본** (앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
+| `TELEGRAM_CHAT_ID_ALERT` | 서버 `.env` | 시스템알림(DB `ALERT`) Chat ID의 **호스트 스크립트용 사본** — 호스트 스크립트 경보는 `TELEGRAM_CHAT_ID_TEST`(DEV 채널)가 있으면 그쪽으로 가고 이 값은 그것이 비었을 때의 폴백이다(v1.2.0, 앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
 | `BACKUP_AGE_PUBLIC_KEY` | `prod` 서버 `.env` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
 | `LEGACY_CSV_DIR` | 1회성 이관 CLI (`.env` 항목 아님) | 레거시 시트별 CSV 디렉터리. CLI 기본값 `seed/legacy`, `prod` `migration` 서비스는 compose `environment`에서 `/app/seed/legacy`로 고정하므로 `.env`·`.env.example`에 두지 않는다 (Google Sheets API 직접 연동 대신 CSV 내보내기 방식 — 서비스 계정 키 불필요) |
 
@@ -333,7 +333,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
   3. 로컬 임시 디렉터리 즉시 삭제 (`trap … EXIT`)
 - **DR 설정 백업 대상:** DB 덤프 외에 VM 재구축 시 즉시 복구할 수 있도록 **`<배포 경로>/.env`, `Caddyfile`, `COMPOSE_FILE`(`compose.prod.yml`)** 을 `tar`로 묶어 동일하게 `age` 암호화해 R2 `dr-config/wangbijib-config-<UTC 시각>.tar.age`로 보관한다. 30일 Lifecycle Rule이 모든 객체를 지우므로 변경 시점만 올리면 30일 뒤 사본이 사라진다 — 그래서 DB 백업과 함께 **매일** 올린다(크기가 작아 비용 영향 없음).
 - **보관 정책:** Cloudflare R2 Lifecycle Rule로 최근 **30일** 보관 후 자동 삭제.
-- **백업 실패 텔레그램 즉시 알림:** 백업 스크립트(`ops/backup-db.sh`, `set -euo pipefail` + `trap` 에러 핸들러)에서 `pg_dump`, 암호화, R2 업로드 중 어느 단계라도 실패하면 **텔레그램 봇 API로 본사 알림 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`, 4.6절)에 `[시스템]` 태그와 실패 원인·시각을 즉시 발송** 한다.
+- **백업 실패 텔레그램 즉시 알림:** 백업 스크립트(`ops/backup-db.sh`, `set -euo pipefail` + `trap` 에러 핸들러)에서 `pg_dump`, 암호화, R2 업로드 중 어느 단계라도 실패하면 **텔레그램 봇 API로 DEV 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_TEST`, 비어 있으면 `TELEGRAM_CHAT_ID_ALERT`, 4.6절)에 `[PROD] [서버] DB 백업 - 실패 (단계: …, 종료 코드 N)` 제목과 실패 원인·시각을 즉시 발송** 한다.
 - **복구 검증:** 분기 1회(최초 오픈 전 1회 필수) 임시 PostgreSQL 컨테이너에 R2 암호화 덤프를 복호화·복원(`pg_restore`)해 무결성과 RTO를 검증한다. age 비밀키가 있는 운영자 맥에서 `ops/restore-db.sh`로 수행한다(5.3절). 덤프 내려받기 예: `docker run --rm -v "$PWD:/data" -e RCLONE_CONFIG_R2_TYPE=s3 -e RCLONE_CONFIG_R2_PROVIDER=Cloudflare -e RCLONE_CONFIG_R2_ENDPOINT=… -e RCLONE_CONFIG_R2_ACCESS_KEY_ID=… -e RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=… rclone/rclone:1 copy r2:<버킷>/db/<파일> /data` → `ops/restore-db.sh --identity <비밀키 파일> <파일>`이 테이블별 행 수와 소요 시간(RTO)을 출력한다.
 
 ### 5.3 호스트 스크립트 (`ops/`, Git 커밋)
@@ -343,15 +343,15 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 | 경로 | 역할 |
 |---|---|
 | `ops/setup-host.sh` | 새 Ubuntu 24.04 VM 초기 설정(재실행 안전): 호스트명(`wangbijib-rms-<env>-api`, `preserve_hostname`), 스왑 2GB(`swappiness=10`), `apt upgrade`·`Asia/Seoul`, Docker 공식 저장소 설치, Tailscale 설치·로그인(`TS_AUTHKEY` 지정 시 비대화식), 방화벽 80·443 허용(OCI 이미지는 `/etc/iptables/rules.v4` 수정, 그 외는 `ufw`), `<배포 경로>/.env`의 `COMPOSE_FILE`. `--close-public-ssh`는 Tailscale 연결이 확인될 때만 공인 22번을 닫는다. 사용: `sudo ./setup-host.sh --env prod\|dev [--close-public-ssh]` — Tailscale 키 만료 비활성화·클라우드 방화벽·DNS·`.env`의 나머지 값은 수동 |
-| `ops/backup-db.sh` | `pg_dump`(`postgres-prod`, `--format=custom`) → `age` 공개키 암호화 → R2 `db/` 업로드, `.env`·`Caddyfile`·compose 파일 → `age` → R2 `dr-config/` 업로드 → 임시 디렉터리 삭제 (5.2절). 어느 단계든 실패하면 알림 채널에 `[시스템] 일일 백업 실패 (단계: config\|pg_dump\|dr-config\|upload, 종료 코드 N)` 경보. 환경변수 `BACKUP_LOCAL_DIR`를 주면 R2 대신 해당 디렉터리로 복사(테스트·수동 점검), `PG_SERVICE`로 대상 서비스 변경 가능 |
+| `ops/backup-db.sh` | `pg_dump`(`postgres-prod`, `--format=custom`) → `age` 공개키 암호화 → R2 `db/` 업로드, `.env`·`Caddyfile`·compose 파일 → `age` → R2 `dr-config/` 업로드 → 임시 디렉터리 삭제 (5.2절). 어느 단계든 실패하면 DEV 채널에 `[서버] DB 백업 - 실패 (단계: config\|pg_dump\|dr-config\|upload, 종료 코드 N)` 알림. 환경변수 `BACKUP_LOCAL_DIR`를 주면 R2 대신 해당 디렉터리로 복사(테스트·수동 점검), `PG_SERVICE`로 대상 서비스 변경 가능 |
 | `ops/restore-db.sh` | 복구 검증 전용(운영자 맥, age 비밀키 필요): `--identity <비밀키> [--keep] <*.dump.age>` → 임시 `postgres:16-alpine` 컨테이너에 복호화·`pg_restore` → 테이블별 정확한 행 수·소요 시간 출력 → 컨테이너 삭제(`--keep`이면 유지). macOS 기본 bash 3.2 호환 |
-| `ops/check-host.sh` | 루트(`/`) 디스크 사용률 **80% 이상**, 메모리 사용률 **90% 이상** (`MemAvailable` 기준), compose 컨테이너 비정상 재시작(`RestartCount` 증가), `unhealthy` 컨테이너 감지 시 알림 채널에 `[시스템] 호스트 경고` 텔레그램 경보. 디스크·메모리·unhealthy는 상태에 **진입할 때 1회만** 보내고(해소 후 재진입 시 다시 발송) 재시작은 횟수가 늘 때마다 보낸다. 상태 파일은 `<배포 경로>/.state/check-host.state`, 기준값은 환경변수 `DISK_ALERT_PERCENT`·`MEM_ALERT_PERCENT`로 변경 가능 |
+| `ops/check-host.sh` | 루트(`/`) 디스크 사용률 **80% 이상**, 메모리 사용률 **90% 이상** (`MemAvailable` 기준), compose 컨테이너 비정상 재시작(`RestartCount` 증가), `unhealthy` 컨테이너 감지 시 DEV 채널에 `[서버] 호스트 - 경고` 텔레그램 알림(스크립트 자체 오류는 `[서버] 호스트 점검 - 스크립트 오류 (종료 코드 N)`). 디스크·메모리·unhealthy는 상태에 **진입할 때 1회만** 보내고(해소 후 재진입 시 다시 발송) 재시작은 횟수가 늘 때마다 보낸다. 상태 파일은 `<배포 경로>/.state/check-host.state`, 기준값은 환경변수 `DISK_ALERT_PERCENT`·`MEM_ALERT_PERCENT`로 변경 가능 |
 | `ops/restart-api.sh` | `.env` 수정 반영용 API 재시작: `<배포 경로>/ops/restart-api.sh [--edit]` — `--edit`이면 `$EDITOR`(기본 `vi`)로 `.env`를 연 뒤, 실행 중인 이미지 태그 그대로 `api-<env>` 컨테이너를 `up -d --no-deps --force-recreate --wait`로 다시 만든다(`docker compose restart`는 `env_file`을 다시 읽지 않고, 서버 `.env`의 `API_<ENV>_TAG`는 배포된 태그보다 오래될 수 있음). Postgres·Caddy는 건드리지 않는다 |
-| `ops/lib.sh` | 공통 함수: `.env`에서 필요한 키만 읽기(파일을 `source`하지 않음), 텔레그램 `[시스템]` 경보 발송(`TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID_ALERT` 미설정 시 표준 오류에만 기록) |
+| `ops/lib.sh` | 공통 함수: `.env`에서 필요한 키만 읽기(파일을 `source`하지 않음), 텔레그램 알림 발송(제목은 호출자가 넘기는 `[서버] …`, 같은 `.env` 의 `APP_ENV` 가 `prod` 면 `[PROD] `, `dev` 면 `[DEV] ` 접두어; 대상: `TELEGRAM_CHAT_ID_TEST`(DEV 채널), 비어 있으면 `TELEGRAM_CHAT_ID_ALERT` — `TELEGRAM_BOT_TOKEN` 이 없거나 두 Chat ID 가 모두 비면 표준 오류에만 기록) |
 | `ops/install-systemd.sh` | `sudo <배포 경로>/ops/install-systemd.sh --env prod\|dev`: 유닛을 `/etc/systemd/system/`에 복사(`User=`는 sudo 사용자로 치환) → `daemon-reload` → 타이머 `enable --now`. `prod`는 백업 + 호스트 점검(없으면 `age` 설치), `dev`는 호스트 점검만. 재실행 안전 |
 | `ops/systemd/wangbijib-backup.{service,timer}`, `ops/systemd/wangbijib-check-host.{service,timer}` | 백업 매일 `04:00 Asia/Seoul`(`Persistent=true`, `prod` VM만 활성화), 호스트 점검 부팅 2분 후부터 **5분** 간격(`prod`·`dev` VM 모두). `Type=oneshot`, `User=ubuntu`(앱 사용자, docker 그룹) |
 
-- **시크릿 분리:** 스크립트에는 시크릿이 없으며 앱과 같은 VM 환경 파일(`<배포 경로>/.env`, `chmod 600`, Git 미추적)에서 `R2_*` 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ALERT`를 읽는다(템플릿은 `.env.example` 하나). `dev` VM은 백업을 하지 않으므로 `R2_*`·`BACKUP_AGE_PUBLIC_KEY`를 비운다.
+- **시크릿 분리:** 스크립트에는 시크릿이 없으며 앱과 같은 VM 환경 파일(`<배포 경로>/.env`, `chmod 600`, Git 미추적)에서 `R2_*` 자격증명·버킷명, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_TEST`·`TELEGRAM_CHAT_ID_ALERT`를 읽는다(템플릿은 `.env.example` 하나). `dev` VM은 백업을 하지 않으므로 `R2_*`·`BACKUP_AGE_PUBLIC_KEY`를 비운다.
 - **배포:** CI 배포 잡은 `ops/`를 VM의 `<배포 경로>/ops/`로 **복사만** 한다(유닛 설치·시작 없음, 배포 계정은 sudo를 쓰지 않음). 타이머는 운영자가 최초 1회 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 설치하며, 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행한다. 스크립트 본문 변경은 유닛이 `<배포 경로>/ops/*.sh`를 직접 실행하므로 다음 실행부터 자동 반영된다. `<배포 경로>/.env`는 배포 대상이 아니다.
 - **공개 저장소 보안 규칙:** 저장소가 Public이므로 스크립트는 `set -euo pipefail`을 사용하고 `set -x`를 금지하며, 시크릿을 `echo`·로그·텔레그램 본문에 출력하지 않는다. 버킷명·키 등 환경 고유 값은 VM의 `<배포 경로>/.env`에만 둔다.
 
@@ -400,7 +400,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - **테스트 실행 시점 (2026.12.18 변경, 3개 Repository 공통):** 테스트(CI, `ci.yml` 의 `test` 잡)는 `dev` 로 향하는 PR 에서만 돈다. `dev` 머지 후에는 다시 돌리지 않고 바로 배포하며(`deploy.yml` 에 테스트 잡 없음), 릴리스 PR(`dev` → `main`)과 `main` 배포에서도 돌리지 않는다. 머지 결과물이 PR 에서 검사한 코드와 같도록 `dev` 룰셋이 **필수 상태 체크(`test`) + 최신 브랜치 필수(strict)** 를 건다 — PR 브랜치가 `dev` 최신을 포함해야만 머지할 수 있어, 여러 PR 이 겹쳐도 테스트 안 된 조합이 `dev` 에 들어가지 않는다. `main` 에는 `dev` 에서 통과한 코드만 들어가므로 `main` 에 직접 올린 변경은 검사 없이 운영에 배포된다 — `main` 에는 `dev` 를 거친 것만 합친다. booking·console 레포도 같은 방식이다(PR 에서만 테스트, `changes` 잡, `dev` 배포 시 재실행 없음, `dev` 룰셋 필수 체크 + 최신 브랜치 필수).
 - **문서만 바뀐 변경은 건너뜀 (2026.12.18):** `ci.yml` 은 필수 체크가 대기 상태로 묶이지 않도록 모든 `dev` 대상 PR 에서 실행되고, 앞단 `changes` 잡이 PR 의 바뀐 파일(`git diff base...head`)이 전부 마크다운(`*.md`)·`docs/` 이면 `test` 잡을 skip 한다(skip 은 필수 체크 통과로 간주). `deploy.yml`(`dev`/`main` push)은 `paths-ignore: ['**/*.md', 'docs/**']` 라 문서 전용 머지는 배포(이미지 빌드·롤아웃·텔레그램 알림)를 하지 않는다. `.dockerignore` 가 `docs`·`*.md` 를 이미지에서 빼므로 런타임 변화가 없고, 코드가 `docs/` 를 읽지 않는다(`openapi.json` 은 루트라 대상 아님). 코드가 하나라도 섞이면 평소대로 전부 돈다.
 - **구현 파일:** `.github/workflows/ci.yml`(PR 검증), `.github/workflows/deploy.yml`(배포·롤백), `Dockerfile`, `compose.dev.yml` / `compose.prod.yml`(VM `<배포 경로>/`로 복사), `deploy/caddy/Caddyfile.{dev,prod}`(VM `<배포 경로>/Caddyfile`로 복사). 서버 DB 접속 주소는 compose가 `DB_*` 값으로 조립하므로(`postgres-<env>` 호스트) 서버 `.env`의 `DB_PASSWORD`는 URL에 그대로 쓸 수 있는 문자(영숫자·hex)로 만든다. GitHub Environments `dev`/`prod`에 Secrets `TS_OAUTH_CLIENT_ID`·`TS_OAUTH_SECRET`·`DEPLOY_SSH_KEY`·`TELEGRAM_BOT_TOKEN`·`TELEGRAM_DEPLOY_CHAT_ID`, Variables `DEPLOY_HOST`·`PUBLIC_HOST`를 둔다.
-- **배포 결과 텔레그램 알림:** `deploy.yml`의 `notify` 작업이 배포 결과(성공 / 배포 실패·롤백)를 `[Github]` 출처 태그로 발송한다(테스트 채널 공통 형식, [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절). 메시지(HTML)는 4줄이다: ① `[Github] ✅ API dev 배포 성공` ② PR 제목 뒤에 `(#번호)` — 괄호는 링크에서 빼고 `#번호`에만 PR 링크 ③ `실행자: <계정> · <짧은 SHA>` ④ `실행 로그 보기`(Actions 실행 링크). PR 번호·제목은 GitHub API(`commits/<sha>/pulls`) 한 번으로 찾고, PR이 없으면(수동 실행·직접 push) 커밋 제목을 대신 쓰며 그 제목이 `(#번호)`로 끝날 때만 링크를 붙인다. 제목은 잘라내지 않고, 끝의 `(#번호)`는 링크와 겹치지 않게 떼어 내며, HTML 이스케이프한다. 제목·커밋 메시지는 환경 변수로만 넘기고 셸 코드에 끼워 넣지 않는다. booking·console 레포의 `deploy.yml`도 같은 형식이다(대상명 `Booking`·`Console`). 수신 채널은 환경별 시크릿 `TELEGRAM_DEPLOY_CHAT_ID`로 정하며, 현재는 `dev`·`prod` 모두 테스트 채널(`TELEGRAM_CHAT_ID_TEST`)이다(추후 개발자 전용 개발 알림 채널로 교체 예정, 매장·본사 채널로는 보내지 않음). 시크릿이 없으면 발송을 건너뛴다.
+- **배포 결과 텔레그램 알림:** `deploy.yml`의 `notify` 작업이 배포 결과(성공 / 배포 실패·롤백)를 `[배포]` 분류 제목으로 발송한다(DEV 채널 제목 규칙, [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.3절). 메시지(HTML)는 4줄이다: ① `[DEV] ✅ [배포] API - 성공` (운영 `[PROD]`, 실패는 `❌ [배포] API - 실패 (롤백 확인 필요)`) ② PR 제목 뒤에 `(#번호)` — 괄호는 링크에서 빼고 `#번호`에만 PR 링크 ③ `실행자: <계정> · <짧은 SHA>` ④ `실행 로그 보기`(Actions 실행 링크). PR 번호·제목은 GitHub API(`commits/<sha>/pulls`) 한 번으로 찾고, PR이 없으면(수동 실행·직접 push) 커밋 제목을 대신 쓰며 그 제목이 `(#번호)`로 끝날 때만 링크를 붙인다. 제목은 잘라내지 않고, 끝의 `(#번호)`는 링크와 겹치지 않게 떼어 내며, HTML 이스케이프한다. 제목·커밋 메시지는 환경 변수로만 넘기고 셸 코드에 끼워 넣지 않는다. booking·console 레포의 `deploy.yml`도 같은 형식이다(대상명 `Booking`·`Console`). 수신 채널은 환경별 시크릿 `TELEGRAM_DEPLOY_CHAT_ID`로 정하며, 현재는 `dev`·`prod` 모두 테스트 채널(`TELEGRAM_CHAT_ID_TEST`)이다(추후 개발자 전용 개발 알림 채널로 교체 예정, 매장·본사 채널로는 보내지 않음). 시크릿이 없으면 발송을 건너뛴다.
 - **호스트 스크립트 동기화 (`api` 레포 배포 잡 공통):** 배포 잡은 `ops/`를 VM `<배포 경로>/ops/`로 복사만 하고, systemd 유닛 설치·갱신은 운영자가 `ops/install-systemd.sh`로 수동 실행한다(5.3절). 서버 전용 `<배포 경로>/.env`는 덮어쓰지 않는다.
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.
@@ -416,7 +416,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 
 - **헬스체크 엔드포인트:** `GET https://api.wangbijib-restaurant.com/health` (API 프로세스 + PostgreSQL 연결 확인)
 - **외부 업타임 체크:** UptimeRobot 등 무료 모니터링으로 5분 간격 `/health` 점검 및 장애 시 이메일 + UptimeRobot 앱 푸시 알림(텔레그램 연동은 유료라 연결 안 함, 사용자 결정 2026.12.18)
-- **서버 자원 및 백업 점검:** 호스트 스크립트(`ops/check-host.sh`·`ops/backup-db.sh`, 5.3절)로 디스크 사용률(80% 이상 경고), 컨테이너 비정상 재시작, 일일 R2 암호화 백업 실패 시 알림 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`)에 `[시스템]` 태그로 즉시 알림 발송
+- **서버 자원 및 백업 점검:** 호스트 스크립트(`ops/check-host.sh`·`ops/backup-db.sh`, 5.3절)로 디스크 사용률(80% 이상 경고), 컨테이너 비정상 재시작, 일일 R2 암호화 백업 실패 시 DEV 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_TEST`, 비어 있으면 `TELEGRAM_CHAT_ID_ALERT`)에 `[서버]` 제목으로 즉시 알림 발송
 - **구조화 로그 점검:** Pino JSON 로그(PII 레닥션 적용)를 `docker compose logs`로 조회하며 `requestId` 기준으로 요청·결제·Webhook·배치 흐름을 추적한다.
 
 ---
@@ -438,6 +438,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - [x] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화
 - [x] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`) — PayPal Live Webhook 등록 완료(운영은 Stripe 사용, PayPal 꺼 둠)
 - [x] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
+- [x] 운영·dev 서버 `.env` 에 `TELEGRAM_CHAT_ID_TEST`(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18 (v1.2.0 부터 운영 서버의 기술 경보·호스트 스크립트 경보가 이 채널로 감)
 - [x] `prod` VM `<배포 경로>/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 `ops/systemd` 타이머 설치·활성화 확인 — prod 완료(2026.12.07부터 매일 R2 업로드). dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`)
 - [x] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
 - [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)

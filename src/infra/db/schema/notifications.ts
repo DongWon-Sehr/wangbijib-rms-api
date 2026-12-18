@@ -15,7 +15,7 @@ import { reservations } from './reservations.js';
 export const EMAIL_LOG_STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'] as const;
 export type EmailLogStatus = (typeof EMAIL_LOG_STATUSES)[number];
 
-export const TELEGRAM_TARGET_TYPES = ['BRANCH', 'HQ', 'ALERT'] as const;
+export const TELEGRAM_TARGET_TYPES = ['BRANCH', 'HQ', 'ALERT', 'DEV'] as const;
 export type TelegramTargetType = (typeof TELEGRAM_TARGET_TYPES)[number];
 
 export const TELEGRAM_LOG_STATUSES = ['SENT', 'FAILED', 'SKIPPED'] as const;

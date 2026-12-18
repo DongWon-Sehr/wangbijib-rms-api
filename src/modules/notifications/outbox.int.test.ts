@@ -11,7 +11,7 @@ vi.setConfig({ testTimeout: 60_000 });
 const MIN = 60_000;
 
 // Outbox retry semantics: notification-and-template-policy.md 3.1 (line "모든 외부 알림은 ... outbox_jobs"),
-// data-model.md 3.5 `outbox_jobs` (backoff 1m → 2m → 4m … max 1h, max 8 attempts, 4xx → DEAD, DEAD → [시스템] alert).
+// data-model.md 3.5 `outbox_jobs` (backoff 1m → 2m → 4m … max 1h, max 8 attempts, 4xx → DEAD, DEAD → [배치] alert).
 describe('outbox_jobs processing (data-model.md 3.5)', () => {
   let h: Harness;
   let deps: OutboxDeps;
@@ -61,7 +61,7 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
     expect(logs).toMatchObject([{ status: 'SENT', recipientEmail: 'guest@example.com' }]);
   });
 
-  it('transient failures back off 1m, 2m, 4m, 8m, 16m, 32m, 60m and go DEAD after 8 attempts with a [시스템] alert', async () => {
+  it('transient failures back off 1m, 2m, 4m, 8m, 16m, 32m, 60m and go DEAD after 8 attempts with a [배치] alert', async () => {
     await h.db.insert(telegramChannels).values({ code: 'ALERT', chatId: '-100ALERT' });
     const id = await enqueueEmail();
     const expectedBackoffMin = [1, 2, 4, 8, 16, 32, 60];
@@ -89,10 +89,10 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
     h.clock.set(new Date(h.clock.now().getTime() + 24 * 60 * MIN));
     expect(await processOutboxBatch(deps)).toBe(0);
 
-    // notification-and-template-policy.md 1.1: outbox DEAD → ALERT channel with [시스템] tag.
+    // notification-and-template-policy.md 1.2: outbox DEAD → 시스템알림 fallback (no devChatId) with the [배치] title.
     expect(h.telegram.sent).toHaveLength(1);
     expect(h.telegram.sent[0]!.chatId).toBe('-100ALERT');
-    expect(h.telegram.sent[0]!.text.startsWith('[시스템]')).toBe(true);
+    expect(h.telegram.sent[0]!.text.startsWith('[배치] 알림 발송 작업 - 최종 실패')).toBe(true);
     expect(h.telegram.sent[0]!.text).toContain(id);
     const tl = await h.db.select().from(telegramLogs);
     expect(tl).toMatchObject([{ targetType: 'ALERT', eventType: 'OUTBOX_JOB_DEAD', status: 'SENT', reservationId: null }]);
@@ -112,12 +112,12 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
     expect(row.status).toBe('DEAD');
     expect(row.attempts).toBe(1);
     expect(h.telegram.sent).toMatchObject([{ chatId: '-100HQ' }]);
-    expect(h.telegram.sent[0]!.text.startsWith('[시스템]')).toBe(true);
+    expect(h.telegram.sent[0]!.text.startsWith('[배치] 알림 발송 작업 - 최종 실패')).toBe(true);
     const [tl] = await h.db.select().from(telegramLogs);
     expect(tl).toMatchObject({ targetType: 'ALERT', chatId: '-100HQ', eventType: 'OUTBOX_JOB_DEAD' });
   });
 
-  it('a DEAD TELEGRAM_SEND also raises a [시스템] alert; a failing alert is logged once and never re-enqueued', async () => {
+  it('a DEAD TELEGRAM_SEND also raises a [배치] alert; a failing alert is logged once and never re-enqueued', async () => {
     await h.db.insert(telegramChannels).values({ code: 'ALERT', chatId: '-100ALERT' });
     const id = await enqueueOutboxJob(h.db, {
       jobType: 'TELEGRAM_SEND',
@@ -146,6 +146,24 @@ describe('outbox_jobs processing (data-model.md 3.5)', () => {
     const alertLogs = (await h.db.select().from(telegramLogs)).filter((l) => l.targetType === 'ALERT');
     expect(alertLogs.map((l) => l.status)).toEqual(['SENT', 'FAILED']);
     h.telegram.failForChatId = null;
+  });
+
+  // notification-and-template-policy.md 1.1: technical alerts go to the DEV chat (TELEGRAM_CHAT_ID_TEST); prod adds [PROD].
+  it.each([
+    ['dev', ''],
+    ['prod', '[PROD] '],
+  ])('%s: with devChatId the DEAD alert goes to the DEV chat, not ALERT', async (appEnv, prefix) => {
+    await h.db.insert(telegramChannels).values({ code: 'ALERT', chatId: '-100ALERT' });
+    const id = await enqueueEmail();
+    h.email.failNext = new ExternalProviderError('Brevo error 401', 401, true);
+    await processOutboxBatch({ ...deps, devChatId: '-100DEV', appEnv });
+    expect((await job(id)).status).toBe('DEAD');
+    expect(h.telegram.sent).toHaveLength(1);
+    expect(h.telegram.sent[0]).toMatchObject({ chatId: '-100DEV', targetLabel: 'DEV' });
+    expect(h.telegram.sent[0]!.text.startsWith(`${prefix}[배치] 알림 발송 작업 - 최종 실패`)).toBe(true);
+    expect(await h.db.select().from(telegramLogs)).toMatchObject([
+      { targetType: 'DEV', chatId: '-100DEV', eventType: 'OUTBOX_JOB_DEAD', status: 'SENT' },
+    ]);
   });
 
   it('DEAD without any HQ/ALERT channel configured is silent and never throws', async () => {

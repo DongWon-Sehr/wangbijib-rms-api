@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.107
-**최근작성일:** 2026.12.18 10:24:07
+**버전:** Draft 0.108
+**최근작성일:** 2026.12.18 11:31:24
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -90,7 +90,7 @@
 - [x] 테스트 골격: Vitest (단위·`app.inject()`)
 - [x] Testcontainers PostgreSQL 통합 테스트 — 시드 멱등성·제약 조건·health (7.2절)
 - [x] 인프라 커버리지 테스트 (공용 하네스 `src/test-support/harness.ts`, 빌드 제외) *(2026.12.05)*
-  - `outbox.int.test.ts`: 백오프 1·2·4·8·16·32·60분, 8회 초과 `DEAD`, 4xx 즉시 `DEAD`, `DEAD` 시 `[시스템]` 경보(`ALERT` → `HQ` 폴백), 점유(`locked_until` 120초) 만료 재처리, `SKIP LOCKED` 동시 처리, `request_key` 중복 방지
+  - `outbox.int.test.ts`: 백오프 1·2·4·8·16·32·60분, 8회 초과 `DEAD`, 4xx 즉시 `DEAD`, `DEAD` 시 `[배치] 알림 발송 작업 - 최종 실패`(`devChatId` 없으면 `ALERT` → `HQ` 폴백, 있으면 DEV·`[PROD]`), 점유(`locked_until` 120초) 만료 재처리, `SKIP LOCKED` 동시 처리, `request_key` 중복 방지
   - `idempotency.int.test.ts`: 재전송 응답 재반환, `IDEMPOTENCY_MISMATCH`(처리 중 포함), `IDEMPOTENCY_IN_PROGRESS`, 동시 중복 1회 실행, 실패 키 재실행, 24시간 만료 재사용, 스코프 분리
   - `rate-limit.int.test.ts`: 관리 토큰 30회/5분, 예약 세션당 60회/1분·IP당 120회/1분, 관리자 OAuth, 링크 재발송(이메일 기준·3분 쿨다운), 예약 조회(예약번호 기준) — `429 RATE_LIMITED` + `Retry-After`
   - `admin-access-matrix.int.test.ts`: 실제 라우트 목록(`app.swagger()`) 기준 표 — 전 관리자 상태 변경 라우트 CSRF(Origin/Referer) 거부, 미인증 `401`, 역할별 `403 FORBIDDEN`/통과(security-rbac 2.1), 미할당 지점 `403 FORBIDDEN_BRANCH`. **관리자 라우트 추가 시 이 파일의 `ROUTES`에 항목을 넣어야 테스트가 통과한다.**
@@ -143,6 +143,7 @@
 - [x] `outbox_jobs` 및 배치 스케줄러 리더 락 (backend-architecture 6절)
 - [x] Brevo Adapter + `DevGuardEmailAdapter`, 예약 확정·변경·취소 메일 ([notification-and-template-policy.md](../policies/notification-and-template-policy.md))
 - [x] 텔레그램 Adapter + `DevGuardTelegramAdapter`, `BRANCH`·`HQ`·`ALERT` 발송, `telegram_logs` (수동 재발송은 v0.10.1 에서 삭제 — 자동 발송만)
+- [x] 텔레그램 알림 채널 재분류(v1.2.0, 사용자 결정 2026.12.18, dev 반영 전): 기술 경보(서버 시작·종료, 배치 실패, outbox `DEAD`, PG-DB 불일치, PayPal 가승인 만료, 운영 결제 테스트 이메일, 호스트 스크립트)는 DEV 방(`TELEGRAM_CHAT_ID_TEST`, `sendDevAlertTelegram`, `target_type = 'DEV'`, 운영은 `[PROD]` 접두어, 비어 있으면 시스템알림 폴백), 관리자 운영 알림(가입 승인 대기·리마인더· **가입 승인 완료/거절 신규**, 메일 반송, 지연 승인 자동 해제, 가승인 상태 이상)은 시스템알림(`ALERT`), 예약금 매입 거절·환불·저장 카드 가승인 재시도 중단은 지점 + 통합 예약알림 예약 메시지. 배치 실패 사유가 빈칸이 되지 않게 오류 코드·내부 오류로 대신(`safeErrorText`). 운영·dev 서버 .env 에 TELEGRAM_CHAT_ID_TEST(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18. 알림 제목 규칙 `[분류] 대상 - 상태`(`[예약]`·`[어드민]`·`[서버]`·`[배치]`·`[배포]`, 사용자 결정 2026.12.18 — 호스트 스크립트·배포 알림 포함)과 예약방 지점 표기(`shortBranchName`) 반영. 콘솔 채널 이름 "통합 예약알림"·"시스템알림" 은 콘솔 별도 변경
 - [x] Brevo 바운스 Webhook (9절) — 배포 후 Brevo에 URL 등록 (setup-checklist)
 - [x] SSE `GET /admin/events` (backend-architecture 5.5절)
 - [x] 보안 보강: SSE 응답 CORS 헤더 유지, 로그아웃·계정 비활성·세션 폐기 시 스트림 종료, 세션당 동시 SSE 5개, `/api/v1/admin/*` 세션당 300회/분, Brevo Webhook 시크릿 검증(prod 필수), `Access-Control-Expose-Headers: Date`, 로컬 전용 dev-login (`security.int.test.ts`)

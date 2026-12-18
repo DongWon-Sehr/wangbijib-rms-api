@@ -22,7 +22,7 @@ import { adminOpsRoutes } from './modules/admin-ops/routes.js';
 import { adminReservationRoutes } from './modules/admin-reservations/routes.js';
 import { adminAuthRoutes } from './modules/auth/routes.js';
 import { publicBranchRoutes } from './modules/branches/routes.js';
-import { processOutboxBatch, sendSystemAlertTelegram } from './modules/notifications/outbox.js';
+import { processOutboxBatch, sendDevAlertTelegram } from './modules/notifications/outbox.js';
 import { notificationRoutes } from './modules/notifications/routes.js';
 import { BatchScheduler } from './modules/notifications/scheduler.js';
 import {
@@ -121,12 +121,21 @@ export async function buildApp(deps: AppDeps) {
           clock: adapters.clock,
           logger: app.log,
           consoleOrigin: env.CONSOLE_ORIGIN,
+          devChatId: env.TELEGRAM_CHAT_ID_TEST,
+          appEnv: env.APP_ENV,
           paypalJobHandler: createPayPalOutboxHandler(
             deps.db,
             adapters.payment,
             eventBus,
             adapters.clock,
-            { db: deps.db, telegram: adapters.telegram, clock: adapters.clock, consoleOrigin: env.CONSOLE_ORIGIN },
+            {
+              db: deps.db,
+              telegram: adapters.telegram,
+              clock: adapters.clock,
+              consoleOrigin: env.CONSOLE_ORIGIN,
+              devChatId: env.TELEGRAM_CHAT_ID_TEST,
+              appEnv: env.APP_ENV,
+            },
             () => notificationConfig,
           ),
         },
@@ -134,26 +143,26 @@ export async function buildApp(deps: AppDeps) {
     : undefined;
 
   if (testDepositNote && env.APP_ENV === 'prod' && notificationConfig) {
-    void sendSystemAlertTelegram(
+    void sendDevAlertTelegram(
       notificationConfig.outbox,
       'PAYMENT_TEST_EMAILS_IN_PROD',
-      `[시스템] 운영 서버에 결제 테스트 이메일(PAYMENT_TEST_EMAILS ${paymentTestDeposit!.emails.size}개)이 설정되어 있습니다. 해당 이메일 예약은 예약금이 $${paymentTestDeposit!.usd}로 바뀝니다. 실결제 테스트가 끝나면 비우고 재시작하세요.`,
+      `[서버] 설정 경고 - 결제 테스트 이메일\n운영 서버에 결제 테스트 이메일(PAYMENT_TEST_EMAILS ${paymentTestDeposit!.emails.size}개)이 설정되어 있습니다.\n해당 이메일 예약은 예약금이 $${paymentTestDeposit!.usd}로 바뀝니다. 실결제 테스트가 끝나면 비우고 재시작하세요.`,
     );
   }
 
   if (deps.db && notificationConfig && (deps.enableScheduler ?? env.NODE_ENV !== 'test')) {
     const db = deps.db;
     const lastAlertAt = new Map<string, number>();
-    // [시스템] alert on batch failure, throttled to one per job per hour (minute jobs could otherwise spam).
+    // [배치] alert on batch failure, throttled to one per job per hour (minute jobs could otherwise spam).
     const scheduler = new BatchScheduler(db, app.log, async (jobName, err) => {
       const nowMs = adapters.clock.now().getTime();
       if (nowMs - (lastAlertAt.get(jobName) ?? 0) < 3_600_000) return;
       lastAlertAt.set(jobName, nowMs);
       const reason = safeErrorText(err);
-      await sendSystemAlertTelegram(
+      await sendDevAlertTelegram(
         notificationConfig.outbox,
         'BATCH_JOB_FAILED',
-        `[시스템] 배치 실패\n작업: ${jobName}\n사유: ${reason.slice(0, 300)}`,
+        `[배치] 자동 작업 - 실패\n작업: ${jobName}\n사유: ${reason.slice(0, 300)}`,
       );
     });
     scheduler.register(

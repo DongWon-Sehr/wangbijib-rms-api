@@ -15,6 +15,15 @@ describe('safeErrorText / safeErrorLog (security-rbac-and-privacy-policy.md 5)',
   );
   const pii = ['Jane Guest', 'guest@example.com', '+14155550100', 'insert into'];
 
+  it('an empty-message error (refused DB connection) still gives a reason', () => {
+    const refused = Object.assign(
+      new AggregateError([new Error('connect ECONNREFUSED 127.0.0.1:5432'), new Error('connect ECONNREFUSED ::1:5432')], ''),
+      { code: 'ECONNREFUSED' },
+    );
+    expect(safeErrorText(refused)).toBe('ECONNREFUSED: connect ECONNREFUSED 127.0.0.1:5432');
+    expect(safeErrorText(new TypeError(''))).toBe('TypeError');
+  });
+
   it('a failed query keeps only the Postgres code and message', () => {
     const text = safeErrorText(queryErr);
     expect(text).toBe('Database query failed (23505: duplicate key value violates unique constraint "uq_x")');

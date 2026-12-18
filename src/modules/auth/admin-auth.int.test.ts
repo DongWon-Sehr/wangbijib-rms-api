@@ -205,8 +205,8 @@ describe('Admin OAuth, sessions, RBAC & PII masking (PostgreSQL integration)', (
     });
     expect(pendingRes.statusCode).toBe(403);
     expect(pendingRes.json().error.code).toBe('ACCOUNT_PENDING_APPROVAL');
-    // N20: [업무] alert on a new pending signup, logged as USER_SIGNUP_PENDING.
-    const alert = telegram.sent.find((m) => m.text.startsWith('[업무] 관리자 가입 승인 대기'));
+    // N20: [어드민] alert on a new pending signup, logged as USER_SIGNUP_PENDING.
+    const alert = telegram.sent.find((m) => m.text.startsWith('[어드민] 가입 신청 - 승인대기'));
     expect(alert).toMatchObject({ chatId: '-100alert' });
     expect(alert!.text).toContain('종로점 매니저');
     // HTML mode; the local http console origin gets the plain-text instruction instead of a link.

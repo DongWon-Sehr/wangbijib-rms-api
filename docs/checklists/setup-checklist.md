@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.42
-**최근작성일:** 2026.12.18 10:24:07
+**버전:** Draft 0.43
+**최근작성일:** 2026.12.18 11:31:24
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -40,7 +40,7 @@
   - [x] 로컬: `seed/telegram-channels.local.json` 작성(`HQ`·`ALERT`·지점별 chat ID, `chmod 600`, gitignore) 및 로컬 `.env`의 예전 채널 ID 항목 삭제 *(2026.12.04 완료)*
   - [x] 로컬: `pnpm db:seed` 실행 (`src/scripts/seed.ts`) *(로컬 실스택 QA 2026.12.05 가 시드된 지점·채널로 실행됨)*
   - [x] 기존 매장 카톡 단톡방 직원들을 각 지점 텔레그램 채널로 초대 *(완료 — 사용자 확인 2026.12.18)*
-  - [x] 본사 알림 채널(`ALERT`, `[업무]`/`[시스템]` 경보) 개설, 봇 관리자 등록 및 `chat_id` 확보 → `seed/telegram-channels.local.json`의 `ALERT`에 기입 *(2026.12.04 완료)*
+  - [x] 시스템알림 채널(`ALERT`, 관리자 운영 `[어드민]`·`[예약]` 알림 — 기술 알림은 v1.2.0 부터 DEV 방) 개설, 봇 관리자 등록 및 `chat_id` 확보 → `seed/telegram-channels.local.json`의 `ALERT`에 기입 *(2026.12.04 완료)*
 
 ---
 
@@ -94,11 +94,12 @@
   - [x] **age 키쌍:** 맥 로컬에 비밀키(`600`) 생성, 공개키를 `BACKUP_AGE_PUBLIC_KEY`로 확보 *(2026.12.04 완료)* — 비밀키는 서버에 올리지 않음
   - [x] age 비밀키 2차 보관 *(2026.12.04 완료)* — 유실 시 기존 백업 복구 불가
 - [x] **호스트 스크립트용 값 (서버 `.env`에 함께 입력)** ([infrastructure.md](../architecture/infrastructure.md) 5.3절)
+  - [x] 운영·dev 서버 .env 에 TELEGRAM_CHAT_ID_TEST(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18 (v1.2.0 부터 운영 서버의 기술 알림(`[PROD] [서버] …` 등)과 호스트 스크립트 알림이 이 값으로 감, 비어 있으면 `TELEGRAM_CHAT_ID_ALERT`)
   - [x] `prod` 서버 `.env`: `R2_ENDPOINT`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일). `dev` 서버 `.env`: `TELEGRAM_CHAT_ID_ALERT`만
   - [x] *(prod 설치 완료 — 백업·호스트 점검 타이머 동작, dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`))* 첫 배포 후 `<배포 경로>/ops/`에 스크립트·systemd 유닛이 복사되었는지 확인 → 운영자가 SSH로 `sudo <배포 경로>/ops/install-systemd.sh --env prod`(dev VM은 `--env dev`, 호스트 점검만) 실행 → 백업(매일 `04:00 KST`)·호스트 점검(5분) 타이머 활성화 확인(`systemctl list-timers 'wangbijib-*'`). 배포는 `ops/`를 복사만 하므로 유닛 파일이 바뀐 경우에만 같은 명령을 다시 실행
   - [x] `prod` 타이머 설치 직후 수동 1회 실행(`sudo systemctl start wangbijib-backup.service` → `journalctl -u wangbijib-backup -n 20`)으로 R2 `db/`·`dr-config/` 객체 생성 확인 *(2026.12.07부터 매일 R2 업로드 정상)*
   - [ ] *(아직 안 함 — 마지막에 실행 예정)* 운영자 맥에서 `ops/restore-db.sh --identity <age 비밀키> <내려받은 .dump.age>`로 복구 검증(최초 오픈 전 필수, 이후 분기 1회 — [infrastructure.md](../architecture/infrastructure.md) 5.2절) — 사용자 결정(2026.12.18): 남은 작업 중 마지막에 실행
-  - 운영 규칙: 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`도 함께 갱신
+  - 운영 규칙: 봇 토큰 교체 또는 콘솔 `ALERT` 변경 시 서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`(호스트 스크립트 폴백)도 함께 갱신, DEV 방을 바꾸면 `TELEGRAM_CHAT_ID_TEST` 갱신
 - [x] **트랜잭션 이메일 서비스 가입 (Brevo 확정)** *(2026.12.02 완료)*
   - `wangbijib@gmail.com` Free 플랜 (일 300통 무료)
   - Squarespace DNS 4개 레코드 등록(Brevo code, DKIM 1/2, DMARC) → `<도메인>` **`Authenticated`** 완료
@@ -148,7 +149,7 @@
   - 기존 Google Sheets → PostgreSQL 1회 마이그레이션 실행 및 미래 예약 전수 검증 — 완료: 콘솔 업로드로 `reservation` 시트 이관(4,224건), 추가 이관 없음(사용자 결정 2026.12.18)
   - [x] Cloudflare Turnstile 위젯 허용 호스트 정리 — 운영·dev 위젯은 공용이 아니라 사이트 키가 다른 별도 위젯. 운영 위젯은 운영 호스트만(로컬 주소는 처음부터 없어 `127.0.0.1` 제거 불필요), dev 위젯은 dev·로컬 호스트만 남김(운영 호스트 2026.12.17 제거, 로컬 테스트용 `localhost`·`127.0.0.1` 유지)
   - [x] *(Stripe 운영 실카드로 대체 확인 — 가승인·50% 부분 승인·환불·3-D Secure·노쇼 전액 승인, `PAYMENT_TEST_EMAILS` 비움. 아래 PayPal 절차는 PayPal 을 다시 켤 때 참고)* **운영 실결제 검증 (prod 배포 직후, 고객 공개 전)** — `PAYMENT_TEST_EMAILS` 오버라이드로 예약금을 `$2`로 낮춰 본인 실제 카드로 진행한다(실제 청구 최대 `$2` + PayPal 수수료, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1.1절). 운영 PayPal(`PAYPAL_ENV=live`) 키·운영 웹훅(`PAYMENT.AUTHORIZATION.*`, `PAYMENT.CAPTURE.*`) 등록을 먼저 확인한다. dev에서 live 키를 쓰는 방식은 dev 데이터와 실제 돈이 섞이므로 쓰지 않는다.
-    1. 준비: 서버 `<배포 경로>/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `PROD WARNING: payment test deposit override active for 1 email(s)` ERROR 와 알림 채널 텔레그램 `[시스템] 운영 서버에 결제 테스트 이메일…` 수신 확인(v0.14.0 부터 운영은 `PAYPAL_ENV=live`·`TURNSTILE_SECRET_KEY` 가 없으면 부팅하지 않고, `PAYMENT_TEST_DEPOSIT_USD` 는 정수만)
+    1. 준비: 서버 `<배포 경로>/.env`에 `PAYMENT_TEST_EMAILS=<본인 이메일>`(필요 시 `PAYMENT_TEST_DEPOSIT_USD=2`) 설정 → API 재시작 → 로그에 `PROD WARNING: payment test deposit override active for 1 email(s)` ERROR 와 텔레그램 `[서버] 설정 경고 - 결제 테스트 이메일`(v1.2.0 부터 DEV 방, 이전 `[시스템] 운영 서버에 결제 테스트 이메일…`) 수신 확인(v0.14.0 부터 운영은 `PAYPAL_ENV=live`·`TURNSTILE_SECRET_KEY` 가 없으면 부팅하지 않고, `PAYMENT_TEST_DEPOSIT_USD` 는 정수만)
     2. 노쇼 100% 승인 (청구 $2): 그 이메일로 9인 예약 생성 → 4단계 결제 금액 `$2` 확인 → PayPal 승인 → 예약 확정·카드 홀드 $2 확인 → 방문 시각 10분 후 콘솔에서 노쇼 확정 → `$2` 승인(`승인` 표시)·`DEPOSIT_CAPTURED` 메일·웹훅 `PAYMENT.CAPTURE.COMPLETED` 수신 확인
     3. D-2 취소 50% 부분 승인 → 환불 (청구 $1 후 환불): 같은 이메일로 방문 2일 전 날짜의 9인 예약 → 결제 → 콘솔 `[예약 취소 + 예약금 처리]` → `부분 승인 (50%)` → 카드에 $1 청구·`부분 승인 ($2.00 중 $1.00)` 표시·메일·웹훅 확인 → `[예약금 환불]` 100% → `전액 환불` 표시·환불 메일·카드 환불 확인
     4. 결제 시간 초과 (비용 $0, 선택): 4단계에서 10분 카운트다운이 끝날 때까지 기다린 뒤 만료 화면 확인 → 카드에 홀드가 생기지 않았는지 확인

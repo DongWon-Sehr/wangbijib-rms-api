@@ -121,7 +121,7 @@ describe('ops/backup-db.sh + ops/restore-db.sh', () => {
     );
     expect(err).toBeInstanceOf(Error);
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]).toMatch(/^\[시스템\] 일일 백업 실패 \(단계: pg_dump/);
+    expect(alerts[0]).toMatch(/^\[서버\] DB 백업 - 실패 \(단계: pg_dump/);
   }, 60_000);
 
   it('refuses to upload without R2 settings', async () => {

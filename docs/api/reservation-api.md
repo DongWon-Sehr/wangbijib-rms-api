@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.87
-**최근작성일:** 2026.12.18 09:04:15
+**버전:** Draft 0.88
+**최근작성일:** 2026.12.18 11:31:24
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -376,7 +376,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 - **authorize 진행 중 경합:** PayPal authorize 호출 도중 해제(4.3.2절)·TTL 만료·주문 교체가 먼저 반영되면 확정 갱신(조건부: 결제 행 `CREATED`, 예약 `PENDING_PAYMENT` + `pending_expires_at > NOW()`)이 0행이 되어 롤백되고, 방금 생긴 가승인은 `PAYPAL_VOID` outbox로 해제한 뒤 `409 PAYMENT_TTL_EXPIRED`를 반환한다. 예약은 확정되지 않는다.
 - **TTL 만료 경합 방어:** 예약이 이미 `EXPIRED`·`CANCELLED`이거나 `pending_expires_at <= NOW()`이면 PayPal authorize를 **호출하지 않고** (승인만 된 `AUTHORIZE` 주문은 카드 홀드가 없음) 예약·결제 행을 `EXPIRED`로 정리(감사 로그 `PAYMENT_EXPIRE`)한 뒤 `409 PAYMENT_TTL_EXPIRED`를 반환한다. `PAYPAL_VOID`·고객 메일은 만들지 않는다. 그래도 만료 주문에 가승인이 뒤늦게 성사되면 `PAYMENT.AUTHORIZATION.CREATED` Webhook(9.1절)이 안전망으로 자동 `Void`한다.
   - **Stripe 예외 (v0.14.0):** Stripe 는 브라우저(Stripe.js)가 확정 호출 전에 이미 카드를 홀드하므로, 만료 후 도착한 Stripe 주문(`pi_…`)은 제공사에 홀드 여부를 조회해 홀드가 있으면 바로 `VOID_PENDING` + 해제 outbox(`PAYMENT_LATE_AUTH_VOIDED` 감사 로그, `INITIAL` 이면 `PAYMENT_EXPIRED_VOIDED` 메일)를 만든다. 조회가 실패하면 Webhook 이 같은 일을 한다(조건부 갱신이라 두 경로가 중복 해제하지 않음). 4.7절 교체 주문의 TTL 만료도 같다.
-- **PayPal 가승인 상태 확인 (v0.14.0):** authorize 응답의 `authorizations[0].status` 가 `CREATED` 가 아니면(예: PayPal 심사 중 `PENDING`, `DENIED`) 홀드로 보지 않는다 — 예약을 확정하지 않고 `422 PAYMENT_AUTHORIZATION_FAILED`, 알림 채널에 `[시스템]` 경보(`PAYMENT_AUTH_NOT_HELD`). 결제 행은 `CREATED` 로 남아 TTL 배치가 만료시키며, `PENDING` 이 나중에 승인되면 지연 승인 Webhook 이 해제한다.
+- **PayPal 가승인 상태 확인 (v0.14.0):** authorize 응답의 `authorizations[0].status` 가 `CREATED` 가 아니면(예: PayPal 심사 중 `PENDING`, `DENIED`) 홀드로 보지 않는다 — 예약을 확정하지 않고 `422 PAYMENT_AUTHORIZATION_FAILED`, 시스템알림에 경보(`PAYMENT_AUTH_NOT_HELD`). 결제 행은 `CREATED` 로 남아 TTL 배치가 만료시키며, `PENDING` 이 나중에 승인되면 지연 승인 Webhook 이 해제한다.
 
 **Request**
 ```json
@@ -1233,7 +1233,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - `payments[].refundId`: PayPal 환불 ID(`reservation_payments.refund_id`, 미환불 시 `null`).
 - `payments[].paypalFeeUsd` / `payments[].netAmountUsd`: PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 결제 수수료(지점 부담) 및 본사 계정 순수령액(`capturedAmountUsd - paypalFeeUsd`, 본사→지점 정산 기준액). `Capture` 이전(`AUTHORIZED`·`VOIDED` 등)에는 `null`을 반환한다.
 - `payments[].refundedFeeUsd`: 환불 시 PayPal이 돌려준 결제 수수료 누적액(환불 응답·`PAYMENT.CAPTURE.REFUNDED`의 `seller_payable_breakdown.paypal_fee`). 최종 부담 수수료 = `paypalFeeUsd - refundedFeeUsd`, 환불 후 정산액 = `netAmountUsd - refundedAmountUsd + refundedFeeUsd`. 미환불 또는 PayPal 미보고 시 `null`.
-- `telegramStatus` / `telegramLastSentAt` / `emailBounceStatus`: 6.4절과 동일하게 로그에서 계산한 파생 값. `telegramLogs[]`는 `telegram_logs` 테이블의 타깃별(`BRANCH` / `HQ` / `ALERT`) 발송 이력(`ALERT` 로그는 `telegramStatus` 산출에서 제외).
+- `telegramStatus` / `telegramLastSentAt` / `emailBounceStatus`: 6.4절과 동일하게 로그에서 계산한 파생 값. `telegramLogs[]`는 `telegram_logs` 테이블의 타깃별 발송 이력(`targetType`: `BRANCH` / `HQ` / `ALERT` / `DEV` — `ALERT`·`DEV` 경보 로그는 `reservation_id = NULL` 이라 실제로는 나오지 않으며 `telegramStatus` 산출에서도 제외).
 
 ### 6.5.1 `POST /admin/reservations` (관리자 수동 예약 생성)
 전화·현장 문의, 80인 이상 대형 단체 등 온라인 접수가 불가능한 예약을 콘솔에서 직접 입력한다([reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 5.3.1절).
@@ -1405,7 +1405,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   - **오류:** `409 CONFLICT`(`details.reason: "INVALID_STATUS"` — `NO_SHOW` 가 아님 / `ALREADY_PROCESSED` — 이미 `CAPTURED` / `INVALID_DEPOSIT_STATE`), `400 VALIDATION_ERROR`(활성 가승인 없음·`Idempotency-Key` 누락), `409 DEPOSIT_JOB_IN_PROGRESS`, `404 NOT_FOUND`.
   - 늦은 취소 위약금(`CAPTURE_50`/`CAPTURE_100`) 승인 작업이 `DEAD` 가 된 `CANCELLED` 예약은 이 엔드포인트 대상이 아니다(해제(`void`)만 가능 — 위약금을 다시 받으려면 개발 지원 필요).
 - **`POST /admin/reservations/:id/deposit/refund` (`MANAGER` 이상 — `ADMIN` 및 할당 지점 `MANAGER`):**
-  - 0~2일 전 취소 승인 건·노쇼 승인 건·오조작 승인 건 등 승인 완료(`CAPTURED`) 예약금의 사후 수동 환불을 위해 해당 예약의 `CAPTURED` 결제 건에 대해 PayPal `POST /v2/payments/captures/{capture_id}/refund` (`PayPal-Request-Id: refund:{paymentId}`)를 호출한다. (이중 확인 + `reason` 사유 필수 + 감사 로그 기록 + 알림 채널 `[업무]` 알림)
+  - 0~2일 전 취소 승인 건·노쇼 승인 건·오조작 승인 건 등 승인 완료(`CAPTURED`) 예약금의 사후 수동 환불을 위해 해당 예약의 `CAPTURED` 결제 건에 대해 PayPal `POST /v2/payments/captures/{capture_id}/refund` (`PayPal-Request-Id: refund:{paymentId}`)를 호출한다. (이중 확인 + `reason` 사유 필수 + 감사 로그 기록 + 지점·통합 예약알림 `예약금 환불` 메시지)
   - **Request 본문:** `{ "refundRate": 50, "reason": "고객 불가항력 사정 확인 — 50% 사후 부분 환불" }`
     - `refundRate` ( **필수, 기본값 없음 — 명시 선택 필수** ): `100` (전체 환불 100%) \| `50` (부분 환불 50%). 누락 또는 허용 외 값이면 `400 VALIDATION_ERROR`를 반환한다.
     - `reason` (필수): 환불 사유 (공백 제거 후 3~500자, 감사 로그 기록).
@@ -1440,7 +1440,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   - **오류:** `409 LEGACY_PAID_NOT_ALLOWED`(확정 예약의 `LEGACY_PENDING` 이 아님 — 이미 기록·결제·취소 등, `details.status`·`details.depositStatus`), `409 LEGACY_PAID_CHECKOUT_ACTIVE`(새 사이트 결제 진행 중 또는 가승인·저장 카드 있음, `details.paymentId`), `404 NOT_FOUND`, `400 VALIDATION_ERROR`(금액 범위·`Idempotency-Key` 누락), `403 FORBIDDEN`.
 - **PayPal 호출 실패 처리 (Outbox 자동 재시도):**
   - 즉시 실행이 실패하면 결제 건을 `AUTHORIZED`(환불 시 `CAPTURED`)로 남겨 `process-outbox`가 백오프 재시도한다. 재시도 중(`PENDING`/`RUNNING`)에는 같은 버튼을 다시 누를 수 없다(`409 DEPOSIT_JOB_IN_PROGRESS`).
-  - 재시도 한도(8회)를 넘기거나 4xx 영구 오류로 `DEAD`가 된 작업은 알림 채널 `[시스템]` 경보 후 콘솔 예약금 영역에 실패(작업 종류·시각·마지막 오류)로 표시되고, 직원이 원래 버튼(`void`·`capture`·`refund`)을 다시 누르면 위 규칙대로 다시 실행된다.
+  - 재시도 한도(8회)를 넘기거나 4xx 영구 오류로 `DEAD`가 된 작업은 DEV 채널 `[배치] 알림 발송 작업 - 최종 실패` 알림 후 콘솔 예약금 영역에 실패(작업 종류·시각·마지막 오류)로 표시되고, 직원이 원래 버튼(`void`·`capture`·`refund`)을 다시 누르면 위 규칙대로 다시 실행된다.
 
 **재시도 대기 시 `200 OK` 응답 예시 (`depositProcessing: "RETRYING"`)**
 ```json
@@ -1541,7 +1541,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 | `GET` | `/admin/payment-providers` | `ADMIN` | 결제사(PayPal·Stripe) 설정 조회 (7.6절) |
 | `PATCH` | `/admin/payment-providers/:code` | `ADMIN` | 결제사 켜기(연동 확인 통과 시)·끄기 (`code`: `paypal` \| `stripe`, 7.6절) |
 | `PATCH` | `/admin/site-settings` | `ADMIN` | 예약 사이트 표시 옵션 켜기·끄기. 본문·응답 `{ "allLocationsMap": boolean }` (전 지점 지도, 2026.12.14). 조회는 인증 없는 `GET /public/site-settings` → `{ "data": { "allLocationsMap": false } }` 를 예약 사이트와 콘솔이 함께 쓴다. 변경은 활동 로그 `SITE_SETTING_UPDATE` 로 남는다. |
-| `GET` | `/admin/telegram-channels` | `ADMIN` | 본사 텔레그램 채널(`HQ` 예약·`ALERT` 알림) Chat ID 조회 (7.5절) |
+| `GET` | `/admin/telegram-channels` | `ADMIN` | 텔레그램 채널(`HQ` 통합 예약알림·`ALERT` 시스템알림) Chat ID 조회 (7.5절) |
 | `PATCH` | `/admin/telegram-channels/:code` | `ADMIN` | 본사 텔레그램 채널 Chat ID 수정 (`code`: `HQ` \| `ALERT`, 7.5절) |
 
 ### 7.1 `PUT /admin/branches/:id/operating-hours`
@@ -1644,7 +1644,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - **`source`:** `API`(자동 동기화) | `MANUAL`(관리자 수동 추가). 동기화는 `API` 행만 UPSERT하며 `MANUAL` 행은 덮어쓰거나 삭제하지 않는다. 원본에서 사라진 `API` 행은 `isActive = false`로 전환하고 다시 나타나면 재활성화한다. 관리자가 `API` 행의 `isActive`를 바꾸면 `adminOverride = true`가 되어 이후 동기화가 그 값을 유지한다.
 - **변경 규칙:** `POST`는 `source = 'MANUAL'` 행을 만들고 `201 { "ok": true }`를 반환한다(같은 날짜 행이 이미 있으면 이름을 덮어쓰고 `MANUAL`·`isActive = true`로 바꾼다). `PATCH`는 `MANUAL` 행의 `name`·`isActive`, `API` 행의 `isActive`(비활성화·재활성화)만 수정한다(`API` 행 `name` 수정 시 `400 VALIDATION_ERROR`, 응답 `{ "ok": true }`). `DELETE`는 `MANUAL` 행만 허용하며(`204 No Content`) `API` 행은 `400 VALIDATION_ERROR`(비활성화로 대체).
 - **감사·실시간:** 추가·수정은 `HOLIDAY_UPSERT`, 삭제는 `HOLIDAY_DELETE`, 동기화(수동·배치)는 `HOLIDAY_SYNC` 액션으로 `targetType = HOLIDAY` 감사 로그를 남기고, 변경 시 `SLOT_CHANGED` SSE 이벤트를 발행한다.
-- **동기화 실패:** `POST /admin/holidays/sync`에서 공공데이터포털 호출이 실패(네트워크 오류·HTTP 오류·`resultCode` ≠ `00`)하면 `502 HOLIDAY_SYNC_FAILED`(메시지에 원인 포함)를 반환하고 기존 행은 변경하지 않는다(배치 실패는 알림 채널 `[시스템]` 경보 후 다음 실행에서 재시도). 서버에 `DATA_GO_KR_SERVICE_KEY`가 없으면 외부 호출 없이 `400 VALIDATION_ERROR`("not configured")를 반환한다.
+- **동기화 실패:** `POST /admin/holidays/sync`에서 공공데이터포털 호출이 실패(네트워크 오류·HTTP 오류·`resultCode` ≠ `00`)하면 `502 HOLIDAY_SYNC_FAILED`(메시지에 원인 포함)를 반환하고 기존 행은 변경하지 않는다(배치 실패는 DEV 채널 `[배치] 자동 작업 - 실패` 알림 후 다음 실행에서 재시도). 서버에 `DATA_GO_KR_SERVICE_KEY`가 없으면 외부 호출 없이 `400 VALIDATION_ERROR`("not configured")를 반환한다.
 
 **`GET /admin/holidays?year=2026` Response `200 OK`**
 ```json
@@ -1668,8 +1668,8 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `502 HOLIDAY_SYNC_FAILED`
 
 ### 7.5 본사 텔레그램 채널 (`/api/v1/admin/telegram-channels`)
-본사 예약 채널(`HQ`)·알림 채널(`ALERT`, `[업무]`/`[시스템]`)의 Chat ID를 관리한다(`telegram_channels`, 환경변수 없음). 조회·수정 모두 `ADMIN` 전용이며 비 `ADMIN`은 `403 FORBIDDEN`. 지점 채널은 `PATCH /admin/branches/:id`의 `telegramChatId`로 관리한다. 초기값은 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재된다([data-model.md](../architecture/data-model.md) 6장).
-- **런타임 규칙:** `ALERT`가 `null`이면 알림 채널 메시지를 태그를 유지한 채 `HQ`로 발송한다. `HQ`가 `null`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며, 콘솔은 이 API 응답의 `HQ.chatId === null`을 보고 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
+통합 예약알림(`HQ`)·시스템알림(`ALERT`, `[어드민]`·`[예약]` 알림)의 Chat ID를 관리한다(`telegram_channels`, 환경변수 없음 — `[서버]`·`[배치]` 등 기술 알림은 DEV 채널 환경변수 `TELEGRAM_CHAT_ID_TEST`, 미설정 시 `ALERT`). 조회·수정 모두 `ADMIN` 전용이며 비 `ADMIN`은 `403 FORBIDDEN`. 지점 채널은 `PATCH /admin/branches/:id`의 `telegramChatId`로 관리한다. 초기값은 시드 파일(`seed/telegram-channels.local.json`)에서 DB 값이 `NULL`일 때만 적재된다([data-model.md](../architecture/data-model.md) 6장).
+- **런타임 규칙:** `ALERT`가 `null`이면 시스템알림 메시지를 태그를 유지한 채 `HQ`로 발송한다. `HQ`가 `null`이면 본사 발송을 생략하고 구조화 에러 로그를 남기며, 콘솔은 이 API 응답의 `HQ.chatId === null`을 보고 `ADMIN`에게 "텔레그램 채널 미설정" 배너를 표시한다.
 - **감사:** 수정 시 `targetType = TELEGRAM`, `action = TELEGRAM_CHANNEL_UPDATE`로 변경 전후 `chatId`를 기록한다.
 
 **`GET /admin/telegram-channels` Response `200 OK`**
@@ -1801,6 +1801,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 | `PATCH` | `/admin/users/:id` | `ADMIN` | 역할·지점 권한·상태 수정 (`role`, `branchIds` 또는 `allBranches: true`(전 지점), `approvalStatus`, `reason`; `APPROVED` → `DISABLED` 비활성화, `DISABLED` → `APPROVED` 재활성화 — 재활성화는 `reason` 필수; `isSuperAdmin` 슈퍼 관리자 부여·회수; 역할/권한 변경 또는 `DISABLED` 전환 시 활성 세션 즉시 무효화; 마지막 `ADMIN` 보호 `409 LAST_ADMIN_PROTECTED`) |
 
 - **`POST /admin/users`:** `email`은 소문자로 저장하며 이미 등록된 이메일은 `409 CONFLICT`(`details.reason = "EMAIL_ALREADY_REGISTERED"`). 해당 이메일로 OAuth 최초 로그인 시 기존 계정에 연결된다.
+- **시스템알림 (v1.2.0):** `/approve`·`/reject` 가 성공하면 시스템알림(`ALERT`)에 `[어드민] 가입 신청 - 승인`(이름·이메일·역할·지점·처리자) / `[어드민] 가입 신청 - 거절`(이름·이메일·사유·처리자)을 1건 보낸다(`telegram_logs.event_type` `USER_APPROVED`·`USER_REJECTED`, 발송 실패는 응답에 영향 없음). `/reopen`·`PATCH` 는 보내지 않는다.
 - **응답:** `POST /admin/users`(`201`)·`/approve`·`/reject`·`/reopen`·`PATCH`는 `GET /admin/users` 항목과 같은 형태의 `data`(`approvedBy`·`approvedAt`·`rejectedReason`·`rejectedAt`·`branchIds` 포함)를 반환한다(`PATCH`는 기존 `ok: true`도 유지).
 - **`PATCH` 상태 변경 범위:** `PATCH`의 `approvalStatus`는 `DISABLED`(비활성화, `APPROVED`에서만) 또는 `APPROVED`(재활성화, `DISABLED`에서만, `reason` 필수)만 받는다. 가입 승인·거절·재심사는 `/approve`·`/reject`·`/reopen`만 사용한다(구 콘솔 호환 경로와 `rejectedReason` 필드는 2026.12.05 제거).
 - **목록 항목:** `GET /admin/users` 항목과 위 응답 `data`에 `isSuperAdmin`(boolean)을 포함한다.
@@ -2023,7 +2024,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 
 > **매장 직원 텔레그램 자동 알림 (Outbound Bot API):** 백엔드에서 Telegram Bot API(`sendMessage`)로 매장·본사 직원 채널에 비동기 자동 발송하고 모든 시도를 `telegram_logs`에 기록한다.
 > - **예약 이벤트 (신규 확정·변경·취소·정상 예약금 해제·승인):** 해당 지점 채널(`branches.telegram_chat_id`) + 본사 예약 채널(`telegram_channels.HQ`) **2곳 동시 발송** (지점 채널 미설정 시 예약 채널 단독 발송)
-> - **조치 필요 경보:** 본사 알림 채널(`telegram_channels.ALERT`, 미설정 시 예약 채널 폴백)로 `[업무]`(이메일 바운스·가입 승인 대기·승인 거절·환불 실행 등) / `[시스템]`(outbox `DEAD`·PG-DB 불일치·배치 실패·가승인 만료 이상 등) 태그를 붙여 발송 — 정본: [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2·2절
+> - **조치 필요 경보:** 시스템알림(`telegram_channels.ALERT`, 미설정 시 통합 예약알림 폴백)으로 `[어드민]`(가입 신청 승인대기·7일째 승인대기·승인·거절)·`[예약]`(고객 메일 반송·예약금 지연 승인 자동 해제·가승인 미확정), DEV 채널(`TELEGRAM_CHAT_ID_TEST`, 운영은 `[PROD]` 접두어, 미설정 시 시스템알림)로 `[서버]`(API 시작/종료·설정 경고·호스트·DB 백업)·`[배치]`(자동 작업 실패·알림 발송 작업 최종 실패)·`[예약]`(PG·DB 불일치·가승인 만료) 발송. 제목은 `[분류] 대상 - 상태` (notification-and-template-policy.md 1.2절). 예약금 매입 거절·환불·저장 카드 가승인 재시도 중단은 지점·통합 예약알림 예약 메시지로 발송(v1.2.0) — 정본: [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2·2절
 > - 알림 발송 실패가 예약 트랜잭션을 롤백하지 않으며, 실패 시 `telegram_logs`(→ 파생 `telegramStatus`) 및 `activity_logs`에 기록하고 `process-outbox` 잡이 재시도한다(텔레그램 수동 재발송은 v0.10.1 에서 삭제).
 
 ### 9.1 `POST /api/v1/webhooks/paypal`
@@ -2034,15 +2035,15 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 - `PAYMENT.CAPTURE.DENIED` → 비동기로 거절된 승인 건을 `CAPTURE_DECLINED`로 반영하고 결제 정책 4.6.0절에 따라 처리
 - `PAYMENT.CAPTURE.COMPLETED` → 해당 `reservation_payments.status = "CAPTURED"` 및 `seller_receivable_breakdown` 기반 `paypal_fee`·`net_amount` 반영 및 `reservations.deposit_status = "CAPTURED"`
 - `PAYMENT.CAPTURE.REFUNDED` → 수신한 환불 금액을 `reservation_payments.refunded_amount`에 반영하고 전액 환불(`refunded_amount >= captured_amount`) 시 `status = "REFUNDED"`, 50% 등 부분 환불(`0 < refunded_amount < captured_amount`) 시 `status = "PARTIALLY_REFUNDED"`로 동기화한 뒤, `reservations.deposit_status`를 `"REFUNDED"` 또는 `"PARTIALLY_REFUNDED"`로 갱신
-- `PAYMENT.AUTHORIZATION.EXPIRED` → 해당 `reservation_payments.status = "EXPIRED"` 반영, 예약의 활성 결제 건인 경우 `reservations.deposit_status = "EXPIRED"` (날짜 연기 재가승인 규칙상 방문·노쇼 처리 전 만료는 발생하지 않아야 하므로 이상 상황으로 알림 채널 `[시스템]` 경보)
+- `PAYMENT.AUTHORIZATION.EXPIRED` → 해당 `reservation_payments.status = "EXPIRED"` 반영, 예약의 활성 결제 건인 경우 `reservations.deposit_status = "EXPIRED"` (날짜 연기 재가승인 규칙상 방문·노쇼 처리 전 만료는 발생하지 않아야 하므로 이상 상황으로 DEV 채널 `[예약] 예약금 - PayPal 가승인 만료` 알림)
 
 이미 처리된 `event.id`는 재처리 없이 `200 OK`(`duplicate: true`)를 반환한다. 서명 검증 실패 시 `401 UNAUTHORIZED`를 반환한다.
 
 **재처리 (v0.14.0, PayPal·Stripe·Brevo 공통):** 이벤트는 `webhook_events` 에 `RECEIVED` 로 저장한 뒤 그 행을 잠근 채(`SELECT … FOR UPDATE`) 처리하고 끝나면 `PROCESSED`/`IGNORED` 로 바꾼다. 처리 중 예외가 나면 `500` 을 반환하고 행은 `RECEIVED` 로 남으므로, 제공사의 재전송이 같은 이벤트를 다시 처리한다(이전엔 `duplicate` 로 끝나 영구 누락). 같은 이벤트가 동시에 두 번 오면 뒤의 요청은 잠금을 기다렸다가 끝난 상태를 보고 `duplicate: true` 를 반환한다.
 
 **결제 행 매칭 및 처리 세부 (구현 확정):**
-- `AUTHORIZATION.CREATED`: `resource.supplementary_data.related_ids.order_id`로 결제 행을 찾는다. 이미 `authorization_id`가 기록된 행(정상 `authorize` 완료)과 TTL 이내 `CREATED` 행은 처리하지 않는다(`processed: false`, `authorize` 호출이 처리). 결제 행이 `EXPIRED`·`FAILED`(v0.14.0 — authorize 호출이 실패한 주문에 뒤늦게 생긴 홀드)이거나, `CREATED`인데 `pending_expires_at` 경과 또는 예약이 `EXPIRED`/`CANCELLED`면 `VOID_PENDING` + `PAYPAL_VOID`(예약 `deposit_status` 유지) + `PAYMENT_LATE_AUTH_VOIDED` 감사 로그. `INITIAL` 주문이면 Void 성공 후 `PAYMENT_EXPIRED_VOIDED` 메일 + 알림 채널 `[업무]`.
-- `CAPTURE.COMPLETED` / `CAPTURE.DENIED`: `capture_id`(= `resource.id`) 또는 `related_ids.authorization_id`로 결제 행을 찾는다. `COMPLETED`는 결제 행이 아직 `AUTHORIZED`/`CAPTURE_DECLINED`일 때만 `CAPTURED`·금액·`paypal_fee`·`net_amount`를 기록하고(`PAYMENT_RECONCILE`), 이미 `CAPTURED`면 비어 있는 수수료만 보충한다. `DENIED`는 `CAPTURE_DECLINED` + `PAYMENT_CAPTURE_DECLINED` + `[업무]` 경보.
+- `AUTHORIZATION.CREATED`: `resource.supplementary_data.related_ids.order_id`로 결제 행을 찾는다. 이미 `authorization_id`가 기록된 행(정상 `authorize` 완료)과 TTL 이내 `CREATED` 행은 처리하지 않는다(`processed: false`, `authorize` 호출이 처리). 결제 행이 `EXPIRED`·`FAILED`(v0.14.0 — authorize 호출이 실패한 주문에 뒤늦게 생긴 홀드)이거나, `CREATED`인데 `pending_expires_at` 경과 또는 예약이 `EXPIRED`/`CANCELLED`면 `VOID_PENDING` + `PAYPAL_VOID`(예약 `deposit_status` 유지) + `PAYMENT_LATE_AUTH_VOIDED` 감사 로그. `INITIAL` 주문이면 Void 성공 후 `PAYMENT_EXPIRED_VOIDED` 메일 + 시스템알림 `[예약] 예약금 - 지연 승인 자동 해제`.
+- `CAPTURE.COMPLETED` / `CAPTURE.DENIED`: `capture_id`(= `resource.id`) 또는 `related_ids.authorization_id`로 결제 행을 찾는다. `COMPLETED`는 결제 행이 아직 `AUTHORIZED`/`CAPTURE_DECLINED`일 때만 `CAPTURED`·금액·`paypal_fee`·`net_amount`를 기록하고(`PAYMENT_RECONCILE`), 이미 `CAPTURED`면 비어 있는 수수료만 보충한다. `DENIED`는 `CAPTURE_DECLINED` + `PAYMENT_CAPTURE_DECLINED` + 지점·통합 예약알림 `예약금 매입 거절`.
 - `CAPTURE.REFUNDED`: `resource`는 환불 객체이며 `links[rel="up"]`의 마지막 경로가 `capture_id`다. 누적 환불액은 `seller_payable_breakdown.total_refunded_amount`(없으면 기존 `refunded_amount` + 이번 금액, 같은 `refund_id`는 중복 가산하지 않음). 돌려받은 수수료 `seller_payable_breakdown.paypal_fee`는 `refunded_fee`에 누적한다(우리 환불과 같은 `refund_id`면 Outbox 기록 유지).
 - `AUTHORIZATION.EXPIRED`: 결제 행이 직전까지 `AUTHORIZED`(활성 가승인)였을 때만 예약 `deposit_status = "EXPIRED"`, `PAYMENT_EXPIRE` 감사 로그.
 
@@ -2053,7 +2054,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 |---|---|
 | `payment_intent.amount_capturable_updated` | 카드 가승인이 잡힘: TTL 이 지났거나 죽은 예약이면 즉시 해제 대기열(PayPal `AUTHORIZATION.CREATED` 지연 승인 처리와 동일), 아니면 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정(PayPal `ORDER.APPROVED` 와 동일) |
 | `setup_intent.succeeded` | 카드 저장이 끝남(방문 3일 전 가승인 방식): 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정(`deposit_status = 'CARD_SAVED'`) |
-| `payment_intent.canceled` | `cancellation_reason` 이 `automatic`(Stripe API 버전 2025-03-31.basil 이전) 또는 `expired`(그 이후) 이면 가승인 만료(`AUTHORIZATION.EXPIRED` 와 동일, `[시스템]` 경보), 그 외는 해제(`AUTHORIZATION.VOIDED` 와 동일) |
+| `payment_intent.canceled` | `cancellation_reason` 이 `automatic`(Stripe API 버전 2025-03-31.basil 이전) 또는 `expired`(그 이후) 이면 가승인 만료(`AUTHORIZATION.EXPIRED` 와 동일, `[예약] 예약금 - Stripe 가승인 만료` 알림), 그 외는 해제(`AUTHORIZATION.VOIDED` 와 동일) |
 | 그 외 | 저장만 하고 `IGNORED` — 승인·환불은 API 호출 결과로 바로 기록하므로 Stripe 대시보드에서 직접 한 승인·환불은 반영되지 않는다(구현 예정) |
 
 ### 9.2 `POST /api/v1/webhooks/brevo`
