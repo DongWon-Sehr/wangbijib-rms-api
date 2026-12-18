@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
-import { expandSignature } from './signature.js';
+import { signatureFor } from './signature.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -77,14 +77,14 @@ export async function loadSystemTemplate(
   db: Pick<Db, 'select'>,
   code: SystemEmailTemplateCode,
   opts: { includeInactive?: boolean } = {},
-): Promise<{ subject: string; bodyHtml: string } | null> {
+): Promise<{ subject: string; bodyHtml: string; signatureHtml: string } | null> {
   const [row] = await db
     .select({ subject: mailTemplates.subject, bodyHtml: mailTemplates.bodyHtml, isActive: mailTemplates.isActive })
     .from(mailTemplates)
     .where(eq(mailTemplates.systemCode, code))
     .limit(1);
   return row && (row.isActive || opts.includeInactive)
-    ? { subject: row.subject, bodyHtml: await expandSignature(db, row.bodyHtml) }
+    ? { subject: row.subject, bodyHtml: row.bodyHtml, signatureHtml: await signatureFor(db, row.bodyHtml) }
     : null;
 }
 
@@ -842,7 +842,7 @@ export async function sendManualTemplateEmail(
       throw new ValidationError('This template requires altBranchId.', { field: 'altBranchId' });
     }
     subject = renderVariables(tpl.subject, ctx, false);
-    const body = renderVariables(await expandSignature(db, tpl.bodyHtml), ctx, true);
+    const body = renderVariables(tpl.bodyHtml, ctx, true, '', await signatureFor(db, tpl.bodyHtml));
     html = wrapBrandEmailHtml(subject, body, ctx.logoUrl);
     templateId = tpl.id;
   }

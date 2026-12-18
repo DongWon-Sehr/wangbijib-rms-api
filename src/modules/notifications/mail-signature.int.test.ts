@@ -154,20 +154,22 @@ describe('Shared mail signature + [[signature]] (PostgreSQL integration)', () =>
     expect(saved.json().data.updatedAt).toEqual(expect.any(String));
   });
 
-  it('[[signature]] renders in manual and automatic previews and in loaded automatic templates, with variables and an absolute logo URL', async () => {
+  it('[[signature]] inserts the signature as plain HTML (no variables, no data-if) in previews and loaded automatic templates, with an absolute logo URL', async () => {
+    // The sample branch has no promotion, so a processed data-if="promo" would drop the paragraph.
+    const sig = `<p>[[branch_name_en]] team</p><p data-if="promo">kept</p><img src="${ASSET}" />`;
+    await db.update(mailSignature).set({ bodyHtml: sig });
+    const absolute = sig.replace(`src="${ASSET}"`, 'src="http://localhost:3000/api/v1/assets/brand/wangbijib-signature-logo.jpg"');
     const preview = async (payload: object) =>
       (await app.inject({ method: 'POST', url: '/api/v1/admin/mail-templates/preview', headers: { cookie: cookies.VIEWER, origin: CONSOLE_ORIGIN }, payload })).json().data as { subject: string; html: string };
-    const manual = await preview({ subject: 'Hi [[signature]]', bodyHtml: '<p>Body</p>[[signature]]' });
+    const manual = await preview({ subject: 'Hi [[signature]]', bodyHtml: '<p>[[branch_name_en]]</p>[[signature]]' });
     expect(manual.subject).toBe('Hi ');
-    expect(manual.html).toContain('<p>Jongno team</p>');
-    expect(manual.html).toContain('src="http://localhost:3000/api/v1/assets/brand/wangbijib-signature-logo.jpg"');
-    expect(manual.html).not.toContain('[[');
+    expect(manual.html).toContain(`<p>Jongno</p>${absolute}`);
 
     const auto = await preview({ subject: 's', bodyHtml: '<p>Auto</p>[[signature]]', systemCode: 'VISIT_REMINDER' });
-    expect(auto.html).toContain('<p>Jongno team</p>');
+    expect(auto.html).toContain(`<p>Auto</p>${absolute}`);
 
     await db.update(mailTemplates).set({ bodyHtml: '<p>R</p>[[SIGNATURE]]' }).where(eq(mailTemplates.systemCode, 'VISIT_REMINDER'));
     const loaded = await loadSystemTemplate(db, 'VISIT_REMINDER');
-    expect(loaded!.bodyHtml).toBe('<p>R</p><p>[[branch_name_en]] team</p><img src="http://localhost:3000/api/v1/assets/brand/wangbijib-signature-logo.jpg" />');
+    expect(loaded).toMatchObject({ bodyHtml: '<p>R</p>[[SIGNATURE]]', signatureHtml: absolute });
   });
 });
