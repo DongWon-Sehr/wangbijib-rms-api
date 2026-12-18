@@ -3,6 +3,8 @@ name: Deploy
 on:
   push:
     branches: [dev, main]
+    # Docs-only pushes change nothing in the image (.dockerignore drops docs/ and *.md): no redeploy.
+    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
 
 concurrency:
@@ -10,15 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
-    # main only receives what already passed CI on dev, so it is not run again there.
-    if: github.ref_name != 'main'
-    uses: ./.github/workflows/ci.yml
-
+  # No test run here: PRs into dev must pass ci.yml and be up to date with dev (ruleset), and main only gets dev.
   deploy:
-    needs: ci
-    # After CI passed (dev) or was skipped (main); never after a failed or cancelled CI.
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04-arm
     environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
     permissions:
@@ -120,7 +115,7 @@ jobs:
           exit 1
 
   notify:
-    needs: [ci, deploy]
+    needs: deploy
     if: always()
     runs-on: ubuntu-24.04-arm
     environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
@@ -134,14 +129,12 @@ jobs:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_DEPLOY_CHAT_ID }}
           ENV_NAME: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
-          CI_RESULT: ${{ needs.ci.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT: ${{ github.event.head_commit.message }}
         run: |
           if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ]; then echo "telegram secrets not set: skip"; exit 0; fi
           if [ "$DEPLOY_RESULT" = success ]; then icon="✅"; summary="배포 성공"
-          elif [ "$CI_RESULT" = failure ] || [ "$CI_RESULT" = cancelled ]; then icon="❌"; summary="테스트 실패 (배포 안 함)"
           else icon="❌"; summary="배포 실패 (롤백 확인 필요)"; fi
           # Title line: PR title + "(#N)" with only "#N" linked of the pushed (squash-merged) commit.
           # No PR (workflow_dispatch / direct push): commit subject, linked only if it ends with "(#N)".

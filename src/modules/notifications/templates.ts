@@ -203,7 +203,7 @@ export function setMailAssetOrigin(origin: string): void {
 }
 
 // Email clients fetch the logo remotely (alt text covers blocked images). Sent mails and the console preview use the
-// same URL, served by this API from assets/brand (GET /api/v1/assets/brand/wangbijib-logo.png).
+// same URL, served by this API from assets/public/brand (GET /api/v1/assets/brand/wangbijib-logo.png).
 export function brandLogoUrl(): string {
   return `${mailAssetOrigin}/assets/brand/wangbijib-logo.png`;
 }

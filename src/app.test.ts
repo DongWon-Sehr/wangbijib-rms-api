@@ -26,6 +26,29 @@ describe('GET /health', () => {
     expect(res.rawPayload.subarray(1, 4).toString()).toBe('PNG');
   });
 
+  it('serves the BIMI logo as SVG Tiny PS', async () => {
+    const res = await (await make()).inject({ method: 'GET', url: '/api/v1/assets/brand/wangbijib-bimi.svg' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/svg+xml');
+    expect(res.headers['cache-control']).toBe('public, max-age=86400');
+    expect(res.body).toContain('<svg');
+    expect(res.body).toContain('baseProfile="tiny-ps"');
+  });
+
+  it.each([
+    '%2e%2e%2f%2e%2e%2fpackage.json',
+    '..%2f..%2f..%2fpackage.json',
+    '..%5c..%5cpackage.json',
+    '.hidden.png',
+    'wangbijib-logo.txt',
+    'missing.png',
+    'sub/wangbijib-logo.png',
+  ])('404s brand asset %s', async (file) => {
+    const res = await (await make()).inject({ method: 'GET', url: `/api/v1/assets/brand/${file}` });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe('NOT_FOUND');
+  });
+
   it('returns 200 when the DB is reachable', async () => {
     const res = await (await make()).inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);

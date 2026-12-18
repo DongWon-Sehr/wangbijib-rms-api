@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.86
-**최근작성일:** 2026.12.17 14:13:24
+**버전:** Draft 0.87
+**최근작성일:** 2026.12.18 09:04:15
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -312,7 +312,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
   "guestPhone": "+14155550199",
   "notes": "Window seat if possible",
   "policyAgreed": true,
-  "policyVersion": "2026-12-v1",
+  "policyVersion": "2026-12-v3",
   "turnstileToken": "0.xxx...",
   "resumePendingToken": null
 }
@@ -702,7 +702,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | 역할 (`role`) | 허용 범위 |
 |---|---|
 | `ADMIN` | 전 지점 조회·수정, 지점 생성, 지점·본사 텔레그램 채널 Chat ID 관리, `NO_SHOW`·`CANCELLED` → `CONFIRMED` 예외 복구, 가입 승인·거절 및 사용자·권한 관리, 감사 로그 조회 등 모든 기능 |
-| `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약(수동 생성·수정·상태 변경·`internalNotes`/`privateNotes` 수정)·예약금(`void`/`refund`/`retry` — 100%·50% 사후 수동 환불 및 취소·노쇼 상태 변경 시 `depositAction` `VOID`·`CAPTURE_50`·`CAPTURE_100` 선택 포함)·슬롯·지점 정책 및 영업시간 조회 및 수정(`telegramChatId` 제외, 전 지점 공통 예약 정책 `PATCH /admin/booking-policy` 는 `ADMIN` 전용이라 제외), 이메일 오타 교정 재발송·수동 메일 발송, 직원 수동 메일 템플릿 생성·수정·삭제, 텔레그램 알림 실패 확인 및 재발송 |
+| `MANAGER` | `user_branch_permissions`에 할당된 지점의 예약(수동 생성·수정·상태 변경·`internalNotes`/`privateNotes` 수정)·예약금(`void`/`capture`/`refund` — 100%·50% 사후 수동 환불 및 취소·노쇼 상태 변경 시 `depositAction` `VOID`·`CAPTURE_50`·`CAPTURE_100` 선택 포함)·슬롯·지점 정책 및 영업시간 조회 및 수정(`telegramChatId` 제외, 전 지점 공통 예약 정책 `PATCH /admin/booking-policy` 는 `ADMIN` 전용이라 제외), 이메일 오타 교정 재발송·수동 메일 발송, 직원 수동 메일 템플릿 생성·수정·삭제, 텔레그램 알림 실패 확인 |
 | `VIEWER` | `user_branch_permissions`에 할당된 지점의 데이터 **읽기 전용** (예외: 본인 개인 열람 상태 기록 `POST /admin/reservations/:id/read`·`POST /admin/reservations/read-all`, 본인 헤더 알림 숨김·비우기(6.2절) 허용, 그 외 모든 예약·운영 데이터 변경 요청 `403 FORBIDDEN`) |
 
 - **지점 텔레그램 Chat ID(`telegramChatId`) 권한:** `ADMIN` 전용이다. `GET /admin/branches`는 `MANAGER`/`VIEWER` 응답에서 `telegramChatId`를 제외하고, `PATCH /admin/branches/:id` 본문에 `telegramChatId`가 포함된 비 `ADMIN` 요청은 `403 FORBIDDEN`으로 거부한다(7장). 본문은 필드별 Zod 스키마로 검증하며(`googleMapLink`·`googleMapEmbedUrl`은 `https:` URL만, `maxPax` 0~79 등) 위반 시 `400 VALIDATION_ERROR`. 예약 마감·사전 예약 일수는 지점 수정에서 빠졌고(2026.12.17, 넣어도 무시) 전 지점 공통 `PATCH /admin/booking-policy`(`ADMIN`)로 바꾼다.
@@ -795,7 +795,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 - **직원 화면 노출 범위 (확정된 예약만):** 직원용 예약 API는 한 번이라도 `CONFIRMED` 가 된 예약(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 다룬다. 9인+ 결제 대기 임시 점유(`PENDING_PAYMENT`)와 결제 미완료·실패·이탈로 끝난 예약(`EXPIRED`)은 DB와 시스템 로그(`activity_logs`·`reservation_payments`·Webhook 로그)에만 남는다.
   - `GET /admin/reservations`(목록·검색·건수), `GET /admin/calendar`, 중복 의심(`isDuplicateSuspect`·`duplicateCount`), 알림(Bell) 카운트·항목, `GET /admin/emails/bounced`에서 제외한다. `status` 필터에 `PENDING_PAYMENT`·`EXPIRED`를 넣어도 무시한다(이 값만 지정하면 결과 없음).
   - `GET /admin/reservations/:id`, `PATCH /admin/reservations/:id`, `PATCH /admin/reservations/:id/status`, `POST /admin/reservations/:id/transfer`, `POST /admin/reservations/:id/read`, `DELETE /admin/reservations/:id`는 해당 예약 ID에 **`404 NOT_FOUND`** 를 반환한다. 응답 `status`는 `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` 중 하나다.
-  - 신규 예약 텔레그램(`[신규]`)·SSE `RESERVATION_CHANGED`(`changeType: "CREATED"`)·활동 피드 `RESERVATION_CREATE`는 9인+ 예약의 경우 PayPal 가승인 확정(`CONFIRMED`) 시점에만 발생한다(결제 대기 생성 시 없음). 결제 대기 만료 시의 SSE(`changeType: "CANCELLED"`)는 슬롯 잔여 수 갱신용이며 목록에는 영향이 없다.
+  - 신규 예약 텔레그램(`신규 예약`)·SSE `RESERVATION_CHANGED`(`changeType: "CREATED"`)·활동 피드 `RESERVATION_CREATE`는 9인+ 예약의 경우 PayPal 가승인 확정(`CONFIRMED`) 시점에만 발생한다(결제 대기 생성 시 없음). 결제 대기 만료 시의 SSE(`changeType: "CANCELLED"`)는 슬롯 잔여 수 갱신용이며 목록에는 영향이 없다.
   - **잔여 정원은 계속 임시 점유를 차감한다:** 결제 대기 건은 TTL 동안 실제로 슬롯을 막으므로 `GET /admin/slots/effective`(7.3절)의 `bookedTeams`(일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택의 잔여 수)는 미만료 `PENDING_PAYMENT`를 포함한다. 반면 `GET /admin/calendar`의 `bookedTeams`는 확정(`CONFIRMED`) 예약만 센다.
 
 ### 6.1 `GET /admin/events` (실시간 SSE 스트림)
@@ -1299,7 +1299,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   3. `transferredFrom` / `transferredTo` 양방향 연결
   4. 활성 `AUTHORIZED` 결제 건이 있으면 그 결제 행을 새 예약으로 재연결(가승인 유지) — 새 예약 `depositStatus = "AUTHORIZED"`, 원래 예약 `depositStatus = "TRANSFERRED"`. 과거 `VOIDED`/`EXPIRED` 결제 이력은 원래 예약에 남는다.
 - **고객당 활성 예약 1건 제한:** 적용하지 않는다(관리자 경로, 원래 예약이 같은 트랜잭션에서 취소됨).
-- **부수 효과:** 감사 로그 `RESERVATION_TRANSFER`(두 예약 모두), SSE `RESERVATION_CHANGED` 2건(`CANCELLED`/`CREATED`), 텔레그램(원래 지점 `[취소]`, 대상 지점 `[신규]`, 본사 예약 채널 `[지점 이동]` 1건), 고객 메일 `BOOKING_TRANSFERRED` 1통(새 예약번호 + 새 관리 링크; `BOOKING_CANCELLED`/`BOOKING_CONFIRMED`는 별도 발송하지 않음).
+- **부수 효과:** 감사 로그 `RESERVATION_TRANSFER`(두 예약 모두), SSE `RESERVATION_CHANGED` 2건(`CANCELLED`/`CREATED`), 텔레그램(원래 지점 `예약 취소`, 대상 지점 `신규 예약`, 본사 예약 채널 `지점 이동` 1건), 고객 메일 `BOOKING_TRANSFERRED` 1통(새 예약번호 + 새 관리 링크; `BOOKING_CANCELLED`/`BOOKING_CONFIRMED`는 별도 발송하지 않음).
 
 **Request**
 ```json
@@ -1355,7 +1355,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   | 취소 (`CANCELLED`) | `BOOKING_CANCELLED` (예약금 결과 없음) + 예약금 처리 성공 후 `DEPOSIT_VOIDED`(`VOID`) / `DEPOSIT_CAPTURED`(`CAPTURE_*`) | `예약 취소` (+ 처리 성공 후 `예약 취소 / 예약금 …`) |
   | 노쇼 (`NO_SHOW`) | 없음 (예약금이 있으면 승인 성공 후 `DEPOSIT_CAPTURED`) | `노쇼` (+ 매입 성공 후 `노쇼 / 가승인 100% 매입`) |
   | 노쇼 복구 (`NO_SHOW`→`CONFIRMED`) | 없음 | 없음 |
-  | 취소 복구 (`CANCELLED`→`CONFIRMED`) | `BOOKING_CONFIRMED` | `[취소 복구]` (eventType `BOOKING_RESTORED`) |
+  | 취소 복구 (`CANCELLED`→`CONFIRMED`) | `BOOKING_CONFIRMED` | `취소 복구` (eventType `BOOKING_RESTORED`) |
 - **노쇼 마킹 가능 구간 (서버 강제):** `status = "NO_SHOW"`는 `reserved_at + 10분 <= NOW()`이고 `today_kst <= reserved_date + 1일`(방문일 D+1 23:59 KST까지)일 때만 허용하며, 그 외에는 `409 NO_SHOW_WINDOW_INVALID`를 반환한다.
 - **승인 경로 및 정산:** 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며(PayPal `POST /v2/payments/authorizations/{authorizationId}/capture`, `final_capture: true`, `PayPal-Request-Id: capture:{paymentId}`), 성공 시 `seller_receivable_breakdown`에서 추출한 `payment.paypal_fee`, `payment.net_amount`와 함께 `payment.status = "CAPTURED"`, `payment.captured_amount`, `payment.penalty_rate`, `payment.capture_reason`을 기록하고 `reservation.depositStatus = "CAPTURED"`로 확정한다. 본사는 수수료를 제외한 순수령액 기준으로 각 지점에 정산한다. 인원 축소 여부와 무관하게 활성 가승인액 기준으로 승인한다.
 - **예약금 처리:** 상태 변경과 outbox 작업(`PAYPAL_VOID`/`PAYPAL_CAPTURE`)을 한 트랜잭션으로 커밋한 뒤 PayPal 호출을 실행하므로, 응답은 상태 변경 결과(예약 상세)이며, 예약금 처리(`VOID`/`CAPTURE_*`)가 실행된 경우에만 `depositProcessing: "COMPLETED" | "RETRYING"`를 포함한다(6.9절).
@@ -1426,13 +1426,13 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
     ```
   - 갱신된 `depositStatus`·결제 건 상태는 응답에 없으므로 `GET /admin/reservations/:id`를 다시 조회한다.
   - 대상 `CAPTURED` 결제 건이 레거시 이관 건(`provider = 'legacy_squarespace'`)이면 PG 를 호출하지 않고 **`409 LEGACY_REFUND_MANUAL`** 을 반환한다(아래 `legacy-refunded` 사용).
-- **`POST /admin/reservations/:id/deposit/legacy-refunded` ( **`ADMIN`** — 슈퍼 관리자 포함, `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`):**
+- **`POST /admin/reservations/:id/deposit/legacy-refunded` (`ADMIN` — 슈퍼 관리자 포함, `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`):**
   - 레거시 이관 예약금(`legacy_squarespace`, [data-model.md](../architecture/data-model.md) 8.2절)은 Squarespace 에서 받은 돈이라 시스템이 환불할 수 없다. 직원이 Squarespace 에서 직접 환불한 뒤 이 엔드포인트로 기록만 한다. outbox·PG 호출 없음, 고객 메일·텔레그램 자동 발송 없음(환불 안내 메일은 6.12절 `send-template` 으로 직원이 직접 발송).
   - **Request 본문 (선택):** `{ "reason"?: "Squarespace 환불 완료" }` (최대 500자, 감사 로그 `details`. 없으면 기본 문구). 헤더 `Idempotency-Key` 필수.
   - **처리:** 한 트랜잭션에서 예약 행을 잠그고, 예약 `depositStatus = "CAPTURED"` 이며 `legacy_squarespace` 결제 건이 `CAPTURED` 일 때만 결제 건 `status = "REFUNDED"`, `refunded_amount = captured_amount`, `refunded_at = NOW()`, 예약 `depositStatus = "REFUNDED"` 로 바꾸고 `activity_logs`(`PAYMENT_LEGACY_REFUND`, `target_type = 'PAYMENT'`, `changes_json` = 상태 전·후·금액)를 남긴다.
   - **Response `200 OK`** (`deposit/refund` 와 같은 모양, 항상 `COMPLETED`): `{ "data": { "reservationId": "…", "paymentId": "…", "refundAmountUsd": 120, "depositProcessing": "COMPLETED" } }`
   - **오류:** `409 LEGACY_REFUND_NOT_ALLOWED`(`CAPTURED` 레거시 결제 건이 없음 — 이미 환불했거나 PG 결제 건·`VOIDED` 등, `details.depositStatus`), `404 NOT_FOUND`, `400 VALIDATION_ERROR`(`Idempotency-Key` 누락), `403 FORBIDDEN`.
-- **`POST /admin/reservations/:id/deposit/legacy-paid` ( **`ADMIN`** — 슈퍼 관리자 포함, `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`, v0.20.0):**
+- **`POST /admin/reservations/:id/deposit/legacy-paid` (`ADMIN` — 슈퍼 관리자 포함, `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`, v0.20.0):**
   - 레거시 대기(`LEGACY_PENDING`, [data-model.md](../architecture/data-model.md) 8.2절) 고객이 새 사이트 대신 이전 Squarespace 결제 링크로 예약금을 낸 경우 기록만 한다. PG 호출·고객 메일·텔레그램 없음(`legacy-refunded` 와 같음).
   - **Request 본문:** `{ "amountUsd": 200 }` (받은 금액, `0` 초과 `10000` 이하, 소수 둘째 자리로 반올림 — 콘솔 기본값은 예약 `depositAmountUsd`). 헤더 `Idempotency-Key` 필수.
   - **처리:** 한 트랜잭션에서 예약 행을 잠그고(`FOR UPDATE`), 예약 `CONFIRMED`·`depositStatus = "LEGACY_PENDING"` 이며 새 사이트 결제 진행·가승인(미만료 `CREATED`, `AUTHORIZED`, `CARD_SAVED` 결제 건)이 없을 때만 이관과 같은 모양의 `legacy_squarespace` `CAPTURED` 결제 건(`authorized_amount = captured_amount = amountUsd`, `captured_at = NOW()`)을 넣고 예약 `depositStatus = "CAPTURED"`(콘솔 `환불 필요`), `deposit_amount = amountUsd`, `version + 1`. 아직 나가지 않은 결제 링크·리마인더 메일 outbox 작업(`legacy-deposit-pending:<id>`, `legacy-deposit-reminder:<id>:<방문일>`)은 발송 없이 `DONE` 으로 닫는다. `activity_logs`(`PAYMENT_LEGACY_PAID`, `target_type = 'PAYMENT'`, `changes_json` = 상태 전·후·금액, 고객 PII 없음). 이후 `send-legacy-deposit-reminders`·`hold-saved-cards` 자동 취소·시스템 알림 `unpaidDeposits` 는 `LEGACY_PENDING` 만 보므로 대상에서 빠지고, 환불은 위 `legacy-refunded` 로 기록한다.
@@ -1717,7 +1717,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 ### 8.1 메일 템플릿 (`/api/v1/admin/mail-templates/...`)
 
-`mail_templates`에는 **직원 수동 발송용 템플릿만** 저장한다. 자동 발송 메일 10종은 8.1.1절(`system-mail-templates`)에서 조회·수정한다. 대체 지점 선택이 필요한 템플릿은 `requiresAltBranch: true` 플래그로 표시한다. 수동 템플릿 생성·수정의 `bodyHtml` 상한은 100,000자다.
+`mail_templates`에는 **직원 수동 발송용 템플릿만** 저장한다. 자동 발송 메일 13종은 8.1.1절(`system-mail-templates`)에서 조회·수정한다. 대체 지점 선택이 필요한 템플릿은 `requiresAltBranch: true` 플래그로 표시한다. 수동 템플릿 생성·수정의 `bodyHtml` 상한은 100,000자다.
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
@@ -1749,11 +1749,11 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 ### 8.1.1 자동 메일 템플릿 (`/api/v1/admin/system-mail-templates/...`)
 
-자동 발송 메일 12종(`DEPOSIT_AUTH_FAILED`·`DEPOSIT_HOLD_PLACED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고 `isActive` 로 켜고 끌 수 있으며(꺼진 자동 메일은 발송하지 않음), 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
+자동 발송 메일 13종(`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED`, `DEPOSIT_HOLD_PLACED`, `LEGACY_DEPOSIT_PENDING`)은 `mail_templates` 의 `system_code` 행에만 저장한다(초기 문구는 시드 파일, 배포 시 없는 행만 자동 삽입). 생성·삭제 API는 없고 `isActive` 로 켜고 끌 수 있으며(꺼진 자동 메일은 발송하지 않음), 직원 템플릿 API(`/admin/mail-templates`)는 이 행을 조회·수정·삭제·발송하지 않는다(`404`). 브랜드 헤더·푸터 외곽은 저장 대상이 아니며 발송 시 코드가 붙인다([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 4.1절).
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
-| `GET` | `/admin/system-mail-templates` | `VIEWER` | 자동 메일 10종 조회 (저장된 발송 값) |
+| `GET` | `/admin/system-mail-templates` | `VIEWER` | 자동 메일 13종 조회 (저장된 발송 값) |
 | `PUT` | `/admin/system-mail-templates/:code` | `ADMIN` | 제목(`subject` 1~200자)·본문(`bodyHtml` 1~100,000자) 저장. 선택 `isActive` (생략 시 유지)로 자동 발송을 켜고 끈다. HTML은 수동 템플릿과 같이 정화. 알 수 없는 `code` 는 `400` |
 | `GET` | `/admin/mail-template-presets` | `VIEWER` | 편집기 프리셋 블록 조회 `{ data: [{ key, name, html }] }` — `reservation_details`(예약 상세 표), `manage_button`(예약 관리 버튼). 인라인 변수가 든 **편집 가능한 HTML** 로, 자동 메일 시드 본문도 같은 HTML을 쓴다 |
 
@@ -2109,7 +2109,16 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `LAST_SUPER_ADMIN_PROTECTED` | `409` | 마지막 활성 슈퍼 관리자의 플래그 회수·강등·비활성화 시도 |
 | `IDEMPOTENCY_IN_PROGRESS` | `409` | 동일 `Idempotency-Key` 최초 요청이 아직 처리 중(in-flight) |
 | `CONFLICT` | `409` | 이미 취소·만료된 예약 변경·지점 이동(`CONFIRMED` 아님), 예약금 처리(6.7절 `depositAction`·6.9절) 신규 키 호출 시 대상 결제 건에 같은 Void/Refund가 이미 완료(`details.reason = "ALREADY_PROCESSED"`) 또는 허용되지 않는 예약금 상태 전이(`details.reason = "INVALID_DEPOSIT_STATE"`), 허용되지 않은 관리자 계정 상태 전이(`details.reason = "INVALID_ACCOUNT_STATE"`) |
+| `DEPOSIT_JOB_IN_PROGRESS` | `409` | 같은 결제 건의 예약금 작업(해제·매입·환불 outbox)이 아직 처리 중(`PENDING`·`RUNNING`)인데 예약금 버튼을 다시 누름 또는 예약 삭제 시도 — `details.jobType` (v0.11.0) |
+| `LEGACY_PAID_NOT_ALLOWED` | `409` | `deposit/legacy-paid` 대상이 확정(`CONFIRMED`) + `LEGACY_PENDING` 예약이 아님 (v0.20.0) |
+| `LEGACY_PAID_CHECKOUT_ACTIVE` | `409` | `deposit/legacy-paid` 대상 고객이 새 사이트에서 결제 진행 중이거나 가승인이 있음 — `details.paymentId` (v0.20.0) |
+| `LEGACY_REFUND_MANUAL` | `409` | 레거시 Squarespace 예약금(`legacy_squarespace`)에 PG 환불(`deposit/refund`) 요청 — 시스템 밖에서 환불 후 `deposit/legacy-refunded` 사용 (v0.11.0) |
+| `LEGACY_REFUND_NOT_ALLOWED` | `409` | `deposit/legacy-refunded` 대상에 `CAPTURED` 레거시 결제 건이 없음(이미 환불·PG 결제 건·`VOIDED` 등) — `details.depositStatus` (v0.11.0) |
+| `LAST_PROVIDER` | `409` | 켜진 결제사 한 곳을 끄려 함 — 한 곳은 항상 켜져 있어야 하므로 다른 결제사를 켜서 전환 (v0.7.0) |
+| `PROVIDER_NOT_CONFIGURED` | `409` | 켜려는 결제사의 API 키가 서버에 설정되지 않음 |
 | `PAYMENT_AUTHORIZATION_FAILED` | `422` | PayPal 카드 가승인 거절 또는 결제 금액 불일치 |
+| `PROVIDER_CHECK_FAILED` | `422` | 결제사를 켤 때 서버의 연동 확인 호출 실패 — 메시지에 결제사 오류 문구(키 값 미포함, 300자) |
+| `LEGACY_IMPORT_FAILED` | `422` | 레거시 CSV 이관 `apply` 중 DB 오류로 전체 롤백 — `details` 는 `dbCode`·`constraint` 만(고객 정보 미포함), 감사 로그 `FAILURE` |
 | `RATE_LIMITED` | `429` | IP·세션·엔드포인트별 호출 한도 초과 (Rate Limit 초과는 `Retry-After` 헤더 + `details.retryAfterSeconds`, SSE 연결 초과는 `details.maxConnections`) |
 | `INTERNAL_ERROR` | `500` | 예기치 못한 서버 내부 오류 |
 | `HOLIDAY_SYNC_FAILED` | `502` | 공휴일 수동 동기화(`POST /admin/holidays/sync`) 중 공공데이터포털 특일정보 API 호출 실패 (기존 `public_holidays` 행 변경 없음) |

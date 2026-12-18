@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.17 13:48:34
+**버전:** Draft 0.28  
+**최근작성일:** 2026.12.18 09:34:36
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -55,7 +55,7 @@
 | **`PENDING_PAYMENT`** | - | **허용** <br>(10분 내 PayPal `authorize` 성공) | 금지 | 금지<br>*(미결제 이탈은 `EXPIRED` 사용)* | **허용** <br>(10분 TTL 경과 배치·만료 감지 또는 고객 이탈 해제 `POST /public/reservations/:code/release`) |
 | **`CONFIRMED`** | 금지 | - | **허용** <br>(관리자 수동 마킹, **서버 강제:** `reserved_at + 10분 <= NOW()` 이고 `today_kst <= reserved_date + 1일`인 경우만 — 위반 시 `409 NO_SHOW_WINDOW_INVALID`) | **허용** <br>(고객 취소 또는 관리자 취소 — 예약금 `AUTHORIZED` 보유 시 단일 활성 가승인에 KST D-Day 4단계 위약금: D-3 이전 `Void` / D-2 `50% Partial Capture` / D-1·당일 `100% Full Capture`, 관리자는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로 `VOID`/`CAPTURE_50`/`CAPTURE_100` 명시 선택. `NO_SHOW` 전환은 항상 `CAPTURE_100`) | 금지 |
 | **`NO_SHOW`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 노쇼 복구 시, 사유 필수·감사 로그 기록) | - | 금지 | 금지 |
-| **`CANCELLED`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 취소 복구 시, 사유 필수·감사 로그 기록. 지점 이동으로 취소된 예약은 `409 CONFLICT`(`TRANSFERRED`). 신규 관리자 예약처럼 슬롯 재검증 — 지난 슬롯 `400`, 휴무 `409 BRANCH_CLOSED`, 영업시간 외·브레이크타임·없는 시각·정원 초과 `409 SLOT_FULL`, 오버부킹 옵션 없음. `cancelled_at`·`cancel_reason` 초기화, 취소 시 정리된 예약금은 재가승인하지 않음. 고객 `BOOKING_CONFIRMED` 메일 + 텔레그램 `[취소 복구]`) | 금지 | - | 금지 |
+| **`CANCELLED`** | 금지 | **예외 허용 (`ADMIN` 전용)** <br>(오조작 취소 복구 시, 사유 필수·감사 로그 기록. 지점 이동으로 취소된 예약은 `409 CONFLICT`(`TRANSFERRED`). 신규 관리자 예약처럼 슬롯 재검증 — 지난 슬롯 `400`, 휴무 `409 BRANCH_CLOSED`, 영업시간 외·브레이크타임·없는 시각·정원 초과 `409 SLOT_FULL`, 오버부킹 옵션 없음. `cancelled_at`·`cancel_reason` 초기화, 취소 시 정리된 예약금은 재가승인하지 않음. 고객 `BOOKING_CONFIRMED` 메일 + 텔레그램 `취소 복구`) | 금지 | - | 금지 |
 | **`EXPIRED`** | 금지 | 금지<br>*(종료 상태 — 재예약 필요)* | 금지 | 금지 | - |
 
 ### 2.3 10분 TTL 만료(`EXPIRED`) 처리 규칙
@@ -221,7 +221,8 @@ SELECT pg_advisory_xact_lock(
 - **상태:** 즉시 `CONFIRMED`로 생성하며 `created_by_admin_id`에 생성자를 기록한다.
 - **마감·사전예약 기간:** 고객용 신규 마감(6시간 전)·사전예약 일수(`max_advance_days`) 제한을 적용하지 않는다. 과거 일시는 불가.
 - **정원·인원:** 기본적으로 슬롯 정원과 지점 `max_pax`를 검증하며, 초과가 필요하면 `allowOverbooking: true` + `reason` 필수(최대 100인, 감사 로그 기록).
-- **예약금:** 관리자 생성 예약은 인원과 무관하게 PayPal 예약금을 적용하지 않는다(`deposit_status = 'NA'`). 예약금이 필요하면 고객에게 온라인 예약을 안내한다.
+- **예약금 (현재 동작):** 관리자 생성 예약은 인원과 무관하게 예약금을 적용하지 않는다(`deposit_status = 'NA'`). 예약금이 필요하면 고객에게 온라인 예약을 안내한다.
+  - **구현 예정(결정 2026.12.18):** 콘솔에서 9인 이상으로 예약을 만들거나 직원이 8인 이하 예약을 9인 이상으로 수정하면 자동으로 결제 대기(`DEPOSIT_PENDING` — 지금의 `LEGACY_PENDING` 이름 변경)로 두고 예약금 결제 안내 메일(`LEGACY_DEPOSIT_PENDING` 템플릿, 이름 "예약금 결제 요청")을 보낸다. 버튼·끄기 옵션은 없다. 금액은 온라인과 같은 예약금 구간, 결제 기한은 방문 2일 전 00:00 KST, 기한 전날 10:00 KST 리마인더 1회, 기한까지 미결제면 자동 취소(`cancel_reason = 'DEPOSIT_UNPAID'`). 기한이 이미 지났거나(방문 2일 이내) 이메일이 없으면 메일 없이 시스템 알림 `직원 연락 필요` 로 남긴다. 지점 이동(5.3.2절) 때 결제 대기 상태·예약금은 새 예약으로 이어받는다. 세부는 [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절.
 - **약관 동의:** 고객의 온라인 동의 절차가 없으므로 `policy_version`, `policy_agreed_at`은 `NULL`로 둔다.
 - **알림:** `guestEmail`로 확정 메일(관리 링크 포함)을 발송하고, 지점·본사 예약 채널 텔레그램에 신규 예약 알림을 보낸다.
 - **고객당 활성 예약 1건 제한 적용:** 5.6절과 같이 동일 고객(정규화 이메일 또는 E.164 전화번호)의 방문 예정 활성 예약이 있으면 `409 ACTIVE_RESERVATION_EXISTS` 로 거부한다. 고객 생성과 달리 결제 대기(`PENDING_PAYMENT`) 건도 차단 대상이며 만료시키지 않는다. 콘솔은 기존 예약을 수정하도록 안내한다.
@@ -241,7 +242,7 @@ SELECT pg_advisory_xact_lock(
 - **고객당 활성 예약 1건 제한 미적용:** 관리자 경로이며 원래 예약이 같은 트랜잭션에서 취소되므로 5.6절 검사를 하지 않는다.
 - **통계:** 원래 예약(`cancel_reason = 'BRANCH_TRANSFER'`)은 취소율 분자·분모에서 모두 제외하고, 새 예약은 일반 예약과 동일하게 집계한다(7.2절).
 - **감사·실시간:** 두 예약 모두 감사 로그 `RESERVATION_TRANSFER`를 기록하고, SSE `RESERVATION_CHANGED`를 원래 예약(`CANCELLED`)·새 예약(`CREATED`)에 각각 발행한다. 활동 피드는 가능하면 "지점 이동" 1건으로 묶어 표시한다(불가하면 2건).
-- **알림:** 원래 지점 채널 `[취소]`(사유: 새 지점으로 이동), 대상 지점 채널 `[신규]`(원래 지점에서 이동), 본사 예약 채널 `[지점 이동]` 1건, 고객에게는 `BOOKING_TRANSFERRED` 메일 1통만 발송한다([notification-and-template-policy.md](./notification-and-template-policy.md) 2절).
+- **알림:** 원래 지점 채널 `예약 취소`(사유: 새 지점으로 이동), 대상 지점 채널 `신규 예약`(원래 지점에서 이동), 본사 예약 채널 `지점 이동` 1건, 고객에게는 `BOOKING_TRANSFERRED` 메일 1통만 발송한다([notification-and-template-policy.md](./notification-and-template-policy.md) 2절).
 
 ### 5.4 개인별 읽음 상태 관리 (`reservation_reads`)
 

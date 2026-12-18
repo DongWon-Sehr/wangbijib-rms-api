@@ -4,13 +4,34 @@ on:
   # Only PRs into dev: a release PR (dev -> main) carries code that already passed here.
   pull_request:
     branches: [dev]
-  workflow_call:
+    # No paths-ignore: `test` is a required check, so it must always report; docs-only PRs skip it in `changes`.
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        # code=true if any changed file is not markdown or under docs/ (same set as deploy.yml paths-ignore)
+        run: |
+          files="$(git diff --name-only "$BASE...$HEAD")" # own line: a failed diff fails the job (no pipefail)
+          if printf '%s' "$files" | grep -qvE '(\.md$|^docs/)'; then code=true; else code=false; fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    # Skipped job = passing required check, so docs-only PRs can merge.
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4

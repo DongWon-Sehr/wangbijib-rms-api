@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.27  
-**최근작성일:** 2026.12.17 17:47:57
+**버전:** Draft 0.30  
+**최근작성일:** 2026.12.18 10:37:10
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v1.1.0 (2026.12.18): 브랜드 이미지 공용 라우트 `GET /api/v1/assets/brand/:file`(`assets/public/brand/` 폴더의 png·svg·jpg·webp·ico, 기존 `wangbijib-logo.png` 주소·헤더 그대로, 확장자 외·점 파일·폴더 밖·없는 파일은 `404 NOT_FOUND`)로 PNG 전용 라우트를 대체(브랜드 파일 폴더를 `assets/brand/` → `assets/public/brand/` 로 이동, `assets/public/` 아래만 외부 공개)하고, BIMI 로고 SVG(`assets/public/brand/wangbijib-bimi.svg`, SVG Tiny PS, `default._bimi` DNS 연동)를 `/api/v1/assets/brand/wangbijib-bimi.svg` 로 제공; CI 는 PR 에서만 실행(문서 전용 PR 은 테스트 생략), dev 머지 후 테스트 재실행 없이 바로 배포(문서 전용 머지는 배포 안 함)
 - v1.0.0 (2026.12.17): 정식 버전 1.0.0 (기능 변경 없음, 운영 안정화 기준선)
 - v0.26.0 (2026.12.17): 예약 마감·고객 변경 마감·고객 취소 마감·최대 사전 예약 일수를 지점별에서 **전 지점 공통 예약 정책** 으로 이동 — 마이그레이션 `0027_branches_max_advance_days_30`(상한 26 → 30) 후 `0028_booking_policy` 가 `booking_policy` 1행(기본 6시간/30분/1분/21일, 상한 720/43200/43200/30)을 기존 지점 값 중 가장 엄격한 값으로 만듦(`branches` 의 네 열은 롤백 안전을 위해 남겨 두고 앱은 읽지 않음, 다음 릴리스에서 삭제). 조회 `GET /public/booking-policy`(인증 없음), 수정 `PATCH /admin/booking-policy`(`ADMIN` 전용, 감사 로그 `BOOKING_POLICY_UPDATE`). `GET /admin/branches` 응답에서 네 필드 제거, `PATCH /admin/branches/:id` 에 넣어도 무시(거부하지 않음), `GET /public/branches`·관리 페이지 `branch` 블록은 공통 값을 그대로 내려줌. PayPal 안전 장치(21일, PayPal 가승인은 예약 시점부터 약 29일 유지·재승인 없음): 공통 값이 21일 초과면 PayPal 켜기 `409 CONFLICT`(`details: { reason: "PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED", maxAdvanceDays: 21 }`), PayPal 사용 중 21일 초과로 수정하면 `400 VALIDATION_ERROR`(같은 `reason`). 고객 변경: PayPal 사용 중 방문일이 21일 넘게 남은 예약에 새 가승인이 필요한 변경은 `409 DEPOSIT_CHANGE_CONTACT_STORE`(이메일로 매장 문의 안내, 범위 밖 날짜 이동은 먼저 `DATE_OUT_OF_RANGE`), 날짜를 바꾸지 않는 변경은 기간이 줄어 범위 밖이어도 허용하고 슬롯 조회도 유효한 관리 토큰(`X-Manage-Token`)이 있으면 그 예약의 기존 방문일을 허용. `GET /public/booking-policy` 에 IP Rate Limit(120회/분). 로컬(`APP_ENV=local`)은 API 서버 시작·종료 텔레그램(`SERVER_STARTED`·`SERVER_STOPPED`)을 보내지 않음. Stripe 가승인 자동 취소는 `cancellation_reason` 이 `automatic`·`expired`(API 버전 2025-03-31.basil 이후) 둘 다 만료로 처리. 문서 용어 "셀프" → "고객"
 - v0.25.0 (2026.12.17): 예약 사이트 지점 노출 순서 저장 `PUT /admin/branches/order`(`ADMIN` 전용, 본문 `branchIds` = 전 지점 ID를 새 순서대로 한 번씩, `HIDDEN` 포함) — 한 트랜잭션에서 `displayOrder` 를 1부터 다시 매기고 감사 로그 `BRANCH_REORDER`(이전·이후 순서) 1건. 누락·중복·없는 ID 는 `400 VALIDATION_ERROR`(`details.reason = "BRANCH_LIST_MISMATCH"`), 응답은 새 순서의 지점 목록. `POST`·`PATCH /admin/branches` 는 `displayOrder` 를 더 받지 않고(넣어도 무시), 신규 지점은 맨 뒤(기존 최댓값 + 1). 콘솔 0.26.0 지점 목록 순서 편집과 함께 배포
