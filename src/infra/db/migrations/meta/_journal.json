@@ -225,6 +225,13 @@
       "when": 1797575402918,
       "tag": "0031_mail_signature",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797578739709,
+      "tag": "0032_provider_neutral_contract",
+      "breakpoints": true
     }
   ]
 }
