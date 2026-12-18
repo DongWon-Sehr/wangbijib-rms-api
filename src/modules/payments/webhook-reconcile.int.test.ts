@@ -27,7 +27,7 @@ import { AuthorizationNotHeldError } from '../../ports/payment.port.js';
 import { AppEventBus } from '../../infra/events/event-bus.js';
 import { waitForOutboxIdle } from '../../test-support/harness.js';
 import { processOutboxBatch } from '../notifications/outbox.js';
-import { createPayPalOutboxHandler } from './outbox-handler.js';
+import { createPaymentOutboxHandler } from './outbox-handler.js';
 
 describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration)', () => {
   let container: StartedPostgreSqlContainer;
@@ -193,7 +193,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
       status: 'CAPTURED',
       captureId: 'CAP-WH-1',
       capturedAmount: '100.00',
-      paypalFee: '4.70',
+      providerFee: '4.70',
       netAmount: '95.30',
     });
     expect((await res(reservation.id)).depositStatus).toBe('CAPTURED');
@@ -269,7 +269,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
       telegram: new FakeTelegramAdapter(),
       eventBus: new AppEventBus(),
       clock,
-      paypalJobHandler: createPayPalOutboxHandler(db, paypal, new AppEventBus(), clock, {
+      paymentJobHandler: createPaymentOutboxHandler(db, paypal, new AppEventBus(), clock, {
         db,
         telegram: new FakeTelegramAdapter(),
         clock,

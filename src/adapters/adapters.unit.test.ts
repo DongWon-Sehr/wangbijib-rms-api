@@ -179,11 +179,11 @@ describe('PayPalPaymentAdapter (mocked fetch)', () => {
     const res = await pp.captureAuthorization({ authorizationId: 'AUTH-1', amountUsd: 75, finalCapture: true, requestId: 'cap:1' });
     expect(body(1)).toEqual({ amount: { currency_code: 'USD', value: '75.00' }, final_capture: true });
     expect(calls[1]!.init.headers.prefer).toBe('return=representation');
-    expect(res).toMatchObject({ captureId: 'CAP-1', capturedAmountUsd: 75, paypalFeeUsd: 3.6, netAmountUsd: 71.4, declined: false });
+    expect(res).toMatchObject({ captureId: 'CAP-1', capturedAmountUsd: 75, providerFeeUsd: 3.6, netAmountUsd: 71.4, declined: false });
 
     responses.push(json(201, { id: 'CAP-2', status: 'DECLINED' }));
     const declined = await pp.captureAuthorization({ authorizationId: 'A', amountUsd: 10, finalCapture: true, requestId: 'c2' });
-    expect(declined).toMatchObject({ declined: true, capturedAmountUsd: 10, paypalFeeUsd: null, netAmountUsd: null });
+    expect(declined).toMatchObject({ declined: true, capturedAmountUsd: 10, providerFeeUsd: null, netAmountUsd: null });
   });
 
   it('refundCapture sends amount and truncates note_to_payer to 255 chars', async () => {

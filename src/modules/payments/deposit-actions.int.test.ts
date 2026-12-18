@@ -240,7 +240,7 @@ describe('Admin deposit actions: void / capture / refund / transfer (PostgreSQL 
     const p = await payment(r.paymentId);
     expect(p).toMatchObject({ status: 'CAPTURED', penaltyRate: 50, captureReason: 'LATE_CANCEL_50' });
     expect(Number(p.capturedAmount)).toBe(100);
-    expect(p.paypalFee).not.toBeNull();
+    expect(p.providerFee).not.toBeNull();
     expect((await reservation(r.id)).depositStatus).toBe('CAPTURED');
 
     const captureJob = (await jobs(r.id)).find((j) => j.jobType === 'PAYPAL_CAPTURE')!;

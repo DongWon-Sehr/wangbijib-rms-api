@@ -7,7 +7,7 @@ import { activityLogs, outboxJobs, reservationPayments, reservations } from '../
 import { processOutboxBatch } from '../notifications/outbox.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob, holdSavedCardsJob } from '../payments/jobs.js';
-import { createPayPalOutboxHandler } from '../payments/outbox-handler.js';
+import { createPaymentOutboxHandler } from '../payments/outbox-handler.js';
 import { formatKstDate } from '../slots/policy.js';
 import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness } from '../../test-support/harness.js';
 
@@ -184,7 +184,7 @@ describe('legacy deposits', () => {
       telegram: h.telegram,
       eventBus: h.eventBus,
       clock: h.clock,
-      paypalJobHandler: createPayPalOutboxHandler(h.db, h.payment, h.eventBus, h.clock),
+      paymentJobHandler: createPaymentOutboxHandler(h.db, h.payment, h.eventBus, h.clock),
     };
     const cfg: NotificationRuntimeConfig = { manageTokenSecret: 'x'.repeat(32), bookingOrigin: 'https://booking.example.com', consoleOrigin: CONSOLE_ORIGIN, outbox };
     await expirePendingPaymentsJob(h.db, h.clock, h.eventBus);

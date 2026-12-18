@@ -19,6 +19,8 @@ import { runMigrations } from '../../infra/db/migrate.js';
 import { adminUsers, branchOperatingHours, branches, outboxJobs, reservationPayments, reservations, slotDefaults } from '../../infra/db/schema/index.js';
 import { ExternalProviderError } from '../../ports/email.port.js';
 import { createAdminSession } from '../auth/session.js';
+import { AppEventBus } from '../../infra/events/event-bus.js';
+import { createPaymentOutboxHandler } from './outbox-handler.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
 const COOKIE_NAME = 'wbj_admin_session';
@@ -215,5 +217,36 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe('DEPOSIT_JOB_IN_PROGRESS');
     expect(fakes.paypal.voidedIds).not.toContain(r.authId);
+  });
+
+  // api 1.4.0 = release 1 of the provider-neutral rename: old and new spellings run side by side during the deploy.
+  it('release 1: PAYPAL_* (queued before 1.4.0) and PAYMENT_* (release 2) jobs both run; an unknown type goes DEAD, never DONE', async () => {
+    const handler = createPaymentOutboxHandler(db, new RoutingPaymentAdapter(fakes.paypal, fakes.stripe), new AppEventBus(), clock);
+    const oldJob = await seed('paypal', '2026-12-20');
+    const newJob = await seed('stripe', '2026-12-20');
+    const run = async (r: { id: string; paymentId: string; authId: string }, jobType: string) => {
+      const [job] = await db
+        .insert(outboxJobs)
+        .values({ jobType: jobType as never, reservationId: r.id, paymentId: r.paymentId, payloadJson: { authorizationId: r.authId, paymentId: r.paymentId }, requestKey: `void:${r.paymentId}` })
+        .returning();
+      await handler(job!);
+    };
+    await run(oldJob, 'PAYPAL_VOID');
+    await run(newJob, 'PAYMENT_VOID');
+    expect(fakes.paypal.voidedIds).toContain(oldJob.authId);
+    expect(fakes.stripe.voidedIds).toContain(newJob.authId);
+    expect((await payment(oldJob.paymentId)).status).toBe('VOIDED');
+    expect((await payment(newJob.paymentId)).status).toBe('VOIDED');
+    // The console reads paymentJobType; jobType keeps the old name until release 2.
+    expect((await detail(newJob.id)).depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_VOID', jobType: 'PAYPAL_VOID' });
+
+    const [unknown] = await db.insert(outboxJobs).values({ jobType: 'EMAIL_SEND', payloadJson: {}, requestKey: `unknown:${randomUUID()}` }).returning();
+    await expect(handler({ ...unknown!, jobType: 'PAYMENT_SOMETHING' as never })).rejects.toThrow('No handler for outbox jobType PAYMENT_SOMETHING');
+  });
+
+  it('release 1: the PG fee is provider_fee, sent as providerFeeUsd and (deprecated, same value) paypalFeeUsd', async () => {
+    const r = await seed('stripe', '2026-12-04', { captured: true });
+    await db.update(reservationPayments).set({ providerFee: '7.25' }).where(eq(reservationPayments.id, r.paymentId));
+    expect((await detail(r.id)).payments[0]).toMatchObject({ providerFeeUsd: 7.25, paypalFeeUsd: 7.25 });
   });
 });

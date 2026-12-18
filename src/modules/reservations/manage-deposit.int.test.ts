@@ -182,10 +182,11 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
 
   const patch = (token: string, payload: Record<string, unknown>) =>
     app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload });
-  const authorizeAdditional = (token: string, orderId: string, key = randomUUID()) =>
+  // `payment` = the 1.4.0 path; `paypal` = its deprecated alias the booking site still calls until release 2.
+  const authorizeAdditional = (token: string, orderId: string, key = randomUUID(), via: 'payment' | 'paypal' = 'payment') =>
     app.inject({
       method: 'POST',
-      url: `/api/v1/public/manage/${token}/paypal/authorize-additional`,
+      url: `/api/v1/public/manage/${token}/${via}/authorize-additional`,
       headers: { 'idempotency-key': key },
       payload: { orderId },
     });
@@ -308,6 +309,9 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     const replay = await authorizeAdditional(s.token, second.json().data.paypal.orderId, key);
     expect(replay.statusCode).toBe(200);
     expect(replay.json().data.pax).toBe(25);
+    // The deprecated /paypal/ alias shares the idempotency scope: same key replays, nothing runs twice.
+    const aliasReplay = await authorizeAdditional(s.token, second.json().data.paypal.orderId, key, 'paypal');
+    expect([aliasReplay.statusCode, aliasReplay.json().data.pax]).toEqual([200, 25]);
 
     expect(await reservationRow(s.id)).toMatchObject({
       pax: 25,
