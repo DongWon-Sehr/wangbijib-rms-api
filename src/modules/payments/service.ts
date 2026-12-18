@@ -23,6 +23,7 @@ import { AuthorizationNotHeldError, type PaymentProviderPort } from '../../ports
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import { assertSlotBookable } from '../reservations/policy.js';
 import { savedCardHoldAt } from './policy.js';
+import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { loadSingleSlotBookabilityData } from '../reservations/repo.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { assertBranchAccess } from '../auth/guard.js';
@@ -958,7 +959,8 @@ export async function adminMarkLegacyRefunded(
   });
 }
 
-// POST /admin/reservations/:id/deposit/legacy-paid: a LEGACY_PENDING guest paid on the old Squarespace link instead.
+// POST /admin/reservations/:id/deposit/legacy-paid: an imported DEPOSIT_PENDING guest (private-note import marker) paid
+// on the old Squarespace link instead. A staff-made DEPOSIT_PENDING reservation never had that link, so it is refused.
 // Records it like an imported paid legacy deposit (CAPTURED, 환불 필요) so the reminder and auto-cancel stop; same
 // as legacy-refunded: no PG call, no guest mail or telegram.
 export async function adminMarkLegacyPaid(db: Db, principal: AdminPrincipal, reservationId: string, amountUsd: number, now: Date) {
@@ -966,8 +968,8 @@ export async function adminMarkLegacyPaid(db: Db, principal: AdminPrincipal, res
     const [row] = await tx.select().from(reservations).where(eq(reservations.id, reservationId)).limit(1).for('update');
     if (!row) throw new NotFoundError('Reservation not found.');
     assertBranchAccess(principal, row.branchId);
-    if (row.status !== 'CONFIRMED' || row.depositStatus !== 'LEGACY_PENDING') {
-      throw new DomainError(409, 'LEGACY_PAID_NOT_ALLOWED', 'Only a confirmed reservation awaiting a legacy deposit can be marked as paid.', {
+    if (row.status !== 'CONFIRMED' || row.depositStatus !== 'DEPOSIT_PENDING' || !row.privateNotes?.includes(LEGACY_PRIVATE_NOTE_MARKER)) {
+      throw new DomainError(409, 'LEGACY_PAID_NOT_ALLOWED', 'Only a confirmed imported reservation awaiting a legacy deposit can be marked as paid.', {
         status: row.status,
         depositStatus: row.depositStatus,
       });
@@ -1025,7 +1027,7 @@ export async function adminMarkLegacyPaid(db: Db, principal: AdminPrincipal, res
       targetType: 'PAYMENT',
       targetId: pay!.id,
       targetSummary: `${row.reservationCode} / $${amount} USD (legacy_squarespace)`,
-      changes: { depositStatus: { before: 'LEGACY_PENDING', after: 'CAPTURED' }, capturedAmount: Number(amount) },
+      changes: { depositStatus: { before: 'DEPOSIT_PENDING', after: 'CAPTURED' }, capturedAmount: Number(amount) },
       details: 'Legacy deposit paid on the old Squarespace link',
     });
     return { reservationId, paymentId: pay!.id, capturedAmountUsd: Number(amount), depositStatus: 'CAPTURED' as const };
