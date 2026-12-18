@@ -1,4 +1,4 @@
-// Legacy deposit_status pending (deposit never paid on the old site): LEGACY_PENDING + payment-link mail on import and
+// Legacy deposit_status pending (deposit never paid on the old site): DEPOSIT_PENDING + payment-link mail on import and
 // re-upload, paid on the manage page like AUTH_FAILED, auto-cancelled at the deadline, one reminder (data-model.md 8.2).
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -64,15 +64,15 @@ const token = async (n: number) => {
 };
 
 const ROWS = [
-  row(1, day(30), 10), // -> LEGACY_PENDING, $100
+  row(1, day(30), 10), // -> DEPOSIT_PENDING, $100
   row(2, day(30), 8), // 8 or fewer: no deposit, NA
-  row(3, day(2), 12), // deadline passed (visit within 3 days): LEGACY_PENDING, no mail, staff call
-  row(4, '2020-01-10', 12), // past visit: LEGACY_PENDING, no mail
+  row(3, day(2), 12), // deadline passed (visit within 3 days): DEPOSIT_PENDING, no mail, staff call
+  row(4, '2020-01-10', 12), // past visit: DEPOSIT_PENDING, no mail
   row(5, day(31), 12, { status: 'cancel' }), // cancelled: NA
-  row(6, day(32), 25), // -> LEGACY_PENDING, $200
-  row(7, day(33), 10, { email: '' }), // no email: LEGACY_PENDING, no mail, staff call
-  row(8, day(20), 10), // -> LEGACY_PENDING; pays later
-  row(9, day(21), 10), // -> LEGACY_PENDING; party reduced to 8
+  row(6, day(32), 25), // -> DEPOSIT_PENDING, $200
+  row(7, day(33), 10, { email: '' }), // no email: DEPOSIT_PENDING, no mail, staff call
+  row(8, day(20), 10), // -> DEPOSIT_PENDING; pays later
+  row(9, day(21), 10), // -> DEPOSIT_PENDING; party reduced to 8
 ];
 
 describe('legacy pending deposits', () => {
@@ -90,16 +90,16 @@ describe('legacy pending deposits', () => {
 
     const apply = (await upload('apply', ROWS)).json().data;
     expect(apply.legacyDepositPending).toHaveLength(4);
-    expect(await res(1)).toMatchObject({ status: 'CONFIRMED', depositStatus: 'LEGACY_PENDING', depositAmount: '100.00' });
-    expect(await res(6)).toMatchObject({ depositStatus: 'LEGACY_PENDING', depositAmount: '200.00' });
+    expect(await res(1)).toMatchObject({ status: 'CONFIRMED', depositStatus: 'DEPOSIT_PENDING', depositAmount: '100.00' });
+    expect(await res(6)).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmount: '200.00' });
     for (const n of [2, 5]) expect((await res(n)).depositStatus).toBe('NA');
     for (const n of [3, 4, 7]) {
-      expect(await res(n)).toMatchObject({ depositStatus: 'LEGACY_PENDING', depositAmount: '100.00' });
+      expect(await res(n)).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmount: '100.00' });
       expect(await mails(n)).toHaveLength(0);
     }
     // Past the deadline the guest cannot open a checkout: staff call instead.
     const late = (await h.app.inject({ method: 'GET', url: `/api/v1/public/manage/${await token(3)}` })).json().data;
-    expect(late).toMatchObject({ depositStatus: 'LEGACY_PENDING', depositRetryDeadline: null });
+    expect(late).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositRetryDeadline: null });
     const lateRetry = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${await token(3)}`, payload: { version: (await res(3)).version, notes: 'hi' } });
     expect(lateRetry.json().data).toMatchObject({ requiresAdditionalDeposit: false });
     expect(await h.db.select().from(reservationPayments)).toHaveLength(0);
@@ -143,9 +143,9 @@ describe('legacy pending deposits', () => {
     const data = (await upload('apply', lines)).json().data;
     expect(data).toMatchObject({ inserted: 0, existing: 6 });
     expect(data.legacyDepositPending).toEqual([expect.objectContaining({ id: id(10), reservationCode: 'WBJ-OLD010', existing: true, amount: 100 })]);
-    expect(await res(10)).toMatchObject({ depositStatus: 'LEGACY_PENDING', depositAmount: '100.00' });
-    expect(await res(12)).toMatchObject({ depositStatus: 'LEGACY_PENDING', depositAmount: '100.00' });
-    expect((await res(13)).depositStatus).toBe('LEGACY_PENDING');
+    expect(await res(10)).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmount: '100.00' });
+    expect(await res(12)).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmount: '100.00' });
+    expect((await res(13)).depositStatus).toBe('DEPOSIT_PENDING');
     for (const n of [11, 14, 15]) expect((await res(n)).depositStatus).toBe('NA'); // has a payment / 8 guests / CSV not pending
     expect(await mails(10)).toHaveLength(1);
     expect(await mails(12)).toHaveLength(0);
@@ -163,7 +163,7 @@ describe('legacy pending deposits', () => {
     const t = await token(8);
     const detail = (await h.app.inject({ method: 'GET', url: `/api/v1/public/manage/${t}` })).json().data;
     const deadline = new Date(`${day(18)}T00:00:00+09:00`).toISOString(); // D-2 00:00 KST
-    expect(detail).toMatchObject({ depositStatus: 'LEGACY_PENDING', depositRetryDeadline: deadline, totalAuthorizedAmountUsd: 0 });
+    expect(detail).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositRetryDeadline: deadline, totalAuthorizedAmountUsd: 0 });
 
     const r = await res(8);
     const retry = (await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${t}`, payload: { version: r.version } })).json().data;
@@ -212,7 +212,7 @@ describe('legacy pending deposits', () => {
     expect(await job()).toMatchObject({ cancelled: 0 });
     at(new Date(`${day(28)}T00:00:00+09:00`).toISOString());
     expect(await job()).toMatchObject({ cancelled: 1 }); // id(1); id(6) visits later
-    expect(await res(1)).toMatchObject({ status: 'CANCELLED', cancelReason: 'DEPOSIT_UNPAID', depositStatus: 'LEGACY_PENDING' });
+    expect(await res(1)).toMatchObject({ status: 'CANCELLED', cancelReason: 'DEPOSIT_UNPAID', depositStatus: 'DEPOSIT_PENDING' });
     expect((await res(6)).status).toBe('CONFIRMED');
     const [cancelMail] = await mails(1, 'BOOKING_CANCELLED');
     expect((cancelMail!.payloadJson as { html: string }).html).toContain('the deposit was not paid by the deadline');
@@ -220,7 +220,7 @@ describe('legacy pending deposits', () => {
     // Rows that never got the payment-link mail (no email, deadline or visit already passed) are never auto-cancelled.
     at(new Date(`${day(60)}T00:00:00+09:00`).toISOString());
     expect(await job()).toMatchObject({ cancelled: 2 }); // id(6) and the backfilled id(10)
-    for (const n of [3, 4, 7, 12, 13]) expect(await res(n)).toMatchObject({ status: 'CONFIRMED', depositStatus: 'LEGACY_PENDING' });
+    for (const n of [3, 4, 7, 12, 13]) expect(await res(n)).toMatchObject({ status: 'CONFIRMED', depositStatus: 'DEPOSIT_PENDING' });
     const legacyRows = await h.db.select().from(reservations).where(and(inArray(reservations.id, [id(2), id(3)]), eq(reservations.status, 'CONFIRMED')));
     expect(legacyRows).toHaveLength(2); // NA rows untouched
   });
@@ -229,7 +229,7 @@ describe('legacy pending deposits', () => {
     h.clock.set(new Date().toISOString());
     const base = {
       branchId: BRANCH, slotTime: '18:00:00', pax: 10, guestName: 'Paid Old', guestPhone: '+14155550000', guestCountryCode: 'US',
-      status: 'CONFIRMED' as const, depositStatus: 'LEGACY_PENDING' as const, depositAmount: '100.00', privateNotes: LEGACY_PRIVATE_NOTE_MARKER,
+      status: 'CONFIRMED' as const, depositStatus: 'DEPOSIT_PENDING' as const, depositAmount: '100.00', privateNotes: LEGACY_PRIVATE_NOTE_MARKER,
     };
     const at = (ymd: string) => new Date(`${ymd}T18:00:00+09:00`);
     await h.db.insert(reservations).values([
