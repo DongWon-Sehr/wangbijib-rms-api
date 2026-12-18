@@ -12,15 +12,20 @@ env_get() {
   printf '%s' "$v"
 }
 
-# send_alert TEXT: [시스템] message to TELEGRAM_CHAT_ID_ALERT (Bot API direct); skipped if unset.
+# send_alert TEXT: Telegram alert whose first line is the caller's "[분류] 대상 - 상태" title, prefixed with [PROD]/[DEV]
+# from APP_ENV in the same .env. Goes to the DEV chat TELEGRAM_CHAT_ID_TEST (technical alert), else TELEGRAM_CHAT_ID_ALERT
+# (Bot API direct); skipped if both are unset.
 send_alert() {
-  local token chat text
+  local token chat text env prefix=''
   token="$(env_get TELEGRAM_BOT_TOKEN)"
-  chat="$(env_get TELEGRAM_CHAT_ID_ALERT)"
-  text="$(printf '[시스템] %s\n호스트: %s\n시각: %s' "$1" "$(hostname)" "$(date '+%Y-%m-%d %H:%M:%S %Z')")"
+  chat="$(env_get TELEGRAM_CHAT_ID_TEST)"
+  [[ -n "$chat" ]] || chat="$(env_get TELEGRAM_CHAT_ID_ALERT)"
+  env="$(env_get APP_ENV)"
+  case "$env" in prod) prefix='[PROD] ' ;; dev) prefix='[DEV] ' ;; esac
+  text="$(printf '%s%s\n호스트: %s\n시각: %s' "$prefix" "$1" "$(hostname)" "$(date '+%Y-%m-%d %H:%M:%S %Z')")"
   echo "ALERT: $text" >&2
   if [[ -z "$token" || -z "$chat" ]]; then
-    echo "TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID_ALERT not set: alert not sent" >&2
+    echo "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID_TEST/ALERT not set: alert not sent" >&2
     return 0
   fi
   curl -fsS -o /dev/null --max-time 20 "${TELEGRAM_API_BASE:-https://api.telegram.org}/bot${token}/sendMessage" \
