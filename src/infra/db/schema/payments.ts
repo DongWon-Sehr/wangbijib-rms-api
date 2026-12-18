@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   char,
+  check,
   index,
   integer,
   jsonb,
@@ -13,7 +14,9 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { inList } from './columns.js';
 import { reservations } from './reservations.js';
+
 
 export const PAYMENT_PROVIDERS = ['paypal', 'stripe', 'legacy_squarespace'] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
@@ -79,9 +82,12 @@ export const reservationPayments = pgTable(
     authorizedAmount: numeric('authorized_amount', { precision: 10, scale: 2 }).notNull(),
     capturedAmount: numeric('captured_amount', { precision: 10, scale: 2 }),
     refundedAmount: numeric('refunded_amount', { precision: 10, scale: 2 }),
-    paypalFee: numeric('paypal_fee', { precision: 10, scale: 2 }),
+    // PG fee on the capture, any provider (PayPal seller_receivable_breakdown, Stripe balance transaction).
+    providerFee: numeric('provider_fee', { precision: 10, scale: 2 }),
+    // paypal_fee (pre-1.4.0 name) stays in the DB until release 2 and is left out here on purpose, so release 2 can drop
+    // it while this image is still the rollback target (data-model.md 10).
     netAmount: numeric('net_amount', { precision: 10, scale: 2 }),
-    // Cumulative PayPal fee returned on refunds (refund seller_payable_breakdown.paypal_fee); fee borne = paypalFee - refundedFee.
+    // Cumulative PG fee returned on refunds (PayPal refund seller_payable_breakdown.paypal_fee); fee borne = providerFee - refundedFee.
     refundedFee: numeric('refunded_fee', { precision: 10, scale: 2 }),
     penaltyRate: smallint('penalty_rate'),
     captureReason: text('capture_reason').$type<CaptureReason>(),
@@ -107,5 +113,9 @@ export const reservationPayments = pgTable(
     uniqueIndex('uq_reservation_payments_one_pending_incremental')
       .on(t.reservationId)
       .where(sql`${t.paymentKind} = 'INCREMENTAL' AND ${t.status} = 'CREATED'`),
+    check('chk_reservation_payments_provider', inList(t.provider, PAYMENT_PROVIDERS)),
+    check('chk_reservation_payments_payment_kind', inList(t.paymentKind, PAYMENT_KINDS)),
+    check('chk_reservation_payments_status', inList(t.status, PAYMENT_STATUSES)),
+    check('chk_reservation_payments_capture_reason', sql`${t.captureReason} IS NULL OR ${inList(t.captureReason, CAPTURE_REASONS)}`),
   ],
 );
