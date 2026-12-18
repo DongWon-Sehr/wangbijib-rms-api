@@ -5,6 +5,7 @@ import {
   branches,
   isStaffVisibleStatus,
   outboxJobs,
+  paymentJobDbType,
   reservationPayments,
   reservations,
 } from '../../infra/db/schema/index.js';
@@ -177,7 +178,7 @@ export async function authorizePublicReservation(
   const expectedAmount = Number(payRow.authorizedAmount);
   if (!saved && (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01)) {
     await enqueueOutboxJob(deps.db, {
-      jobType: 'PAYPAL_VOID',
+      jobType: paymentJobDbType('PAYMENT_VOID'),
       reservationId: row.reservation.id,
       paymentId: payRow.id,
       requestKey: `void:mismatch:${payRow.id}`,
@@ -458,7 +459,7 @@ export async function authorizeAdditionalPublicReservation(
         })
         .where(eq(reservationPayments.id, incPay.id));
       await enqueueOutboxJob(tx, {
-        jobType: 'PAYPAL_VOID',
+        jobType: paymentJobDbType('PAYMENT_VOID'),
         reservationId: r.id,
         paymentId: incPay.id,
         requestKey: `void:${incPay.id}`,
@@ -563,7 +564,7 @@ export async function authorizeAdditionalPublicReservation(
         .returning();
       if (oldActive?.authorizationId) {
         await enqueueOutboxJob(tx, {
-          jobType: 'PAYPAL_VOID',
+          jobType: paymentJobDbType('PAYMENT_VOID'),
           reservationId: r.id,
           paymentId: oldActive.id,
           requestKey: `void:${oldActive.id}`,
@@ -869,7 +870,7 @@ export async function adminRefundDeposit(
     input.refundRate === 100 ? capturedUsd : Number((capturedUsd * 0.5).toFixed(2));
 
   await enqueueOutboxJob(db, {
-    jobType: 'PAYPAL_REFUND',
+    jobType: paymentJobDbType('PAYMENT_REFUND'),
     reservationId,
     paymentId: capturedPay.id,
     requestKey: `refund:${capturedPay.id}`,
@@ -1135,10 +1136,10 @@ async function handleCaptureCompletedWebhook(
   const net = moneyValue(breakdown?.net_amount);
   if (payment.status !== 'AUTHORIZED' && payment.status !== 'CAPTURE_DECLINED') {
     // Already recorded by the outbox handler: only backfill a missing fee breakdown.
-    if (payment.status === 'CAPTURED' && payment.paypalFee == null && fee != null) {
+    if (payment.status === 'CAPTURED' && payment.providerFee == null && fee != null) {
       await deps.db
         .update(reservationPayments)
-        .set({ paypalFee: fee.toFixed(2), netAmount: net?.toFixed(2) ?? null, updatedAt: now })
+        .set({ providerFee: fee.toFixed(2), netAmount: net?.toFixed(2) ?? null, updatedAt: now })
         .where(eq(reservationPayments.id, payment.id));
     }
     return true;
@@ -1151,7 +1152,7 @@ async function handleCaptureCompletedWebhook(
         status: 'CAPTURED',
         captureId: String(resource.id),
         capturedAmount: amount.toFixed(2),
-        paypalFee: fee?.toFixed(2) ?? null,
+        providerFee: fee?.toFixed(2) ?? null,
         netAmount: net?.toFixed(2) ?? null,
         capturedAt: now,
         updatedAt: now,
@@ -1423,7 +1424,7 @@ async function applyPaymentWebhookSteps(
       }
       await sendDevAlertTelegram(
         deps.notifications.outbox,
-        'PAYPAL_AUTH_EXPIRED',
+        'PAYMENT_AUTH_EXPIRED',
         `[예약] 예약금 - ${event.provider === 'stripe' ? 'Stripe' : 'PayPal'} 가승인 만료\nAuthorization ID: ${authId}`,
       );
       processed = true;

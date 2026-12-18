@@ -6,6 +6,7 @@ import {
   branches,
   emailLogs,
   mailTemplates,
+  systemCodeVariants,
   notificationDismissals,
   outboxJobs,
   reservationPayments,
@@ -80,7 +81,8 @@ export async function loadSystemTemplate(
   const [row] = await db
     .select({ subject: mailTemplates.subject, bodyHtml: mailTemplates.bodyHtml, isActive: mailTemplates.isActive })
     .from(mailTemplates)
-    .where(eq(mailTemplates.systemCode, code))
+    // Variants: the row may still carry its pre-1.4.0 code until release 2 renames it.
+    .where(inArray(mailTemplates.systemCode, systemCodeVariants(code)))
     .limit(1);
   return row && (row.isActive || opts.includeInactive) ? { subject: row.subject, bodyHtml: row.bodyHtml } : null;
 }

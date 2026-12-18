@@ -14,8 +14,12 @@ import {
   slotDefaults,
   slotOverrides,
   isStaffVisibleStatus,
+  LEGACY_PAYMENT_JOB_TYPES,
+  normalizeSystemCode,
+  PAYMENT_JOB_DB_TYPES,
   STAFF_VISIBLE_STATUSES,
   telegramLogs,
+  toPaymentJobType,
   type DepositStatus,
   type DisplayStatus,
   type StaffVisibleStatus,
@@ -35,7 +39,6 @@ import { loadEffectiveSlots } from '../slots/effective.js';
 import { formatKstDate, toHHMM } from '../slots/policy.js';
 
 const TELEGRAM_FILTER_STATUSES = ['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED'] as const;
-const DEPOSIT_JOB_TYPES = ['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND'] as const;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -591,7 +594,7 @@ export async function getAdminReservationDetail(
       .where(
         and(
           eq(outboxJobs.reservationId, row.reservation.id),
-          inArray(outboxJobs.jobType, [...DEPOSIT_JOB_TYPES]),
+          inArray(outboxJobs.jobType, PAYMENT_JOB_DB_TYPES),
         ),
       )
       // Latest activity first: a re-run DEAD job moves to the top, so depositJobs[0] is the current money job.
@@ -641,7 +644,9 @@ export async function getAdminReservationDetail(
       authorizedAmountUsd: Number(p.authorizedAmount),
       capturedAmountUsd: p.capturedAmount != null ? Number(p.capturedAmount) : null,
       refundedAmountUsd: p.refundedAmount != null ? Number(p.refundedAmount) : null,
-      paypalFeeUsd: p.paypalFee != null ? Number(p.paypalFee) : null,
+      providerFeeUsd: p.providerFee != null ? Number(p.providerFee) : null,
+      // Deprecated (1.4.0): same value as providerFeeUsd until the console reads that; removed in release 2.
+      paypalFeeUsd: p.providerFee != null ? Number(p.providerFee) : null,
       netAmountUsd: p.netAmount != null ? Number(p.netAmount) : null,
       refundedFeeUsd: p.refundedFee != null ? Number(p.refundedFee) : null,
       penaltyRate: p.penaltyRate,
@@ -658,7 +663,9 @@ export async function getAdminReservationDetail(
     depositJobs: depositJobs.map((j) => ({
       id: j.id,
       paymentId: j.paymentId,
-      jobType: j.jobType as (typeof DEPOSIT_JOB_TYPES)[number],
+      paymentJobType: toPaymentJobType(j.jobType)!,
+      // Deprecated (1.4.0): the pre-1.4.0 PAYPAL_* name the console still reads; removed in release 2.
+      jobType: LEGACY_PAYMENT_JOB_TYPES[toPaymentJobType(j.jobType)!],
       status: j.status,
       attempts: j.attempts,
       nextAttemptAt: j.nextAttemptAt.toISOString(),
@@ -673,7 +680,7 @@ export async function getAdminReservationDetail(
     emailLogs: eLogs.map((l) => ({
       id: l.id,
       templateId: l.templateId,
-      systemTemplateCode: l.systemTemplateCode,
+      systemTemplateCode: normalizeSystemCode(l.systemTemplateCode),
       recipientEmail: l.recipientEmail,
       subject: l.subject,
       provider: l.provider,

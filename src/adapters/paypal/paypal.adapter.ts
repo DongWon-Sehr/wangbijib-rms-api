@@ -206,7 +206,7 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     return {
       captureId: data.id,
       capturedAmountUsd: Number(data.amount?.value ?? input.amountUsd),
-      paypalFeeUsd: data.seller_receivable_breakdown?.paypal_fee
+      providerFeeUsd: data.seller_receivable_breakdown?.paypal_fee
         ? Number(data.seller_receivable_breakdown.paypal_fee.value)
         : null,
       netAmountUsd: data.seller_receivable_breakdown?.net_amount
@@ -394,7 +394,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     this.throwIfFailNext();
     if (this.declineNextCapture) {
       this.declineNextCapture = false;
-      return { captureId: '', capturedAmountUsd: 0, paypalFeeUsd: null, netAmountUsd: null, declined: true };
+      return { captureId: '', capturedAmountUsd: 0, providerFeeUsd: null, netAmountUsd: null, declined: true };
     }
     this.capturedIds.push({
       authorizationId: input.authorizationId,
@@ -407,7 +407,7 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     return {
       captureId: `FAKE-CAP-${this.run}-${this.seq}`,
       capturedAmountUsd: input.amountUsd,
-      paypalFeeUsd: fee,
+      providerFeeUsd: fee,
       netAmountUsd: Number((input.amountUsd - fee).toFixed(2)),
     };
   }

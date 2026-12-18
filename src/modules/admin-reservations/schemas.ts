@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   EMAIL_LOG_STATUSES,
   OUTBOX_JOB_STATUSES,
+  PAYMENT_JOB_TYPES,
   TELEGRAM_LOG_STATUSES,
   TELEGRAM_TARGET_TYPES,
 } from '../../infra/db/schema/notifications.js';
@@ -104,11 +105,13 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
   transferredTo: transferSummarySchema.nullable(),
   // `provider` (which provider took the deposit) is ADMIN only, null for other roles; `cardBrand`/`cardLast4` are the masked card.
   payments: z.array(z.record(z.string(), z.unknown())),
-  // Deposit (PAYPAL_*) outbox jobs, newest first. Console shows [재시도] only when one is DEAD.
+  // Deposit (PG) outbox jobs, newest first. Console shows [재시도] only when one is DEAD.
   depositJobs: z.array(
     z.object({
       id: z.string(),
       paymentId: z.string().nullable(),
+      paymentJobType: z.enum(PAYMENT_JOB_TYPES),
+      // Deprecated (1.4.0): the same job under its pre-1.4.0 name; use paymentJobType. Removed in release 2.
       jobType: z.enum(['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND']),
       status: z.enum(OUTBOX_JOB_STATUSES),
       attempts: z.number().int(),

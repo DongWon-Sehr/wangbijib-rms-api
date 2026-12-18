@@ -8,6 +8,8 @@ import {
   branches,
   emailLogs,
   mailTemplates,
+  normalizeSystemCode,
+  systemCodeVariants,
   paymentProviderSettings,
   publicHolidays,
   reservationPayments,
@@ -151,9 +153,7 @@ export async function updateAdminBranch(
   });
 
   eventBus.emit({ type: 'SLOT_CHANGED', branchId, occurredAt: now.toISOString() });
-  // The four deprecated booking-rule columns (now booking_policy) stay out of the response.
-  const { bookingCutoffHours: _c, modifyCutoffMinutes: _m, cancelCutoffMinutes: _x, maxAdvanceDays: _d, ...branch } = updated!;
-  return branch;
+  return updated!;
 }
 
 // Booking-site branch order (reservation-api.md 7, admin branch/slot API table): the full list in the new order, renumbered 1..n in one transaction.
@@ -691,7 +691,7 @@ export async function previewMailTemplate(
 // 8.1.1 System (automatic) mail templates: mail_templates rows with system_code; edit only, never deleted.
 export async function listSystemMailTemplates(db: Db) {
   const rows = await db.select().from(mailTemplates).where(isNotNull(mailTemplates.systemCode));
-  const byCode = new Map(rows.map((r) => [r.systemCode, r]));
+  const byCode = new Map(rows.map((r) => [normalizeSystemCode(r.systemCode), r]));
   return (Object.keys(SYSTEM_MAIL_TEMPLATES) as SystemEmailTemplateCode[])
     .filter((code) => byCode.has(code))
     .map((code) => systemTemplateView(code, byCode.get(code)!));
@@ -727,7 +727,7 @@ export async function updateSystemMailTemplate(
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       updatedAt: clock.now(),
     })
-    .where(eq(mailTemplates.systemCode, code))
+    .where(inArray(mailTemplates.systemCode, systemCodeVariants(code)))
     .returning();
   if (!row) throw new NotFoundError('Mail template not found.');
   await writeActivityLog(db, {
