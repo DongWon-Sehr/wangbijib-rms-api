@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.62
-**최근작성일:** 2026.12.17 14:13:24
+**버전:** Draft 0.63
+**최근작성일:** 2026.12.18 10:33:50
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -21,7 +21,7 @@ flowchart LR
         D_Root["www / @ (기존 유지)"]
         D_Prod["booking. / admin. / api."]
         D_Dev["dev-booking. / dev-admin. / dev-api."]
-        D_Mail["Brevo 인증 (brevo-code / DKIM / DMARC)"]
+        D_Mail["Brevo 인증 (brevo-code / SPF / DKIM / DMARC)"]
     end
 
     subgraph CF["Cloudflare Pages"]
@@ -77,7 +77,7 @@ flowchart LR
 
 기존 네임서버(Squarespace Domains)를 유지하고 `Custom Records`에 서브도메인 및 이메일 인증 레코드만 추가한다.
 
-현재 `wangbijib-restaurant.com` DNS에는 `Squarespace Defaults`(`A @`, `CNAME www`, `HTTPS @`)만 존재하며 별도의 메일 서버(MX)나 SPF 레코드가 없다. 기존 `Squarespace Defaults`는 수정하지 않고 그대로 유지한다.
+현재 `wangbijib-restaurant.com` DNS에는 `Squarespace Defaults`(`A @`, `CNAME www`, `HTTPS @`)만 존재하며 별도의 메일 서버(MX)나 SPF 레코드가 없었다(SPF는 2026.12.18 Brevo용으로 추가, 아래 표). 기존 `Squarespace Defaults`는 수정하지 않고 그대로 유지한다.
 
 ### 2.1 신규 추가 레코드
 
@@ -90,10 +90,11 @@ flowchart LR
 | `dev-admin` | `CNAME` | `dev.<admin-project>.pages.dev` | 관리자 대시보드 (개발) |
 | `dev-api` | `A` | `<dev VM Reserved IPv4>` | 백엔드 REST API (개발 · dev VM Caddy) |
 | `@` | `TXT` | `brevo-code:<Brevo 제공 값>` | Brevo 도메인 소유 확인 |
+| `@` | `TXT` | `v=spf1 include:spf.brevo.com ~all` | SPF (2026.12.18 추가, SPF 레코드 1개·DNS 조회 1회) |
 | `brevo1._domainkey`, `brevo2._domainkey` | `CNAME` | `b1.` / `b2.wangbijib-restaurant-com.dkim.brevo.com` | DKIM 서명 (이메일 위변조 방지) |
-| `_dmarc` | `TXT` | `v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com` (안정화 후 `quarantine` 전환) | DMARC 정책 |
+| `_dmarc` | `TXT` | `v=DMARC1; p=quarantine; pct=100; rua=mailto:rua@dmarc.brevo.com` (2026.12.18 `p=none` 에서 강화. 문제 시 `p=none` 으로 되돌림, `p=reject` 는 선택) | DMARC 정책 |
 
-> SPF 레코드는 등록하지 않는다. Brevo는 반송 주소(Return-Path)에 자체 도메인을 쓰므로 SPF는 Brevo 도메인으로 통과하고, DMARC 정렬은 DKIM으로 충족한다.
+> DMARC 정렬은 Brevo DKIM으로 충족한다(Brevo 반송 주소는 Brevo 도메인이라 SPF 정렬은 아님). SPF `include:spf.brevo.com` 은 2026.12.18 추가했다 — 도메인에 SPF 레코드는 하나만 두고, 다른 발송 서비스를 붙이면 같은 레코드에 `include` 를 더한다.
 
 ### 2.2 Squarespace 홈페이지 연결
 
@@ -240,7 +241,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
   - `api-prod`·`api-dev` 는 `stop_grace_period: 30s` (Docker 기본 10초). 배포·재시작의 `SIGTERM` 뒤 SSE 스트림 종료 → 실행 중인 배치 잡 완료 → DB 종료 순으로 끝내며, 30초가 지나면 `SIGKILL` 로 잡이 중간에 끊긴다([backend-architecture.md](./backend-architecture.md) 6.1절).
   - **타임존 정책:** PostgreSQL 컨테이너(`postgres-prod`, `postgres-dev`)는 `TIMESTAMPTZ` 일관성과 로그·백업 기준 통일을 위해 **`TZ: UTC`를 권장** 한다. 애플리케이션(`api-prod`, `api-dev`)은 모든 비즈니스 날짜·마감 계산 시 명시적으로 `Asia/Seoul`(KST)을 적용한다.
   - **구조화 로그 및 로테이션:** API는 Fastify 내장 **Pino JSON 구조화 로깅** 을 출력하며 고객 이메일·전화번호·이름·세션 쿠키·관리 토큰 등 **PII 자동 레닥션** 을 적용한다. Docker Compose에는 YAML 앵커(`x-logging: &logging`)로 전 컨테이너 로그 로테이션(`json-file`, `max-size: "10m"`, `max-file: "5"`)을 강제해 디스크 고갈을 방지한다.
-  - **Webhook 서명 검증:** PayPal Webhook(`POST /api/v1/webhooks/paypal`) 및 Brevo 바운스 Webhook(`POST /api/v1/webhooks/brevo`)은 원문 바디 서명 검증과 `webhook_events` 멱등성 테이블을 필수로 통과한다.
+  - **Webhook 서명 검증:** PayPal Webhook(`POST /api/v1/webhooks/paypal`), Stripe Webhook(`POST /api/v1/webhooks/stripe`, `Stripe-Signature` + `STRIPE_WEBHOOK_SECRET`) 및 Brevo 바운스 Webhook(`POST /api/v1/webhooks/brevo`)은 원문 바디 서명 검증과 `webhook_events` 멱등성 테이블을 필수로 통과한다.
 
 ### 4.5 백그라운드 배치 스케줄러 (Advisory Lock 리더 락 기반)
 
@@ -298,7 +299,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 
 #### 메일 템플릿 시드 (`src/infra/db/seed-data/mail-templates.json`)
 
-- **자동 메일 10종:** 시크릿이 없으므로 Git에 커밋하고 빌드 시 `dist/infra/db/seed-data/`로 복사되어 이미지에 포함된다. 배포 시 `runMigrations`가 매번 없는 `system_code` 행만 넣으므로 별도 작업이 없다(콘솔 수정본은 덮어쓰지 않음).
+- **자동 메일 13종:** 시크릿이 없으므로 Git에 커밋하고 빌드 시 `dist/infra/db/seed-data/`로 복사되어 이미지에 포함된다. 배포 시 `runMigrations`가 매번 없는 `system_code` 행만 넣으므로 별도 작업이 없다(콘솔 수정본은 덮어쓰지 않음).
 - **직원 템플릿 `지점 변경 문의`:** 배포로는 넣지 않는다(삭제 후 되살아나지 않게). 환경별로 한 번 `docker compose run --rm --no-deps -T api-<env> node dist/scripts/seed.js`를 실행한다 — 시드 파일이 이미지 안에 있어 서버로 파일을 옮길 필요가 없고, 재실행해도 이미 있는 행은 건너뛴다.
   - **실행 시 주의:** ① 서버 `.env`의 이미지 태그(`API_<ENV>_TAG`)가 배포된 태그보다 오래됐을 수 있으므로 실행 중인 컨테이너의 태그를 넘긴다. ② `seed.js` 는 텔레그램 시드 파일도 읽는데 `<배포 경로>/seed/` 파일은 `ubuntu` 소유 `600`이라 컨테이너 사용자(uid 1000)가 읽지 못해 `EACCES` 로 멈춘다 — 메일 템플릿만 넣을 때는 `TELEGRAM_SEED_FILE=/nonexistent` 로 텔레그램 시드를 건너뛴다(`--user root` 불필요).
 
@@ -413,7 +414,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 ### 7.2 모니터링 및 알림
 
 - **헬스체크 엔드포인트:** `GET https://api.wangbijib-restaurant.com/health` (API 프로세스 + PostgreSQL 연결 확인)
-- **외부 업타임 체크:** UptimeRobot 등 무료 모니터링으로 5분 간격 `/health` 점검 및 장애 시 이메일/텔레그램 알림 채널 `[시스템]` 알림
+- **외부 업타임 체크:** UptimeRobot 등 무료 모니터링으로 5분 간격 `/health` 점검 및 장애 시 이메일 + UptimeRobot 앱 푸시 알림(텔레그램 연동은 유료라 연결 안 함, 사용자 결정 2026.12.18)
 - **서버 자원 및 백업 점검:** 호스트 스크립트(`ops/check-host.sh`·`ops/backup-db.sh`, 5.3절)로 디스크 사용률(80% 이상 경고), 컨테이너 비정상 재시작, 일일 R2 암호화 백업 실패 시 알림 채널(서버 `.env`의 `TELEGRAM_CHAT_ID_ALERT`)에 `[시스템]` 태그로 즉시 알림 발송
 - **구조화 로그 점검:** Pino JSON 로그(PII 레닥션 적용)를 `docker compose logs`로 조회하며 `requestId` 기준으로 요청·결제·Webhook·배치 흐름을 추적한다.
 
@@ -421,7 +422,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 
 ## 8. 구축 전 체크리스트
 
-- [x] Squarespace Domains 기존 DNS 레코드 현황 확인 (`Squarespace Defaults`만 존재, MX/SPF 없음)
+- [x] Squarespace Domains 기존 DNS 레코드 현황 확인 (`Squarespace Defaults`만 존재, MX/SPF 없음 — 당시 기준, SPF는 2026.12.18 추가)
 - [x] 트랜잭션 이메일 서비스 선정 ( **Brevo**, `EmailProviderPort` 추상화)
 - [x] 고객 회신(`Reply-To`)용 매장 Gmail 주소 지정 (`wangbijib@gmail.com`)
 - [x] Oracle Cloud `ap-tokyo-1` 리전 VM 2대 생성(`prod` 1 OCPU / 6GB / 100GB, `dev` 1 OCPU / 6GB / 50GB, PAYG 계정) 및 VM별 Reserved IP 확보
@@ -434,10 +435,11 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - [x] GitHub Actions용 Tailscale OAuth client 발급 (CI 작업 시)
 - [x] Cloudflare R2 버킷 생성, 30일 Lifecycle Rule 설정, R2 API 토큰 및 `age` 암호화 키 발급(비밀키 오프라인 보관)
 - [x] PayPal Business 계정 KYC 완료, `PayPal Account Optional` 활성화
-- [ ] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`)
-- [ ] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
-- [ ] `prod` VM `<배포 경로>/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 `ops/systemd` 타이머 설치·활성화 확인
+- [x] PayPal Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/paypal`) 등록 (구독 이벤트: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.CREATED`, `PAYMENT.AUTHORIZATION.VOIDED`, `PAYMENT.AUTHORIZATION.EXPIRED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`) — PayPal Live Webhook 등록 완료(운영은 Stripe 사용, PayPal 꺼 둠)
+- [x] 서버별(`prod`·`dev`) `seed/telegram-channels.local.json`을 운영자가 직접 작성(`chmod 600`) 후 `scripts/seed.ts` 실행 → 콘솔 설정 "텔레그램" 탭에서 `HQ`·`ALERT`·지점별 Chat ID 반영 확인 (미입력 지점은 본사 예약 채널 단독 발송)
+- [x] `prod` VM `<배포 경로>/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 `ops/systemd` 타이머 설치·활성화 확인 — prod 완료(2026.12.07부터 매일 R2 업로드). dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`)
 - [x] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
 - [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)
-- [ ] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/brevo`) 등록
-- [ ] `admin.wangbijib-restaurant.com` 추가 보호 필요 여부 검토 (기본 로그인 외 IP 제한 또는 Cloudflare Access 적용 여부)
+- [x] Stripe Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/stripe`) 등록 (구독 이벤트: `payment_intent.amount_capturable_updated`, `setup_intent.succeeded`, `payment_intent.canceled`, 서명 비밀값 `STRIPE_WEBHOOK_SECRET`) — prod 등록 완료(2026.12.14)
+- [x] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/brevo`) 등록 — prod 수신 확인 2026.12.07
+- [x] `admin.wangbijib-restaurant.com` 추가 보호 필요 여부 검토 (기본 로그인 외 IP 제한 또는 Cloudflare Access 적용 여부) — 적용 안 함(사용자 결정 2026.12.18): OAuth 로그인·관리자 승인·역할 권한·API 세션 검사로 충분, `admin.` 은 정적 파일만 제공
