@@ -5,7 +5,6 @@ import {
   branches,
   isStaffVisibleStatus,
   outboxJobs,
-  paymentJobDbType,
   reservationPayments,
   reservations,
 } from '../../infra/db/schema/index.js';
@@ -178,7 +177,7 @@ export async function authorizePublicReservation(
   const expectedAmount = Number(payRow.authorizedAmount);
   if (!saved && (authRes.currency !== 'USD' || Math.abs(authRes.amountUsd - expectedAmount) > 0.01)) {
     await enqueueOutboxJob(deps.db, {
-      jobType: paymentJobDbType('PAYMENT_VOID'),
+      jobType: 'PAYMENT_VOID',
       reservationId: row.reservation.id,
       paymentId: payRow.id,
       requestKey: `void:mismatch:${payRow.id}`,
@@ -459,7 +458,7 @@ export async function authorizeAdditionalPublicReservation(
         })
         .where(eq(reservationPayments.id, incPay.id));
       await enqueueOutboxJob(tx, {
-        jobType: paymentJobDbType('PAYMENT_VOID'),
+        jobType: 'PAYMENT_VOID',
         reservationId: r.id,
         paymentId: incPay.id,
         requestKey: `void:${incPay.id}`,
@@ -564,7 +563,7 @@ export async function authorizeAdditionalPublicReservation(
         .returning();
       if (oldActive?.authorizationId) {
         await enqueueOutboxJob(tx, {
-          jobType: paymentJobDbType('PAYMENT_VOID'),
+          jobType: 'PAYMENT_VOID',
           reservationId: r.id,
           paymentId: oldActive.id,
           requestKey: `void:${oldActive.id}`,
@@ -870,7 +869,7 @@ export async function adminRefundDeposit(
     input.refundRate === 100 ? capturedUsd : Number((capturedUsd * 0.5).toFixed(2));
 
   await enqueueOutboxJob(db, {
-    jobType: paymentJobDbType('PAYMENT_REFUND'),
+    jobType: 'PAYMENT_REFUND',
     reservationId,
     paymentId: capturedPay.id,
     requestKey: `refund:${capturedPay.id}`,

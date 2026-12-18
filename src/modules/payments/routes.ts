@@ -93,20 +93,13 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     return result.body as { data: T };
   }
 
-  // 4.4 POST /api/v1/public/reservations/:code/payment/authorize (PayPal and Stripe). The /paypal/ path is the
-  // pre-1.4.0 alias the booking site still calls; release 2 removes it (data-model.md 10).
-  for (const [path, deprecated] of [
-    ['/api/v1/public/reservations/:code/payment/authorize', false],
-    ['/api/v1/public/reservations/:code/paypal/authorize', true],
-  ] as const) app.post(
-    path,
+  // 4.4 POST /api/v1/public/reservations/:code/payment/authorize (PayPal and Stripe).
+  app.post(
+    '/api/v1/public/reservations/:code/payment/authorize',
     {
       schema: {
         tags: ['Public Payments'],
-        summary: deprecated
-          ? 'Deprecated alias of POST /public/reservations/:code/payment/authorize (removed in release 2)'
-          : 'Authorize the deposit (PayPal order or Stripe intent) and confirm a 9+ guest reservation',
-        deprecated,
+        summary: 'Authorize the deposit (PayPal order or Stripe intent) and confirm a 9+ guest reservation',
         params: z.object({ code: z.string().min(4).max(32) }),
         body: z.object({ orderId: z.string().min(3).max(128) }),
         response: {
@@ -133,7 +126,7 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
       const result = await runIdempotent({
         db: deps.db,
         key: idemKey,
-        // Same scope on both paths (and as before 1.4.0), so a retry on the other path replays instead of running twice.
+        // Scope kept from before 1.4.0, so a retry of a request made on the old /paypal/ path still replays.
         scope: `public:paypal:authorize:${req.params.code}`,
         payload: req.body,
         now: opts.clock.now(),
@@ -149,19 +142,13 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     },
   );
 
-  // 4.7 POST /api/v1/public/manage/:token/payment/authorize-additional; /paypal/ is the deprecated alias (see 4.4).
-  for (const [path, deprecated] of [
-    ['/api/v1/public/manage/:token/payment/authorize-additional', false],
-    ['/api/v1/public/manage/:token/paypal/authorize-additional', true],
-  ] as const) app.post(
-    path,
+  // 4.7 POST /api/v1/public/manage/:token/payment/authorize-additional
+  app.post(
+    '/api/v1/public/manage/:token/payment/authorize-additional',
     {
       schema: {
         tags: ['Public Payments'],
-        summary: deprecated
-          ? 'Deprecated alias of POST /public/manage/:token/payment/authorize-additional (removed in release 2)'
-          : 'Authorize replacement deposit order for pax increase or date extension',
-        deprecated,
+        summary: 'Authorize replacement deposit order for pax increase or date extension',
         params: z.object({ token: z.string().min(10).max(200) }),
         body: z.object({ orderId: z.string().min(3).max(128) }),
         response: {

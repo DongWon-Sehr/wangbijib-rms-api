@@ -14,9 +14,7 @@ import {
   slotDefaults,
   slotOverrides,
   isStaffVisibleStatus,
-  LEGACY_PAYMENT_JOB_TYPES,
-  normalizeSystemCode,
-  PAYMENT_JOB_DB_TYPES,
+  PAYMENT_JOB_TYPES,
   STAFF_VISIBLE_STATUSES,
   telegramLogs,
   toPaymentJobType,
@@ -594,7 +592,7 @@ export async function getAdminReservationDetail(
       .where(
         and(
           eq(outboxJobs.reservationId, row.reservation.id),
-          inArray(outboxJobs.jobType, PAYMENT_JOB_DB_TYPES),
+          inArray(outboxJobs.jobType, PAYMENT_JOB_TYPES),
         ),
       )
       // Latest activity first: a re-run DEAD job moves to the top, so depositJobs[0] is the current money job.
@@ -645,8 +643,6 @@ export async function getAdminReservationDetail(
       capturedAmountUsd: p.capturedAmount != null ? Number(p.capturedAmount) : null,
       refundedAmountUsd: p.refundedAmount != null ? Number(p.refundedAmount) : null,
       providerFeeUsd: p.providerFee != null ? Number(p.providerFee) : null,
-      // Deprecated (1.4.0): same value as providerFeeUsd until the console reads that; removed in release 2.
-      paypalFeeUsd: p.providerFee != null ? Number(p.providerFee) : null,
       netAmountUsd: p.netAmount != null ? Number(p.netAmount) : null,
       refundedFeeUsd: p.refundedFee != null ? Number(p.refundedFee) : null,
       penaltyRate: p.penaltyRate,
@@ -664,8 +660,6 @@ export async function getAdminReservationDetail(
       id: j.id,
       paymentId: j.paymentId,
       paymentJobType: toPaymentJobType(j.jobType)!,
-      // Deprecated (1.4.0): the pre-1.4.0 PAYPAL_* name the console still reads; removed in release 2.
-      jobType: LEGACY_PAYMENT_JOB_TYPES[toPaymentJobType(j.jobType)!],
       status: j.status,
       attempts: j.attempts,
       nextAttemptAt: j.nextAttemptAt.toISOString(),
@@ -680,7 +674,7 @@ export async function getAdminReservationDetail(
     emailLogs: eLogs.map((l) => ({
       id: l.id,
       templateId: l.templateId,
-      systemTemplateCode: normalizeSystemCode(l.systemTemplateCode),
+      systemTemplateCode: l.systemTemplateCode,
       recipientEmail: l.recipientEmail,
       subject: l.subject,
       provider: l.provider,

@@ -129,7 +129,6 @@ export function createPaymentOutboxHandler(
     // A staff re-run of a DEAD job carries its own provider key; like a later attempt it checks the provider state first.
     const requestId = p.providerRequestId ? String(p.providerRequestId) : job.requestKey;
     const recheck = job.attempts > 1 || !!p.providerRequestId;
-    // Both spellings: rows queued before 1.4.0 (and by 1.4.0 itself, see paymentJobDbType) say PAYPAL_*.
     const type = toPaymentJobType(job.jobType);
 
     if (type === 'PAYMENT_VOID') {

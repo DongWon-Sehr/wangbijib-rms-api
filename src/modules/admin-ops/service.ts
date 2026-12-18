@@ -10,8 +10,6 @@ import {
   emailLogs,
   mailSignature,
   mailTemplates,
-  normalizeSystemCode,
-  systemCodeVariants,
   paymentProviderSettings,
   publicHolidays,
   reservationPayments,
@@ -694,7 +692,7 @@ export async function previewMailTemplate(
 // 8.1.1 System (automatic) mail templates: mail_templates rows with system_code; edit only, never deleted.
 export async function listSystemMailTemplates(db: Db) {
   const rows = await db.select().from(mailTemplates).where(isNotNull(mailTemplates.systemCode));
-  const byCode = new Map(rows.map((r) => [normalizeSystemCode(r.systemCode), r]));
+  const byCode = new Map(rows.map((r) => [r.systemCode, r]));
   return (Object.keys(SYSTEM_MAIL_TEMPLATES) as SystemEmailTemplateCode[])
     .filter((code) => byCode.has(code))
     .map((code) => systemTemplateView(code, byCode.get(code)!));
@@ -730,7 +728,7 @@ export async function updateSystemMailTemplate(
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       updatedAt: clock.now(),
     })
-    .where(inArray(mailTemplates.systemCode, systemCodeVariants(code)))
+    .where(eq(mailTemplates.systemCode, code))
     .returning();
   if (!row) throw new NotFoundError('Mail template not found.');
   await writeActivityLog(db, {
