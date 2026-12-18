@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { NotFoundError } from '../../infra/http/errors.js';
 
 // AGENTS.md "앱 버전": package.json is the single source (same relative path from src/ and dist/).
 export const { version } = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as {
@@ -18,18 +22,40 @@ export interface SystemRoutesOptions {
   checkDb: () => Promise<boolean>;
 }
 
-// Brand logo for mails and the console mail preview (same relative path from src/ and dist/).
-const logo = readFileSync(new URL('../../../assets/brand/wangbijib-logo.png', import.meta.url));
+// Public brand images in assets/public/brand (same relative path from src/ and dist/): mail logo, console mail preview, BIMI avatar.
+const brandDir = fileURLToPath(new URL('../../../assets/public/brand', import.meta.url));
+const assetTypes: Record<string, string> = {
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+};
 
 export const systemRoutes: FastifyPluginAsyncZod<SystemRoutesOptions> = async (app, opts) => {
-  app.get('/api/v1/assets/brand/wangbijib-logo.png', { schema: { hide: true } }, (_req, reply) =>
-    reply
-      .header('content-type', 'image/png')
-      .header('cache-control', 'public, max-age=86400')
-      // Shown inside the console (another origin) and by mail image proxies.
-      .header('cross-origin-resource-policy', 'cross-origin')
-      .send(logo),
-  );
+  // assets/public/ 아래만 외부 공개; 내부용 파일은 assets/ 의 다른 폴더에.
+  app.get<{ Params: { file: string } }>('/api/v1/assets/brand/:file', { schema: { hide: true } }, async (req, reply) => {
+    const name = req.params.file;
+    const file = resolve(brandDir, name);
+    const type = assetTypes[extname(file).toLowerCase()];
+    // Image types only; one plain file name (no dotfiles, `..` or encoded slashes), nothing outside assets/public/brand.
+    if (!type || name.startsWith('.') || /[\\/]/.test(name) || !file.startsWith(brandDir + sep)) {
+      throw new NotFoundError('Asset not found.');
+    }
+    const body = await readFile(file).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT' || err.code === 'EISDIR' || err.code === 'ENOTDIR') throw new NotFoundError('Asset not found.');
+      throw err;
+    });
+    return (
+      reply
+        .header('content-type', type)
+        .header('cache-control', 'public, max-age=86400')
+        // Shown inside the console (another origin) and by mail image proxies.
+        .header('cross-origin-resource-policy', 'cross-origin')
+        .send(body)
+    );
+  });
 
   app.get(
     '/health',

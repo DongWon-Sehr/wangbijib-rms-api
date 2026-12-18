@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**버전:** Draft 0.39
-**최근작성일:** 2026.12.17 13:48:34
+**버전:** Draft 0.40
+**최근작성일:** 2026.12.18 10:24:07
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -34,13 +34,13 @@
 | 대안 패턴 | 배제 사유 | 본 프로젝트의 선택 |
 |---|---|---|
 | **순수 Hexagonal (Clean Architecture)** | PostgreSQL 고유 기능(`pg_advisory_xact_lock`, Partial Index, `RETURNING`, `ON CONFLICT`, 통계 집계 SQL)을 추상 Repository 뒤에 숨기면 트랜잭션 경계와 락 획득 순서가 불투명해지고 매퍼 보일러플레이트만 폭증함. 단일 팀·단일 PostgreSQL 환경에서 DB 교체 가능성은 실질적 효용이 없음. | DB 계층은 **Drizzle ORM + PostgreSQL 16을 직접 활용** 하되, 순수 비즈니스 규칙(`policy.ts`)과 데이터 접근(`repo.ts`)을 분리 |
-| **단순 Layered (Controller-Service-DAO)** | 결제(PayPal), 이메일(Brevo), 알림(Telegram), OAuth(Google/Kakao), 봇 방어(Turnstile), 시간(Clock) 등 **외부 연동 6종** 이 서비스 코드에 직접 결합되면 PG/이메일 교체 비용이 커지고, `local`/`dev` 오발송 차단 가드레일과 결정적(Deterministic) 테스트 구현이 어려워짐. | 외부 시스템 6종만 **Outbound Port 인터페이스** 로 추상화하고 Composition Root(`src/app.ts`)에서 환경별 Adapter를 DI 주입 |
+| **단순 Layered (Controller-Service-DAO)** | 결제(PayPal·Stripe), 이메일(Brevo), 알림(Telegram), OAuth(Google/Kakao), 봇 방어(Turnstile), 시간(Clock) 등 **외부 연동 6종** 이 서비스 코드에 직접 결합되면 PG/이메일 교체 비용이 커지고, `local`/`dev` 오발송 차단 가드레일과 결정적(Deterministic) 테스트 구현이 어려워짐. | 외부 시스템 6종만 **Outbound Port 인터페이스** 로 추상화하고 Composition Root(`src/app.ts`)에서 환경별 Adapter를 DI 주입 |
 
 ```mermaid
 flowchart LR
     subgraph IN["Inbound (HTTP / SSE / Webhook / Scheduler)"]
         Routes["Fastify Routes & SSE (GET /api/v1/admin/events)"]
-        Webhooks["Webhook Endpoints (POST /api/v1/webhooks/paypal · /api/v1/webhooks/brevo)"]
+        Webhooks["Webhook Endpoints (POST /api/v1/webhooks/paypal · /api/v1/webhooks/stripe · /api/v1/webhooks/brevo)"]
         Jobs["Internal Cron Scheduler (Advisory Leader Lock)"]
     end
 
@@ -122,9 +122,9 @@ src/
 ├── infra/
 │   ├── db/
 │   │   ├── client.ts            # postgres 풀 + Drizzle 인스턴스 (createDb)
-│   │   ├── migrate.ts           # runMigrations (마이그레이션 적용 + 자동 메일 10종 없는 행만 삽입)
+│   │   ├── migrate.ts           # runMigrations (마이그레이션 적용 + 자동 메일 13종 없는 행만 삽입)
 │   │   ├── seed-mail-templates.ts  # seed-data/mail-templates.json 적재 함수
-│   │   ├── seed-data/           # mail-templates.json (자동 메일 10종 + 직원 템플릿 `지점 변경 문의`)
+│   │   ├── seed-data/           # mail-templates.json (자동 메일 13종 + 직원 템플릿 `지점 변경 문의`)
 │   │   ├── schema/              # 테이블별 Drizzle 스키마 정의
 │   │   └── migrations/          # drizzle-kit 생성 SQL 마이그레이션
 │   ├── lock/
@@ -171,9 +171,9 @@ src/
 │   ├── auth/                    # Google·Kakao OAuth, admin_sessions, 세션·RBAC·지점 스코프 가드(guard.ts), PII 마스킹, 로컬 dev-login
 │   ├── admin-ops/               # 관리자 운영 API: 사용자 승인·거절·재심사, 지점·영업시간, slot_defaults·slot_overrides, 공휴일 CRUD·동기화, 메일 템플릿(직원·자동), 텔레그램 채널, 통계(analytics/overview), 활동 로그, 바운스 메일, 레거시 예약 CSV 업로드(legacy-import.ts)
 │   ├── audit/                   # activity_logs(changes_json) 기록(activity-log.ts)
-│   └── system/                  # GET /health, 일 단위 유지보수 잡(jobs.ts: 세션 정리·가입 대기 정리·PII 마스킹·미결제 만료 예약 삭제·공휴일 동기화)
+│   └── system/                  # GET /health, 브랜드 이미지 GET /api/v1/assets/brand/:file(assets/public/brand/ 의 png·svg·jpg·webp·ico, 인증 없음·1일 캐시, 확장자·폴더 밖·점 파일은 404 — assets/public/ 아래만 외부 공개; 내부용 파일은 assets/ 의 다른 폴더에), 일 단위 유지보수 잡(jobs.ts: 세션 정리·가입 대기 정리·PII 마스킹·미결제 만료 예약 삭제·공휴일 동기화)
 ├── scripts/
-│   ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드 + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert + seed-data/mail-templates.json 의 메일 템플릿(자동 메일 10종 + 직원 템플릿 `지점 변경 문의`, 없는 행만 삽입)
+│   ├── seed.ts                  # 9개 지점·영업시간·지점별 slot_defaults 초기 시드 + seed/telegram-channels.local.json(gitignore)을 읽어 telegram_channels(HQ/ALERT)·branches.telegram_chat_id를 DB 값이 NULL일 때만 upsert + seed-data/mail-templates.json 의 메일 템플릿(자동 메일 13종 + 직원 템플릿 `지점 변경 문의`, 없는 행만 삽입)
 │   ├── migrate.ts               # 배포 마이그레이션 CLI (runMigrations + BOOTSTRAP_ADMIN_EMAIL 슈퍼 관리자 부여)
 │   ├── migrate-legacy.ts        # Google Sheets CSV → PostgreSQL 과거 데이터 1회 이관 CLI (--dry-run|--apply, data-model.md 8.3·8.4절)
 │   ├── migrate-legacy-lib.ts    # 이관 본체(CSV 파서·정규화·적재·리포트)
@@ -357,7 +357,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 
 - **놓친 실행 보정:** 일 단위 잡은 "실행 시각"이 아니라 "조건을 만족하는 미처리 대상"을 조회하는 멱등 쿼리로 작성한다. 배포·재시작으로 정해진 시각을 놓쳐도 서버 기동 직후 1회 즉시 실행하고 다음 주기에 남은 대상을 처리한다.
 
-### 6.2 정기 배치 잡 10종
+### 6.2 정기 배치 잡 11종
 
 > **실행 주기 구현:** 스케줄러는 고정 간격만 지원하므로 아래 "매일 HH:mm KST" 잡(`cleanup-expired-sessions`, `purge-rejected-users`, `anonymize-old-pii`, `purge-abandoned-holds`)과 `sync-public-holidays`는 **기동 직후 1회 + 1시간 간격** 으로 실행하고, 모든 쿼리를 "조건을 만족하는 미처리 대상"만 고르는 멱등 쿼리로 작성한다(같은 날 여러 번 실행돼도 결과 동일). `auto-void-visited-deposits`도 기동 직후 1회 실행한다. `sync-public-holidays`는 당월 1일 `05:00 KST` 이후 `SYSTEM` 행위자의 성공한 `HOLIDAY_SYNC` 기록이 없을 때만 당해·다음 해를 동기화하며 `DATA_GO_KR_SERVICE_KEY`가 없으면 건너뛴다. `purge-rejected-users`의 7일 리마인더는 직전 리마인더 발송 시각 기준으로 "그 뒤 7일을 넘긴 계정"만 모아 1건으로 보내므로 계정당 1회가 보장된다. `anonymize-old-pii`는 `reservation_payments.raw_payload`의 `payer`·`shipping`·`payee`·`name`·`address`·`phone`·`email_address` 키 값을 `"[MASKED]"`로 치환한다(거래 ID·금액 보존).
 
@@ -369,7 +369,7 @@ PayPal(`POST /api/v1/webhooks/paypal`) 및 Brevo(`POST /api/v1/webhooks/brevo`) 
 | `anonymize-old-pii` | 매일 `03:30 KST` | `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '1 year' AND anonymized_at IS NULL`인 예약(이관 과거 데이터 포함) 마스킹(`guest_name='MASKED'`, `guest_email='masked@deleted.local'`, `guest_phone=''`, `notes=NULL`, `manage_token_version=manage_token_version+1`, `anonymized_at=NOW()`) + 연관 `email_logs`·`activity_logs`(`changes_json`) JSONB PII 키 비식별화 | `reservation_payments`는 5년 증빙 보관 보호(`raw_payload` 내 불필요 PII만 제거) |
 | `purge-abandoned-holds` | 매일 (기동 직후 1회 + 1시간 간격) | `status = 'EXPIRED' AND updated_at < NOW() - 30일`(`ABANDONED_HOLD_RETENTION_DAYS`, `src/config/constants.ts`)이고 결제 행에 `authorization_id`가 없고 상태가 모두 `CREATED`/`EXPIRED`이며 지점 이동 연결이 없는 예약을 500건 단위 트랜잭션으로 삭제: `outbox_jobs`·`email_logs`·`reservation_payments` 명시 삭제 후 `reservations` 삭제(`telegram_logs`·`reservation_reads` CASCADE). 실행마다 Pino 구조화 로그 1줄(`{ job: 'purge-abandoned-holds', purged, cutoff }`) | 가승인 이력이 있으면 5년 결제 증빙 보관으로 제외. `activity_logs`·`webhook_events` 보관. 정본: [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) 2.4절 |
 | `auto-void-visited-deposits` | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `reservations`에서 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '2 days'` 조회 → 방문일 +2일 내 노쇼 미처리 건을 정상 방문으로 판단해 해당 예약의 단일 활성 `AUTHORIZED` 결제 건에 대한 `PAYPAL_VOID` `outbox_jobs`를 기록(`request_key = void:{paymentId}` 유니크로 중복 생성 방지) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록 → 실제 PayPal `Void`(수수료 `$0`)와 `reservation_payments`(`VOIDED`, `penalty_rate = 0`, `voided_at`)·`deposit_status = 'VOIDED'` 반영은 `process-outbox`가 수행 | 현장 요청 시 콘솔 수동 즉시 `Void` 병행 가능. 실패 건은 `process-outbox` 백오프 재시도, `DEAD` 전환 시 알림 채널 `[시스템]` 경보 |
-| `hold-saved-cards` | 매 5분 (기동 직후 1회 포함) | Stripe 카드 저장 결제 건(`reservation_payments.status = 'CARD_SAVED'`): ① 예약이 `CONFIRMED` 가 아니면 결제 행 `VOIDED`, 예약 `deposit_status = 'VOIDED'` 로 정리 ② `CONFIRMED` 이고 가승인 시작 시각(방문 3일 전 `12:00 KST`)이 지난 건을 저장된 카드로 가승인 → 성공 시 `AUTHORIZED`, 카드 거절 시 결제 행 `FAILED` + 예약 `deposit_status = 'AUTH_FAILED'` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램 `[예약금]` ③ `CONFIRMED` + `deposit_status = 'AUTH_FAILED'`(제공사 오류로 재시도를 멈춘 건 제외) 또는 `'LEGACY_PENDING'`(결제 링크 메일 outbox 행이 있는 건만) 이고 방문 2일 전 `00:00 KST` 가 지난 예약은 자동 취소(`cancel_reason = 'DEPOSIT_AUTH_FAILED'` / `'DEPOSIT_UNPAID'`, `BOOKING_CANCELLED` 메일·텔레그램 `[취소]`) | 카드 거절은 402 만 해당, 그 밖의 오류는 다음 주기에 재시도. 예약 변경 직후에도 즉시 1회 실행. [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절 마지막으로, 더 쓸 일이 없는 저장 카드(결제 행 상태가 `CARD_SAVED`·`AUTHORIZED`·`VOID_PENDING` 이 아닌데 `saved_customer_id` 가 남은 건)를 Stripe 에서 삭제하고 두 식별자 컬럼을 비운다. |
+| `hold-saved-cards` | 매 5분 (기동 직후 1회 포함) | Stripe 카드 저장 결제 건(`reservation_payments.status = 'CARD_SAVED'`): ① 예약이 `CONFIRMED` 가 아니면 결제 행 `VOIDED`, 예약 `deposit_status = 'VOIDED'` 로 정리 ② `CONFIRMED` 이고 가승인 시작 시각(방문 3일 전 `12:00 KST`)이 지난 건을 저장된 카드로 가승인 → 성공 시 `AUTHORIZED`, 카드 거절 시 결제 행 `FAILED` + 예약 `deposit_status = 'AUTH_FAILED'` + `DEPOSIT_AUTH_FAILED` 메일·텔레그램 `예약금 가승인 실패` ③ `CONFIRMED` + `deposit_status = 'AUTH_FAILED'`(제공사 오류로 재시도를 멈춘 건 제외) 또는 `'LEGACY_PENDING'`(결제 링크 메일 outbox 행이 있는 건만) 이고 방문 2일 전 `00:00 KST` 가 지난 예약은 자동 취소(`cancel_reason = 'DEPOSIT_AUTH_FAILED'` / `'DEPOSIT_UNPAID'`, `BOOKING_CANCELLED` 메일·텔레그램 `예약 취소`) | 카드 거절은 402 만 해당, 그 밖의 오류는 다음 주기에 재시도. 예약 변경 직후에도 즉시 1회 실행. [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절 마지막으로, 더 쓸 일이 없는 저장 카드(결제 행 상태가 `CARD_SAVED`·`AUTHORIZED`·`VOID_PENDING` 이 아닌데 `saved_customer_id` 가 남은 건)를 Stripe 에서 삭제하고 두 식별자 컬럼을 비운다. |
 | `process-outbox` | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`에서 `status IN ('PENDING','RUNNING') AND next_attempt_at <= NOW()`이고 점유가 만료된 작업을 `FOR UPDATE SKIP LOCKED`로 점유해 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송 실행. 성공 시 결과를 도메인 테이블·`email_logs`·`telegram_logs`에 반영하고 `DONE`, 일시 오류는 지수 백오프 재시도, 4xx 영구 오류·8회 초과는 `DEAD` + 알림 채널 `[시스템]` 경보(`OUTBOX_JOB_DEAD`) | 점유 만료된 PayPal 작업은 재호출 전 `GET` 조회로 실제 상태를 확인해 DB를 수렴(Split-brain 보정). `DEAD` 결제 작업은 콘솔에서 원래 결제 버튼(`deposit/void`·`capture`·`refund`)을 다시 누르면 같은 행이 되살아나 재실행(새 제공사 키, 첫 시도부터 상태 조회). 텔레그램 발송은 시도당 5초 제한과 연결 단계 실패 1회 즉시 재시도 후 백오프로 넘김(서버 시작 시 happy eyeballs 주소당 대기 2.5초, [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 3.1절). [data-model.md](./data-model.md) 3.5절 |
 | `send-legacy-deposit-reminders` | 매 1시간 (기동 직후 1회 포함) | `10:00 KST` 이후, `CONFIRMED` + `deposit_status = 'LEGACY_PENDING'` 이고 방문일이 오늘 + 3~4일(결제 마지막 날 전날, 놓치면 마지막 날)·비익명화·이메일 보유, 결제 기한 전, 리마인더 미발송(outbox `legacy-deposit-reminder:<id>:<방문일>` 없음), 결제 링크 메일(`legacy-deposit-pending:<id>`)이 24시간 안에 나가지 않은 예약에 `LEGACY_DEPOSIT_PENDING` 메일을 다시 적재(텔레그램 없음). 템플릿이 꺼져 있으면 종료 | 예약·방문일당 1통 (`src/modules/notifications/visit-reminder.ts`) |
 | `send-visit-reminders` | 매 1시간 (기동 직후 1회 포함) | 방문 전날 `10:00 KST`(`VISIT_REMINDER_KST_TIME`) 이후, 다음 날(KST) 방문하는 `status = 'CONFIRMED'`·`anonymized_at IS NULL`·`guest_email <> ''` 이고 `reminder_sent_date` 가 `NULL` 이거나 `reserved_date` 와 다르며, 오늘(KST) 이전에 만들어지고(`created_at < 오늘 00:00 KST`) 오늘 방문일이 바뀌지 않은(`activity_logs` `RESERVATION_UPDATE` 의 `changes_json` 에 `reservedDate` 가 있는 오늘 기록 없음) 예약을 조회 → 예약별 트랜잭션에서 `reminder_sent_date = reserved_date` 를 조건부 선점한 뒤 `VISIT_REMINDER` 메일을 outbox에 적재(텔레그램 없음). `VISIT_REMINDER` 템플릿이 꺼져 있으면(`is_active = false`) 선점 없이 종료 | 잡이 겹쳐도 1통, 방문일 변경 시 새 방문일 기준 재발송, 방문 전날에 잡거나 방문일을 내일로 바꾼 예약은 확정·변경 메일을 막 받았으므로 발송하지 않음(v0.16.1) (`src/modules/notifications/visit-reminder.ts`) |

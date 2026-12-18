@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.62
-**최근작성일:** 2026.12.17 14:13:24
+**버전:** Draft 0.63
+**최근작성일:** 2026.12.18 09:35:07
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -195,7 +195,7 @@ erDiagram
 | `created_by_admin_id` | `UUID` | `NULL FK -> admin_users(id) ON DELETE SET NULL` | 관리자 콘솔에서 직접 생성한 예약(전화·대형 단체 등)의 생성자. 고객 온라인 예약·이관 데이터는 `NULL` |
 | `pending_expires_at` | `TIMESTAMPTZ` | `NULL` | `PENDING_PAYMENT` 상태 슬롯 점유 만료 시각 (생성 후 10분) |
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 낙관적 락(Optimistic Locking) 버전 — 동시 수정/상태 변경 충돌 방지 |
-| `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·예약금 정책 버전 (예: `"2026-12-v1"`; 관리자 생성 예약은 `NULL`) |
+| `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·예약금 정책 버전 (예: `"2026-12-v3"`; 관리자 생성 예약은 `NULL`) |
 | `policy_agreed_at` | `TIMESTAMPTZ` | `NULL` | 고객 정책 동의 시각 |
 | `cancel_reason` | `TEXT` | `NULL` | 예약 취소 사유 (고객 취소 또는 관리자 취소 시 기록). 관리자 지점 이동의 원래 예약은 예약어 `'BRANCH_TRANSFER'`(취소율 분자·분모 제외). 예약금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소한 예약은 `'DEPOSIT_AUTH_FAILED'`, 예약금을 내지 않은 레거시 예약(`LEGACY_PENDING`)이 기한까지 결제하지 않아 취소된 예약은 `'DEPOSIT_UNPAID'` |
 | `transferred_from_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 생성된 새 예약에서 원래 예약을 가리킴 (그 외 `NULL`) |
@@ -628,7 +628,7 @@ CREATE UNIQUE INDEX uq_webhook_events_provider_ext
 ```
 
 > **파생 알림·바운스 상태 계산 (요약 컬럼 없음):** `reservations`에 집계 컬럼을 두지 않고 조회 시점에 로그에서 계산한다. 관리자 목록의 `telegramStatus`·`emailBounceStatus` 필터는 `EXISTS`/`LATERAL` 서브쿼리로 구현하며 `idx_telegram_logs_res_created`·`idx_email_logs_res_recipient_created`를 사용한다.
-> - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 가장 최근 이벤트 발송 묶음(`telegram_logs`의 최신 `event_type` 1회 발송분)을 기준으로 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정, 수동 재발송 시 지점 채널 미설정) `SKIPPED`이며 실패로 세지 않는다.
+> - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 가장 최근 이벤트 발송 묶음(`telegram_logs`의 최신 `event_type` 1회 발송분)을 기준으로 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정) `SKIPPED`이며 실패로 세지 않는다.
 > - **`telegramLastSentAt`:** `MAX(telegram_logs.sent_at)` (발송 성공 이력 없으면 `NULL`).
 > - **`emailBounceStatus`:** 현재 `guest_email`로 보낸 최신 `email_logs` 행이 `BOUNCED`이면 `BOUNCED`, 다른(이전) 주소로 보낸 `BOUNCED` 행이 있고 현재 주소에는 바운스가 없으면 `CORRECTED`, 그 외 `NONE`.
 
@@ -820,7 +820,7 @@ WHERE branch_id = $1
   2. **선행 작은따옴표(`'`) 일괄 제거:** 기존 GAS `safeCell`이 수식 오인식을 막기 위해 `phone_number`, `notes`, `activity_log` 텍스트 앞에 붙였던 선행 `'`를 제거한다.
   3. **이상치 격리 리포트:** `pax <= 0` 또는 `pax > 100` 등 스키마 제약 위반 행은 사전 드라이런 리포트에 출력하고 별도 확인 후 정제한다. 단, `pax`에 **전화번호 형식 값** (정수 1~100이 아니고 `+`·숫자·공백·`()`·`.`·`-`만으로 숫자 7자리 이상, 예: 실제 614행 `9064206576`)이 든 행은 칸 혼동으로 보고 거부하지 않는다. 콘솔 업로드는 이 행을 `paxNeedsInput`(`row`·`id`·`value`)으로 보고하고 적재를 보류하며, 담당자가 `paxOverrides[id]`(정수 1~100)로 인원을 입력해야 적재한다(미입력 상태의 `apply`는 `400 LEGACY_PAX_INPUT_REQUIRED`). 적재 시 `pax = 입력값`, 원본 값은 `phone_number`가 비어 있으면 `guest_phone`으로 옮기고(전화번호 정규화 동일) 있으면 기존 번호를 유지하며, `internal_notes`에 `[이관] 원본 인원 칸의 전화번호 형식 값(…)을 전화번호로 옮김, 인원 N명은 이관 시 입력`(또는 `…이 있어 메모로 보존(기존 전화번호 유지), 인원 N명은 이관 시 입력`) 줄을 덧붙인다. 인원 입력은 콘솔 전용이며 CLI는 이 행을 종전대로 `pax out of range`로 거부한다.
   4. **예약금 원화 환산:** `deposit_amount >= 1000`(기준값은 `migrate-legacy-lib.ts` `KRW_SUSPECT_MIN` 한 곳)은 과거 원화로 받은 예약금으로 보고 USD로 환산해 적재한다. 환율은 **이관 실행일 기준 원/USD 1개** 를 담당자가 직접 입력한다(콘솔 `krwPerUsd`, CLI `--krw-per-usd <n>`, 외부 환율 API 미사용). `usd = round(krw / krwPerUsd, 2)`를 `reservations.deposit_amount`와 이관 `VOIDED` 결제 `authorized_amount`에 쓰고, `internal_notes`에 `[이관] 예약금 원화 ₩150,000 수령 (2026-12-06 기준 환율 ₩1,400/USD → $107.14)` 줄을 덧붙인다(날짜는 실행 시점 서버 KST, 기존 메모가 있으면 다음 줄). 환율 없이 드라이런·미리보기하면 원화 의심 건(`krwSuspects`)을 원문 금액으로 보여주고 `krwRateRequired: true`로 표시만 하며, 환율 없는 `apply`는 원화 의심 건이 있으면 전체 거부한다(콘솔 `400 LEGACY_KRW_RATE_REQUIRED`, CLI 오류 종료). 메모 줄은 신규 적재 행에만 쓰므로 재실행해도 중복되지 않는다.
-- **드라이런 대조 리포트 (`Responses` ↔ `reservation`):** 드라이런 단계에서 Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 `reservation`으로 한 번도 가공·적재되지 않은 행(예: `Group Reservation` 응답 행, 지점명이 매칭되지 않은 행)을 리포트로 출력한다. 출력 전용이며 자동 이관하지 않고, 추가 여부는 운영자가 이후 판단한다.
+- **드라이런 대조 리포트 (`Responses` ↔ `reservation`):** 드라이런 단계에서 Elfsight 원본 `Responses` 시트와 `reservation` 시트를 대조해 `reservation`으로 한 번도 가공·적재되지 않은 행(예: `Group Reservation` 응답 행, 지점명이 매칭되지 않은 행)을 리포트로 출력한다. 출력 전용이며 자동 이관하지 않고, 추가 여부는 운영자가 이후 판단한다. → 추가 이관 없음(2026.12.18 결정): `reservation` 시트만 콘솔 업로드로 이관(4,224건), 대조 리포트·그 외 시트 CLI 이관은 실행하지 않는다.
 - **이관 검증:** 이관 직후 ① 테이블별 총 건수 대조, ② 상태별·지점별 집계 및 결제 합계 대조, ③ 트리거 기반 `reserved_at` 및 `search_text` 생성 정합성 확인을 완료한다. 기존 전환기 예약이 모두 소화되면 Google Sheets 및 GAS를 최종 아카이브한다.
 
 ### 8.4 이관 스크립트 (`src/scripts/migrate-legacy.ts`) 및 콘솔 업로드
