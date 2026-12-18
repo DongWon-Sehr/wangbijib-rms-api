@@ -342,7 +342,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
 
     await db.insert(outboxJobs).values([
       {
-        jobType: 'PAYPAL_VOID',
+        jobType: 'PAYMENT_VOID',
         reservationId: resId,
         payloadJson: {},
         requestKey: `test-void-${resId}`,
@@ -368,7 +368,7 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     expect(detail.statusCode).toBe(200);
     expect(detail.json().data.depositJobs).toEqual([
       expect.objectContaining({
-        jobType: 'PAYPAL_VOID',
+        paymentJobType: 'PAYMENT_VOID',
         status: 'DEAD',
         attempts: 8,
         lastError: 'PAYPAL 500',

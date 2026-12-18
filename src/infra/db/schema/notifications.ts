@@ -33,31 +33,14 @@ export type WebhookStatus = (typeof WEBHOOK_STATUSES)[number];
 // Deposit (PG) jobs, the same for every provider (data-model.md 3.5).
 export const PAYMENT_JOB_TYPES = ['PAYMENT_VOID', 'PAYMENT_CAPTURE', 'PAYMENT_REFUND'] as const;
 export type PaymentJobType = (typeof PAYMENT_JOB_TYPES)[number];
-// Pre-1.4.0 spellings of the same jobs. Release 1 (1.4.0) still writes them: a 1.3.0 container (deploy overlap,
-// rollback) marks a job type it does not know DONE without running it. Release 2 renames the rows and drops these.
-export const LEGACY_PAYMENT_JOB_TYPES = { PAYMENT_VOID: 'PAYPAL_VOID', PAYMENT_CAPTURE: 'PAYPAL_CAPTURE', PAYMENT_REFUND: 'PAYPAL_REFUND' } as const;
-/** The job_type value written for a deposit job (release 2: the PAYMENT_* name itself). */
-export const paymentJobDbType = (t: PaymentJobType) => LEGACY_PAYMENT_JOB_TYPES[t];
-/** Every stored job_type of the deposit jobs, both spellings, for reads. */
-export const PAYMENT_JOB_DB_TYPES = [...PAYMENT_JOB_TYPES, ...Object.values(LEGACY_PAYMENT_JOB_TYPES)];
 /** The PAYMENT_* name of a stored job_type, or null when it is not a deposit job. */
 export function toPaymentJobType(stored: string): PaymentJobType | null {
-  if ((PAYMENT_JOB_TYPES as readonly string[]).includes(stored)) return stored as PaymentJobType;
-  return PAYMENT_JOB_TYPES.find((t) => LEGACY_PAYMENT_JOB_TYPES[t] === stored) ?? null;
+  return (PAYMENT_JOB_TYPES as readonly string[]).includes(stored) ? (stored as PaymentJobType) : null;
 }
 
-export const OUTBOX_JOB_TYPES = [...PAYMENT_JOB_DB_TYPES, 'EMAIL_SEND', 'TELEGRAM_SEND'] as const;
+export const OUTBOX_JOB_TYPES = [...PAYMENT_JOB_TYPES, 'EMAIL_SEND', 'TELEGRAM_SEND'] as const;
 export type OutboxJobType = (typeof OUTBOX_JOB_TYPES)[number];
 
-// mail_templates.system_code values renamed in 1.4.0 (old -> new). Release 1 reads both: the row keeps its old code
-// until release 2 renames it, and a renamed row must still work under a release-1 container.
-export const RENAMED_SYSTEM_CODES: Record<string, string> = { LEGACY_DEPOSIT_PENDING: 'DEPOSIT_REQUESTED' };
-/** A system code and its pre-rename spellings, for system_code lookups. */
-export const systemCodeVariants = (code: string): string[] => [
-  code,
-  ...Object.keys(RENAMED_SYSTEM_CODES).filter((old) => RENAMED_SYSTEM_CODES[old] === code),
-];
-export const normalizeSystemCode = <T extends string | null>(code: T): T => ((code && RENAMED_SYSTEM_CODES[code]) ?? code) as T;
 
 
 export const OUTBOX_JOB_STATUSES = ['PENDING', 'RUNNING', 'DONE', 'DEAD'] as const;

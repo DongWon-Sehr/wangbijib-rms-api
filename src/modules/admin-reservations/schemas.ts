@@ -111,8 +111,6 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
       id: z.string(),
       paymentId: z.string().nullable(),
       paymentJobType: z.enum(PAYMENT_JOB_TYPES),
-      // Deprecated (1.4.0): the same job under its pre-1.4.0 name; use paymentJobType. Removed in release 2.
-      jobType: z.enum(['PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND']),
       status: z.enum(OUTBOX_JOB_STATUSES),
       attempts: z.number().int(),
       nextAttemptAt: z.string(),

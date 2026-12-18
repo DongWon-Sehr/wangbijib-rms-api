@@ -269,13 +269,13 @@ describe('Route rate limits (reservation-api.md 11.2, PostgreSQL integration)', 
     expect429(last);
   });
 
-  // reservation-api.md 11.2 `POST /public/reservations/:code/paypal/authorize` = 15 req / 10 min (limiter runs after
+  // reservation-api.md 11.2 `POST /public/reservations/:code/payment/authorize` = 15 req / 10 min (limiter runs after
   // body validation, so the payload must be schema-valid).
   it('PayPal authorize: 15 req / 10 min per IP (reservation-api.md 11.2)', async () => {
     const ip = freshIp();
     const { last } = await burst(h, 16, () => ({
       method: 'POST',
-      url: '/api/v1/public/reservations/WBJ-ZZZZZZ/paypal/authorize',
+      url: '/api/v1/public/reservations/WBJ-ZZZZZZ/payment/authorize',
       remoteAddress: ip,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: 'ORDER-X' },

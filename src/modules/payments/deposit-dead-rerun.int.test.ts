@@ -144,7 +144,7 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
 
       const failed = await detail(r.id);
       expect(failed.status).toBe('CANCELLED');
-      expect(failed.depositJobs[0]).toMatchObject({ jobType: 'PAYPAL_VOID', status: 'DEAD', attempts: 1 });
+      expect(failed.depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_VOID', status: 'DEAD', attempts: 1 });
       expect(failed.depositJobs[0].lastError).toContain('provider refused');
 
       const res = await post(r.id, 'void', { reason: 'void failed earlier' });
@@ -155,7 +155,7 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
       const after = await detail(r.id);
       expect(after.depositStatus).toBe('VOIDED');
       expect(after.depositJobs).toHaveLength(1);
-      expect(after.depositJobs[0]).toMatchObject({ jobType: 'PAYPAL_VOID', status: 'DONE', lastError: null });
+      expect(after.depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_VOID', status: 'DONE', lastError: null });
       // The re-run used a fresh provider idempotency key (Stripe replays a stored error for a reused key).
       const [job] = await db.select().from(outboxJobs).where(eq(outboxJobs.paymentId, r.paymentId));
       expect((job!.payloadJson as { providerRequestId?: string }).providerRequestId).toMatch(new RegExp(`^void:${r.paymentId}:`));
@@ -173,7 +173,7 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
       });
       expect(ns.statusCode).toBe(200);
       expect(ns.json().data.depositProcessing).toBe('RETRYING');
-      expect((await detail(r.id)).depositJobs[0]).toMatchObject({ jobType: 'PAYPAL_CAPTURE', status: 'DEAD' });
+      expect((await detail(r.id)).depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_CAPTURE', status: 'DEAD' });
 
       const res = await post(r.id, 'capture');
       expect(res.statusCode, res.body).toBe(200);
@@ -182,7 +182,7 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
       expect(await payment(r.paymentId)).toMatchObject({ status: 'CAPTURED', penaltyRate: 100, captureReason: 'NO_SHOW' });
       const after = await detail(r.id);
       expect(after.depositStatus).toBe('CAPTURED');
-      expect(after.depositJobs[0]).toMatchObject({ jobType: 'PAYPAL_CAPTURE', status: 'DONE' });
+      expect(after.depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_CAPTURE', status: 'DONE' });
       expect((await post(r.id, 'capture')).statusCode).toBe(409); // nothing held any more
     });
 
@@ -192,14 +192,14 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
       const first = await post(r.id, 'refund', { refundRate: 100, reason: 'goodwill refund' });
       expect(first.statusCode).toBe(200);
       expect(first.json().data.depositProcessing).toBe('RETRYING');
-      expect((await detail(r.id)).depositJobs[0]).toMatchObject({ jobType: 'PAYPAL_REFUND', status: 'DEAD' });
+      expect((await detail(r.id)).depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_REFUND', status: 'DEAD' });
 
       const again = await post(r.id, 'refund', { refundRate: 50, reason: 'half after all' });
       expect(again.statusCode, again.body).toBe(200);
       expect(again.json().data).toMatchObject({ refundAmountUsd: 100, depositProcessing: 'COMPLETED' });
       expect(fakes[provider].refundedIds).toContainEqual({ captureId: r.captureId, amountUsd: 100 });
       expect((await payment(r.paymentId)).status).toBe('PARTIALLY_REFUNDED');
-      expect((await detail(r.id)).depositJobs[0]).toMatchObject({ jobType: 'PAYPAL_REFUND', status: 'DONE' });
+      expect((await detail(r.id)).depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_REFUND', status: 'DONE' });
     });
   }
 
@@ -212,15 +212,14 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
       headers: { cookie, origin: CONSOLE_ORIGIN },
       payload: { version: r.version, status: 'NO_SHOW', reason: 'No contact' },
     });
-    expect(ns.json().data.depositJobs[0]).toMatchObject({ jobType: 'PAYPAL_CAPTURE', status: 'PENDING' });
+    expect(ns.json().data.depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_CAPTURE', status: 'PENDING' });
     const res = await post(r.id, 'void');
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe('DEPOSIT_JOB_IN_PROGRESS');
     expect(fakes.paypal.voidedIds).not.toContain(r.authId);
   });
 
-  // api 1.4.0 = release 1 of the provider-neutral rename: old and new spellings run side by side during the deploy.
-  it('release 1: PAYPAL_* (queued before 1.4.0) and PAYMENT_* (release 2) jobs both run; an unknown type goes DEAD, never DONE', async () => {
+  it('PAYMENT_* jobs run for PayPal and Stripe; an unknown type goes DEAD, never DONE', async () => {
     const handler = createPaymentOutboxHandler(db, new RoutingPaymentAdapter(fakes.paypal, fakes.stripe), new AppEventBus(), clock);
     const oldJob = await seed('paypal', '2026-12-20');
     const newJob = await seed('stripe', '2026-12-20');
@@ -231,22 +230,25 @@ describe('DEAD deposit job -> original deposit button again (PayPal and Stripe)'
         .returning();
       await handler(job!);
     };
-    await run(oldJob, 'PAYPAL_VOID');
+    await run(oldJob, 'PAYMENT_VOID');
     await run(newJob, 'PAYMENT_VOID');
     expect(fakes.paypal.voidedIds).toContain(oldJob.authId);
     expect(fakes.stripe.voidedIds).toContain(newJob.authId);
     expect((await payment(oldJob.paymentId)).status).toBe('VOIDED');
     expect((await payment(newJob.paymentId)).status).toBe('VOIDED');
-    // The console reads paymentJobType; jobType keeps the old name until release 2.
-    expect((await detail(newJob.id)).depositJobs[0]).toMatchObject({ paymentJobType: 'PAYMENT_VOID', jobType: 'PAYPAL_VOID' });
+    const [job] = (await detail(newJob.id)).depositJobs;
+    expect(job).toMatchObject({ paymentJobType: 'PAYMENT_VOID' });
+    expect(job).not.toHaveProperty('jobType');
 
     const [unknown] = await db.insert(outboxJobs).values({ jobType: 'EMAIL_SEND', payloadJson: {}, requestKey: `unknown:${randomUUID()}` }).returning();
     await expect(handler({ ...unknown!, jobType: 'PAYMENT_SOMETHING' as never })).rejects.toThrow('No handler for outbox jobType PAYMENT_SOMETHING');
   });
 
-  it('release 1: the PG fee is provider_fee, sent as providerFeeUsd and (deprecated, same value) paypalFeeUsd', async () => {
+  it('the PG fee is provider_fee, sent as providerFeeUsd only', async () => {
     const r = await seed('stripe', '2026-12-04', { captured: true });
     await db.update(reservationPayments).set({ providerFee: '7.25' }).where(eq(reservationPayments.id, r.paymentId));
-    expect((await detail(r.id)).payments[0]).toMatchObject({ providerFeeUsd: 7.25, paypalFeeUsd: 7.25 });
+    const [p] = (await detail(r.id)).payments;
+    expect(p).toMatchObject({ providerFeeUsd: 7.25 });
+    expect(p).not.toHaveProperty('paypalFeeUsd');
   });
 });

@@ -149,7 +149,7 @@ describe('PAYMENT_TEST_EMAILS deposit override (payment-and-deposit-policy.md 2.
     if (authorize) {
       const auth = await app.inject({
         method: 'POST',
-        url: `/api/v1/public/reservations/${created.reservationCode}/paypal/authorize`,
+        url: `/api/v1/public/reservations/${created.reservationCode}/payment/authorize`,
         headers: { 'idempotency-key': randomUUID() },
         payload: { orderId: created.paypal.orderId },
       });

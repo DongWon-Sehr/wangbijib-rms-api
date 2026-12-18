@@ -2,14 +2,14 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.45
-**최근작성일:** 2026.12.18 15:17:10
+**버전:** Draft 0.46
+**최근작성일:** 2026.12.18 16:30:42
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 예약금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
 ---
 
-> **결제사 공통 이름 (api 1.4.0):** 결제사(PayPal·Stripe)가 함께 쓰는 필드·값은 결제사 중립 이름을 쓴다 — 수수료 `reservation_payments.provider_fee`(옛 `paypal_fee`), 예약금 outbox 작업 `PAYMENT_VOID`·`PAYMENT_CAPTURE`·`PAYMENT_REFUND`(옛 `PAYPAL_*`, 릴리스 2 전까지 DB 에는 옛 이름으로 저장), DEV 알림 `PAYMENT_AUTH_EXPIRED`, 예약금 결제 요청 메일 `DEPOSIT_REQUESTED`(옛 `LEGACY_DEPOSIT_PENDING`). 한 결제사에만 의미가 있는 값(PayPal 응답 `seller_*_breakdown.paypal_fee`, PayPal 21일 제한 등)은 그대로다. 단계별 전환은 [data-model.md](../architecture/data-model.md) 10절.
+> **결제사 공통 이름 (api 1.4.0~1.4.1):** 결제사(PayPal·Stripe)가 함께 쓰는 필드·값은 결제사 중립 이름을 쓴다 — 수수료 `reservation_payments.provider_fee`(옛 `paypal_fee`), 예약금 outbox 작업 `PAYMENT_VOID`·`PAYMENT_CAPTURE`·`PAYMENT_REFUND`(옛 `PAYPAL_*` — 1.4.0 은 옛 이름으로 저장, 1.4.1 부터 새 이름만), DEV 알림 `PAYMENT_AUTH_EXPIRED`, 예약금 결제 요청 메일 `DEPOSIT_REQUESTED`(옛 `LEGACY_DEPOSIT_PENDING`). 한 결제사에만 의미가 있는 값(PayPal 응답 `seller_*_breakdown.paypal_fee`, PayPal 21일 제한 등)은 그대로다. 단계별 전환은 [data-model.md](../architecture/data-model.md) 10절.
 
 ## 1. 목적 및 기본 원칙
 

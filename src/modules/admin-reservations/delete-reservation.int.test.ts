@@ -78,7 +78,7 @@ describe('DELETE /api/v1/admin/reservations/:id (PostgreSQL integration)', () =>
     await h.db.insert(telegramLogs).values({ reservationId: r.id, targetType: 'BRANCH', chatId: '1', eventType: 'BOOKING_CREATED', status: 'SENT' });
     await h.db.insert(outboxJobs).values([
       { jobType: 'EMAIL_SEND', reservationId: r.id, payloadJson: {}, requestKey: `email:${r.id}` },
-      { jobType: 'PAYPAL_VOID', reservationId: r.id, paymentId: pay.id, payloadJson: {}, requestKey: `void:${pay.id}`, status: 'DONE' },
+      { jobType: 'PAYMENT_VOID', reservationId: r.id, paymentId: pay.id, payloadJson: {}, requestKey: `void:${pay.id}`, status: 'DONE' },
     ]);
     await h.db.insert(reservationReads).values({ userId: manager, reservationId: r.id });
     await h.db.insert(activityLogs).values([
@@ -171,7 +171,7 @@ describe('DELETE /api/v1/admin/reservations/:id (PostgreSQL integration)', () =>
   it('refuses while a deposit job is in flight; deletes settled deposits and lapsed checkouts', async () => {
     const busy = await insertReservation({ depositStatus: 'CAPTURE_DECLINED' });
     const p = await insertPayment(busy.id, { status: 'CAPTURE_DECLINED' });
-    await h.db.insert(outboxJobs).values({ jobType: 'PAYPAL_CAPTURE', reservationId: busy.id, paymentId: p.id, payloadJson: {}, requestKey: `cap:${p.id}` });
+    await h.db.insert(outboxJobs).values({ jobType: 'PAYMENT_CAPTURE', reservationId: busy.id, paymentId: p.id, payloadJson: {}, requestKey: `cap:${p.id}` });
     const res = await del(busy.id);
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe('DEPOSIT_JOB_IN_PROGRESS');

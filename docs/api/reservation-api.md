@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.90
-**최근작성일:** 2026.12.18 15:34:53
+**버전:** Draft 0.91
+**최근작성일:** 2026.12.18 16:30:42
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -372,7 +372,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
 
 ### 4.4 `POST /public/reservations/:code/payment/authorize`
 
-> **경로 (api 1.4.0):** PayPal·Stripe 공통 결제사 중립 경로. 옛 경로 `POST /public/reservations/:code/paypal/authorize` 는 같은 처리기·Rate Limit·멱등 범위를 쓰는 deprecated 별칭(OpenAPI `deprecated`)으로 남아 있고, 예약 사이트 전환 후 릴리스 2 에서 제거한다([data-model.md](../architecture/data-model.md) 10절).
+> **경로 (api 1.4.0):** PayPal·Stripe 공통 결제사 중립 경로. 옛 경로 `POST /public/reservations/:code/paypal/authorize` 는 api 1.4.1(릴리스 2)에서 제거했다(`404`, [data-model.md](../architecture/data-model.md) 10절). 멱등 범위(scope) 문자열은 옛 경로 시절 그대로다.
 프론트엔드 PayPal JS SDK 승인 완료 후 호출한다. 요청 헤더 `Idempotency-Key`(UUID, 1.5절 규약)를 적용한다. 백엔드가 PayPal `POST /v2/checkout/orders/{orderId}/authorize`를 실행하고 결과를 검증한 뒤 `PENDING_PAYMENT` → `CONFIRMED`, `depositStatus = "AUTHORIZED"`로 전이하고 확인 이메일을 발송한다.
 - **서버 측 완결과의 수렴:** 고객이 승인 후 이 호출을 보내지 못한 경우 백엔드가 `CHECKOUT.ORDER.APPROVED` Webhook으로 같은 처리를 먼저 완료할 수 있다(9.1절). 이미 같은 `orderId`로 확정된 예약이면 PayPal을 재호출하지 않고 확정 결과를 `200 OK`로 그대로 반환한다.
 - **authorize 진행 중 경합:** PayPal authorize 호출 도중 해제(4.3.2절)·TTL 만료·주문 교체가 먼저 반영되면 확정 갱신(조건부: 결제 행 `CREATED`, 예약 `PENDING_PAYMENT` + `pending_expires_at > NOW()`)이 0행이 되어 롤백되고, 방금 생긴 가승인은 `PAYMENT_VOID` outbox로 해제한 뒤 `409 PAYMENT_TTL_EXPIRED`를 반환한다. 예약은 확정되지 않는다.
@@ -555,7 +555,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 
 ### 4.7 `POST /public/manage/:token/payment/authorize-additional`
 
-> **경로 (api 1.4.0):** PayPal·Stripe 공통 결제사 중립 경로. 옛 경로 `POST /public/manage/:token/paypal/authorize-additional` 는 같은 처리기·Rate Limit·멱등 범위를 쓰는 deprecated 별칭(OpenAPI `deprecated`)으로 남아 있고, 예약 사이트 전환 후 릴리스 2 에서 제거한다([data-model.md](../architecture/data-model.md) 10절).
+> **경로 (api 1.4.0):** PayPal·Stripe 공통 결제사 중립 경로. 옛 경로 `POST /public/manage/:token/paypal/authorize-additional` 는 api 1.4.1(릴리스 2)에서 제거했다(`404`, [data-model.md](../architecture/data-model.md) 10절).
 `PATCH /public/manage/:token`에서 `requiresAdditionalDeposit: true`로 발급된 재가승인(교체, `INCREMENTAL` — 증원 및 날짜 연기 만료 범위 초과 공통) PayPal Order(새 전체 예약금액)를 고객이 PayPal JS SDK에서 승인 완료한 뒤 호출한다. 요청 헤더 **`Idempotency-Key`** (UUID, 1.5절 규약)가 필수다.
 - **원자적 확정 흐름:**
   1. 대상 예약과 `payment_kind = 'INCREMENTAL'`, `status = 'CREATED'` 결제 행 및 `pending_expires_at > NOW()`, `base_version = reservations.version`을 검증한다(대기 중 다른 변경이 있었으면 PayPal을 호출하지 않고 `409 VERSION_CONFLICT`).
@@ -1132,7 +1132,6 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
         "capturedAmountUsd": null,
         "refundedAmountUsd": null,
         "providerFeeUsd": null,
-        "paypalFeeUsd": null,
         "netAmountUsd": null,
         "refundedFeeUsd": null,
         "penaltyRate": null,
@@ -1158,7 +1157,6 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
         "capturedAmountUsd": null,
         "refundedAmountUsd": null,
         "providerFeeUsd": null,
-        "paypalFeeUsd": null,
         "netAmountUsd": null,
         "refundedFeeUsd": null,
         "penaltyRate": null,
@@ -1177,7 +1175,6 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
         "id": "66666666-6666-4666-8666-666666666601",
         "paymentId": "44444444-4444-4444-8444-444444444401",
         "paymentJobType": "PAYMENT_VOID",
-        "jobType": "PAYPAL_VOID",
         "status": "DONE",
         "attempts": 1,
         "nextAttemptAt": "2026-12-01T03:00:00.000Z",
@@ -1238,9 +1235,9 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - `emailLogs[].templateId` / `emailLogs[].systemTemplateCode`: 직원 수동 템플릿 발송은 `templateId`, 자동 발송 메일은 코드 템플릿 코드(`systemTemplateCode`)를 반환하며 나머지는 `null`이다.
 - `emailLogs[].providerMessageId`: Brevo 메시지 ID(바운스 Webhook 매칭 키, 발송 실패 건은 `null`). `emailLogs[].errorMessage` / `telegramLogs[].errorMessage`: 제공사 응답 본문을 포함한 전체 오류(8KB 초과 시 `…[truncated N chars]`로 절단).
 - `payments[].refundedAmountUsd`: 승인 완료(`CAPTURED`) 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액(USD, 미환불 시 `null`).
-- `depositJobs[]`: 이 예약의 예약금 결제 작업(`outbox_jobs` 중 `PAYMENT_VOID` / `PAYMENT_CAPTURE` / `PAYMENT_REFUND`, PayPal·Stripe 공통, **최근 갱신(`updatedAt`)순** — 첫 항목이 현재 결제 작업). 작업 종류는 `paymentJobType`(`PAYMENT_VOID` / `PAYMENT_CAPTURE` / `PAYMENT_REFUND`, api 1.4.0)이고, 같은 작업의 옛 이름 `jobType`(`PAYPAL_VOID` / `PAYPAL_CAPTURE` / `PAYPAL_REFUND`)은 콘솔 전환 전까지 함께 내려 주는 deprecated 필드로 릴리스 2 에서 제거한다([data-model.md](../architecture/data-model.md) 10절). `status`는 `PENDING`(대기·재시도 대기, `nextAttemptAt`에 다음 시도) / `RUNNING` / `DONE` / `DEAD`(재시도 한도 초과·영구 오류), `attempts`는 시도 횟수, `lastError`는 마지막 오류(8KB 상한, 성공 시 `null`), `updatedAt`은 마지막 시도(실패) 시각. 콘솔은 첫 항목이 `DEAD`이면 예약금 영역에 실패(작업 종류·시각·오류)와 다시 누를 원래 버튼을 안내하고(6.9절), `PENDING`/`RUNNING` 작업이 있으면 `재시도 중`(다음 시도 시각·오류)을 표시하며 결제 버튼을 막는다. `DEAD` 작업을 원래 버튼으로 다시 실행하면 같은 행이 `PENDING`으로 돌아가므로 지난 실패는 남지 않는다. 메일·텔레그램 작업은 포함하지 않는다.
+- `depositJobs[]`: 이 예약의 예약금 결제 작업(`outbox_jobs` 중 `PAYMENT_VOID` / `PAYMENT_CAPTURE` / `PAYMENT_REFUND`, PayPal·Stripe 공통, **최근 갱신(`updatedAt`)순** — 첫 항목이 현재 결제 작업). 작업 종류는 `paymentJobType`(`PAYMENT_VOID` / `PAYMENT_CAPTURE` / `PAYMENT_REFUND`, api 1.4.0)이다(옛 이름 필드 `jobType` 은 api 1.4.1 에서 제거, [data-model.md](../architecture/data-model.md) 10절). `status`는 `PENDING`(대기·재시도 대기, `nextAttemptAt`에 다음 시도) / `RUNNING` / `DONE` / `DEAD`(재시도 한도 초과·영구 오류), `attempts`는 시도 횟수, `lastError`는 마지막 오류(8KB 상한, 성공 시 `null`), `updatedAt`은 마지막 시도(실패) 시각. 콘솔은 첫 항목이 `DEAD`이면 예약금 영역에 실패(작업 종류·시각·오류)와 다시 누를 원래 버튼을 안내하고(6.9절), `PENDING`/`RUNNING` 작업이 있으면 `재시도 중`(다음 시도 시각·오류)을 표시하며 결제 버튼을 막는다. `DEAD` 작업을 원래 버튼으로 다시 실행하면 같은 행이 `PENDING`으로 돌아가므로 지난 실패는 남지 않는다. 메일·텔레그램 작업은 포함하지 않는다.
 - `payments[].refundId`: PayPal 환불 ID(`reservation_payments.refund_id`, 미환불 시 `null`).
-- `payments[].providerFeeUsd` / `payments[].netAmountUsd`: 결제사 `Capture` 결과에서 추출한 결제 수수료(지점 부담 — PayPal `seller_receivable_breakdown`, Stripe 잔액 거래 `fee`; api 1.4.0 에서 `paypalFeeUsd` 를 이 이름으로 바꿈, **`paypalFeeUsd` 는 같은 값을 담는 deprecated 필드로 릴리스 2 에서 제거** — [data-model.md](../architecture/data-model.md) 10절) 및 본사 계정 순수령액(`capturedAmountUsd - providerFeeUsd`, 본사→지점 정산 기준액). `Capture` 이전(`AUTHORIZED`·`VOIDED` 등)에는 `null`을 반환한다.
+- `payments[].providerFeeUsd` / `payments[].netAmountUsd`: 결제사 `Capture` 결과에서 추출한 결제 수수료(지점 부담 — PayPal `seller_receivable_breakdown`, Stripe 잔액 거래 `fee`; api 1.4.0 에서 `paypalFeeUsd` 를 이 이름으로 바꿨고 옛 필드는 1.4.1 에서 제거 — [data-model.md](../architecture/data-model.md) 10절) 및 본사 계정 순수령액(`capturedAmountUsd - providerFeeUsd`, 본사→지점 정산 기준액). `Capture` 이전(`AUTHORIZED`·`VOIDED` 등)에는 `null`을 반환한다.
 - `payments[].refundedFeeUsd`: 환불 시 PayPal이 돌려준 결제 수수료 누적액(환불 응답·`PAYMENT.CAPTURE.REFUNDED`의 `seller_payable_breakdown.paypal_fee`). 최종 부담 수수료 = `providerFeeUsd - refundedFeeUsd`, 환불 후 정산액 = `netAmountUsd - refundedAmountUsd + refundedFeeUsd`. 미환불 또는 PayPal 미보고 시 `null`.
 - `telegramStatus` / `telegramLastSentAt` / `emailBounceStatus`: 6.4절과 동일하게 로그에서 계산한 파생 값. `telegramLogs[]`는 `telegram_logs` 테이블의 타깃별 발송 이력(`targetType`: `BRANCH` / `HQ` / `ALERT` / `DEV` — `ALERT`·`DEV` 경보 로그는 `reservation_id = NULL` 이라 실제로는 나오지 않으며 `telegramStatus` 산출에서도 제외).
 

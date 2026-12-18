@@ -277,7 +277,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     });
     // A job whose previous claim expired mid-flight (attempts already 1, lock in the past).
     const strandedJob = async (
-      jobType: 'PAYPAL_VOID' | 'PAYPAL_CAPTURE' | 'PAYPAL_REFUND',
+      jobType: 'PAYMENT_VOID' | 'PAYMENT_CAPTURE' | 'PAYMENT_REFUND',
       reservationId: string,
       paymentId: string,
       payload: Record<string, unknown>,
@@ -300,7 +300,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     it('void already done at PayPal: converges DB without a second void call', async () => {
       const { reservation, payment } = await seed();
       paypal.authStatus.set(payment.authorizationId!, 'VOIDED');
-      await strandedJob('PAYPAL_VOID', reservation.id, payment.id, {
+      await strandedJob('PAYMENT_VOID', reservation.id, payment.id, {
         authorizationId: payment.authorizationId,
       });
       const voidsBefore = paypal.voidedIds.length;
@@ -314,7 +314,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
 
     it('void still open at PayPal: calls void normally', async () => {
       const { reservation, payment } = await seed();
-      await strandedJob('PAYPAL_VOID', reservation.id, payment.id, {
+      await strandedJob('PAYMENT_VOID', reservation.id, payment.id, {
         authorizationId: payment.authorizationId,
       });
       await processOutboxBatch(outboxDeps(), 10);
@@ -325,7 +325,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     it('capture on an authorization already VOIDED at PayPal: no capture, PG-DB mismatch alert', async () => {
       const { reservation, payment } = await seed();
       paypal.authStatus.set(payment.authorizationId!, 'VOIDED');
-      await strandedJob('PAYPAL_CAPTURE', reservation.id, payment.id, {
+      await strandedJob('PAYMENT_CAPTURE', reservation.id, payment.id, {
         authorizationId: payment.authorizationId,
         amountUsd: 100,
         penaltyRate: 100,
@@ -344,7 +344,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
         payment: { status: 'CAPTURED', captureId: `CAP-REC-${seq + 1}`, capturedAmount: '100.00' },
       });
       paypal.captureStatus.set(payment.captureId!, 'REFUNDED');
-      await strandedJob('PAYPAL_REFUND', reservation.id, payment.id, {
+      await strandedJob('PAYMENT_REFUND', reservation.id, payment.id, {
         captureId: payment.captureId,
         amountUsd: 100,
         isFull: true,
@@ -430,7 +430,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     });
     const r = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/reservations/${reservation.reservationCode}/paypal/authorize`,
+      url: `/api/v1/public/reservations/${reservation.reservationCode}/payment/authorize`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: payment.orderId },
     });
@@ -461,7 +461,7 @@ describe('PayPal webhooks + outbox split-brain reconcile (PostgreSQL integration
     paypal.failNext = new AuthorizationNotHeldError('AUTH-PENDING-1', 'PENDING');
     const r = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/reservations/${reservation.reservationCode}/paypal/authorize`,
+      url: `/api/v1/public/reservations/${reservation.reservationCode}/payment/authorize`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: payment.orderId },
     });

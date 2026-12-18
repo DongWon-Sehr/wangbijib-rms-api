@@ -255,35 +255,4 @@ describe('staff-made 9+ reservation deposit request', () => {
     const res = await call('POST', `/${r.id}/deposit/legacy-paid`, { amountUsd: 100 });
     expect([res.statusCode, res.json().error.code]).toEqual([409, 'LEGACY_PAID_NOT_ALLOWED']);
   });
-
-  // api 1.4.0 = release 1: prod keeps the pre-1.4.0 mail code and old outbox keys until release 2 renames them.
-  it('release 1: the template row still under LEGACY_DEPOSIT_PENDING is used once, never seeded twice, listed as DEPOSIT_REQUESTED', async () => {
-    await h.db.update(mailTemplates).set({ systemCode: 'LEGACY_DEPOSIT_PENDING' }).where(eq(mailTemplates.systemCode, 'DEPOSIT_REQUESTED'));
-    try {
-      expect(await seedMailTemplates(h.db, { includeStaff: false })).toBe(0);
-      const rows = await h.db.select().from(mailTemplates).where(inArray(mailTemplates.systemCode, ['DEPOSIT_REQUESTED', 'LEGACY_DEPOSIT_PENDING']));
-      expect(rows.map((r) => r.systemCode)).toEqual(['LEGACY_DEPOSIT_PENDING']);
-      const list = await h.app.inject({ method: 'GET', url: '/api/v1/admin/system-mail-templates', headers: { cookie } });
-      expect((list.json().data as { code: string }[]).map((t) => t.code)).toContain('DEPOSIT_REQUESTED');
-      const r = await create('2027-03-10', 11);
-      expect(r.depositStatus).toBe('DEPOSIT_PENDING');
-      const mails = await depositMails(r.id);
-      expect(mails.map((m) => m.requestKey)).toEqual([`deposit-request:${r.id}:${Date.parse(r.depositDueAt!)}`]);
-      expect(await staffAlerts(r.id)).toHaveLength(0);
-    } finally {
-      await h.db.update(mailTemplates).set({ systemCode: 'DEPOSIT_REQUESTED' }).where(eq(mailTemplates.systemCode, 'LEGACY_DEPOSIT_PENDING'));
-    }
-  });
-
-  it('release 1: a pending pre-1.4.0 staff request mail (legacy-deposit-pending:<id>:<ms>) is still dropped when the party goes to 8', async () => {
-    const r = await create('2027-03-12', 10);
-    const dueMs = Date.parse(r.depositDueAt!);
-    // As queued by a 1.3.0 container: old prefix, still PENDING.
-    await h.db.update(outboxJobs).set({ requestKey: `legacy-deposit-pending:${r.id}:${dueMs}`, status: 'PENDING' }).where(eq(outboxJobs.requestKey, `deposit-request:${r.id}:${dueMs}`));
-    const down = await call('PATCH', `/${r.id}`, { version: r.version, pax: 8, allowOverbooking: false });
-    expect(down.statusCode, down.body).toBe(200);
-    const [old] = await h.db.select().from(outboxJobs).where(eq(outboxJobs.requestKey, `legacy-deposit-pending:${r.id}:${dueMs}`));
-    expect(old).toMatchObject({ status: 'DONE', lastError: 'Cancelled: deposit no longer required' });
-    expect(await depositMails(r.id)).toHaveLength(1);
-  });
 });

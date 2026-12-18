@@ -248,7 +248,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     };
     const refused = await app.inject({
       method: 'POST',
-      url: `/api/v1/public/reservations/${created.reservationCode}/paypal/authorize`,
+      url: `/api/v1/public/reservations/${created.reservationCode}/payment/authorize`,
       headers: { 'idempotency-key': randomUUID() },
       payload: { orderId: created.paypal.orderId },
     });
@@ -256,7 +256,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     expect(refused.statusCode).toBe(422);
     expect(refused.json().error.code).toBe('PAYMENT_AUTHORIZATION_FAILED');
 
-    // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED (1.4.0 path; step 1c above used the deprecated /paypal/ alias)
+    // 2. Authorize PayPal order -> CONFIRMED + AUTHORIZED
     const authRes = await app.inject({
       method: 'POST',
       url: `/api/v1/public/reservations/${created.reservationCode}/payment/authorize`,
@@ -443,7 +443,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
       clock.set(new Date(start.getTime() + PAYMENT_TTL_MS));
       const res = await app.inject({
         method: 'POST',
-        url: `/api/v1/public/reservations/${created.reservationCode}/paypal/authorize`,
+        url: `/api/v1/public/reservations/${created.reservationCode}/payment/authorize`,
         headers: { 'idempotency-key': randomUUID() },
         payload: { orderId: created.paypal.orderId },
       });
@@ -456,7 +456,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
       const [p] = await db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, r!.id));
       expect(p).toMatchObject({ status: 'EXPIRED', authorizationId: null });
       const jobs = await db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, r!.id));
-      expect(jobs.filter((j) => j.jobType === 'PAYPAL_VOID')).toHaveLength(0);
+      expect(jobs.filter((j) => j.jobType === 'PAYMENT_VOID')).toHaveLength(0);
       expect(
         jobs.filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'PAYMENT_EXPIRED_VOIDED'),
       ).toHaveLength(0);
