@@ -35,7 +35,7 @@ import {
 import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
 import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob, holdSavedCardsJob } from './modules/payments/jobs.js';
 import { sendLegacyDepositRemindersJob, sendVisitRemindersJob } from './modules/notifications/visit-reminder.js';
-import { createPayPalOutboxHandler } from './modules/payments/outbox-handler.js';
+import { createPaymentOutboxHandler } from './modules/payments/outbox-handler.js';
 import { paymentRoutes } from './modules/payments/routes.js';
 import { publicManageRoutes } from './modules/reservations/manage-routes.js';
 import { publicReservationRoutes } from './modules/reservations/routes.js';
@@ -123,7 +123,7 @@ export async function buildApp(deps: AppDeps) {
           consoleOrigin: env.CONSOLE_ORIGIN,
           devChatId: env.TELEGRAM_CHAT_ID_TEST,
           appEnv: env.APP_ENV,
-          paypalJobHandler: createPayPalOutboxHandler(
+          paymentJobHandler: createPaymentOutboxHandler(
             deps.db,
             adapters.payment,
             eventBus,

@@ -5,6 +5,7 @@ import {
   outboxJobs,
   reservationPayments,
   reservations,
+  toPaymentJobType,
   type CaptureReason,
 } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
@@ -22,7 +23,7 @@ import {
 } from '../notifications/service.js';
 import type { DepositNotice } from './deposit-actions.js';
 
-export function createPayPalOutboxHandler(
+export function createPaymentOutboxHandler(
   db: Db,
   paymentPort: PaymentProviderPort,
   eventBus: AppEventBus,
@@ -128,8 +129,10 @@ export function createPayPalOutboxHandler(
     // A staff re-run of a DEAD job carries its own provider key; like a later attempt it checks the provider state first.
     const requestId = p.providerRequestId ? String(p.providerRequestId) : job.requestKey;
     const recheck = job.attempts > 1 || !!p.providerRequestId;
+    // Both spellings: rows queued before 1.4.0 (and by 1.4.0 itself, see paymentJobDbType) say PAYPAL_*.
+    const type = toPaymentJobType(job.jobType);
 
-    if (job.jobType === 'PAYPAL_VOID') {
+    if (type === 'PAYMENT_VOID') {
       const authorizationId = String(p.authorizationId);
       const paymentId = job.paymentId ?? String(p.paymentId ?? '');
       const keepReservationStatus = Boolean(p.keepReservationStatus);
@@ -187,7 +190,7 @@ export function createPayPalOutboxHandler(
       return;
     }
 
-    if (job.jobType === 'PAYPAL_CAPTURE') {
+    if (type === 'PAYMENT_CAPTURE') {
       const authorizationId = String(p.authorizationId);
       const paymentId = job.paymentId ?? String(p.paymentId ?? '');
       const amountUsd = Number(p.amountUsd);
@@ -221,7 +224,7 @@ export function createPayPalOutboxHandler(
           return;
         }
         if (!/INSTRUMENT_DECLINED|PAYER_CANNOT_PAY|TRANSACTION_REFUSED|PAYMENT_DENIED/.test(err.message)) throw err;
-        res = { captureId: '', capturedAmountUsd: 0, paypalFeeUsd: null, netAmountUsd: null, declined: true, raw: { error: err.message } };
+        res = { captureId: '', capturedAmountUsd: 0, providerFeeUsd: null, netAmountUsd: null, declined: true, raw: { error: err.message } };
       }
 
       if (res.declined) {
@@ -265,7 +268,7 @@ export function createPayPalOutboxHandler(
                 status: 'CAPTURED',
                 captureId: res.captureId,
                 capturedAmount: res.capturedAmountUsd.toFixed(2),
-                paypalFee: res.paypalFeeUsd != null ? res.paypalFeeUsd.toFixed(2) : null,
+                providerFee: res.providerFeeUsd != null ? res.providerFeeUsd.toFixed(2) : null,
                 netAmount: res.netAmountUsd != null ? res.netAmountUsd.toFixed(2) : null,
                 penaltyRate,
                 captureReason,
@@ -299,7 +302,7 @@ export function createPayPalOutboxHandler(
       return;
     }
 
-    if (job.jobType === 'PAYPAL_REFUND') {
+    if (type === 'PAYMENT_REFUND') {
       const captureId = String(p.captureId);
       const paymentId = job.paymentId ?? String(p.paymentId ?? '');
       const amountUsd = Number(p.amountUsd);
@@ -351,6 +354,10 @@ export function createPayPalOutboxHandler(
         reservationId: job.reservationId,
         occurredAt: now.toISOString(),
       });
+      return;
     }
+
+    // Never mark a job DONE that nothing ran (an unknown type would otherwise fall through): DEAD + alert instead.
+    throw new ExternalProviderError(`No handler for outbox jobType ${job.jobType}`, 400, true);
   };
 }

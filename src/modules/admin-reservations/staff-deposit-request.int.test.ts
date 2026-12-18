@@ -1,12 +1,13 @@
 // Staff-made 9+ reservations owe the deposit (payment-and-deposit-policy.md 3.6): DEPOSIT_PENDING + the deposit payment
 // request mail on create / growth from 8 or fewer, staff alert when it cannot be mailed, kept on branch transfer.
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { branches, mailTemplates, outboxJobs, reservationPayments, reservations, telegramChannels } from '../../infra/db/schema/index.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
-import { createPayPalOutboxHandler } from '../payments/outbox-handler.js';
+import { seedMailTemplates } from '../../infra/db/seed-mail-templates.js';
+import { createPaymentOutboxHandler } from '../payments/outbox-handler.js';
 import { holdSavedCardsJob } from '../payments/jobs.js';
 import { sendLegacyDepositRemindersJob } from '../notifications/visit-reminder.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
@@ -26,7 +27,7 @@ beforeAll(async () => {
   central = (await h.db.select().from(branches).where(eq(branches.slug, 'myeongdong-central')))[0]!.id;
   await h.db.update(branches).set({ telegramChatId: '-100jongno' }).where(eq(branches.id, jongno));
   await h.db.insert(telegramChannels).values({ code: 'HQ', chatId: '-100hq' }).onConflictDoUpdate({ target: telegramChannels.code, set: { chatId: '-100hq' } });
-  const outbox = { db: h.db, email: h.email, telegram: h.telegram, eventBus: h.eventBus, clock: h.clock, paypalJobHandler: createPayPalOutboxHandler(h.db, h.payment, h.eventBus, h.clock) };
+  const outbox = { db: h.db, email: h.email, telegram: h.telegram, eventBus: h.eventBus, clock: h.clock, paymentJobHandler: createPaymentOutboxHandler(h.db, h.payment, h.eventBus, h.clock) };
   cfg = { manageTokenSecret: fixtureEnvSource.MANAGE_TOKEN_SECRET!, bookingOrigin: 'https://booking.example.com', consoleOrigin: CONSOLE_ORIGIN, outbox };
 }, 120_000);
 
@@ -51,13 +52,13 @@ const manageToken = async (id: string) => {
 };
 const jobs = (reservationId: string) => h.db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, reservationId));
 const depositMails = async (reservationId: string) =>
-  (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'LEGACY_DEPOSIT_PENDING');
+  (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_REQUESTED');
 const staffAlerts = async (reservationId: string) =>
   (await jobs(reservationId)).filter((j) => j.jobType === 'TELEGRAM_SEND' && (j.payloadJson as { text: string }).text.includes('예약금 미결제'));
 
 describe('staff-made 9+ reservation deposit request', () => {
   it('the seeded template is renamed and opens with a thank-you for every guest', async () => {
-    const [t] = await h.db.select().from(mailTemplates).where(eq(mailTemplates.systemCode, 'LEGACY_DEPOSIT_PENDING'));
+    const [t] = await h.db.select().from(mailTemplates).where(eq(mailTemplates.systemCode, 'DEPOSIT_REQUESTED'));
     expect(t!.name).toBe('예약금 결제 요청');
     expect(t!.bodyHtml).toContain('thank you for your reservation. A deposit of [[deposit_amount]] is required');
     expect(t!.bodyHtml).not.toContain('previous website');
@@ -75,7 +76,7 @@ describe('staff-made 9+ reservation deposit request', () => {
       const r = await create(date, 25, slot);
       expect(r).toMatchObject({ status: 'CONFIRMED', depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 200, depositDueAt: kst('2026-12-24T10:00:00') });
       const [mail] = await depositMails(r.id);
-      expect(mail!.requestKey).toBe(`legacy-deposit-pending:${r.id}:${Date.parse(kst('2026-12-24T10:00:00'))}`);
+      expect(mail!.requestKey).toBe(`deposit-request:${r.id}:${Date.parse(kst('2026-12-24T10:00:00'))}`);
       const html = (mail!.payloadJson as { html: string }).html;
       expect(html).toContain('thank you for your reservation');
       expect(html).toContain('Payment deadline:</strong> Dec 24, 2026, 10:00 AM (Korea time)');
@@ -192,9 +193,9 @@ describe('staff-made 9+ reservation deposit request', () => {
   });
 
   it('template turned off: handled like no email (staff alert, still auto-cancelled at the deadline)', async () => {
-    await h.db.update(mailTemplates).set({ isActive: false }).where(eq(mailTemplates.systemCode, 'LEGACY_DEPOSIT_PENDING'));
+    await h.db.update(mailTemplates).set({ isActive: false }).where(eq(mailTemplates.systemCode, 'DEPOSIT_REQUESTED'));
     const r = await create('2027-01-26', 10);
-    await h.db.update(mailTemplates).set({ isActive: true }).where(eq(mailTemplates.systemCode, 'LEGACY_DEPOSIT_PENDING'));
+    await h.db.update(mailTemplates).set({ isActive: true }).where(eq(mailTemplates.systemCode, 'DEPOSIT_REQUESTED'));
     expect(await depositMails(r.id)).toHaveLength(0);
     expect((await staffAlerts(r.id))[0]!.payloadJson).toMatchObject({ text: expect.stringContaining('결제 안내 메일 템플릿이 꺼져 있어') });
     h.clock.set(kst('2026-12-24T10:00:00'));
@@ -212,7 +213,7 @@ describe('staff-made 9+ reservation deposit request', () => {
     expect(up).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositDueAt: kst('2026-12-24T13:00:00') });
     const mails = await depositMails(r.id);
     expect(mails).toHaveLength(2);
-    expect(mails.map((m) => m.requestKey)).toContain(`legacy-deposit-pending:${r.id}:${Date.parse(kst('2026-12-24T13:00:00'))}`);
+    expect(mails.map((m) => m.requestKey)).toContain(`deposit-request:${r.id}:${Date.parse(kst('2026-12-24T13:00:00'))}`);
     h.clock.set(NOW);
   });
 
@@ -253,5 +254,36 @@ describe('staff-made 9+ reservation deposit request', () => {
     const r = await create('2027-01-28', 10);
     const res = await call('POST', `/${r.id}/deposit/legacy-paid`, { amountUsd: 100 });
     expect([res.statusCode, res.json().error.code]).toEqual([409, 'LEGACY_PAID_NOT_ALLOWED']);
+  });
+
+  // api 1.4.0 = release 1: prod keeps the pre-1.4.0 mail code and old outbox keys until release 2 renames them.
+  it('release 1: the template row still under LEGACY_DEPOSIT_PENDING is used once, never seeded twice, listed as DEPOSIT_REQUESTED', async () => {
+    await h.db.update(mailTemplates).set({ systemCode: 'LEGACY_DEPOSIT_PENDING' }).where(eq(mailTemplates.systemCode, 'DEPOSIT_REQUESTED'));
+    try {
+      expect(await seedMailTemplates(h.db, { includeStaff: false })).toBe(0);
+      const rows = await h.db.select().from(mailTemplates).where(inArray(mailTemplates.systemCode, ['DEPOSIT_REQUESTED', 'LEGACY_DEPOSIT_PENDING']));
+      expect(rows.map((r) => r.systemCode)).toEqual(['LEGACY_DEPOSIT_PENDING']);
+      const list = await h.app.inject({ method: 'GET', url: '/api/v1/admin/system-mail-templates', headers: { cookie } });
+      expect((list.json().data as { code: string }[]).map((t) => t.code)).toContain('DEPOSIT_REQUESTED');
+      const r = await create('2027-03-10', 11);
+      expect(r.depositStatus).toBe('DEPOSIT_PENDING');
+      const mails = await depositMails(r.id);
+      expect(mails.map((m) => m.requestKey)).toEqual([`deposit-request:${r.id}:${Date.parse(r.depositDueAt!)}`]);
+      expect(await staffAlerts(r.id)).toHaveLength(0);
+    } finally {
+      await h.db.update(mailTemplates).set({ systemCode: 'DEPOSIT_REQUESTED' }).where(eq(mailTemplates.systemCode, 'LEGACY_DEPOSIT_PENDING'));
+    }
+  });
+
+  it('release 1: a pending pre-1.4.0 staff request mail (legacy-deposit-pending:<id>:<ms>) is still dropped when the party goes to 8', async () => {
+    const r = await create('2027-03-12', 10);
+    const dueMs = Date.parse(r.depositDueAt!);
+    // As queued by a 1.3.0 container: old prefix, still PENDING.
+    await h.db.update(outboxJobs).set({ requestKey: `legacy-deposit-pending:${r.id}:${dueMs}`, status: 'PENDING' }).where(eq(outboxJobs.requestKey, `deposit-request:${r.id}:${dueMs}`));
+    const down = await call('PATCH', `/${r.id}`, { version: r.version, pax: 8, allowOverbooking: false });
+    expect(down.statusCode, down.body).toBe(200);
+    const [old] = await h.db.select().from(outboxJobs).where(eq(outboxJobs.requestKey, `legacy-deposit-pending:${r.id}:${dueMs}`));
+    expect(old).toMatchObject({ status: 'DONE', lastError: 'Cancelled: deposit no longer required' });
+    expect(await depositMails(r.id)).toHaveLength(1);
   });
 });

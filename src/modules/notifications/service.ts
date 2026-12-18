@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { expandSignature } from './signature.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -6,6 +7,7 @@ import {
   branches,
   emailLogs,
   mailTemplates,
+  systemCodeVariants,
   notificationDismissals,
   outboxJobs,
   reservationPayments,
@@ -80,9 +82,12 @@ export async function loadSystemTemplate(
   const [row] = await db
     .select({ subject: mailTemplates.subject, bodyHtml: mailTemplates.bodyHtml, isActive: mailTemplates.isActive })
     .from(mailTemplates)
-    .where(eq(mailTemplates.systemCode, code))
+    // Variants: the row may still carry its pre-1.4.0 code until release 2 renames it.
+    .where(inArray(mailTemplates.systemCode, systemCodeVariants(code)))
     .limit(1);
-  return row && (row.isActive || opts.includeInactive) ? { subject: row.subject, bodyHtml: row.bodyHtml } : null;
+  return row && (row.isActive || opts.includeInactive)
+    ? { subject: row.subject, bodyHtml: await expandSignature(db, row.bodyHtml) }
+    : null;
 }
 
 /** Admin-triggered sends fail loudly when the automatic mail row is missing. */
@@ -839,7 +844,7 @@ export async function sendManualTemplateEmail(
       throw new ValidationError('This template requires altBranchId.', { field: 'altBranchId' });
     }
     subject = renderVariables(tpl.subject, ctx, false);
-    const body = renderVariables(tpl.bodyHtml, ctx, true);
+    const body = renderVariables(await expandSignature(db, tpl.bodyHtml), ctx, true);
     html = wrapBrandEmailHtml(subject, body, ctx.logoUrl);
     templateId = tpl.id;
   }

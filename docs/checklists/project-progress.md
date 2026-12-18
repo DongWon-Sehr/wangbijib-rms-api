@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.79  
-**최근작성일:** 2026.12.18 14:04:48
+**버전:** Draft 0.80  
+**최근작성일:** 2026.12.18 15:34:53
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -52,6 +52,8 @@
 
 **최근 작업 (2026.12.18)**
 
+- 🔄 결제사 공통 이름 + DB 스키마 정리 (결정 2026.12.18 — "나눠서 해." = 점검 시간 없는 두 번의 릴리스, dev 반영 전): 결제사가 함께 쓰는 필드·값을 결제사 중립 이름으로(`provider_fee`, `PAYMENT_VOID/CAPTURE/REFUND`, `DEPOSIT_REQUESTED`, `deposit-request:` 키, `PAYMENT_AUTH_EXPIRED`, 결제 승인 경로 `/payment/authorize`). **릴리스 1** = api 1.4.0(추가 마이그레이션 `0030_provider_neutral_names`, 값 목록 `CHECK` 11개 `NOT VALID`·`idx_reservation_reads_reservation`, 두 이름 모두 처리·옛 응답 필드·옛 경로 유지) + 콘솔 전환 + 예약 사이트 전환을 같은 날 병렬 배포. **릴리스 2** = 릴리스 1 안정화 후 api 만: 운영 값 사전 확인 → `CHECK` 검증·`job_type` `CHECK` 축소, `paypal_fee`·미사용 `branches` 네 열·`activity_feed_seen_at` DROP, 옛 값 UPDATE, 옛 이름 허용·deprecated 필드·옛 경로 제거(직후 롤백은 수동 조치 필요) — [data-model.md](../architecture/data-model.md) 10절
+- 🔄 공용 메일 서명 관리 (api 1.4.0 에 포함, dev 반영 전, 오너 요청 2026.12.18): 메일 서명을 템플릿마다 넣지 않고 하나로 관리(`시스템 설정 → 서명 관리`), 템플릿에는 `[[signature]]` 변수. 서명 로고를 Gmail 이미지 주소에서 api 자산으로 옮겨 콘솔 미리보기의 깨진 로고 해결. 기존 `지점 변경 문의` 템플릿의 서명 표는 마이그레이션이 `[[signature]]` 로 바꿈(본문 유지). 남은 일: 콘솔 서명 관리 페이지·변수 칩
 - ✅ 텔레그램 알림 채널 재분류 + 가입 승인 완료·거절 알림 (api v1.2.0, api #180 · 릴리스 #182, dev·운영 반영 2026.12.18): 기술 경보 → DEV 방(운영 `[PROD]`), 관리자 운영 알림 → 시스템알림, 예약금 매입 거절·환불·재시도 중단 → 지점 + 통합 예약알림. 알림 제목 `[분류] 대상 - 상태`, 예약방 지점 표기 "왕비집 명동"/"왕비집" 떼기. 운영·dev 서버 .env 에 TELEGRAM_CHAT_ID_TEST(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18 ([notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절)
 - ✅ 직원 생성 9인+ 예약 예약금 결제 요청 (api 1.3.0 · console 1.1.0 · booking 1.0.2, api #183 · console #147 · booking #120, dev·운영 반영 2026.12.18, 결정 2026.12.18): 콘솔에서 9인 이상으로 만들거나 8인 이하→9인 이상으로 수정하면 결제 대기(`DEPOSIT_PENDING`, 예약은 확정) + 예약금 결제 안내 메일(템플릿 "예약금 결제 요청", 본문 첫 문장 "thank you for your reservation"), 기한 요청 후 1시간·리마인더 없음·미결제 자동 취소, 이메일 없으면 지점·본사 직원 연락 알림, 추가 결제가 생기는 변경은 방문 2시간 전까지(콘솔·고객 모두), 상태 `LEGACY_PENDING` → `DEPOSIT_PENDING`, 지점 이동 시 결제 대기 이어받기(버그 수정) — 같은 날 대표 결정으로 처음 안(방문 2일 전 00:00 기한·전날 10:00 리마인더)을 대체 ([dev-checklist.md](dev-checklist.md) 4절)
 
@@ -59,7 +61,7 @@
 
 - ✅ 정식 1.0.0 기준선 릴리스 (api 1.0.0 #176/#177 · console 1.0.0 #140/#141 · booking 1.0.0 #114/#115, dev·운영 반영 2026.12.17, 운영·dev api `/health` 1.0.0 확인 2026.12.18): 기능 변경 없는 운영 안정화 기준선. 같은 릴리스에 console 0.27.0, booking 0.13.0(개인정보 처리 위탁 목록에 Stripe 추가, `POLICY_VERSION` `2026-12-v3`) 포함
 - ✅ 진행 문서 현행화(2026.12.17): 오픈(2026.12.16) 후에도 2026.12.07 기준으로 남아 있던 진행률·단계 표·외부 세팅·사용자 남은 작업을 실제 상태로 갱신
-- ✅ 예약 정책 전 지점 공통 + 사전 예약 일수 30일 + PayPal 21일 안전 장치 (api 0.26.0, dev·운영 반영 2026.12.17): 예약 마감·고객 변경 마감·고객 취소 마감·최대 사전 예약 일수를 지점별에서 전 지점 공통 1개로 옮기고 관리자(`ADMIN`)만 수정(지점에는 최대 인원만 남음). 사전 예약 일수는 30일까지 설정 가능하되 PayPal 이 결제사로 켜져 있는 동안은 21일을 넘길 수 없음(21일 초과면 PayPal 켜기 거절, PayPal 사용 중 21일 초과 수정 거절 — 오류에 `PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED`). PayPal 사용 중 21일 넘게 남은 예약의 새 예약금이 필요한 고객 변경은 이메일 문의 안내로 거절(`DEPOSIT_CHANGE_CONTACT_STORE`), 날짜를 안 바꾸는 변경은 기간이 줄어도 허용. 로컬(`APP_ENV=local`)에서는 서버 시작·종료 텔레그램을 보내지 않음. Stripe 가승인 자동 취소 사유 `expired`(API 버전 2025-03-31.basil) 도 만료로 처리. 문서 용어 "셀프" → "고객". `branches` 의 옛 네 열은 롤백 안전을 위해 남겨 둠
+- ✅ 예약 정책 전 지점 공통 + 예약 가능 기간 30일 + PayPal 21일 안전 장치 (api 0.26.0, dev·운영 반영 2026.12.17): 예약 마감·고객 변경 마감·고객 취소 마감·예약 가능 기간을 지점별에서 전 지점 공통 1개로 옮기고 관리자(`ADMIN`)만 수정(지점에는 최대 인원만 남음). 예약 가능 기간은 30일까지 설정 가능하되 PayPal 이 결제사로 켜져 있는 동안은 21일을 넘길 수 없음(21일 초과면 PayPal 켜기 거절, PayPal 사용 중 21일 초과 수정 거절 — 오류에 `PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED`). PayPal 사용 중 21일 넘게 남은 예약의 새 예약금이 필요한 고객 변경은 이메일 문의 안내로 거절(`DEPOSIT_CHANGE_CONTACT_STORE`), 날짜를 안 바꾸는 변경은 기간이 줄어도 허용. 로컬(`APP_ENV=local`)에서는 서버 시작·종료 텔레그램을 보내지 않음. Stripe 가승인 자동 취소 사유 `expired`(API 버전 2025-03-31.basil) 도 만료로 처리. 문서 용어 "셀프" → "고객". `branches` 의 옛 네 열은 롤백 안전을 위해 남겨 둠
 - [ ] 후속 2개 릴리스: branches 의 미사용 4개 컬럼 제거 (0.26.0 운영 안정화 후. 롤백 안전을 위해 ① 다음 릴리스는 Drizzle 스키마에서만 삭제, DROP 마이그레이션 없음 ② 그 다음 릴리스에서 DROP) — 다음 작업 묶음에서 진행(사용자 결정 2026.12.18)
 - ✅ 예약 사이트 지점 노출 순서 편집 (api 0.25.0 · console 0.26.0 · booking 0.11.1, dev·운영 반영 2026.12.17): 콘솔 지점 목록 화면에서 `ADMIN` 이 순서 편집으로 전 지점 순서를 한 번에 바꾸면 예약 사이트 지점 목록이 그 순서로 표시(예약 사이트는 `ONLINE` 지점 뒤에 `WALK_IN_ONLY` 지점, `HIDDEN` 은 표시 안 함) — api `PUT /admin/branches/order`(전 지점 ID 한 번씩, `displayOrder` 1부터 다시 매김, 감사 로그 `BRANCH_REORDER`, 목록이 어긋나면 `400 BRANCH_LIST_MISMATCH`). 지점 수정·추가에서는 노출 순서 입력을 없애고 신규 지점은 맨 뒤. booking 은 API 타입만 재생성(화면 변화 없음)
 - ✅ `[시스템] API 서버 시작/종료` 텔레그램 (api 0.24.0, api #166/#168, dev·운영 반영 2026.12.17): API 서버가 시작·종료될 때 알림 채널에 환경·버전을 담아 발송

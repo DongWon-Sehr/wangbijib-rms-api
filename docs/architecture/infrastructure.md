@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.65
-**최근작성일:** 2026.12.18 11:31:24
+**버전:** Draft 0.66
+**최근작성일:** 2026.12.18 14:42:58
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -254,7 +254,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 | **가입 대기 정리·거절 계정 삭제 (`purge-rejected-users`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `PENDING` 7일 경과 계정 시스템알림 `[어드민] 가입 신청 - 7일째 승인대기` 1회(`USER_PENDING_REMINDER`), 30일 경과 `PENDING` 자동 `REJECTED`(`SYSTEM`, `USER_REJECT`), `rejected_at` 90일 경과 `REJECTED` 계정은 `activity_logs` 수행자 이메일·이름 및 해당 계정이 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹 후 `admin_users` 물리 삭제(`PII_ANONYMIZE`) |
 | **1년 경과 PII 마스킹 (`anonymize-old-pii`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `reserved_date < today_kst - 1년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 |
 | **미결제 만료 예약 정리 (`purge-abandoned-holds`)** | 기동 직후 1회 + 1시간 간격 | `status = 'EXPIRED'`이고 30일(`ABANDONED_HOLD_RETENTION_DAYS`)이 지난 예약 중 가승인 이력이 없고 지점 이동 연결이 없는 건을 500건 단위로 삭제(`outbox_jobs`·`email_logs`·`reservation_payments` 포함), 삭제가 있으면 `activity_logs`(`RESERVATION_PURGE`) 1건 기록 |
-| **방문일 +2일 예약금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 2일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYPAL_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
+| **방문일 +2일 예약금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 2일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYMENT_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
 | **외부 호출 대기열 처리 (`process-outbox`)** | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`의 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송을 실행하고 실패 건은 지수 백오프 재시도(최대 8회), 한도 초과 시 `DEAD` + DEV 채널 `[배치] 알림 발송 작업 - 최종 실패`. 재시작으로 중단된 PayPal 작업은 재호출 전 상태 조회로 DB를 수렴 |
 | **방문 전날 리마인더 (`send-visit-reminders`)** | 매 1시간 | 방문 전날 `10:00 KST` 이후 다음 날 방문하는 `CONFIRMED` 예약(비익명화·이메일 보유)에 `VISIT_REMINDER` 메일 1통을 outbox로 적재. `reservations.reminder_sent_date` 선점으로 중복 방지, 방문일 변경 시 재발송. 방문 전날에 잡거나 방문일을 내일로 바꾼 예약은 제외 |
 | **공휴일 동기화 (`sync-public-holidays`)** | 매년 12월 1일 `05:00 KST`(다음 해) + 매월 1일 `05:00 KST`(당해·다음 해 재동기화) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService/getRestDeInfo`, `isHoliday = Y`)를 `DATA_GO_KR_SERVICE_KEY`로 조회해 `public_holidays`의 `API` 행 UPSERT(`MANUAL` 행 유지), 원본에서 사라진 `API` 행은 `is_active = false`. 실패 시 DEV 채널 `[배치] 자동 작업 - 실패` 후 다음 실행에서 재시도 |
@@ -375,7 +375,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 
 - **1순위 연동:** PayPal Business REST API + JS SDK(`Debit or Credit Card` 인라인 카드 폼, `intent: "AUTHORIZE"`) — 게스트 Visa/Master 카드결제 지원(`PayPal Account Optional` 활성화 필수, 사업자 KYC 완료 필요).
 - **정책 연계:** Authorization 홀드는 최대 29일 유지되며, 한국 PayPal Business 계정은 USD·해외 발급 카드 전용으로 동작한다. 본 서비스는 외국인 타겟(국내 고객은 캐치테이블·네이버예약 별도 운영)이며 PayPal 이 결제사로 켜져 있는 동안은 전 지점 공통 최대 예약 가능 기간(`booking_policy.max_advance_days`, 기본 21일·상한 30일)을 **21일(3주) 이하** 로 제한하므로 장기 재승인 및 국내 카드 분기가 불필요하다.
-- **본사 계정 통합 승인 및 지점 정산:** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생하는 모든 `Capture` 금액은 **본사 PayPal 비즈니스 계정으로 승인(입금)** 되며, PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 `paypal_fee`와 `net_amount`를 DB에 저장해 본사가 각 지점에 **PayPal 결제 수수료를 제외한 순수령액(`net_amount`) 기준으로 정산** 한다(수수료는 지점 부담).
+- **본사 계정 통합 승인 및 지점 정산:** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생하는 모든 `Capture` 금액은 **본사 PayPal 비즈니스 계정으로 승인(입금)** 되며, PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 `provider_fee`와 `net_amount`를 DB에 저장해 본사가 각 지점에 **PayPal 결제 수수료를 제외한 순수령액(`net_amount`) 기준으로 정산** 한다(수수료는 지점 부담).
 - **확장성:** 백엔드에 `PaymentProviderPort` 인터페이스를 추상화해 향후 한국 해외PG(Eximbay / PortOne 등) 기반 WeChat Pay·Alipay·Line Pay·카드 빌링키로 확장·교체 가능하도록 설계한다.
 
 ### 6.3 3-Repo 계약 관리 (OpenAPI 3.1)
@@ -405,7 +405,8 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - **Expand-Contract 무중단 DB 마이그레이션 규율:**
   - `drizzle-kit` 마이그레이션은 기존 실행 중인 API 컨테이너가 즉시 깨지지 않도록 **Expand(신규 컬럼·테이블 추가, nullable 허용, `CREATE INDEX CONCURRENTLY`)** 단계를 먼저 배포한다.
   - 구버전 컨테이너 교체 완료 및 안정화 확인 후 후속 배포에서 **Contract(구 컬럼 제거, `NOT NULL` 제약 강화)** 를 수행한다. 이로써 배포 실패 시 이전 이미지 태그로 즉시 롤백해도 스키마 호환성이 유지된다.
-  - 예: `0028_booking_policy`(0.26.0)는 `booking_policy` 를 만들고 채우기만 하고, 더 이상 읽지 않는 `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)은 남겨 둔다. 롤백된 0.25.x 이미지가 그 열을 조회하기 때문이다. 0.26.0 도 지점 행 전체를 조회하므로 Contract 도 두 번에 나눈다: 다음 릴리스는 Drizzle 스키마에서만 열을 지우고 DROP 마이그레이션은 만들지 않으며, 그 다음 릴리스에서 DROP 한다.
+  - 예: `0028_booking_policy`(0.26.0)는 `booking_policy` 를 만들고 채우기만 하고, 더 이상 읽지 않는 `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)은 남겨 둔다. 롤백된 0.25.x 이미지가 그 열을 조회하기 때문이다. 0.26.0 도 지점 행 전체를 조회하므로 Contract 도 두 번에 나눈다: 다음 릴리스는 Drizzle 스키마에서만 열을 지우고 DROP 마이그레이션은 만들지 않으며, 그 다음 릴리스에서 DROP 한다. (api 1.4.0 이 Drizzle 스키마에서 지웠고 DROP 은 릴리스 2 — [data-model.md](data-model.md) 10절.)
+  - 이름 변경도 같은 규율이다(api 1.4.0, data-model.md 10절): 새 이름 열·값을 추가하고 새 코드가 옛 이름도 함께 읽는 릴리스 1 → 옛 이름 행을 바꾸고 옛 열·옛 이름 허용을 지우는 릴리스 2(오너 결정으로 두 번에 나눔; 릴리스 2 직후 롤백은 수동 조치 필요). 구 컨테이너가 모르는 값을 만나 조용히 넘어가는 경우(예: 1.3.0 outbox 처리기는 모르는 작업 유형을 실행 없이 `DONE` 처리)에는 새 값을 쓰기 시작하는 것도 한 릴리스 늦춘다.
 - **롤백 정책 (`wangbijib-rms-api`):** 배포 전 현재 실행 중인 이미지 태그를 기록하고, `/health` 검증 실패 시 `API_PROD_TAG=<이전 태그> docker compose up -d api-prod`로 즉시 롤백한다. (`api-dev`와 `api-prod`는 서로 다른 VM에서 실행되므로 상호 영향 없이 개별 배포·롤백 가능)
 - **ARM 네이티브 빌드:** Public 레포지토리이므로 GitHub Actions 무료 `ubuntu-24.04-arm` 러너를 사용해 QEMU 에뮬레이션 없이 `linux/arm64` 이미지를 빠르게 빌드한다.
 - **Node 런타임 고정 (v0.9.2):** API 이미지는 정확한 버전 태그 `node:22.24.0-alpine3.25`(`Dockerfile` 빌드·실행 단계 모두)를 쓰고, CI `setup-node` 는 `.nvmrc`(`22.24.0`)를 읽어 같은 버전으로 테스트한다(`package.json` `engines` 는 `>=22 <23` 범위 유지). 떠 있는 태그(`node:22-alpine`)는 다시 빌드할 때마다 Node·Alpine이 말없이 바뀔 수 있어 쓰지 않는다. 버전은 보안 릴리스 등 필요할 때 의도적으로, 별도 PR로 `Dockerfile`·`.nvmrc` 를 함께 올리고 Node 릴리스 노트를 확인한다.

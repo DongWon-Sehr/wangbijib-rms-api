@@ -8,6 +8,7 @@ import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
 import { MAIL_TEMPLATE_PRESETS, SYSTEM_EMAIL_TEMPLATE_CODES } from '../notifications/templates.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
+import { getMailSignature } from '../notifications/signature.js';
 import { CARD_PAYMENT_REPORT_URL, isEmbeddable } from './external-report.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
 import { getSiteSettings, setAllLocationsMap } from './site-settings.js';
@@ -37,6 +38,7 @@ import {
   listSystemMailTemplates,
   previewMailTemplate,
   updateSystemMailTemplate,
+  updateMailSignature,
   listTelegramChannels,
   reorderAdminBranches,
   patchSlotOverrides,
@@ -669,6 +671,34 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       const data = await updateSystemMailTemplate(opts.db!, principal, req.params.code, req.body, opts.clock);
       return { data };
+    },
+  );
+
+  // 8.1.2 Shared mail signature: [[signature]] in any template body (manual and automatic) expands to it.
+  const mailSignatureSchema = z.object({ data: z.object({ bodyHtml: z.string(), updatedAt: z.string().nullable() }) });
+  app.get(
+    '/api/v1/admin/mail-signature',
+    { schema: { tags: ['Admin Operations'], summary: 'Get the shared mail signature HTML', response: { 200: mailSignatureSchema } } },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      return { data: await getMailSignature(opts.db!) };
+    },
+  );
+
+  app.put(
+    '/api/v1/admin/mail-signature',
+    {
+      schema: {
+        tags: ['Admin Operations'],
+        summary: 'Save the shared mail signature HTML (ADMIN; it is sent in automatic mails too)',
+        // Empty is allowed: [[signature]] then renders nothing.
+        body: z.object({ bodyHtml: z.string().max(TEMPLATE_BODY_MAX) }),
+        response: { 200: mailSignatureSchema },
+      },
+    },
+    async (req) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+      return { data: await updateMailSignature(opts.db!, principal, req.body.bodyHtml, opts.clock) };
     },
   );
 

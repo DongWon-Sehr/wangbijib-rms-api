@@ -38,7 +38,7 @@ export interface AuthorizeOrderResult {
 export interface CaptureAuthorizationResult {
   captureId: string;
   capturedAmountUsd: number;
-  paypalFeeUsd: number | null;
+  providerFeeUsd: number | null;
   netAmountUsd: number | null;
   declined?: boolean;
   raw?: Record<string, unknown>;

@@ -68,7 +68,7 @@ export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConf
 }
 
 /**
- * Deposit request reminder (LEGACY_DEPOSIT_PENDING sent again): a DEPOSIT_PENDING reservation still owing its deposit gets one
+ * Deposit request reminder (DEPOSIT_REQUESTED sent again): a DEPOSIT_PENDING reservation still owing its deposit gets one
  * reminder from VISIT_REMINDER_KST_TIME on the day before its last payment day (the KST date of its deadline,
  * deposit_due_at; imported rows: D-3, so from D-4), or later until the deadline if that run was missed. Skipped while
  * the first payment-link mail is under 24 hours old. Staff-requested deposits (1-hour deadline) get none.
@@ -76,7 +76,7 @@ export async function sendVisitRemindersJob(db: Db, cfg: NotificationRuntimeConf
  */
 export async function sendLegacyDepositRemindersJob(db: Db, cfg: NotificationRuntimeConfig, limit = 200): Promise<{ sent: number }> {
   const now = cfg.outbox.clock.now();
-  if (!(await loadSystemTemplate(db, 'LEGACY_DEPOSIT_PENDING'))) return { sent: 0 };
+  if (!(await loadSystemTemplate(db, 'DEPOSIT_REQUESTED'))) return { sent: 0 };
 
   const due = await db
     .select({ reservation: reservations, branch: branches })
@@ -105,7 +105,7 @@ export async function sendLegacyDepositRemindersJob(db: Db, cfg: NotificationRun
     await enqueueReservationEventNotifications(db, cfg, {
       reservation,
       branch,
-      emailTemplate: 'LEGACY_DEPOSIT_PENDING',
+      emailTemplate: 'DEPOSIT_REQUESTED',
       emailRequestKey: `legacy-deposit-reminder:${reservation.id}:${reservation.reservedDate}`,
     });
     sent += 1;

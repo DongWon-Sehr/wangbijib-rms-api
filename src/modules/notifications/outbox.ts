@@ -46,7 +46,7 @@ export interface OutboxDeps {
   logger?: FastifyBaseLogger;
   /** Appends a console reservation link to alerts that pass a reservationId. */
   consoleOrigin?: string;
-  paypalJobHandler?: (job: typeof outboxJobs.$inferSelect) => Promise<void>;
+  paymentJobHandler?: (job: typeof outboxJobs.$inferSelect) => Promise<void>;
   /** DEV chat (TELEGRAM_CHAT_ID_TEST) for technical alerts; empty → 시스템알림 (ALERT). */
   devChatId?: string | undefined;
   /** APP_ENV; 'prod' prefixes DEV-chat alerts with [PROD]. */
@@ -287,8 +287,8 @@ async function runSingleJob(job: typeof outboxJobs.$inferSelect, deps: OutboxDep
     }
   }
 
-  if (deps.paypalJobHandler) {
-    await deps.paypalJobHandler(job);
+  if (deps.paymentJobHandler) {
+    await deps.paymentJobHandler(job);
     return;
   }
 

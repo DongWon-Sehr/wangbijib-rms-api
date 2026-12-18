@@ -93,7 +93,7 @@ describe('StripePaymentAdapter (mocked fetch)', () => {
 
     responses.push([200, { id: 'pi_1', status: 'succeeded', amount: 10000, amount_received: 5000, currency: 'usd', latest_charge: { id: 'ch_1', balance_transaction: { fee: 175, net: 4825 } } }]);
     const cap = await stripe.captureAuthorization({ authorizationId: 'pi_1', amountUsd: 50, finalCapture: true, requestId: 'c1' });
-    expect(cap).toMatchObject({ captureId: 'ch_1', capturedAmountUsd: 50, paypalFeeUsd: 1.75, netAmountUsd: 48.25, declined: false });
+    expect(cap).toMatchObject({ captureId: 'ch_1', capturedAmountUsd: 50, providerFeeUsd: 1.75, netAmountUsd: 48.25, declined: false });
     expect(calls[1]!.body.get('amount_to_capture')).toBe('5000');
 
     responses.push([402, { error: { type: 'card_error', code: 'card_declined' } }]);

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.65
-**최근작성일:** 2026.12.18 13:46:06
+**버전:** Draft 0.66
+**최근작성일:** 2026.12.18 15:34:53
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -251,6 +251,7 @@ erDiagram
 | `read_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 마지막 열람 시각 (v0.18.0 부터 열 때마다·전체 읽음 때마다 `NOW()` 로 갱신). 헤더 예약 알림은 이 시각 이후의 `activity_logs` 이벤트를 읽지 않음으로 표시 |
 
 - **기본키:** `PRIMARY KEY (user_id, reservation_id)` — 전역 단일 플래그 대신 관리자 개인별 미열람 카운트·배지 추적을 지원한다.
+- **인덱스:** `idx_reservation_reads_reservation (reservation_id)` (api 1.4.0, `0030_provider_neutral_names`) — PK 가 `user_id` 로 시작하므로, 예약 삭제(보관 기간 만료) 시 `ON DELETE CASCADE` 가 이 표를 전체 스캔하지 않게 한다.
 
 #### `notification_dismissals` — 관리자별 헤더 알림 숨김 (마이그레이션 `0023_notification_dismissals`)
 
@@ -269,7 +270,7 @@ erDiagram
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 결제 이력 ID |
 | `reservation_id` | `UUID` | `NOT NULL FK -> reservations(id) ON DELETE RESTRICT` | 대상 예약 ID ( **5년 결제 증빙 보관 보호** 를 위해 물리 삭제 차단; 1개 예약당 활성 `AUTHORIZED` 건은 최대 1건, 교체·해제된 과거 건은 이력으로 보관. 예외: 가승인 이력 없는 `CREATED`/`EXPIRED` 행은 30일 정리 배치가 예약과 함께 명시 삭제) |
-| `provider` | `TEXT` | `NOT NULL DEFAULT 'paypal'` | 결제 수단/제공사 (`paypal`, `legacy_squarespace`; 해외 고객 전용, 국내 고객은 캐치테이블·네이버예약 별도 운영) |
+| `provider` | `TEXT` | `NOT NULL DEFAULT 'paypal' CHECK (provider IN ('paypal','stripe','legacy_squarespace'))` | 결제 수단/제공사 (`paypal`, `stripe`, `legacy_squarespace`; 해외 고객 전용, 국내 고객은 캐치테이블·네이버예약 별도 운영) |
 | `payment_kind` | `TEXT` | `NOT NULL DEFAULT 'INITIAL'` | 결제 구분 (`INITIAL`: 최초 예약 시 가승인, `INCREMENTAL`: 증원 재가승인(교체) — 확정 예약 인원 증가로 예약금 구간 상승 시 새 전체 예약금액으로 받은 교체 가승인) |
 | `order_id` | `TEXT` | `NULL UNIQUE` | PG 주문 ID (PayPal Order ID 등) |
 | `authorization_id` | `TEXT` | `NULL UNIQUE` | 가승인 ID (PayPal Authorization ID) |
@@ -282,9 +283,9 @@ erDiagram
 | `authorized_amount` | `NUMERIC(10,2)` | `NOT NULL` | 해당 결제 건의 가승인(또는 레거시 결제) 금액 (`INCREMENTAL`은 차액이 아닌 `calcDeposit(newPax)` 전체 금액; 예약의 예약금 = 단일 활성 `AUTHORIZED` 건의 금액) |
 | `captured_amount` | `NUMERIC(10,2)` | `NULL` | 실제 승인 완료 금액 ( **D-2 취소 시 활성 건 50% 부분 승인** 지원; D-1·당일·노쇼 전액 승인 시 `authorized_amount`와 동일) |
 | `refunded_amount` | `NUMERIC(10,2)` | `NULL` | 사후 수동 환불 완료 금액 (USD 기준; 100% 전액 환불 시 `captured_amount`와 동일, 50% 부분 환불 시 `captured_amount × 50%`; `/analytics` 순승인액 계산 시 차감 기준) |
-| `paypal_fee` | `NUMERIC(10,2)` | `NULL` | PayPal `Capture` 응답(`seller_receivable_breakdown`)에서 추출한 결제 수수료 (USD 기준, 본사→지점 정산 시 지점 부담; `Void` 시 `NULL`) |
-| `refunded_fee` | `NUMERIC(10,2)` | `NULL` | 환불 시 PayPal이 돌려준 결제 수수료 누적액 (`seller_payable_breakdown.paypal_fee`, USD; 최종 부담 수수료 = `paypal_fee - refunded_fee`, 마이그레이션 `0010`) |
-| `net_amount` | `NUMERIC(10,2)` | `NULL` | 본사 PayPal 계정 순수령액이자 지점 정산 기준액 (`captured_amount - paypal_fee`, `seller_receivable_breakdown` 추출, USD 기준; `Void` 시 `NULL`) |
+| `provider_fee` | `NUMERIC(10,2)` | `NULL` | 결제사(PG) 결제 수수료, 결제사 공통 (PayPal `Capture` 응답 `seller_receivable_breakdown.paypal_fee`, Stripe 잔액 거래 `fee`; USD 기준, 본사→지점 정산 시 지점 부담; `Void` 시 `NULL`). api 1.4.0 에서 `paypal_fee` 를 이 이름으로 바꿈(10절): `0030` 이 열을 추가·복사하고 `paypal_fee` 는 릴리스 2 까지 DB 에만 남는다(1.4.0 은 읽지도 쓰지도 않음) |
+| `refunded_fee` | `NUMERIC(10,2)` | `NULL` | 환불 시 PayPal이 돌려준 결제 수수료 누적액 (`seller_payable_breakdown.paypal_fee`, USD; 최종 부담 수수료 = `provider_fee - refunded_fee`, 마이그레이션 `0010`) |
+| `net_amount` | `NUMERIC(10,2)` | `NULL` | 본사 PayPal 계정 순수령액이자 지점 정산 기준액 (`captured_amount - provider_fee`, `seller_receivable_breakdown` 추출, USD 기준; `Void` 시 `NULL`) |
 | `penalty_rate` | `SMALLINT` | `NULL` | 적용된 취소·노쇼 위약금 비율 (`0`·`50`·`100`. `0`: 정상 방문·D-3 이전 취소·관리자 면제 `Void`, `50`: D-2 취소 50% `Partial Capture`, `100`: D-1·당일 취소 또는 노쇼 100% `Full Capture`) |
 | `capture_reason` | `TEXT` | `NULL` | 예약금 승인 사유 (`NO_SHOW`: 노쇼 확정, `LATE_CANCEL_50`: D-2 취소 50% 위약금, `LATE_CANCEL_100`: D-1·당일 취소 100% 위약금, `ADMIN_MANUAL`: 관리자 취소 예외로 `CAPTURE_50`/`CAPTURE_100`을 직접 선택한 승인 — 임의 금액 승인 없음) |
 | `currency` | `CHAR(3)` | `NOT NULL DEFAULT 'USD'` | 통화 코드 |
@@ -306,16 +307,16 @@ erDiagram
 > **단일 활성 가승인(증원 재가승인(교체)) 및 `Capture` 정산 저장 규칙:**
 > - 예약당 활성 `AUTHORIZED` 결제 건은 항상 최대 1건이다(`uq_reservation_payments_one_authorized` 부분 유니크 인덱스).
 > - 확정 예약에서 인원 증가로 예약금 구간이 상승하거나 날짜 연기로 활성 가승인 만료 범위(`new reserved_date + 2일 <= expires_at`)를 벗어나면 기존 `reservations`를 즉시 덮어쓰지 않고 `payment_kind = 'INCREMENTAL'`, `status = 'CREATED'`, `authorized_amount = MAX(calcDeposit(newPax), 현재 활성 가승인액)`(새 전체 예약금액, 차액 아님 — 인원 축소 시 감액 없음; 증원은 정의상 `calcDeposit(newPax)`), `pending_changes_json`, `pending_expires_at = NOW() + 10분`으로 새 주문을 생성한다. 예약당 결제 대기 주문은 1건(`uq_reservation_payments_one_pending_incremental` 부분 유니크 인덱스).
-> - 재가승인이 성공하면 같은 DB 트랜잭션에서 새 건을 `AUTHORIZED`로, 기존 활성 건을 `VOID_PENDING`으로 전환하고(해제 완료 시 `VOIDED`) 변경사항과 `reservations.deposit_amount = authorized_amount`를 반영하며, 기존 가승인의 PayPal 해제를 `PAYPAL_VOID` outbox 작업으로 기록한다(고객 카드에 잠시 두 홀드가 보일 수 있고 기존 홀드 해제에 영업일 3~7일 소요 가능). 새 가승인이 실패·만료되면 기존 예약과 기존 가승인은 그대로 유지된다.
+> - 재가승인이 성공하면 같은 DB 트랜잭션에서 새 건을 `AUTHORIZED`로, 기존 활성 건을 `VOID_PENDING`으로 전환하고(해제 완료 시 `VOIDED`) 변경사항과 `reservations.deposit_amount = authorized_amount`를 반영하며, 기존 가승인의 PayPal 해제를 `PAYMENT_VOID` outbox 작업으로 기록한다(고객 카드에 잠시 두 홀드가 보일 수 있고 기존 홀드 해제에 영업일 3~7일 소요 가능). 새 가승인이 실패·만료되면 기존 예약과 기존 가승인은 그대로 유지된다.
 > - `Void` / `Partial Capture(50%)` / `Full Capture(100%)` / `Refund`는 단일 대상 결제 건에 대한 `outbox_jobs` 작업 1건을 상태 변경과 같은 트랜잭션에 기록한 뒤 실행하며, 실패 시 결제 건은 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 남겨 `process-outbox` 잡이 자동 재시도한다(3.5절 `outbox_jobs`).
-> - 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며, PayPal `Capture` 응답(및 `PAYMENT.CAPTURE.COMPLETED` Webhook)의 `seller_receivable_breakdown`에서 추출한 `paypal_fee`와 `net_amount`를 저장해 본사→지점 정산(수수료 지점 부담, 순수령액 기준)의 원장 근거로 사용한다.
+> - 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며, PayPal `Capture` 응답(및 `PAYMENT.CAPTURE.COMPLETED` Webhook)의 `seller_receivable_breakdown`에서 추출한 `provider_fee`와 `net_amount`를 저장해 본사→지점 정산(수수료 지점 부담, 순수령액 기준)의 원장 근거로 사용한다.
 > - 승인 완료(`CAPTURED`) 건의 사후 수동 환불(`100%` 전액 또는 `50%` 부분 환불) 시 실제 환불액을 `refunded_amount`에 기록하고 상태를 `REFUNDED` 또는 `PARTIALLY_REFUNDED`로 전환하며, `/analytics` 순승인액 집계에서 `COALESCE(refunded_amount, 0)`를 차감해 전액·부분 환불을 모두 정확히 반영한다.
 
 ---
 
 #### `booking_policy` (전 지점 공통 예약 정책, 2026.12.17)
 
-예약 마감·사전 예약 일수는 지점별이 아니라 전 지점 공통 1행이다. 마이그레이션 `0028_booking_policy` 가 테이블을 만들고, 기존 지점 값 중 가장 엄격한 값(마감은 최댓값, 사전 예약 일수는 최솟값, 지점이 없으면 기본값)으로 1행을 넣는다. `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)과 그 `CHECK` 는 이번에 지우지 않고 남겨 두며, 0.26.0 부터 앱은 읽지도 쓰지도 않는다(Drizzle 스키마에는 deprecated 주석과 함께 유지). 배포는 구 컨테이너가 도는 중에 마이그레이션을 돌리고 `/health` 실패 시 이전 이미지로 자동 롤백하는데, 같은 마이그레이션에서 열을 지우면 롤백된 구 이미지가 없는 열을 조회해 예약 흐름이 `500` 이 되기 때문이다(Expand-Contract, [infrastructure.md](infrastructure.md)). 0.26.0 은 지점 행 전체를 조회하므로 삭제도 두 릴리스로 나눈다. 0.26.0 이 운영에서 안정화된 뒤 다음 릴리스는 Drizzle 스키마에서만 네 열과 `CHECK` 를 지우고 DROP 마이그레이션은 만들지 않으며(`drizzle-kit generate` 가 만든 DROP 은 빼거나 생성하지 않음), 그 다음 릴리스에서 DROP 마이그레이션으로 실제 열을 지운다. 그래야 어느 단계에서 롤백해도 이전 이미지가 조회하는 열이 남아 있다. `ADMIN` 만 `PATCH /admin/booking-policy` 로 수정한다.
+예약 마감·예약 가능 기간은 지점별이 아니라 전 지점 공통 1행이다. 마이그레이션 `0028_booking_policy` 가 테이블을 만들고, 기존 지점 값 중 가장 엄격한 값(마감은 최댓값, 예약 가능 기간은 최솟값, 지점이 없으면 기본값)으로 1행을 넣는다. `branches` 의 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)과 그 `CHECK` 는 이번에 지우지 않고 남겨 두며, 0.26.0 부터 앱은 읽지도 쓰지도 않는다(1.3.0 까지 Drizzle 스키마에 deprecated 주석과 함께 유지). 배포는 구 컨테이너가 도는 중에 마이그레이션을 돌리고 `/health` 실패 시 이전 이미지로 자동 롤백하는데, 같은 마이그레이션에서 열을 지우면 롤백된 구 이미지가 없는 열을 조회해 예약 흐름이 `500` 이 되기 때문이다(Expand-Contract, [infrastructure.md](infrastructure.md)). 0.26.0 은 지점 행 전체를 조회하므로 삭제도 두 릴리스로 나눈다. 0.26.0 이 운영에서 안정화된 뒤 다음 릴리스는 Drizzle 스키마에서만 네 열과 `CHECK` 를 지우고 DROP 마이그레이션은 만들지 않으며(`drizzle-kit generate` 가 만든 DROP 은 빼거나 생성하지 않음), 그 다음 릴리스에서 DROP 마이그레이션으로 실제 열을 지운다. 그래야 어느 단계에서 롤백해도 이전 이미지가 조회하는 열이 남아 있다. **진행:** api 1.4.0(릴리스 1)이 Drizzle 스키마에서 네 열과 `CHECK` 를 뺐고(DROP 없음), 릴리스 2 의 DROP 마이그레이션이 실제 열을 지운다(10절). `ADMIN` 만 `PATCH /admin/booking-policy` 로 수정한다.
 
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|
@@ -323,7 +324,7 @@ erDiagram
 | `booking_cutoff_hours` | `INTEGER` | `NOT NULL DEFAULT 6 CHECK (0..720)` | **신규 예약 마감 기준** (방문 시각 N시간 전, 기본 6시간 전) |
 | `modify_cutoff_minutes` | `INTEGER` | `NOT NULL DEFAULT 30 CHECK (0..43200)` | **고객 변경 마감 기준** (기존 방문 시각 N분 전, 기본 30분 전) |
 | `cancel_cutoff_minutes` | `INTEGER` | `NOT NULL DEFAULT 1 CHECK (0..43200)` | **고객 취소 마감 기준** (기존 방문 시각 N분 전, 기본 1분 전) |
-| `max_advance_days` | `INTEGER` | `NOT NULL DEFAULT 21 CHECK (1..30)` | 최대 사전 예약 가능 일수 (전 인원 1~79인 통일, KST 오늘 기준 기본 21일=3주 — PayPal 29일 만료 대비 8일 여유). PayPal 이 결제사로 켜져 있는 동안은 앱이 21일 이하로 제한한다(`PAYPAL_MAX_ADVANCE_DAYS`) |
+| `max_advance_days` | `INTEGER` | `NOT NULL DEFAULT 21 CHECK (1..30)` | 예약 가능 기간 (전 인원 1~79인 통일, KST 오늘 기준 기본 21일=3주 — PayPal 29일 만료 대비 8일 여유). PayPal 이 결제사로 켜져 있는 동안은 앱이 21일 이하로 제한한다(`PAYPAL_MAX_ADVANCE_DAYS`) |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 마지막 수정 시각 |
 
 #### `site_settings` (예약 사이트 표시 옵션, 2026.12.14)
@@ -340,13 +341,13 @@ erDiagram
 | `checked_at` | `TIMESTAMPTZ` | `NULL` | 마지막 연동 확인 통과 시각(켤 때 갱신) |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | 수정 시각 |
 
-`reservation_payments.provider` 는 `paypal` \| `stripe` \| `legacy_squarespace`, `webhook_events.provider` 는 `paypal` \| `stripe` \| `brevo` 값을 가진다(둘 다 DB `CHECK` 없음). Stripe 결제 행은 `order_id` 와 `authorization_id` 에 같은 PaymentIntent ID(`pi_…`), `capture_id` 에 charge ID(`ch_…`), `refund_id` 에 refund ID(`re_…`)를 넣는다.
+`reservation_payments.provider` 는 `paypal` \| `stripe` \| `legacy_squarespace`, `webhook_events.provider` 는 `paypal` \| `stripe` \| `brevo` 값을 가진다(api 1.4.0 부터 둘 다 DB `CHECK`, 아래 `CHECK` 목록 참고). Stripe 결제 행은 `order_id` 와 `authorization_id` 에 같은 PaymentIntent ID(`pi_…`), `capture_id` 에 charge ID(`ch_…`), `refund_id` 에 refund ID(`re_…`)를 넣는다.
 
 ### 3.3 메일 템플릿
 
 #### `mail_templates` — 직원 수동 메일 템플릿
 
-자동 발송 메일 13종(`LEGACY_DEPOSIT_PENDING`·`DEPOSIT_HOLD_PLACED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제하지 않는다. `is_active = false` 면 그 자동 메일을 발송하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
+자동 발송 메일 13종(`DEPOSIT_REQUESTED`·`DEPOSIT_HOLD_PLACED` 포함, `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`, `MANAGE_LINK_RESEND`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `PAYMENT_EXPIRED_VOIDED`, `DEPOSIT_AUTH_FAILED`)도 이 테이블에 `system_code` 를 채운 행으로 저장한다(마이그레이션 `0011_mail_template_system_code`). 초기 문구는 `src/infra/db/seed-data/mail-templates.json` 이며, 배포 때마다 `runMigrations` 가 없는 자동 메일 행만 넣고 수정본은 덮어쓰지 않는다. 자동 메일 행은 `VIEWER` 이상 조회·`ADMIN` 수정만 가능하고 생성·삭제하지 않는다. `is_active = false` 면 그 자동 메일을 발송하지 않는다(notification 정책 4.1~4.2절). 메일에는 언어 개념이 없어 이 테이블과 `reservations`에 언어 컬럼을 두지 않는다(기존 `locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제, notification 정책 4.1절). `system_code IS NULL` 행은 직원 수동 발송용 템플릿으로 `MANAGER` 이상 CRUD, `VIEWER` 조회가 가능하다.
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
@@ -359,6 +360,18 @@ erDiagram
 | `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` | 사용 여부 (자동 메일 행은 `false`면 발송하지 않음) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
+
+#### `mail_signature` — 공용 메일 서명 (v1.4.0, 마이그레이션 `0031_mail_signature`)
+
+템플릿 본문의 `[[signature]]` 가 발송·미리보기 때 이 HTML 로 바뀐다(notification 정책 4.3절). 1행 고정(`booking_policy` 와 같은 방식). `VIEWER` 이상 조회, `ADMIN` 만 수정(자동 메일에도 들어가므로).
+
+| 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
+|---|---|---|---|
+| `id` | `BOOLEAN` | `PK DEFAULT true`, `CHECK (id)` | 1행 고정 |
+| `body_html` | `TEXT` | `NOT NULL` | 서명 HTML (저장 시 템플릿과 같은 허용 목록 정리). 로고는 상대 경로 `/api/v1/assets/brand/wangbijib-signature-logo.jpg` 로 저장하고 발송 시 환경별 절대 주소로 바꾼다(dev·운영 DB 가 같은 값을 써도 됨) |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
+
+마이그레이션은 추가만 한다(릴리스 1 규칙): 테이블 생성, 서명 1행(없을 때만), 저장된 템플릿의 서명 표(Gmail 서명 로고 `mail-sig/` 를 감싼 `<table>`)를 `[[signature]]` 로 치환(이미 `[[signature]]` 가 있으면 건너뜀, 다시 실행해도 안전). 1.3.0 으로 롤백되면 1.3.0 은 `[[signature]]` 를 빈 값으로 렌더링하므로 그동안 보내는 수동 메일에 서명이 빠진다(받아들인 위험).
 
 ---
 
@@ -378,7 +391,7 @@ erDiagram
 | `approved_at` | `TIMESTAMPTZ` | `NULL` | 승인 처리 시각 |
 | `rejected_reason` | `TEXT` | `NULL` | 거절 사유 (5자 이상, 내부 전용 — `ADMIN` 사용자 탭에만 노출, 신청자 비노출; 30일 미승인 자동 거절은 `'가입 승인 기한 만료(30일)'`; `REJECTED` 해제 시 `NULL`) |
 | `rejected_at` | `TIMESTAMPTZ` | `NULL` | 거절 시각 (`REJECTED` 해제 시 `NULL`; 90일 경과 시 `purge-rejected-users` 배치가 행 물리 삭제) |
-| `activity_feed_seen_at` | `TIMESTAMPTZ` | `NULL` | **미사용 (v0.18.0~)** . 예전 헤더 "예약 알림" 피드 확인 시각. 이제 예약 알림 읽음은 `reservation_reads.read_at` 기준이고 이 컬럼을 갱신하던 `POST /admin/notifications/activity/seen` 은 삭제됨(컬럼만 남음) |
+| `activity_feed_seen_at` | `TIMESTAMPTZ` | `NULL` | **삭제 예정 (릴리스 2)** . 예전 헤더 "예약 알림" 피드 확인 시각(v0.18.0 부터 미사용 — 예약 알림 읽음은 `reservation_reads.read_at` 기준, 갱신하던 `POST /admin/notifications/activity/seen` 은 삭제됨). api 1.4.0 에서 Drizzle 스키마에서 뺐고 DB 열은 릴리스 2 가 지운다(10절) |
 | `activity_feed_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "예약 알림" 전체 비우기를 한 시각 — 이 시각 이전 피드 항목은 본인에게 숨김(`POST /admin/notifications/activity/clear`) |
 | `notification_items_cleared_at` | `TIMESTAMPTZ` | `NULL` | 본인이 "시스템 알림" 전체 비우기를 한 시각 — 발생 시각이 이 시각 이전인 항목은 본인 목록·배지에서 숨김(`POST /admin/notifications/items/clear`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 가입 신청(생성) 시각 |
@@ -452,7 +465,7 @@ erDiagram
 | `subject` | `TEXT` | `NOT NULL` | 발송 제목 |
 | `provider` | `TEXT` | `NOT NULL DEFAULT 'brevo'` | 발송 제공사 (`brevo`; 추상화 확장 시 `ses`, `resend` 등 허용) |
 | `provider_message_id` | `TEXT` | `NULL` | 제공사 메시지 ID (Webhook 바운스 매칭용) |
-| `status` | `TEXT` | `NOT NULL` | 발송 상태 (`QUEUED`, `SENT`, `DELIVERED`, `BOUNCED`, `FAILED`) |
+| `status` | `TEXT` | `NOT NULL CHECK` | 발송 상태 (`QUEUED`, `SENT`, `DELIVERED`, `BOUNCED`, `FAILED`) |
 | `error_message` | `TEXT` | `NULL` | 실패/바운스 상세 사유 (제공사 응답 포함 전체, 8KB 초과 시 `…[truncated N chars]` 표시와 함께 절단) |
 | `sent_at` | `TIMESTAMPTZ` | `NULL` | 발송 완료 시각 |
 | `bounced_at` | `TIMESTAMPTZ` | `NULL` | 바운스 수신 시각 |
@@ -466,8 +479,8 @@ erDiagram
 | `reservation_id` | `UUID` | `NULL FK -> reservations(id) ON DELETE CASCADE` | 대상 예약 ID (시스템알림(`ALERT`)·DEV 채널(`DEV`) 경보는 예약과 연결돼도 항상 `NULL`) |
 | `target_type` | `TEXT` | `NOT NULL` | 발송 대상 채널 구분 (`BRANCH`: 담당 지점 채널, `HQ`: 통합 예약알림, `ALERT`: 시스템알림 — `telegram_channels`의 `ALERT` 미설정(`chat_id IS NULL`)으로 `HQ`에 폴백 발송해도 `ALERT` 유지, `DEV`: DEV 채널(`TELEGRAM_CHAT_ID_TEST`, 기술 경보, v1.2.0 — 환경변수가 비어 시스템알림으로 폴백하면 `ALERT`). DB `CHECK` 없음, 마이그레이션 불필요) |
 | `chat_id` | `TEXT` | `NOT NULL` | 발송 대상 Telegram Chat ID |
-| `event_type` | `TEXT` | `NOT NULL` | 알림 이벤트 유형 (예약 알림은 메일 템플릿 코드와 같은 `BOOKING_*` 명명: `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `BOOKING_RESTORED`(취소 복구) 등; 시스템알림 `USER_SIGNUP_PENDING`, `USER_PENDING_REMINDER`, `USER_APPROVED`, `USER_REJECTED`, `EMAIL_BOUNCED`, `PAYMENT_EXPIRED_VOIDED`, `PAYMENT_AUTH_NOT_HELD`; DEV `OUTBOX_JOB_DEAD`, `BATCH_JOB_FAILED`, `PG_DB_MISMATCH`, `SERVER_STARTED`·`SERVER_STOPPED`, `PAYPAL_AUTH_EXPIRED`, `PAYMENT_TEST_EMAILS_IN_PROD`; 지점·통합 예약알림 예약금 `CAPTURE_DECLINED`, `DEPOSIT_REFUNDED`, `SAVED_CARD_HOLD_STOPPED`, `DEPOSIT_PENDING_STAFF_CONTACT`(v1.3.0 결제 대기 직원 연락 필요)). 호스트 스크립트 경보(DB 백업 실패 등)는 Bot API로 직접 발송하며 `telegram_logs`에 기록하지 않는다 |
-| `status` | `TEXT` | `NOT NULL` | 발송 결과 상태 (`SENT`, `FAILED`, `SKIPPED`) |
+| `event_type` | `TEXT` | `NOT NULL` | 알림 이벤트 유형 (예약 알림은 메일 템플릿 코드와 같은 `BOOKING_*` 명명: `BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `BOOKING_TRANSFERRED`, `BOOKING_RESTORED`(취소 복구) 등; 시스템알림 `USER_SIGNUP_PENDING`, `USER_PENDING_REMINDER`, `USER_APPROVED`, `USER_REJECTED`, `EMAIL_BOUNCED`, `PAYMENT_EXPIRED_VOIDED`, `PAYMENT_AUTH_NOT_HELD`; DEV `OUTBOX_JOB_DEAD`, `BATCH_JOB_FAILED`, `PG_DB_MISMATCH`, `SERVER_STARTED`·`SERVER_STOPPED`, `PAYMENT_AUTH_EXPIRED`, `PAYMENT_TEST_EMAILS_IN_PROD`; 지점·통합 예약알림 예약금 `CAPTURE_DECLINED`, `DEPOSIT_REFUNDED`, `SAVED_CARD_HOLD_STOPPED`, `DEPOSIT_PENDING_STAFF_CONTACT`(v1.3.0 결제 대기 직원 연락 필요)). 호스트 스크립트 경보(DB 백업 실패 등)는 Bot API로 직접 발송하며 `telegram_logs`에 기록하지 않는다 |
+| `status` | `TEXT` | `NOT NULL CHECK` | 발송 결과 상태 (`SENT`, `FAILED`, `SKIPPED`) |
 | `error_message` | `TEXT` | `NULL` | 실패 시 오류 상세 메시지 (제공사 응답 포함 전체, 8KB 초과 시 `…[truncated N chars]` 표시와 함께 절단) |
 | `sent_at` | `TIMESTAMPTZ` | `NULL` | 발송 성공 시각 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 레코드 생성 시각 |
@@ -509,26 +522,26 @@ erDiagram
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | Webhook 이벤트 내부 ID |
-| `provider` | `TEXT` | `NOT NULL` | Webhook 발신 제공사 (`paypal`, `brevo`) |
+| `provider` | `TEXT` | `NOT NULL CHECK (provider IN ('paypal','stripe','brevo'))` | Webhook 발신 제공사 (`paypal`, `stripe`, `brevo`) |
 | `external_event_id` | `TEXT` | `NOT NULL` | 제공사 고유 이벤트 ID (PayPal `event.id`, Brevo 이벤트 식별 키) |
 | `event_type` | `TEXT` | `NOT NULL` | 이벤트 유형 (예: `PAYMENT.AUTHORIZATION.VOIDED`, `hard_bounce`) |
 | `payload_json` | `JSONB` | `NOT NULL` | 서명 검증을 통과한 원본 Webhook 페이로드 |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'RECEIVED'` | 처리 결과 상태 (`RECEIVED`, `PROCESSED`, `IGNORED`, `FAILED`) |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'RECEIVED' CHECK` | 처리 결과 상태 (`RECEIVED`, `PROCESSED`, `IGNORED`, `FAILED`) |
 | `processed_at` | `TIMESTAMPTZ` | `NULL` | 처리 완료 시각 |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수신 시각 |
 
 - **유니크 제약:** `UNIQUE (provider, external_event_id)` — 동일 Webhook 재전송 시 `ON CONFLICT DO NOTHING`으로 중복 처리를 원천 차단한다.
 
-#### `outbox_jobs` — 외부 호출 대기열 (PayPal · 이메일 · 텔레그램)
+#### `outbox_jobs` — 외부 호출 대기열 (결제사(PayPal·Stripe) · 이메일 · 텔레그램)
 
 DB 상태 변경과 외부 호출 사이의 유실·불일치(split-brain)를 막기 위해, 외부 호출이 필요한 모든 작업은 **도메인 상태 변경과 같은 트랜잭션에서 이 테이블에 먼저 기록** 한다. 커밋 직후 요청 처리 흐름에서 즉시 1회 실행을 시도하고, 실패·프로세스 중단으로 남은 작업은 `process-outbox` 잡(매 1분)이 끝까지 처리한다.
 
 | 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
 |---|---|---|---|
 | `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 작업 ID |
-| `job_type` | `TEXT` | `NOT NULL` | 작업 유형 (`PAYPAL_VOID`, `PAYPAL_CAPTURE`, `PAYPAL_REFUND`, `EMAIL_SEND`, `TELEGRAM_SEND`) |
+| `job_type` | `TEXT` | `NOT NULL CHECK` | 작업 유형 (`PAYMENT_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_REFUND` — 결제사 공통 예약금 작업, `EMAIL_SEND`, `TELEGRAM_SEND`). api 1.3.0 까지의 이름 `PAYPAL_VOID`·`PAYPAL_CAPTURE`·`PAYPAL_REFUND` 는 1.4.0(릴리스 1)이 **아직 그대로 저장** 하고 두 이름 모두 실행한다(1.3.0 컨테이너는 모르는 작업 유형을 실행 없이 `DONE` 처리하므로). 릴리스 2 가 행을 바꾸고 새 이름으로 쓰기 시작하며 `CHECK` 도 새 이름만 허용하도록 좁힌다(10절) |
 | `reservation_id` | `UUID` | `NULL` | 연관 예약 ID (조회·콘솔 표시용, FK 없음) |
-| `payment_id` | `UUID` | `NULL` | PayPal 작업 대상 `reservation_payments.id` |
+| `payment_id` | `UUID` | `NULL` | 예약금 작업 대상 `reservation_payments.id` |
 | `payload_json` | `JSONB` | `NOT NULL` | 실행 파라미터 (승인 금액·`final_capture`·`penalty_rate`·`capture_reason`, 메일 템플릿 코드·수신자, 텔레그램 대상·본문 등) |
 | `request_key` | `TEXT` | `NOT NULL UNIQUE` | 외부 멱등 키 (예약금 작업은 PayPal·Stripe 공통 `void:{paymentId}`, `capture:{paymentId}`, `refund:{paymentId}` — PayPal `PayPal-Request-Id`, Stripe `Idempotency-Key` / 메일·텔레그램: 작업 ID). 직원이 `DEAD` 예약금 작업을 원래 버튼으로 다시 실행하면 같은 행을 되살리고 제공사 키는 `payload_json.providerRequestId`(`{request_key}:{새 id}`)를 쓴다 |
 | `status` | `TEXT` | `NOT NULL DEFAULT 'PENDING'` | `PENDING`, `RUNNING`, `DONE`, `DEAD`. `DEAD`: 영구 오류(4xx) 또는 최대 시도 초과 — DEV 채널 `[배치] 알림 발송 작업 - 최종 실패`(`OUTBOX_JOB_DEAD`). 예약금 작업은 콘솔에서 원래 결제 버튼을 다시 누르면 `PENDING`(시도 0)으로 되살아남(payment-and-deposit-policy.md 6.4절) |
@@ -541,7 +554,7 @@ DB 상태 변경과 외부 호출 사이의 유실·불일치(split-brain)를 �
 
 - **작업 점유:** `SELECT ... WHERE status IN ('PENDING','RUNNING') AND next_attempt_at <= NOW() AND (locked_until IS NULL OR locked_until < NOW()) FOR UPDATE SKIP LOCKED`로 점유해 다중 실행 시에도 1회만 처리한다.
 - **PayPal 재시도 전 상태 확인:** `RUNNING` 점유가 만료된(직전 시도 결과를 모르는) PayPal 작업은 재호출 전에 `GET /v2/payments/authorizations/{id}`(환불은 `captures/{id}`)로 실제 상태를 조회해, 이미 처리된 경우 DB만 수렴시키고 `DONE` 처리한다. 동일 `request_key`를 `PayPal-Request-Id`로 재사용하므로 중복 실행도 PG 레벨에서 차단된다.
-- **완료 반영:** PayPal 작업 성공 시 같은 트랜잭션에서 `reservation_payments`(상태·금액·`paypal_fee`·`net_amount`) 및 예약 집계 `deposit_status`를 갱신하고 `status = 'DONE'`으로 마감한다. 메일·텔레그램 작업 결과는 `email_logs`·`telegram_logs`에 시도별로 기록한다.
+- **완료 반영:** PayPal 작업 성공 시 같은 트랜잭션에서 `reservation_payments`(상태·금액·`provider_fee`·`net_amount`) 및 예약 집계 `deposit_status`를 갱신하고 `status = 'DONE'`으로 마감한다. 메일·텔레그램 작업 결과는 `email_logs`·`telegram_logs`에 시도별로 기록한다.
 
 ---
 
@@ -596,7 +609,7 @@ CREATE INDEX idx_reservation_payments_res_id
 CREATE UNIQUE INDEX uq_reservation_payments_one_pending_incremental
   ON reservation_payments (reservation_id)
   WHERE payment_kind = 'INCREMENTAL' AND status = 'CREATED';
--- 5-2-1. 예약당 활성 가승인(AUTHORIZED)은 최대 1건 (재가승인 확정 트랜잭션에서 기존 건을 VOID_PENDING으로 전환한 뒤 새 건을 AUTHORIZED로 전환, PAYPAL_VOID outbox 성공 시 기존 건 VOIDED)
+-- 5-2-1. 예약당 활성 가승인(AUTHORIZED)은 최대 1건 (재가승인 확정 트랜잭션에서 기존 건을 VOID_PENDING으로 전환한 뒤 새 건을 AUTHORIZED로 전환, PAYMENT_VOID outbox 성공 시 기존 건 VOIDED)
 CREATE UNIQUE INDEX uq_reservation_payments_one_authorized
   ON reservation_payments (reservation_id)
   WHERE status = 'AUTHORIZED';
@@ -626,7 +639,12 @@ CREATE INDEX idx_idempotency_keys_expires
   ON idempotency_keys (expires_at);
 CREATE UNIQUE INDEX uq_webhook_events_provider_ext
   ON webhook_events (provider, external_event_id);
+-- 7. 예약 삭제(보관 기간 만료) 시 reservation_reads CASCADE 용 (PK 는 user_id 선두, api 1.4.0)
+CREATE INDEX idx_reservation_reads_reservation
+  ON reservation_reads (reservation_id);
 ```
+
+> **값 목록 `CHECK` (api 1.4.0, `0030_provider_neutral_names`):** 코드 상수로만 막던 텍스트 상태값을 DB 에서도 막는다 — `reservation_payments` 의 `provider`·`payment_kind`·`status`·`capture_reason`(NULL 허용), `outbox_jobs` 의 `job_type`(릴리스 2 까지 옛 `PAYPAL_*` 포함)·`status`, `email_logs.status`, `telegram_logs` 의 `target_type`·`status`, `webhook_events` 의 `provider`·`status`. 이름은 `chk_<테이블>_<열>` 이고 값은 Drizzle 스키마의 상수 배열(`PAYMENT_STATUSES` 등)에서 만든다. api 1.4.0 의 마이그레이션은 `NOT VALID` 로만 추가한다 — 새로 쓰거나 고치는 행은 바로 검사하지만 기존 행은 검사하지 않아, 운영에 예상 밖 옛 값이 있어도 마이그레이션(=배포)이 실패하지 않는다. 기존 행 검사(`VALIDATE CONSTRAINT`)는 릴리스 2 가 운영 값 사전 확인 후 실행한다(10절).
 
 > **파생 알림·바운스 상태 계산 (요약 컬럼 없음):** `reservations`에 집계 컬럼을 두지 않고 조회 시점에 로그에서 계산한다. 관리자 목록의 `telegramStatus`·`emailBounceStatus` 필터는 `EXISTS`/`LATERAL` 서브쿼리로 구현하며 `idx_telegram_logs_res_created`·`idx_email_logs_res_recipient_created`를 사용한다.
 > - **`telegramStatus`:** 해당 예약의 `BRANCH`·`HQ` 로그 중 가장 최근 이벤트 발송 묶음(`telegram_logs`의 최신 `event_type` 1회 발송분)을 기준으로 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정) `SKIPPED`이며 실패로 세지 않는다.
@@ -682,7 +700,7 @@ WHERE branch_id = $1
   1. 짧은 트랜잭션 + 잠금 내에서 잔여 슬롯 확인 후 `status = 'PENDING_PAYMENT'`, `deposit_status = 'PENDING'`, `pending_expires_at = NOW() + INTERVAL '10 minutes'`로 선점 INSERT 및 커밋한다(외부 PayPal HTTP 호출은 반드시 트랜잭션 밖에서 수행).
   2. 고객이 10분 내에 PayPal 가승인을 완료하고 백엔드 검증을 통과하면 `version` 낙관적 락 확인 후 `status = 'CONFIRMED'`, `deposit_status = 'AUTHORIZED'`, `pending_expires_at = NULL`로 갱신한다. 고객의 `authorize` 호출이 도착하지 않아도 TTL 이내에 `CHECKOUT.ORDER.APPROVED` Webhook을 받으면 서버가 같은 처리를 멱등하게 완료한다.
   3. **TTL 만료 처리 (신규 예약 + 증원 재가승인 주문 통합 배치):** 집계 쿼리 자체가 `pending_expires_at > NOW()`를 조건으로 하므로 10분이 지나면 즉시 슬롯이 풀리며, 별도 주기 배치(매 1분)가 ① 만료된 신규 `PENDING_PAYMENT` 건을 `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`로 정리하고, ② 만료된 증원 재가승인(교체) 주문(`reservation_payments`의 `payment_kind = 'INCREMENTAL' AND status = 'CREATED' AND pending_expires_at <= NOW()`)도 `status = 'EXPIRED'`로 전환한다(이때 기존 확정 예약의 원래 인원·원래 가승인은 전혀 훼손되지 않고 그대로 유지).
-  4. **TTL 만료 직후 지연 가승인 방어:** 신규 예약 또는 `INCREMENTAL` 재가승인 주문의 10분 만료 이후 `authorize` / `authorize-additional` 요청이 도착하면 PayPal authorize를 호출하지 않고(홀드 미생성) 결제 행을 `EXPIRED`로 정리해 `409 PAYMENT_TTL_EXPIRED`를 반환한다. 안전망으로, 만료 주문의 가승인 성사가 PayPal Webhook(`PAYMENT.AUTHORIZATION.CREATED`)으로 뒤늦게 확인되면 `PAYPAL_VOID` `outbox_jobs` 작업으로 자동 해제하고 `reservation_payments`(`VOIDED`) 및 `activity_logs`에 기록한다.
+  4. **TTL 만료 직후 지연 가승인 방어:** 신규 예약 또는 `INCREMENTAL` 재가승인 주문의 10분 만료 이후 `authorize` / `authorize-additional` 요청이 도착하면 PayPal authorize를 호출하지 않고(홀드 미생성) 결제 행을 `EXPIRED`로 정리해 `409 PAYMENT_TTL_EXPIRED`를 반환한다. 안전망으로, 만료 주문의 가승인 성사가 PayPal Webhook(`PAYMENT.AUTHORIZATION.CREATED`)으로 뒤늦게 확인되면 `PAYMENT_VOID` `outbox_jobs` 작업으로 자동 해제하고 `reservation_payments`(`VOIDED`) 및 `activity_logs`에 기록한다.
 - **일시 변경·지점 이동 시 원자적 잠금 (2-락):** 예약의 날짜·시간을 변경(`PATCH`)하거나 지점 이동(`POST /admin/reservations/:id/transfer` — 원래 예약 취소 + 새 예약 생성)할 때는 단일 트랜잭션 내에서 변경 전/후 슬롯 키를 정렬된 순서로 `pg_advisory_xact_lock(hashtextextended(..., 0))` 획득(데드락 방지)한 뒤 신규 슬롯 정원을 검증하므로, 신규 슬롯 마감 시 롤백되어 기존 슬롯이 유실되지 않는다.
 - **고객당 방문 예정 활성 예약 1건 제한 (고객 식별 잠금):** 고객 예약 생성(`POST /public/reservations`) 트랜잭션은 슬롯 키와 함께 `hashtextextended('cust-email:' || guest_email, 0)`(정규화 이메일)·`hashtextextended('cust-phone:' || guest_phone, 0)`(E.164) 키를 **슬롯 키와 함께 바이트 순서로 정렬** 해 `pg_advisory_xact_lock`으로 획득한 뒤, 같은 이메일 또는 같은 전화번호의 활성 예약(`status = 'CONFIRMED' AND reserved_at > NOW()` 또는 `status = 'PENDING_PAYMENT' AND pending_expires_at > NOW()`, 지점·날짜 무관, 이관 예약 포함)이 있으면 `409 ACTIVE_RESERVATION_EXISTS`로 롤백한다. 단, 충돌 예약이 `PENDING_PAYMENT`뿐이면 같은 트랜잭션에서 이를 `EXPIRED`(`status`·`deposit_status`, 슬롯 반환)로 전환하고 진행한다. `resumePendingToken`으로 재사용하는 본인 홀드는 고객 식별 잠금 획득 후 `SELECT ... FOR UPDATE`로 잠그고 이 검사와 정원 집계(`id <> 본인`)에서 제외한 채 제자리 갱신한다. 같은 고객의 동시 제출 2건이 모두 통과할 수 없다. 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정과 고객 이메일 변경도 같은 잠금·검사를 하며(관리자 경로는 결제 대기 건도 차단, 만료시키지 않음), 레거시 CSV 이관은 해당 행을 거부한다. 빈 이메일·전화번호는 같은 고객으로 보지 않는다. 관리자 지점 이동(`POST /admin/reservations/:id/transfer`)과 기존 예약의 일시 변경은 이 검사·잠금 대상이 아니다.
 
@@ -747,14 +765,14 @@ WHERE branch_id = $1
 | 70 ~ 79명 | `$700.00` | 최대 온라인 단체 인원 |
 | 80명 이상 | 온라인 예약 불가 | 고객 경로는 `MIN(79, max_pax)` 초과 차단. 관리자 생성·수정·지점 이동(`allowOverbooking` + 사유)만 최대 100인 허용(DB `CHECK (pax BETWEEN 1 AND 100)`), 예약금 미적용 |
 
-> PayPal Authorization 홀드는 각 결제 건의 `authorized_at`으로부터 최대 29일간 유효(`expires_at`)하며, 예약의 예약금 만료일은 단일 활성 건의 `expires_at`으로 관리한다(증원 재가승인 시 새 건 기준으로 29일 재시작). 전 인원(1~79인)의 최대 사전 예약 기간 `max_advance_days` 는 전 지점 공통(`booking_policy`, 기본 21일, 상한 30일)이지만 PayPal 이 결제사로 켜져 있는 동안은 21일(3주) 이하로 제한하므로 최초 예약은 방문 종료 후 노쇼 정산(`Capture`)까지 최소 8일의 여유가 보장된다. 예약금 예약의 날짜 연기로 새 방문일 + 2일이 활성 `expires_at`을 넘으면 증원과 같은 재가승인(교체) 흐름으로 새 가승인을 받아 29일을 재시작한다(관리자 변경은 `409 REAUTHORIZATION_REQUIRED`).
+> PayPal Authorization 홀드는 각 결제 건의 `authorized_at`으로부터 최대 29일간 유효(`expires_at`)하며, 예약의 예약금 만료일은 단일 활성 건의 `expires_at`으로 관리한다(증원 재가승인 시 새 건 기준으로 29일 재시작). 전 인원(1~79인)의 예약 가능 기간 `max_advance_days` 는 전 지점 공통(`booking_policy`, 기본 21일, 상한 30일)이지만 PayPal 이 결제사로 켜져 있는 동안은 21일(3주) 이하로 제한하므로 최초 예약은 방문 종료 후 노쇼 정산(`Capture`)까지 최소 8일의 여유가 보장된다. 예약금 예약의 날짜 연기로 새 방문일 + 2일이 활성 `expires_at`을 넘으면 증원과 같은 재가승인(교체) 흐름으로 새 가승인을 받아 29일을 재시작한다(관리자 변경은 `409 REAUTHORIZATION_REQUIRED`).
 >
 > **인원 증감 및 4단계 취소·노쇼 위약금 저장 규칙 (`Asia/Seoul` KST 달력 일수 기준):**
-> - **인원 증가로 예약금 구간 상승 (8인 이하→9인+ 및 9인+→상위 구간):** 새 전체 예약금액(`calcDeposit(newPax)`, 차액 아님)으로 `payment_kind = 'INCREMENTAL'` 증원 재가승인(교체)을 받아 직접 증원할 수 있으며, 승인 확정 시 같은 트랜잭션에서 `reservations.deposit_amount`를 새 건 금액으로 갱신하고 기존 가승인은 `PAYPAL_VOID` outbox로 해제한다(결제 이탈·10분 TTL 만료·가승인 실패 시 기존 확정 예약·기존 가승인 원형 유지).
+> - **인원 증가로 예약금 구간 상승 (8인 이하→9인+ 및 9인+→상위 구간):** 새 전체 예약금액(`calcDeposit(newPax)`, 차액 아님)으로 `payment_kind = 'INCREMENTAL'` 증원 재가승인(교체)을 받아 직접 증원할 수 있으며, 승인 확정 시 같은 트랜잭션에서 `reservations.deposit_amount`를 새 건 금액으로 갱신하고 기존 가승인은 `PAYMENT_VOID` outbox로 해제한다(결제 이탈·10분 TTL 만료·가승인 실패 시 기존 확정 예약·기존 가승인 원형 유지).
 > - **인원 축소 (9인+ 구간 내 축소 및 9인+→8인 이하 축소 모두):** **예약금 감액 및 자동 `Void` 없이 원래 가승인 금액을 그대로 유지** 한다. 따라서 인원 축소는 D-2 이후에도 변경 마감(30분 전)까지 허용되며, D-2 이후에는 위약금 우회 방지를 위해 고객 **날짜 변경(연기)** 만 차단한다.
 > - **D-3 이전(`daysUntilVisit >= 3`) 취소 또는 정상 방문 (8인 이하로 축소한 `AUTHORIZED` 건 포함):** 위약금 `0%` → 활성 `AUTHORIZED` 건 PayPal `Void` (`penalty_rate = 0`, `capture_reason = NULL`, `voided_at` 기록). 정상 방문 건은 방문일 기준 2일 이내(D+0 ~ D+1) 노쇼 미마킹 시 방문일 +2일 `00:00 KST` 이후 매시간 실행되는 배치(`auto-void-visited-deposits`)가 자동 `Void` 실행하며, 현장 요청 시 콘솔 수동 즉시 `Void`도 가능하다.
-> - **D-2(`daysUntilVisit === 2`) 취소:** 위약금 `50%` → 활성 `AUTHORIZED` 건 PayPal `Partial Capture` (`authorized_amount × 50%` + `final_capture: true`, 잔여 50% 자동 해제, `penalty_rate = 50`, `capture_reason = 'LATE_CANCEL_50'`, `captured_amount`·`paypal_fee`·`net_amount` 기록).
-> - **D-1·방문 당일 취소(`daysUntilVisit <= 1`) 또는 노쇼(`NO_SHOW`):** 위약금 `100%` → 인원 축소 여부와 무관하게 활성 `AUTHORIZED` 건의 가승인액 전체 PayPal `Full Capture` (`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'` 또는 `'NO_SHOW'`, `captured_amount`·`paypal_fee`·`net_amount` 기록). 모든 `Capture` 금액은 본사 PayPal 계정으로 승인되며, 본사가 각 지점에 수수료 차감 순수령액(`net_amount`) 기준으로 정산한다.
+> - **D-2(`daysUntilVisit === 2`) 취소:** 위약금 `50%` → 활성 `AUTHORIZED` 건 PayPal `Partial Capture` (`authorized_amount × 50%` + `final_capture: true`, 잔여 50% 자동 해제, `penalty_rate = 50`, `capture_reason = 'LATE_CANCEL_50'`, `captured_amount`·`provider_fee`·`net_amount` 기록).
+> - **D-1·방문 당일 취소(`daysUntilVisit <= 1`) 또는 노쇼(`NO_SHOW`):** 위약금 `100%` → 인원 축소 여부와 무관하게 활성 `AUTHORIZED` 건의 가승인액 전체 PayPal `Full Capture` (`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'` 또는 `'NO_SHOW'`, `captured_amount`·`provider_fee`·`net_amount` 기록). 모든 `Capture` 금액은 본사 PayPal 계정으로 승인되며, 본사가 각 지점에 수수료 차감 순수령액(`net_amount`) 기준으로 정산한다.
 > - **관리자 수동 취소 예외 및 사후 수동 환불 (`MANAGER` 이상):** 가승인(`AUTHORIZED`) 상태의 관리자 수동 취소 시 기본은 현재 KST D-Day 정책을 자동 제안하되 `MANAGER` 이상(`ADMIN` 및 할당 지점 `MANAGER`)은 0~2일 전 구간에서도 `reason` 입력 후 `VOID`(100% 해제)·`CAPTURE_50`(50% 해제)·`CAPTURE_100`(100% 승인) 선택이 가능하다(`PATCH /admin/reservations/:id/status`의 `depositAction`, 노쇼는 항상 `CAPTURE_100`). 승인 완료(`CAPTURED`) 건도 `MANAGER` 이상이 이중 확인 및 `reason` 입력 후 `refundRate: 100 | 50`을 명시 선택해 사후 환불할 수 있으며, `refunded_amount`와 상태(`REFUNDED` / `PARTIALLY_REFUNDED`)를 기록해 `/analytics` 순승인액 계산에서 차감한다. 상세는 [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 참조.
 
 ---
@@ -798,14 +816,14 @@ WHERE branch_id = $1
 |---|---|---|---|
 | `n/a` (또는 공백) | - | `NA` | 생성 안 함 |
 | `pending` | - | 9인 이상 확정 예약은 `DEPOSIT_PENDING`(아래 규칙), 그 밖은 `NA` | 생성 안 함 (실제 결제가 이루어진 적 없음) |
-| `confirm` | 실행일 당일 또는 이후 | `CAPTURED` | `provider = 'legacy_squarespace'`, `payment_kind = 'INITIAL'`, `status = 'CAPTURED'`, `authorized_amount = captured_amount = deposit_amount`(파싱 값, 원화 의심 건은 8.3절 환산 USD), `captured_at` = 예약 접수 시각(`created_at`), `refunded_amount`·`paypal_fee`·`net_amount` = `NULL`, `penalty_rate = 0` 레코드 1건 생성 (PG 식별자 `NULL`) |
+| `confirm` | 실행일 당일 또는 이후 | `CAPTURED` | `provider = 'legacy_squarespace'`, `payment_kind = 'INITIAL'`, `status = 'CAPTURED'`, `authorized_amount = captured_amount = deposit_amount`(파싱 값, 원화 의심 건은 8.3절 환산 USD), `captured_at` = 예약 접수 시각(`created_at`), `refunded_amount`·`provider_fee`·`net_amount` = `NULL`, `penalty_rate = 0` 레코드 1건 생성 (PG 식별자 `NULL`) |
 | `confirm` | 실행일 이전 | `VOIDED` | 위와 같되 `status = 'VOIDED'`, `captured_amount`·`captured_at` = `NULL` |
 | `refund` | - | `VOIDED` | 실행일 이전 `confirm` 과 동일 레코드 1건 생성 |
 
 - **이미 이관된 예약의 예약금 정정 (재업로드):** 이 규칙 이전의 이관은 `confirm` 을 모두 `VOIDED` 로 적재했다. 같은 CSV 를 다시 올리면(`preview` 후 `apply`) 다음을 **모두** 만족하는 행만 고친다: ① 예약이 이미 있음(레거시 `id` = `reservations.id`), ② DB 의 방문일(`reserved_date`)이 실행일(KST) 당일 또는 이후, ③ CSV `deposit_status = confirm`, ④ 예약 `deposit_status = 'VOIDED'` 이고 `legacy_squarespace` 결제 건이 `VOIDED`. 결제 건은 `status = 'CAPTURED'`, `captured_amount = authorized_amount`, `captured_at` = 예약 접수 시각, 예약은 `deposit_status = 'CAPTURED'`(`updated_at` 갱신)만 바꾸고 이관 뒤 콘솔에서 고친 이름·인원·메모·상태·`version` 은 건드리지 않는다. 결과는 `depositCorrections`(예약 ID·예약번호·지점·방문일·금액)와 정보용 `pastVisitDepositConfirm`(방문일이 지난 `confirm` 건수, 변경 없음)으로 보고한다(API 8.6절).
 - **이관 표시 (`private_notes`):** 이관된 모든 예약은 비공개 메모 첫 줄이 `[이관] 레거시 예약` 이다(문자열은 `migrate-legacy-lib.ts` `LEGACY_PRIVATE_NOTE_MARKER` 한 곳). 신규 적재는 원문 `private_notes` 가 비어 있으면 표시 줄만, 있으면 표시 줄 + 줄바꿈 + 원문을 쓴다. 같은 CSV 재업로드 시 이미 있는 예약(레거시 `id` = `reservations.id`) 중 현재 `private_notes` 에 표시 줄과 똑같은 줄이 없는 행만 표시 줄을 맨 앞에 붙이고(이관 뒤 콘솔에서 고친 메모 포함, 기존 내용 유지), `private_notes`·`updated_at` 외 컬럼과 `version` 은 건드리지 않는다. 이미 표시된 행은 그대로라 다시 올려도 추가되지 않는다. 결과는 `privateNoteMarkers`(예약 ID·예약번호)로 보고한다(API 8.6절).
 - **예약금 미결제 레거시 예약 (`DEPOSIT_PENDING`, v0.16.0 — v1.3.0 에 `LEGACY_PENDING` 에서 이름 변경, 직원 생성 9인 이상 예약도 같은 상태를 씀):** 레거시 `deposit_status = pending` 은 고객이 Squarespace 예약금을 내지 않은 예약이다. 새 규칙으로 예약금이 필요한 인원(9인 이상, `calcDepositUsd(pax) > 0`)이고 예약 상태가 `CONFIRMED` 인 행은 `N/A`(예약금 불필요)로 두지 않고 `deposit_status = 'DEPOSIT_PENDING'`(v1.2.0 까지 `LEGACY_PENDING`·콘솔 `레거시 대기`, v1.3.0 부터 콘솔 `결제 대기`, 필터 `대기` 묶음), `deposit_amount = calcDepositUsd(pax)`, `deposit_due_at` = 방문 2일 전 00:00 KST 로 바꾼다. 신규 적재 행과 이미 이관된 행 모두 같은 규칙이며, 같은 CSV 재업로드(`preview` 후 `apply`)로 다음을 **모두** 만족하는 행만 고친다: ① CSV `deposit_status = pending`, ② 예약 `CONFIRMED` 이고 `deposit_status = 'NA'`, ③ `private_notes` 에 이관 표시 줄(같은 실행에서 표시 줄이 먼저 붙음), ④ 결제 건(`reservation_payments`)이 하나도 없음, ⑤ DB 의 현재 인원(콘솔 수정 포함)이 9인 이상. `deposit_status`·`deposit_amount`·`updated_at` 만 바꾸고 `version` 은 그대로이며, 바뀐 행은 더 이상 `NA` 가 아니라 다시 올려도 바뀌거나 메일이 다시 가지 않는다.
-  - **결제 기한 전 + 이메일 있음:** 고객에게 `LEGACY_DEPOSIT_PENDING` 결제 링크 메일 1통(outbox `request_key = legacy-deposit-pending:<예약 ID>`, 텔레그램 없음). 고객은 관리 화면에서 `AUTH_FAILED` 와 같은 재결제 흐름(`DEPOSIT_RETRY`)으로 예약금을 낸 뒤 신규 예약과 같이 `AUTHORIZED`/`CARD_SAVED` 로 진행한다. 결제 기한(`deposit_due_at`, 방문 2일 전 00:00 KST) 전날 10:00 KST 부터 리마인더 1통, 기한까지 결제가 없으면 `hold-saved-cards` 가 자동 취소(`cancel_reason = 'DEPOSIT_UNPAID'`) — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절. 결과 `legacyDepositPending`(예약 ID·예약번호·지점·방문일·예약금·`existing`).
+  - **결제 기한 전 + 이메일 있음:** 고객에게 `DEPOSIT_REQUESTED` 결제 링크 메일 1통(outbox `request_key = legacy-deposit-pending:<예약 ID>`, 텔레그램 없음). 고객은 관리 화면에서 `AUTH_FAILED` 와 같은 재결제 흐름(`DEPOSIT_RETRY`)으로 예약금을 낸 뒤 신규 예약과 같이 `AUTHORIZED`/`CARD_SAVED` 로 진행한다. 결제 기한(`deposit_due_at`, 방문 2일 전 00:00 KST) 전날 10:00 KST 부터 리마인더 1통, 기한까지 결제가 없으면 `hold-saved-cards` 가 자동 취소(`cancel_reason = 'DEPOSIT_UNPAID'`) — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절. 결과 `legacyDepositPending`(예약 ID·예약번호·지점·방문일·예약금·`existing`).
   - **결제 기한이 지남(방문 3일 이내) · 방문일이 지남 · 이메일 없음:** `DEPOSIT_PENDING` 으로만 표시하고 메일을 보내지 않는다. 자동 취소는 결제 링크 메일을 보낸 예약만 대상이라 이 행들은 취소되지 않고, 기한이 지나면 관리 화면에 결제 버튼 대신 매장 문의 안내가 나온다 — 직원이 전화로 처리한다. 결과 `legacyDepositManual`(사유 `PAST_VISIT`·`DEADLINE_PASSED`·`NO_EMAIL`).
   - **이전 Squarespace 링크로 결제한 경우 (v0.20.0):** 고객이 새 사이트 대신 이전 결제 링크로 예약금을 냈으면 `ADMIN` 이 `POST /admin/reservations/:id/deposit/legacy-paid`(받은 금액 `amountUsd`)로 기록한다. 예약 `CONFIRMED`·`DEPOSIT_PENDING` 이고 `private_notes` 에 이관 표시가 있으며(v1.3.0) 미만료 `CREATED`·`AUTHORIZED`·`CARD_SAVED` 결제 건이 없을 때만, 한 트랜잭션에서 이관 적재와 같은 모양의 결제 건(`provider = 'legacy_squarespace'`, `payment_kind = 'INITIAL'`, `status = 'CAPTURED'`, `authorized_amount = captured_amount = amountUsd`, `captured_at = NOW()`, `penalty_rate = 0`, `currency = 'USD'`)을 넣고 예약 `deposit_status = 'CAPTURED'`·`deposit_amount = amountUsd`·`version + 1`. 아직 `PENDING` 인 결제 링크(`legacy-deposit-pending:<예약 ID>`)·리마인더(`legacy-deposit-reminder:<예약 ID>:<방문일>`) 메일 outbox 작업은 `DONE`(`last_error` 에 취소 사유)으로 닫아 발송하지 않는다. 이후 `DEPOSIT_PENDING` 이 아니므로 리마인더·자동 취소·시스템 알림 대상이 아니고, 위 `confirm` 이관 건과 같이 `legacy-refunded` 로 환불을 기록한다. 감사 로그 `PAYMENT_LEGACY_PAID`.
   - 8인 이하 `pending`, 취소(`cancel`) 예약의 `pending` 은 종전대로 `NA`. 메일 발송이 필요해 콘솔 업로드에서만 적용되고 CLI(`migrate-legacy.ts`)는 `NA` 로 적재한다(이후 콘솔 재업로드로 보정). 감사 로그 `LEGACY_RESERVATION_IMPORT` 에 `legacyDepositPending`·`legacyDepositManual` 건수와 ID.
@@ -849,4 +867,89 @@ WHERE branch_id = $1
   - **`activity_logs` / `email_logs` 비식별화:** 같은 배치에서 해당 예약의 `email_logs.recipient_email`을 `masked@deleted.local`로 바꾸고 `subject`에 들어 있는 고객 이름을 `MASKED`로 치환한다. `activity_logs`는 대상이 그 예약인 행(`target_type = 'RESERVATION'`)의 `target_summary` 속 고객 이름을 치환하고, **`changes_json` JSONB 내부의 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes` 및 camelCase 표기)** 를 재귀적으로 `[MASKED]` 처리한다고객이 직접 한 작업(`actor_type = 'GUEST'`, 대상이 그 예약 또는 그 예약의 결제 건)의 `actor_email`·`actor_name`은 `masked@deleted.local`·`MASKED`로, `ip`는 `NULL`로 바꾼다(직원·시스템 행의 수행자 정보는 유지).
 - **결제 증빙 5년 분리 보관:**
   - `reservation_payments`는 `ON DELETE RESTRICT` 외래키로 물리 삭제를 차단하여 전자상거래·세무 증빙 요건(5년)을 준수한다.
-  - 승인(`CAPTURED`)·부분 환불(`PARTIALLY_REFUNDED`)·전액 환불(`REFUNDED`) 이력의 거래 식별자(`order_id`, `authorization_id`, `capture_id`, `refund_id`), 금액 및 정산 필드(`authorized_amount`, `captured_amount`, `refunded_amount`, `paypal_fee`, `net_amount`), 처리 시각은 5년간 보존하되, 1년 경과 시 `raw_payload` JSONB 내부의 불필요한 고객 개인정보(이메일·이름·주소 등)만 마스킹한다.
+  - 승인(`CAPTURED`)·부분 환불(`PARTIALLY_REFUNDED`)·전액 환불(`REFUNDED`) 이력의 거래 식별자(`order_id`, `authorization_id`, `capture_id`, `refund_id`), 금액 및 정산 필드(`authorized_amount`, `captured_amount`, `refunded_amount`, `provider_fee`, `net_amount`), 처리 시각은 5년간 보존하되, 1년 경과 시 `raw_payload` JSONB 내부의 불필요한 고객 개인정보(이메일·이름·주소 등)만 마스킹한다.
+
+---
+
+## 10. 결제사 공통 이름·미사용 열 정리 (api 1.4.0~, Expand-Contract)
+
+오너 결정(2026.12.18): 한 결제사에만 의미가 있는 필드·값(PayPal 주문·캡처 ID, Stripe 전용 ID, PayPal 전용 Webhook 이벤트 등)은 그대로 두고, 여러 결제사가 함께 쓰거나 앞으로 붙을 결제사도 쓸 필드·값(수수료, 예약금 작업 유형, 공통 상태·금액 등)은 결제사 중립 이름으로 바꾸고 마이그레이션한다. 레거시 이관 전용 이름(`legacy_squarespace`, `legacy-paid`, 이관 결제 링크 키 등)도 그대로 둔다. 운영은 구 컨테이너가 도는 중에 마이그레이션을 실행하고 `/health` 실패 시 이전 이미지로 자동 롤백하므로, 릴리스마다 **직전 이미지가 그대로 돌 수 있어야** 한다.
+
+| 대상 | 이전 | 이후 | 비고 |
+|---|---|---|---|
+| `reservation_payments` 수수료 열 | `paypal_fee` | `provider_fee` | Stripe 수수료도 저장 |
+| 관리자 예약 상세 `payments[]` 응답 | `paypalFeeUsd` | `providerFeeUsd` | 1.4.0 은 둘 다(같은 값), 릴리스 2 에서 옛 필드 제거 |
+| `outbox_jobs.job_type` 예약금 작업 | `PAYPAL_VOID`·`PAYPAL_CAPTURE`·`PAYPAL_REFUND` | `PAYMENT_VOID`·`PAYMENT_CAPTURE`·`PAYMENT_REFUND` | Stripe 작업도 같은 유형 |
+| 관리자 예약 상세 `depositJobs[]` 응답 | `jobType`(`PAYPAL_*`) | `paymentJobType`(`PAYMENT_*`) | 1.4.0 은 둘 다, 릴리스 2 에서 `jobType` 제거 |
+| 자동 메일 `mail_templates.system_code` | `LEGACY_DEPOSIT_PENDING` | `DEPOSIT_REQUESTED` | 직원 요청·이관 예약 공통 예약금 결제 요청 메일. 기존 `DEPOSIT_*` 이벤트 이름 규칙 |
+| 직원 예약금 요청 메일 outbox 키 | `legacy-deposit-pending:<id>:<기한 ms>` | `deposit-request:<id>:<기한 ms>` | 이관 결제 링크 메일 `legacy-deposit-pending:<id>`·리마인더 `legacy-deposit-reminder:…` 는 이관 전용이라 유지 |
+| DEV 채널 알림 이벤트 | `PAYPAL_AUTH_EXPIRED` | `PAYMENT_AUTH_EXPIRED` | Stripe 가승인 만료도 같은 알림 |
+| 고객 결제 승인 경로 | `/public/reservations/:code/paypal/authorize`·`/public/manage/:token/paypal/authorize-additional` | `/public/reservations/:code/payment/authorize`·`/public/manage/:token/payment/authorize-additional` | 1.4.0 은 둘 다(옛 경로 deprecated 별칭), 릴리스 2 에서 옛 경로 제거 |
+| 결제 승인 Rate Limit 키 | `pub:paypal:authorize:ip` | `pub:payment:authorize:ip` | 메모리 버킷, 마이그레이션 없음 |
+| 코드 식별자 | `createPayPalOutboxHandler`·`paypalJobHandler`·포트 `paypalFeeUsd` | `createPaymentOutboxHandler`·`paymentJobHandler`·`providerFeeUsd` | 코드만 |
+
+함께 정리한 것: `branches` 의 미사용 네 열(`booking_cutoff_hours`·`modify_cutoff_minutes`·`cancel_cutoff_minutes`·`max_advance_days`)과 `chk_branches_*` 네 `CHECK`(0.26.0 부터 미사용, 3.2절 `booking_policy`), `admin_users.activity_feed_seen_at`(v0.18.0 부터 미사용), 값 목록 `CHECK` 11개와 `idx_reservation_reads_reservation`(4절).
+
+유지한 것(결제사 전용·이관 전용): `PAYPAL_*` 환경변수, `PAYPAL_MAX_ADVANCE_DAYS`(PayPal 가승인 29일 유지 제약)·`PAYPAL_MAX_ADVANCE_DAYS_EXCEEDED`, `handlePayPalWebhook`·`/webhooks/paypal`·PayPal 이벤트 이름, PayPal 응답 필드 `seller_*_breakdown.paypal_fee`, `provider` 값 `paypal`·`stripe`·`legacy_squarespace`, `LEGACY_PRIVATE_NOTE_MARKER`·`legacy-paid`·`legacy-refunded`·`LEGACY_CHANGE_CONTACT_STORE`·`send-legacy-deposit-reminders`(이관 예약만 리마인더).
+
+오너 결정(2026.12.18, "나눠서 해."): 점검 시간 없이 **두 번의 릴리스** 로 나눈다.
+
+**릴리스 1 — api 1.4.0 + 콘솔 전환 + 예약 사이트 전환 (같은 날, 평소처럼 세 레포 dev → main 병렬 배포). 마이그레이션 `0030_provider_neutral_names`, 추가만:**
+- `provider_fee` 열 추가 + `paypal_fee` 복사, `CHECK` 11개(`NOT VALID` 만 — 새로 쓰거나 고치는 행만 검사, 기존 행 검사는 릴리스 2), `idx_reservation_reads_reservation`. 모든 문장은 다시 실행해도 안전하다(`IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` 후 추가, 빈 값만 복사).
+- Drizzle 스키마에서 `paypal_fee`·`branches` 네 열·`activity_feed_seen_at` 을 뺐다(DB 열은 남김 → 1.3.0 롤백 가능). 1.4.0 은 `provider_fee` 만 읽고 쓴다. 배포 겹침·1.3.0 롤백 중 1.3.0 이 `paypal_fee` 에만 쓴 수수료는 릴리스 2 가 다시 복사한다(그 사이 콘솔 수수료가 비어 보일 수 있음).
+- 예약금 작업은 **아직 `PAYPAL_*` 로 저장** 하고(`paymentJobDbType`), 처리기는 두 이름 모두 실행한다. 1.3.0 처리기는 모르는 작업 유형을 실행 없이 `DONE` 처리하므로, 1.4.0 이 새 이름으로 쓰면 겹침·롤백 중 해제·승인·환불이 사라질 수 있기 때문이다. 1.4.0 처리기는 모르는 유형이면 `DONE` 대신 영구 오류(`DEAD` + DEV 알림)로 남긴다.
+- 메일 템플릿 행은 DB 에 옛 코드 그대로 두고, 코드는 `DEPOSIT_REQUESTED` 로 부르며 조회·저장 시 옛 코드도 찾는다(`RENAMED_SYSTEM_CODES`). 시드는 옛 코드 행이 있으면 새 코드 행을 넣지 않는다(중복 방지). 직원 요청 메일은 새 키 `deposit-request:` 로 넣고, 8인 이하로 줄 때 아직 안 나간 요청 메일 취소는 새·옛 접두사를 모두 찾는다. 이미 큐에 있는 메일은 렌더링된 본문을 갖고 있어 코드 변경과 무관하게 한 번만 나간다.
+- 고객 결제 승인 경로: 결제사 중립 경로 `POST /public/reservations/:code/payment/authorize`·`POST /public/manage/:token/payment/authorize-additional` 을 추가하고, 옛 `/paypal/authorize`·`/paypal/authorize-additional` 은 같은 처리기·스키마·Rate Limit·멱등 범위(scope)를 쓰는 deprecated 별칭으로 남긴다(OpenAPI `deprecated: true`). 멱등 범위가 같아 같은 `Idempotency-Key` 로 두 경로를 오가도 한 번만 처리된다. 배포 순서와 무관하게 옛 예약 사이트·옛 콘솔도 동작한다.
+- API 는 `providerFeeUsd`+`paypalFeeUsd`, `paymentJobType`+`jobType` 을 함께 내려 옛 콘솔도 그대로 동작한다. 응답의 `systemTemplateCode`·자동 메일 목록 `code` 는 새 코드로 정규화한다.
+- 같은 릴리스의 콘솔은 `providerFeeUsd`·`paymentJobType`(`PAYMENT_*`)을 읽고, 예약 사이트는 결제 승인 호출을 `/payment/authorize`·`/payment/authorize-additional` 로 바꾼다(각자 API 타입 재생성).
+
+**릴리스 2 — 릴리스 1 이 운영에서 안정화된 뒤, api 만 (마이그레이션 `0032`, 릴리스 1 은 `0030`·`0031_mail_signature` 두 개):**
+- 사전 확인(운영, 읽기 전용 집계 — 개인정보 없음): `CHECK` 가 걸린 열마다 `SELECT <열>, count(*) FROM <테이블> GROUP BY 1` 로 목록 밖 값이 없는지 본다(`reservation_payments` provider·payment_kind·status·capture_reason, `outbox_jobs` job_type·status, `email_logs.status`, `telegram_logs` target_type·status, `webhook_events` provider·status). 목록 밖 값이 있으면 그 행 정리를 0031 에 먼저 넣는다.
+- 마이그레이션: `provider_fee` 재복사 후 `paypal_fee` DROP, `branches` 네 열·`CHECK`·`admin_users.activity_feed_seen_at` DROP, 남은 `PAYPAL_*` 작업·옛 직원 요청 키·`LEGACY_DEPOSIT_PENDING`(메일 행·`email_logs`)·`PAYPAL_AUTH_EXPIRED`(`telegram_logs`) UPDATE, `chk_outbox_jobs_job_type` 을 `PAYMENT_*` 만으로 좁힘, `CHECK` 11개 `VALIDATE`. 모든 문장은 다시 실행해도 안전하다.
+- 코드: 예약금 작업을 `PAYMENT_*` 로 저장(`paymentJobDbType`·`LEGACY_PAYMENT_JOB_TYPES` 제거), 옛 메일 코드·옛 키 접두사 조회(`RENAMED_SYSTEM_CODES`) 제거, 응답의 `paypalFeeUsd`·`jobType` 제거, 옛 결제 승인 경로 `/paypal/authorize`·`/paypal/authorize-additional` 제거, 시드 JSON 은 이미 새 코드.
+- **받아들인 위험:** 릴리스 2 뒤 `/health` 실패로 릴리스 1 이미지로 롤백되면, 1.4.0 이 `PAYPAL_*` 작업을 넣다가 좁혀진 `CHECK` 에 막혀 예약금 해제·승인·환불 요청이 실패한다(트랜잭션이 되돌려져 데이터는 남음). 이때는 수동으로 `chk_outbox_jobs_job_type` 에 `PAYPAL_*` 를 다시 허용해야 한다. 배포 중 잠깐 함께 도는 릴리스 1 컨테이너도 같은 이유로 그 사이 예약금 버튼 요청이 실패할 수 있다(직원이 다시 누르면 됨). 나머지(DROP 한 열, 바뀐 메일 코드·키)는 1.4.0 이 읽지 않거나 두 쪽을 모두 읽어 롤백해도 안전하다.
+- 초안 SQL(검증: 로컬 DB 사본에 0030 적용 + 옛 `PAYPAL_VOID` 대기 작업 1건 넣고 2회 실행 → 작업이 `PAYMENT_VOID` 로 바뀌고 `CHECK` 11개 모두 검증 완료, 이후 `PAYPAL_VOID` 삽입은 거부):
+
+```sql
+-- Release 2 of the provider-neutral rename (data-model.md 10). Run only after the read-only prod pre-check (values per
+-- CHECK column). Every statement can run again. Accepted trade-off: a rollback to the release-1 image needs a manual fix
+-- (it writes PAYPAL_* job types, which the narrowed CHECK below refuses), and release-1 containers still serving during
+-- the deploy overlap get the same refusal for a deposit action (rolled back, staff retries).
+ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_booking_cutoff_hours";
+ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_modify_cutoff_minutes";
+ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_cancel_cutoff_minutes";
+ALTER TABLE "branches" DROP CONSTRAINT IF EXISTS "chk_branches_max_advance_days";
+ALTER TABLE "branches" DROP COLUMN IF EXISTS "booking_cutoff_hours";
+ALTER TABLE "branches" DROP COLUMN IF EXISTS "modify_cutoff_minutes";
+ALTER TABLE "branches" DROP COLUMN IF EXISTS "cancel_cutoff_minutes";
+ALTER TABLE "branches" DROP COLUMN IF EXISTS "max_advance_days";
+ALTER TABLE "admin_users" DROP COLUMN IF EXISTS "activity_feed_seen_at";
+-- Fees a 1.3.0 container wrote into paypal_fee after the 0030 backfill (deploy overlap or rollback).
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'reservation_payments' AND column_name = 'paypal_fee') THEN
+    UPDATE "reservation_payments" SET "provider_fee" = "paypal_fee" WHERE "provider_fee" IS NULL AND "paypal_fee" IS NOT NULL;
+  END IF;
+END $$;
+ALTER TABLE "reservation_payments" DROP COLUMN IF EXISTS "paypal_fee";
+UPDATE "outbox_jobs" SET "job_type" = 'PAYMENT_' || substr("job_type", 8), "updated_at" = now() WHERE "job_type" IN ('PAYPAL_VOID', 'PAYPAL_CAPTURE', 'PAYPAL_REFUND');
+-- Staff requests made before 1.4.0 (legacy-deposit-pending:<id>:<ms>); the import mail keeps its bare legacy-deposit-pending:<id>.
+UPDATE "outbox_jobs" SET "request_key" = 'deposit-request:' || substr("request_key", 24) WHERE "request_key" ~ '^legacy-deposit-pending:[0-9a-f-]{36}:[0-9]+$';
+UPDATE "mail_templates" SET "system_code" = 'DEPOSIT_REQUESTED', "updated_at" = now() WHERE "system_code" = 'LEGACY_DEPOSIT_PENDING' AND NOT EXISTS (SELECT 1 FROM "mail_templates" WHERE "system_code" = 'DEPOSIT_REQUESTED');
+UPDATE "email_logs" SET "system_template_code" = 'DEPOSIT_REQUESTED' WHERE "system_template_code" = 'LEGACY_DEPOSIT_PENDING';
+UPDATE "telegram_logs" SET "event_type" = 'PAYMENT_AUTH_EXPIRED' WHERE "event_type" = 'PAYPAL_AUTH_EXPIRED';
+-- job_type: only the PAYMENT_* names from now on (after the UPDATE above, so existing rows pass).
+ALTER TABLE "outbox_jobs" DROP CONSTRAINT IF EXISTS "chk_outbox_jobs_job_type";
+ALTER TABLE "outbox_jobs" ADD CONSTRAINT "chk_outbox_jobs_job_type" CHECK ("outbox_jobs"."job_type" IN ('PAYMENT_VOID', 'PAYMENT_CAPTURE', 'PAYMENT_REFUND', 'EMAIL_SEND', 'TELEGRAM_SEND')) NOT VALID;
+-- Existing rows against the CHECKs 0030 added NOT VALID (the pre-check found no value outside the lists).
+ALTER TABLE "outbox_jobs" VALIDATE CONSTRAINT "chk_outbox_jobs_job_type";
+ALTER TABLE "outbox_jobs" VALIDATE CONSTRAINT "chk_outbox_jobs_status";
+ALTER TABLE "email_logs" VALIDATE CONSTRAINT "chk_email_logs_status";
+ALTER TABLE "telegram_logs" VALIDATE CONSTRAINT "chk_telegram_logs_target_type";
+ALTER TABLE "telegram_logs" VALIDATE CONSTRAINT "chk_telegram_logs_status";
+ALTER TABLE "webhook_events" VALIDATE CONSTRAINT "chk_webhook_events_provider";
+ALTER TABLE "webhook_events" VALIDATE CONSTRAINT "chk_webhook_events_status";
+ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_provider";
+ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_payment_kind";
+ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_status";
+ALTER TABLE "reservation_payments" VALIDATE CONSTRAINT "chk_reservation_payments_capture_reason";
+```

@@ -16,7 +16,7 @@ export const SYSTEM_EMAIL_TEMPLATE_CODES = [
   'PAYMENT_EXPIRED_VOIDED',
   'DEPOSIT_AUTH_FAILED',
   'DEPOSIT_HOLD_PLACED',
-  'LEGACY_DEPOSIT_PENDING',
+  'DEPOSIT_REQUESTED',
 ] as const;
 export type SystemEmailTemplateCode = (typeof SYSTEM_EMAIL_TEMPLATE_CODES)[number];
 
@@ -37,7 +37,7 @@ export interface TemplateContext {
   depositStatus?: string;
   /** When the saved card will be held (shown only while depositStatus is CARD_SAVED). */
   depositHoldAt?: Date;
-  /** When an owed deposit (DEPOSIT_PENDING) must be paid: [[deposit_notice]] of LEGACY_DEPOSIT_PENDING. */
+  /** When an owed deposit (DEPOSIT_PENDING) must be paid: [[deposit_notice]] of DEPOSIT_REQUESTED. */
   depositDueAt?: Date;
   cancelReason?: string | null;
   penaltyRate?: number;
@@ -110,7 +110,8 @@ function formatUsd(amount?: number): string {
 
 /**
  * Replaces [[key]] tokens. Block tokens ([[reservation_details]], [[manage_button]], [[deposit_notice]])
- * render HTML only, so they are empty in subjects.
+ * render HTML only, so they are empty in subjects. [[signature]] is inlined before this (expandSignature),
+ * so here it is only left in subjects, where it renders empty.
  */
 export function renderVariables(
   template: string,
@@ -208,7 +209,12 @@ export function setMailAssetOrigin(origin: string): void {
 // Email clients fetch the logo remotely (alt text covers blocked images). Sent mails and the console preview use the
 // same URL, served by this API from assets/public/brand (GET /api/v1/assets/brand/wangbijib-logo.png).
 export function brandLogoUrl(): string {
-  return `${mailAssetOrigin}/assets/brand/wangbijib-logo.png`;
+  return mailAssetUrl('brand/wangbijib-logo.png');
+}
+
+/** Absolute URL of a file under GET /api/v1/assets/ for this environment (API_BASE_URL). */
+export function mailAssetUrl(path: string): string {
+  return `${mailAssetOrigin}/assets/${path}`;
 }
 
 export function wrapBrandEmailHtml(title: string, bodyInnerHtml: string, logoUrl?: string): string {
@@ -331,7 +337,8 @@ export type MailTemplatePresetKey = keyof typeof MAIL_TEMPLATE_PRESETS;
 const CUSTOMER_VARS = ['customer_name', 'pax', 'reservation_code', 'reservation_date', 'reservation_time', 'notes', 'promo', 'manage_url', 'booking_url'];
 const BRANCH_VARS = ['branch_name_en', 'branch_name_ko', 'branch_address', 'branch_google_link'];
 const DEPOSIT_VARS = ['deposit_amount', 'deposit_status', 'penalty_rate', 'penalty_amount', 'release_amount'];
-const BASE_VARS = [...CUSTOMER_VARS, ...BRANCH_VARS, ...DEPOSIT_VARS];
+// signature: the shared mail signature (GET/PUT /admin/mail-signature), body only.
+const BASE_VARS = [...CUSTOMER_VARS, ...BRANCH_VARS, ...DEPOSIT_VARS, 'signature'];
 
 export interface SystemMailTemplateDef {
   name: string;
@@ -402,7 +409,7 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
     description: '예약 때 저장한 카드로 방문 3일 전에 예약금 가승인이 걸렸을 때 발송합니다(Stripe 카드 저장 건만 해당). 예약할 때 바로 가승인된 건에는 보내지 않습니다.',
     variables: BASE_VARS,
   },
-  LEGACY_DEPOSIT_PENDING: {
+  DEPOSIT_REQUESTED: {
     name: '예약금 결제 요청',
     description: '예약금을 아직 결제하지 않은 9인 이상 예약(결제 대기)에 발송합니다 — 직원이 콘솔에서 9인 이상으로 만들거나 8인 이하에서 9인 이상으로 수정했을 때, 결제 대기 예약을 지점 이동했을 때, 이전 홈페이지 예약을 가져올 때 1회 발송합니다. 직원 요청의 결제 기한은 요청 후 1시간(리마인더 없음), 이관 예약은 방문 3일 전 23:59이며 이관 예약만 기한 전날 10:00 KST부터 리마인더로 1회 더 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 그 예약의 결제 기한 일시(KST)로 채워집니다.',
     variables: [...BASE_VARS, 'deposit_notice'],
@@ -421,7 +428,7 @@ function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { c
       depositNotice: `<strong>Deposit:</strong> Nothing is held on your card today. A temporary hold of ${formatUsd(deposit)} will be placed on your saved card on <strong>${when} (Korea time)</strong>, 3 days before your visit. It is released after a normal visit and only charged if the cancellation policy applies.<br><br>If the hold cannot be placed, we will email you. You then have until 11:59 PM Korea time that day to enter your card details again; otherwise the reservation is cancelled automatically, free of charge.`,
     };
   }
-  if (code === 'LEGACY_DEPOSIT_PENDING') {
+  if (code === 'DEPOSIT_REQUESTED') {
     // The reservation's own deadline (payment-and-deposit-policy.md 3.6); 00:00 KST reads as 11:59 PM the day before.
     const when = ctx.depositDueAt
       ? new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(deadlineForDisplay(ctx.depositDueAt))

@@ -7,7 +7,7 @@ import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { activityLogs, outboxJobs, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../scripts/migrate-legacy-lib.js';
-import { createPayPalOutboxHandler } from '../payments/outbox-handler.js';
+import { createPaymentOutboxHandler } from '../payments/outbox-handler.js';
 import { holdSavedCardsJob } from '../payments/jobs.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { sendLegacyDepositRemindersJob } from '../notifications/visit-reminder.js';
@@ -37,7 +37,7 @@ beforeAll(async () => {
     telegram: h.telegram,
     eventBus: h.eventBus,
     clock: h.clock,
-    paypalJobHandler: createPayPalOutboxHandler(h.db, h.payment, h.eventBus, h.clock),
+    paymentJobHandler: createPaymentOutboxHandler(h.db, h.payment, h.eventBus, h.clock),
   };
   cfg = { manageTokenSecret: fixtureEnvSource.MANAGE_TOKEN_SECRET!, bookingOrigin: 'https://booking.example.com', consoleOrigin: CONSOLE_ORIGIN, outbox };
 }, 120_000);
@@ -54,7 +54,7 @@ const upload = (mode: 'preview' | 'apply', lines: string[]) =>
     payload: { mode, csv: [HEADER, ...lines].join('\n') },
   });
 const res = async (n: number) => (await h.db.select().from(reservations).where(eq(reservations.id, id(n))))[0]!;
-const mails = async (n: number, code = 'LEGACY_DEPOSIT_PENDING') =>
+const mails = async (n: number, code = 'DEPOSIT_REQUESTED') =>
   (await h.db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, id(n)))).filter(
     (j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === code,
   );
