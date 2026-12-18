@@ -12,13 +12,21 @@ function causeText(cause: unknown): string {
   return c ? [c.code, c.message].filter(Boolean).join(': ') : '';
 }
 
+// A refused DB connection throws an AggregateError with an empty message: show its code / first inner error instead,
+// so a batch-failure alert never has a blank reason.
+function emptyMessageText(err: Error): string {
+  const e = err as Error & { code?: unknown; errors?: unknown };
+  const inner = Array.isArray(e.errors) && e.errors[0] instanceof Error ? e.errors[0].message : '';
+  return [typeof e.code === 'string' ? e.code : '', inner].filter(Boolean).join(': ') || e.name;
+}
+
 export function safeErrorText(err: unknown): string {
   const q = queryError(err);
   if (q) {
     const cause = causeText(q.cause);
     return `Database query failed${cause ? ` (${cause})` : ''}`;
   }
-  let msg = err instanceof Error ? err.message : String(err);
+  let msg = err instanceof Error ? err.message || emptyMessageText(err) : String(err);
   // Node's fetch says only "fetch failed"; the reason (ETIMEDOUT, ENOTFOUND, ECONNRESET...) is in the cause.
   const cause = err instanceof Error && err.cause ? causeText(err.cause) : '';
   if (cause) msg += ` (${cause})`;
