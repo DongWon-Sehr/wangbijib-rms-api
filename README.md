@@ -3,8 +3,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **프로젝트 유형:** 음식점 예약 및 관리 시스템  
-**버전:** Draft 0.55  
-**최근작성일:** 2026.12.19 12:20:24
+**버전:** Draft 0.56  
+**최근작성일:** 2026.12.19 12:47:53
 **상태:** 아키텍처 및 상세설계 완료
 
 ---
@@ -205,7 +205,7 @@ flowchart LR
 | 예약·슬롯 정책 | [reservation-and-slot-policy.md](docs/policies/reservation-and-slot-policy.md) | 5종 예약 상태, 마감 분리(6h/30m/1m, 전 지점 공통), 전 지점 공통 예약 가능 기간(기본 21일·최대 30일, PayPal 사용 중 21 이하), `branch_operating_hours`·지점별 슬롯 오버라이드·동시성 규칙 |
 | 결제·예약금 정책 | [payment-and-deposit-policy.md](docs/policies/payment-and-deposit-policy.md) | 9인+ 예약금 공식, 인원 증가 증원 재가승인(교체), 인원 축소 시 원예약금 유지, 4단계 취소·노쇼 위약금, 본사→지점 순수령액 정산, 방문일 +2일 자동 `Void`, D-2 날짜 연기 차단, 10분 TTL, 날짜 연기 시 필요 시 재가승인(29일 홀드 보호), 사후 `Refund` 규칙 |
 | 알림·템플릿 정책 | [notification-and-template-policy.md](docs/policies/notification-and-template-policy.md) | Brevo 트랜잭션 메일, 자동 발송 메일(DB 시드 + 콘솔 수정)·직원 수동 템플릿, 바운스 교정·토큰 회전, `telegram_logs` 기반 자동·수동 알림 |
-| 보안·권한·개인정보 | [security-rbac-and-privacy-policy.md](docs/policies/security-rbac-and-privacy-policy.md) | OAuth `state` 검증, 세션 즉시 무효화, RBAC(`VIEWER` 개인 읽음 제외 읽기 전용), 개인정보 마스킹 |
+| 보안·권한·개인정보 | [security-rbac-and-privacy-policy.md](docs/policies/security-rbac-and-privacy-policy.md) | OAuth `state` 검증, 세션 즉시 무효화, RBAC(`VIEWER` 개인 읽음 제외 읽기 전용), 슈퍼 관리자 테스트 모드(세션 단위 역할 대체), 개인정보 마스킹 |
 | 변경 이력 | [CHANGELOG.md](docs/CHANGELOG.md) | API 버전별 변경 내용(`dev` 반영일, 운영 배포 전 표시) |
 | 통합 진행 현황 | [project-progress.md](docs/checklists/project-progress.md) | 3개 레포 단계별 진행 · 배포 환경 · 외부 세팅 · 이정표를 한 장으로 요약 |
 | 개발 체크리스트 | [dev-checklist.md](docs/checklists/dev-checklist.md) | 단계별(0 뼈대 ~ 6 전환) 개발 순서와 API 작업 진행 상황, booking·console 체크리스트 링크 |

@@ -2479,6 +2479,33 @@
                         },
                         "isSuperAdmin": {
                           "type": "boolean"
+                        },
+                        "testRole": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VIEWER",
+                                "MANAGER",
+                                "ADMIN",
+                                "SUPER_ADMIN"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "realRole": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "realIsSuperAdmin": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2489,7 +2516,10 @@
                         "approvalStatus",
                         "providers",
                         "branchIds",
-                        "isSuperAdmin"
+                        "isSuperAdmin",
+                        "testRole",
+                        "realRole",
+                        "realIsSuperAdmin"
                       ],
                       "additionalProperties": false
                     }
@@ -2604,6 +2634,33 @@
                         },
                         "isSuperAdmin": {
                           "type": "boolean"
+                        },
+                        "testRole": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VIEWER",
+                                "MANAGER",
+                                "ADMIN",
+                                "SUPER_ADMIN"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "realRole": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "realIsSuperAdmin": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2614,7 +2671,10 @@
                         "approvalStatus",
                         "providers",
                         "branchIds",
-                        "isSuperAdmin"
+                        "isSuperAdmin",
+                        "testRole",
+                        "realRole",
+                        "realIsSuperAdmin"
                       ],
                       "additionalProperties": false
                     }
@@ -2698,6 +2758,33 @@
                         },
                         "isSuperAdmin": {
                           "type": "boolean"
+                        },
+                        "testRole": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VIEWER",
+                                "MANAGER",
+                                "ADMIN",
+                                "SUPER_ADMIN"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "realRole": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "realIsSuperAdmin": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2708,7 +2795,10 @@
                         "approvalStatus",
                         "providers",
                         "branchIds",
-                        "isSuperAdmin"
+                        "isSuperAdmin",
+                        "testRole",
+                        "realRole",
+                        "realIsSuperAdmin"
                       ],
                       "additionalProperties": false
                     }
@@ -2810,6 +2900,33 @@
                         },
                         "isSuperAdmin": {
                           "type": "boolean"
+                        },
+                        "testRole": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VIEWER",
+                                "MANAGER",
+                                "ADMIN",
+                                "SUPER_ADMIN"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "realRole": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "realIsSuperAdmin": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2820,7 +2937,10 @@
                         "approvalStatus",
                         "providers",
                         "branchIds",
-                        "isSuperAdmin"
+                        "isSuperAdmin",
+                        "testRole",
+                        "realRole",
+                        "realIsSuperAdmin"
                       ],
                       "additionalProperties": false
                     }
@@ -2862,6 +2982,286 @@
                       },
                       "required": [
                         "loggedOut"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/auth/test-mode": {
+      "put": {
+        "summary": "Super admin: view the console as another role (this session only)",
+        "tags": [
+          "admin-auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "VIEWER",
+                      "MANAGER",
+                      "ADMIN",
+                      "SUPER_ADMIN"
+                    ]
+                  },
+                  "branchIds": {
+                    "default": [],
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "approvalStatus": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "APPROVED",
+                            "REJECTED",
+                            "DISABLED"
+                          ]
+                        },
+                        "providers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "google",
+                              "kakao"
+                            ]
+                          }
+                        },
+                        "branchIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "isSuperAdmin": {
+                          "type": "boolean"
+                        },
+                        "testRole": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VIEWER",
+                                "MANAGER",
+                                "ADMIN",
+                                "SUPER_ADMIN"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "realRole": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "realIsSuperAdmin": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "name",
+                        "role",
+                        "approvalStatus",
+                        "providers",
+                        "branchIds",
+                        "isSuperAdmin",
+                        "testRole",
+                        "realRole",
+                        "realIsSuperAdmin"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Super admin: turn test mode off (back to the real role)",
+        "tags": [
+          "admin-auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "email": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "approvalStatus": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "APPROVED",
+                            "REJECTED",
+                            "DISABLED"
+                          ]
+                        },
+                        "providers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "google",
+                              "kakao"
+                            ]
+                          }
+                        },
+                        "branchIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "isSuperAdmin": {
+                          "type": "boolean"
+                        },
+                        "testRole": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VIEWER",
+                                "MANAGER",
+                                "ADMIN",
+                                "SUPER_ADMIN"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "realRole": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN",
+                            "MANAGER",
+                            "VIEWER"
+                          ]
+                        },
+                        "realIsSuperAdmin": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "email",
+                        "name",
+                        "role",
+                        "approvalStatus",
+                        "providers",
+                        "branchIds",
+                        "isSuperAdmin",
+                        "testRole",
+                        "realRole",
+                        "realIsSuperAdmin"
                       ],
                       "additionalProperties": false
                     }

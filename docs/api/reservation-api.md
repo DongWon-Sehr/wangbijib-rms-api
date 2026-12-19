@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.93
-**최근작성일:** 2026.12.19 12:19:49
+**버전:** Draft 0.94
+**최근작성일:** 2026.12.19 12:47:53
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -725,6 +725,8 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/auth/logout` | Admin 세션 | 현재 `admin_sessions` 레코드 무효화(`revoked_at`) 및 쿠키 제거 |
 | `GET` | `/admin/auth/me` | Admin 세션 | 로그인 사용자 정보, `role`, `approvalStatus`, 허용 `branchIds`, 슈퍼 관리자 여부(`isSuperAdmin`) 조회 |
 | `PATCH` | `/admin/auth/me` | Admin 세션 | 본인 이름(닉네임) 변경 — 콘솔 **계정 설정** (`/account`) |
+| `PUT` | `/admin/auth/test-mode` | Admin 세션(실제 슈퍼 관리자) | 테스트 모드 켜기·바꾸기 — 이 세션을 지정 역할·지점으로 인가 (api 1.6.0) |
+| `DELETE` | `/admin/auth/test-mode` | Admin 세션(실제 슈퍼 관리자) | 테스트 모드 끄기 (api 1.6.0) |
 
 **`GET /admin/auth/oauth/:provider/start?redirectUri=...` Response `200 OK`**
 ```json
@@ -751,11 +753,15 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
       "11111111-1111-4111-8111-111111111101",
       "11111111-1111-4111-8111-111111111107"
     ],
-    "isSuperAdmin": false
+    "isSuperAdmin": false,
+    "testRole": null,
+    "realRole": "MANAGER",
+    "realIsSuperAdmin": false
   }
 }
 ```
 - `email`: `string | null` (Kakao 이메일 미제공 계정은 `null`)
+- `testRole`·`realRole`·`realIsSuperAdmin` (api 1.6.0): 테스트 모드가 켜져 있으면 `testRole` 이 그 역할(`VIEWER`·`MANAGER`·`ADMIN`·`SUPER_ADMIN`)이고 `role`·`isSuperAdmin`·`branchIds` 는 테스트 값(서버가 실제로 인가하는 값), `realRole`·`realIsSuperAdmin` 은 계정의 실제 값이다. 꺼져 있으면 `testRole = null` 이고 real 값이 `role`·`isSuperAdmin` 과 같다. 콘솔은 `realIsSuperAdmin` 으로 **테스트 모드** 메뉴를 표시한다.
 - `isSuperAdmin`: 저장된 `admin_users.is_super_admin` 값(`role = ADMIN`일 때만 `true` 가능, DB 체크 제약). 콘솔 **마이그레이션** 메뉴·원본 알림 로그 타임라인·슈퍼 관리자 부여 UI 표시 기준. OAuth 로그인·`dev-login` 응답의 같은 프로필 객체에도 포함된다.
 
 **`PATCH /admin/auth/me` Request**
@@ -764,6 +770,18 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 ```
 - `name` (필수): 앞뒤 공백 제거 후 1~50자 (위반 시 `400 VALIDATION_ERROR`). 승인된(`APPROVED`) 모든 관리자 역할이 본인 계정에만 사용하며 CSRF(Origin) 검증 대상이다.
 - 응답은 `GET /admin/auth/me`와 같은 프로필 객체다. 값이 바뀐 경우에만 `USER_UPDATE` 활동 로그(`changes.name {before, after}`)를 남긴다.
+
+**`PUT /admin/auth/test-mode` Request** (api 1.6.0)
+```json
+{ "role": "MANAGER", "branchIds": ["11111111-1111-4111-8111-111111111101"] }
+```
+- `role` (필수): `VIEWER` \| `MANAGER` \| `ADMIN` \| `SUPER_ADMIN`. `branchIds`(선택, 기본 `[]`, 최대 100개): `VIEWER`·`MANAGER` 의 할당 지점, `ADMIN`·`SUPER_ADMIN` 은 무시(전 지점). 없는 지점 ID 는 `400 VALIDATION_ERROR`.
+- 실제 계정이 슈퍼 관리자가 아니면 `403 FORBIDDEN_SUPER_ADMIN_ONLY`(테스트 중인 역할과 무관하게 실제 값으로 검사). 켜져 있을 때 다시 호출하면 값을 바꾼다. 현재 세션(`admin_sessions.test_role`·`test_branch_ids`)에만 저장되고 로그아웃·만료로 끝난다. CSRF(Origin) 검증 대상.
+- 응답은 `GET /admin/auth/me`와 같은 프로필 객체(테스트 값 반영). 감사 로그 `AUTH_TEST_MODE`(`details: "test mode on: MANAGER (1 branches)"`, 실제 계정으로 기록).
+- 켜져 있는 동안 모든 관리자 API·SSE 는 테스트 역할·지점으로 인가되고(security-rbac-and-privacy-policy.md 1.3절), 감사·활동 로그의 행위자는 실제 계정이다. SSE 는 연결 시점 권한으로 걸러지므로 콘솔은 켜기·끄기 뒤 페이지를 새로 고친다.
+
+**`DELETE /admin/auth/test-mode`** (api 1.6.0)
+- 실제 슈퍼 관리자만(그 외 `403 FORBIDDEN_SUPER_ADMIN_ONLY`), 어떤 테스트 역할에서도 호출 가능. 켜져 있었으면 끄고 `AUTH_TEST_MODE`(`details: "test mode off: <역할>"`)를 남긴다. 응답은 실제 값의 프로필 객체.
 
 ---
 
