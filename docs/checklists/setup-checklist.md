@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.46
-**최근작성일:** 2026.12.19 12:59:17
+**버전:** Draft 0.47
+**최근작성일:** 2026.12.19 14:21:52
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -108,7 +108,7 @@
   - [ ] **발신자 프로필 사진 (받은편지함 아바타, 선택)** — Brevo에는 발신자 사진 설정이 없고, 수신 메일 앱이 BIMI로 표시한다. 메일 본문 로고는 코드로 적용 완료.
     - SPF: `@` TXT `v=spf1 include:spf.brevo.com ~all` 사용자 등록(Squarespace Domains) — 권한 NS 4개·1.1.1.1·8.8.8.8 조회 확인, SPF 레코드 1개·DNS 조회 1회 *(2026.12.18)*. DMARC는 2026.12.18 `p=quarantine; pct=100` 으로 강화(아래), Brevo DKIM(`brevo1`/`brevo2` CNAME) 정렬 통과
     - [x] DMARC 강화(사용자): `_dmarc` 를 `v=DMARC1; p=quarantine; pct=100; rua=mailto:rua@dmarc.brevo.com` 로 바꾸기 전에 우리 도메인 명의로 보내는 다른 서비스가 없는지 확인 — Squarespace 폼·커머스 알림 발신자, Stripe 맞춤 이메일 도메인, Gmail "다른 주소로 메일 보내기", Elfsight. Brevo `rua` 리포트는 계정 소유자에게 보이지 않으므로(Brevo 커뮤니티 답변 2024.01.26) 위 서비스 점검 + 변경 후 Gmail "원본 보기"의 `DMARC: PASS` 로 확인한다. Brevo의 "DMARC 교체" 버튼은 누르지 않는다 — 적용 완료 2026.12.18: `p=quarantine; pct=100`(rua Brevo 유지), 다른 발신 서비스 없음 확인(발신 주소는 이번 프로젝트의 `noreply@` 하나, MX 없음 — 사용자 확인), Gmail 원본 보기 `DMARC: PASS` 확인(사용자). 권한 NS 4개·1.1.1.1·8.8.8.8 조회에서 DMARC 레코드 1개·새 값 확인. 문제 시 `p=none` 으로 되돌림, `p=reject` 는 선택
-    - BIMI 로고: SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함) — `assets/public/brand/wangbijib-bimi.svg`(검토 통과: SVG Tiny PS 규격·원형 안전 영역·원본 색 `#C16E36`/배경 `#FAF4EC`, 40–48px 받은편지함 아바타에서 심볼이 작게 보이는 점은 사용자 수용). 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 v1.1.0 에 추가(dev 반영 전·운영 배포 전), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 남은 일: v1.1.0 dev·운영 배포 후 로고 주소 응답 확인. Gmail 용 `a=<인증서 PEM 주소>` 는 유료 인증서와 함께 미룸(아래)
+    - BIMI 로고: SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함) — `assets/public/brand/wangbijib-bimi.svg`(검토 통과: SVG Tiny PS 규격·원형 안전 영역·원본 색 `#C16E36`/배경 `#FAF4EC`, 40–48px 받은편지함 아바타에서 심볼이 작게 보이는 점은 사용자 수용). 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 api v1.1.0 에 추가 — dev·운영 반영 2026.12.18(릴리스 #179), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 2026.12.19 확인: DNS TXT 조회 값 일치, 운영·dev 로고 주소 `200 image/svg+xml`(운영 `max-age=86400`), 운영 응답 SVG 가 저장소 파일과 같음(SHA-1 일치). 남은 일: 받은편지함 로고 표시는 Gmail 유료 CMC/VMC 인증서가 있어야 해서 미룸(사용자 결정, 아래). Gmail 용 `a=<인증서 PEM 주소>` 는 유료 인증서와 함께 미룸(아래)
     - 표시 조건: Apple Branded Mail 은 한국 미지원(support.apple.com/126603), Yahoo 는 대량 발송 기준이라 로고 표시 가능성 낮음, Gmail 은 유료 CMC/VMC 인증서(연 $1,000 이상) 필요 — 유료 인증서는 미룸
   - [x] *(후속 — API 배포 후)* Brevo 바운스 Webhook 등록 (dev 2026.12.05, prod 동작 확인 — 2026.12.07 `delivered` 이벤트 수신) 및 Gmail·iCloud·Outlook 실계정 수신 테스트 *(클라이언트별 수신 테스트 기록은 따로 없음)*
 - [x] **Squarespace Domains DNS 레코드 추가**

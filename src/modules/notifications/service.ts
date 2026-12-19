@@ -561,10 +561,12 @@ export async function listActivityFeed(
   const unreadCount = counted?.n ?? 0;
 
   const items = rows.map(({ log: l, res, branchNameI18n, unread: isUnread }) => {
+    // A branch transfer reads as 취소 on the old reservation and 신규 on the new one (the branch channels' wording).
+    const fromTransfer = l.changesJson.fromReservationId;
     const changeType =
-      l.action === 'RESERVATION_CREATE'
+      l.action === 'RESERVATION_CREATE' || (l.action === 'RESERVATION_TRANSFER' && fromTransfer !== l.targetId)
         ? ('CREATED' as const)
-        : l.action === 'RESERVATION_CANCEL'
+        : l.action === 'RESERVATION_CANCEL' || l.action === 'RESERVATION_TRANSFER'
           ? ('CANCELLED' as const)
           : ('UPDATED' as const);
     return {

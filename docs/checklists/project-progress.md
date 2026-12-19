@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.94  
-**최근작성일:** 2026.12.19 14:18:52
+**버전:** Draft 0.100  
+**최근작성일:** 2026.12.19 18:01:25
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -47,7 +47,7 @@
 | 3 | 알림 (Brevo 메일 · 텔레그램 · SSE) | ✅ | ➖ | ✅ | 메일·텔레그램·SSE·딥링크 `/reservations/:id` 실스택 QA 통과(2026.12.05). 텔레그램은 쉬운 한국어 문장(예약금 `가승인 $100.00` · `부분 승인 ($200.00 중 $100.00)` 등, 연락처 마스킹, `예약 상세보기` 링크) |
 | 4 | 9인 이상 예약금 (PayPal · Stripe) | ✅ | ✅ | ✅ | PayPal(2026.12.05 dev Sandbox 실카드 가승인·50% 부분 승인·Webhook 수신)·Stripe(2026.12.14 운영에서 켬) 모두 구현. 운영은 Stripe 사용, PayPal 꺼 둠. Stripe 운영 실카드 확인 완료 — 카드 저장·날짜 변경·자동/즉시 가승인·50% 부분 승인(2026.12.14), 환불·3-D Secure·노쇼 전액 승인(사용자 확인 2026.12.17). PayPal Sandbox 잔여 확인([해제] Void·수동 환불)은 운영이 Stripe 라 종료(사용자 결정 2026.12.17) |
 | 5 | 운영 기능 (설정 · 템플릿 · 통계 · 감사 로그 · 백업) | ✅ | ➖ | ✅ | api·console 2026.12.05 완료 (호스트 백업·점검 스크립트는 6단계로 이동) |
-| 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | 🔄 | ✅ | 첫 운영 배포 2026.12.07(api #76 · booking #37 · console #48), 운영 최신 api 1.6.2 · console 1.6.2 · booking 1.0.4(2026.12.19 웹 푸시 수정·홈 화면 앱 새 빌드·푸시 글 텔레그램 형식 반영 릴리스; 정식 1.0.0 릴리스 2026.12.17). 레거시 CSV 이관 완료(콘솔 업로드 5회 2026.12.06~12.16, 재업로드 포함, 4,224건). 공식 오픈 2026.12.16(Squarespace 헤더·모바일 메뉴 → `booking.`). prod 백업·호스트 점검 타이머 설치, 2026.12.07부터 매일 R2 업로드 정상. 남음 — api: 백업 복구 검증(`ops/restore-db.sh`), booking: Google 비즈니스 프로필 링크·Elfsight 해지(홈페이지 본문 `BOOK NOW` 버튼 4개는 2026.12.17 `booking.` 으로 교체 완료) |
+| 6 | 데이터 이관 · 운영 배포 · 전환 | 🔄 | 🔄 | ✅ | 첫 운영 배포 2026.12.07(api #76 · booking #37 · console #48), 운영 최신 api 1.6.3 · console 1.7.1 · booking 1.0.4(2026.12.19 웹 푸시 수정·홈 화면 앱 새 빌드·푸시 글 텔레그램 형식·모션 상시 반영·알림 지우기 모션 한 번에·My 메뉴 `앱 설치`(홈 화면 앱 이름은 처음 그대로)·모션 전수 점검·지점 이동 알림 취소/신규 릴리스; 정식 1.0.0 릴리스 2026.12.17). 레거시 CSV 이관 완료(콘솔 업로드 5회 2026.12.06~12.16, 재업로드 포함, 4,224건). 공식 오픈 2026.12.16(Squarespace 헤더·모바일 메뉴 → `booking.`). prod 백업·호스트 점검 타이머 설치, 2026.12.07부터 매일 R2 업로드 정상. 남음 — api: 백업 복구 검증(`ops/restore-db.sh`), booking: Google 비즈니스 프로필 링크·Elfsight 해지(홈페이지 본문 `BOOK NOW` 버튼 4개는 2026.12.17 `booking.` 으로 교체 완료) |
 | 공통 | 보안 취약점 점검 (의존성·시크릿·인증·권한·헤더·인프라) | ✅ | ✅ | ✅ | 2026.12.05 기준선·2차·3차 점검 완료 — High·Medium 수정, 3차(api #48~#57 · console #21~#35 · booking #17~#23)는 신규 High·Medium 없음, 잔여 Low는 위험 수용(S-1~S-24, [dev-checklist.md](dev-checklist.md) "보안 점검 결과") |
 
 **최근 작업 (2026.12.19)**
@@ -152,9 +152,9 @@
 | 환경 | 대상 | 상태 | 배포 방식 |
 |---|---|:---:|---|
 | api dev 서버 | `https://dev-api.<도메인>` | ✅ 운영 중 | `dev` 머지 시 GitHub Actions 자동 배포, 결과 DEV 채널 알림(`[DEV] ✅ [배포] API - 성공`, v1.2.0 전 `[Github]`) |
-| api prod 서버 | `https://api.<도메인>` | ✅ 운영 중 | `main` 머지(릴리스 PR) 시 자동 배포 — 첫 배포 2026.12.07 (#76), 운영 최신 1.6.2(2026.12.19) |
+| api prod 서버 | `https://api.<도메인>` | ✅ 운영 중 | `main` 머지(릴리스 PR) 시 자동 배포 — 첫 배포 2026.12.07 (#76), 운영 최신 1.6.3(2026.12.19) |
 | booking dev / prod | `dev-booking.` / `booking.` | ✅ dev·prod 배포 | GitHub Actions → Cloudflare Pages (`main` 첫 배포 2026.12.07, #37, 운영 최신 1.0.4(2026.12.18)) — 고객 오픈 2026.12.16 |
-| console dev / prod | `dev-admin.` / `admin.` | ✅ dev·prod 배포 | GitHub Actions → Cloudflare Pages (`main` 첫 배포 2026.12.07 #48, 운영 최신 1.6.2(2026.12.19)) |
+| console dev / prod | `dev-admin.` / `admin.` | ✅ dev·prod 배포 | GitHub Actions → Cloudflare Pages (`main` 첫 배포 2026.12.07 #48, 운영 최신 1.7.1(2026.12.19)) |
 | 외부 감시 | UptimeRobot `/health` | ✅ dev·prod | prod Monitor 등록 완료(사용자) |
 
 ## 3. 외부 세팅 요약
@@ -201,7 +201,7 @@
 - [x] DNS `dev-admin.` CNAME 정리 및 Google·Kakao OAuth 실제 로그인 확인 — DNS 완료(`dev-admin.` → Pages CNAME, 응답 200, 2026.12.18 확인). OAuth: 사용자가 dev 콘솔에 OAuth 로 로그인해 변경사항을 계속 테스트해 옴(사용자 확인 2026.12.18)
 - [x] prod 서버 `<배포 경로>/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod` — prod 타이머 설치 완료(2026.12.07부터 매일 R2 업로드). dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`)
 - [ ] dev 실브라우저 확인: 콘솔 iOS Safari 모바일 팝업 — (탭 잔여 수 제거는 booking #31, 홀드 재사용은 api #65 통합 테스트로 확인. Sandbox 실결제는 운영 Stripe 로 종료)
-- [ ] (선택) 메일 발신자 프로필 사진: BIMI — SPF 추가·DMARC `p=quarantine; pct=100` 강화 완료(2026.12.18, Gmail `DMARC: PASS` 확인). 로고 `assets/public/brand/wangbijib-bimi.svg` 는 SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함), Gmail 유료 CMC/VMC 는 미룸. 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 v1.1.0 에 추가(dev 반영 전·운영 배포 전), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 남은 일: v1.1.0 dev·운영 배포 후 로고 주소 응답 확인 (setup-checklist)
+- [ ] (선택) 메일 발신자 프로필 사진: BIMI — SPF 추가·DMARC `p=quarantine; pct=100` 강화 완료(2026.12.18, Gmail `DMARC: PASS` 확인). 로고 `assets/public/brand/wangbijib-bimi.svg` 는 SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함), Gmail 유료 CMC/VMC 는 미룸. 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 api v1.1.0 에 추가 — dev·운영 반영 2026.12.18(릴리스 #179), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 2026.12.19 확인: DNS TXT 조회 값 일치, 운영·dev 로고 주소 `200 image/svg+xml`(운영 `max-age=86400`), 운영 응답 SVG 가 저장소 파일과 같음(SHA-1 일치). 남은 일: 받은편지함 로고 표시는 Gmail 유료 CMC/VMC 인증서가 있어야 해서 미룸(사용자 결정) (setup-checklist)
 - [x] Cloudflare Turnstile 위젯 허용 호스트 정리 — 운영·dev 는 사이트 키가 다른 별도 위젯(운영 `…GjEe1nw9mesB4zP`, dev `…GcJyYfZTgM86EI0`). 운영 위젯은 운영 호스트만(로컬 주소는 처음부터 없음), dev 위젯은 dev·로컬 호스트만(운영 호스트는 2026.12.17 제거)
 - [x] 레거시 `reservation` 시트 CSV를 콘솔 **마이그레이션** 메뉴(슈퍼 관리자)에서 업로드 → 미리보기 확인 → 적재 — 5회(2026.12.06~12.16, 재업로드 포함), 4,224건
 - [x] ~~한국어 고객 메일 문구 검토~~ — 종료: 메일 언어 개념 제거 결정(2026.12.06), 모든 메일은 영문 1벌·정의된 내용 그대로 발송
@@ -209,7 +209,7 @@
 - [x] Squarespace 운영 `Reservations` 링크 — 헤더·모바일 메뉴를 `booking.` 으로 전환(2026.12.16, 공식 오픈). 본문 버튼 4개는 2026.12.17 교체(위 항목)
 - [ ] 방문 분석: 공식 사이트 빌더(Squarespace) 쪽 분석 도구로 처리(예약 사이트 교차 도메인 분석은 보류)
 - [x] 운영 실결제 검증(`$2`) — Stripe 운영 실카드로 확인, `PAYMENT_TEST_EMAILS` 비움 ([setup-checklist.md](setup-checklist.md))
-- [x] `main`(운영) 배포 — 첫 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이후 api 릴리스 #78 · #80 · #82 · #84 · #89 · #93 · #95 · #97 …, 운영 최신 api 1.6.2 · console 1.6.2 · booking 1.0.4(2026.12.19 웹 푸시 수정·홈 화면 앱 새 빌드·푸시 글 텔레그램 형식 반영 릴리스; 정식 1.0.0 릴리스 2026.12.17)
+- [x] `main`(운영) 배포 — 첫 릴리스 2026.12.07(api #76 · booking #37 · console #48), 이후 api 릴리스 #78 · #80 · #82 · #84 · #89 · #93 · #95 · #97 …, 운영 최신 api 1.6.3 · console 1.7.1 · booking 1.0.4(2026.12.19 웹 푸시 수정·홈 화면 앱 새 빌드·푸시 글 텔레그램 형식·모션 상시 반영·알림 지우기 모션 한 번에·My 메뉴 `앱 설치`(홈 화면 앱 이름은 처음 그대로)·모션 전수 점검·지점 이동 알림 취소/신규 릴리스; 정식 1.0.0 릴리스 2026.12.17)
 
 ## 6. 갱신 규칙
 

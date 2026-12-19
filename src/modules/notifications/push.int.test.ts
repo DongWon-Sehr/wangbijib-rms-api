@@ -133,7 +133,7 @@ describe('web push on', () => {
   it.each([
     ['RESERVATION_UPDATE', {}, '🟡 [중앙점] 예약 변경'],
     ['RESERVATION_CANCEL', {}, '🔴 [중앙점] 예약 취소'],
-    ['RESERVATION_TRANSFER', {}, '🔵 [중앙점] 지점 이동'],
+    ['RESERVATION_TRANSFER', {}, '🟢 [중앙점] 신규 예약'],
     ['RESERVATION_STATUS_CHANGE', { status: { before: 'CONFIRMED', after: 'NO_SHOW' } }, '⚫ [중앙점] 노쇼'],
     ['RESERVATION_STATUS_CHANGE', { status: { before: 'CANCELLED', after: 'CONFIRMED' } }, '🟢 [중앙점] 취소 복구'],
   ])('titles a %s push like its Telegram message (%j)', async (action, changes, title) => {
@@ -144,6 +144,20 @@ describe('web push on', () => {
     const p = JSON.parse(send.mock.calls[0]![1] as string);
     expect(p.title).toBe(title);
     expect(p.body).toMatch(new RegExp(`^- 예약번호: ${r.reservationCode}\n`));
+  });
+
+  it('pushes a branch transfer as 예약 취소 on the old reservation, with the branch channel line', async () => {
+    await req(me, 'PUT', '/push/subscription', { endpoint: endpoint('tr'), keys });
+    const r = await guestChange('RESERVATION_TRANSFER');
+    await h.db
+      .update(activityLogs)
+      .set({ changesJson: { fromReservationId: r.id, branchId: { before: BRANCH, after: BRANCH } } })
+      .where(eq(activityLogs.targetId, r.id));
+    send.mockResolvedValue({ statusCode: 201, body: '', headers: {} });
+    await runPushCycle(h.db, h.clock, PUSH, logger, 'prod');
+    const p = JSON.parse(send.mock.calls[0]![1] as string);
+    expect(p.title).toBe('🔴 [중앙점] 예약 취소');
+    expect(p.body).toMatch(/\n- 사유: .+으로 이동$/);
   });
 
   it('deletes a gone subscription (410/404) and keeps it on other errors without throwing', async () => {

@@ -1,5 +1,5 @@
 import { createECDH } from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import webpush from 'web-push';
 import type { Db } from '../../infra/db/client.js';
@@ -29,10 +29,11 @@ const BELL_TITLES = {
 } as const;
 
 // The Telegram title of the same event (command-service notifyReservation), from the feed log.
-function activityTitle(action: string, changes: Record<string, unknown>): TelegramTitle {
+// A branch transfer is 예약 취소 on the old reservation and 신규 예약 on the new one, like the branch channels.
+function activityTitle(action: string, changes: Record<string, unknown>, reservationId: string): TelegramTitle {
   if (action === 'RESERVATION_CREATE') return '신규 예약';
   if (action === 'RESERVATION_CANCEL') return '예약 취소';
-  if (action === 'RESERVATION_TRANSFER') return '지점 이동';
+  if (action === 'RESERVATION_TRANSFER') return changes.fromReservationId === reservationId ? '예약 취소' : '신규 예약';
   const status = changes.status as { before?: string; after?: string } | undefined;
   if (action === 'RESERVATION_STATUS_CHANGE' && status?.after === 'NO_SHOW') return '노쇼';
   if (action === 'RESERVATION_STATUS_CHANGE' && status?.before === 'CANCELLED') return '취소 복구';
@@ -112,9 +113,12 @@ async function alertText(db: Db, a: Alert): Promise<{ title: string; body: strin
     .limit(1);
   if (!row) return { title: a.title, body: a.body };
   let title = a.title;
+  let moveLine: string | null = null;
   if (a.logId) {
     const [log] = await db.select({ changes: activityLogs.changesJson }).from(activityLogs).where(eq(activityLogs.id, a.logId)).limit(1);
-    title = activityTitle(a.action ?? '', log?.changes ?? {});
+    const changes = log?.changes ?? {};
+    title = activityTitle(a.action ?? '', changes, a.reservationId);
+    if (a.action === 'RESERVATION_TRANSFER') moveLine = await transferLine(db, changes, a.reservationId);
   }
   // Bell alerts (반송, 발송 실패, 미결제) are all warnings, like Telegram's ⚠️ 예약금 미결제.
   const emoji = a.logId ? telegramTitleEmoji(title) : '⚠️';
@@ -126,8 +130,24 @@ async function alertText(db: Db, a: Alert): Promise<{ title: string; body: strin
       `- 방문일: ${formatKoVisitDateTime(r.reservedDate, r.slotTime)}`,
       `- 이름: ${r.guestName}`,
       `- 인원: ${r.pax}명`,
+      ...(moveLine ? [`- ${moveLine}`] : []),
     ].join('\n'),
   };
+}
+
+// The branch channel's extra line: "사유: 강남점으로 이동" on the old reservation, "중앙점에서 이동" on the new one.
+async function transferLine(db: Db, changes: Record<string, unknown>, reservationId: string): Promise<string | null> {
+  const ids = changes.branchId as { before?: string; after?: string } | undefined;
+  if (!ids?.before || !ids.after) return null;
+  const rows = await db.select({ id: branches.id, n: branches.nameI18n }).from(branches).where(inArray(branches.id, [ids.before, ids.after]));
+  const name = (id: string) => {
+    const n = rows.find((b) => b.id === id)?.n;
+    return n ? (n.ko ?? n.en) : null;
+  };
+  const from = name(ids.before);
+  const to = name(ids.after);
+  if (changes.fromReservationId === reservationId) return to ? `사유: ${to}으로 이동` : null;
+  return from ? `${from}에서 이동` : null;
 }
 
 // One pass: every device on an active session whose admin has a header alert newer than the last one pushed to it.
