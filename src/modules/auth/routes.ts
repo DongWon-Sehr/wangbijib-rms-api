@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
@@ -6,13 +7,13 @@ import type { OAuthProvider } from '../../infra/db/schema/admin.js';
 import { adminUsers, branches, userBranchPermissions } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import { parseCookies, serializeCookie } from '../../infra/http/cookies.js';
-import { ForbiddenError } from '../../infra/http/errors.js';
+import { ForbiddenError, ValidationError } from '../../infra/http/errors.js';
 import { RATE_LIMITS, type RateLimiter } from '../../infra/http/rate-limit.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import type { OAuthPort } from '../../ports/oauth.port.js';
 import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { authenticateAdminRequest, isSuperAdmin } from './guard.js';
+import { authenticateAdminRequest, isRealSuperAdmin, isSuperAdmin } from './guard.js';
 import {
   adminMeResponseSchema,
   logoutResponseSchema,
@@ -20,12 +21,14 @@ import {
   oauthProviderParamsSchema,
   oauthStartQuerySchema,
   oauthStartResponseSchema,
+  testModeBodySchema,
 } from './schemas.js';
 import { completeOAuthLogin, startOAuthFlow } from './service.js';
 import {
   createAdminSession,
   loadAdminPrincipalBySessionToken,
   revokeAdminSession,
+  setSessionTestMode,
   type AdminPrincipal,
 } from './session.js';
 
@@ -58,6 +61,9 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
     providers: p.providers,
     branchIds: p.branchIds,
     isSuperAdmin: isSuperAdmin(p),
+    testRole: p.testRole ?? null,
+    realRole: p.testRole ? ('ADMIN' as const) : p.role,
+    realIsSuperAdmin: p.testRole ? true : isSuperAdmin(p),
   });
 
   const cookieAttrs = {
@@ -348,6 +354,97 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
         serializeCookie(opts.sessionCookieName, '', { ...cookieAttrs, maxAge: 0 }),
       );
       return { data: { loggedOut: true as const } };
+    },
+  );
+
+  // Test mode (super admin only): this session is authorized as the chosen role until cleared or logout.
+  // Both routes accept any effective role (min VIEWER) and check the REAL super admin status, so it can always be turned off.
+  const testModeAuth = async (req: FastifyRequest) => {
+    const principal = await authenticateAdminRequest(req, {
+      db: opts.db!,
+      clock: opts.clock,
+      sessionCookieName: opts.sessionCookieName,
+      consoleOrigin: opts.consoleOrigin,
+    });
+    if (!isRealSuperAdmin(principal)) {
+      throw new ForbiddenError('Super admin only.', 'FORBIDDEN_SUPER_ADMIN_ONLY');
+    }
+    return principal;
+  };
+  const logTestMode = (principal: AdminPrincipal, ip: string, details: string) =>
+    writeActivityLog(opts.db!, {
+      actorType: 'ADMIN',
+      actorId: principal.id,
+      actorEmail: principal.email,
+      actorName: principal.name,
+      ip,
+      action: 'AUTH_TEST_MODE',
+      targetType: 'ADMIN_USER',
+      targetId: principal.id,
+      targetSummary: `${principal.name}${principal.email ? ` (${principal.email})` : ''}`,
+      details,
+    });
+
+  app.put(
+    '/api/v1/admin/auth/test-mode',
+    {
+      schema: {
+        tags: ['admin-auth'],
+        summary: 'Super admin: view the console as another role (this session only)',
+        body: testModeBodySchema,
+        response: { 200: adminMeResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      if (!opts.db) throw new Error('Database not configured');
+      const principal = await testModeAuth(req);
+      const { role } = req.body;
+      const scoped = role === 'VIEWER' || role === 'MANAGER';
+      const branchIds = scoped ? Array.from(new Set(req.body.branchIds)) : [];
+      if (branchIds.length > 0) {
+        const found = await opts.db
+          .select({ id: branches.id })
+          .from(branches)
+          .where(inArray(branches.id, branchIds));
+        if (found.length !== branchIds.length) {
+          throw new ValidationError('Unknown branch id.');
+        }
+      }
+      await setSessionTestMode(opts.db, principal.sessionId, { role, branchIds });
+      await logTestMode(principal, req.ip, `test mode on: ${role}${scoped ? ` (${branchIds.length} branches)` : ''}`);
+      const next = await loadAdminPrincipalBySessionToken(
+        opts.db,
+        parseCookies(req.headers.cookie)[opts.sessionCookieName]!,
+        opts.clock.now(),
+      );
+      reply.header('Cache-Control', 'no-store');
+      return { data: profile(next!) };
+    },
+  );
+
+  app.delete(
+    '/api/v1/admin/auth/test-mode',
+    {
+      schema: {
+        tags: ['admin-auth'],
+        summary: 'Super admin: turn test mode off (back to the real role)',
+        response: { 200: adminMeResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      if (!opts.db) throw new Error('Database not configured');
+      const principal = await testModeAuth(req);
+      if (principal.testRole) {
+        await setSessionTestMode(opts.db, principal.sessionId, null);
+        await logTestMode(principal, req.ip, `test mode off: ${principal.testRole}`);
+      }
+      const next = await loadAdminPrincipalBySessionToken(
+        opts.db,
+        parseCookies(req.headers.cookie)[opts.sessionCookieName]!,
+        opts.clock.now(),
+      );
+      reply.header('Cache-Control', 'no-store');
+      return { data: profile(next!) };
     },
   );
 };

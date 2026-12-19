@@ -19,6 +19,10 @@ import { reservations } from './reservations.js';
 export const ADMIN_ROLES = ['ADMIN', 'MANAGER', 'VIEWER'] as const;
 export type AdminRole = (typeof ADMIN_ROLES)[number];
 
+// Test mode (super admin only): the role a session pretends to have. SUPER_ADMIN = ADMIN + is_super_admin.
+export const TEST_ROLES = ['VIEWER', 'MANAGER', 'ADMIN', 'SUPER_ADMIN'] as const;
+export type TestRole = (typeof TEST_ROLES)[number];
+
 export const APPROVAL_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'DISABLED'] as const;
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 
@@ -83,9 +87,16 @@ export const adminSessions = pgTable(
     expiresAt: timestamp({ withTimezone: true }).notNull(),
     absoluteExpiresAt: timestamp({ withTimezone: true }).notNull(),
     revokedAt: timestamp({ withTimezone: true }),
+    // Test mode: set only by a real super admin; the session is authorized as this role/branches until cleared or logout.
+    testRole: text({ enum: TEST_ROLES }),
+    testBranchIds: uuid().array(),
     createdAt: createdAt(),
   },
   (t) => [
+    check(
+      'chk_admin_sessions_test_role',
+      sql`${t.testRole} IS NULL OR ${t.testRole} IN ('VIEWER','MANAGER','ADMIN','SUPER_ADMIN')`,
+    ),
     index('idx_admin_sessions_active_user')
       .on(t.userId)
       .where(sql`${t.revokedAt} IS NULL`),

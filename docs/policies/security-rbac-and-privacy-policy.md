@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.48
-**최근작성일:** 2026.12.19 12:20:19
+**버전:** Draft 0.49
+**최근작성일:** 2026.12.19 12:47:53
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -67,6 +67,7 @@
 - **CSRF 방어:** 세션 쿠키 인증이 필요한 모든 상태 변경 요청(`POST`, `PATCH`, `PUT`, `DELETE`)은 `Origin`(없으면 `Referer`) 헤더를 `CONSOLE_ORIGIN`과 대조 검증한다. 불일치 시 `403 CSRF_ORIGIN_MISMATCH`, 두 헤더가 모두 없으면 `403 CSRF_ORIGIN_REQUIRED`.
 - **마지막 `ADMIN` 보호 불변식:** 시스템에 승인 완료(`APPROVED`) 상태인 `ADMIN` 계정이 **1명뿐** 인 경우, 해당 계정을 `DISABLED` 처리하거나 `MANAGER`/`VIEWER`로 강등하는 요청을 API 및 DB 트랜잭션(행 잠금/집계 검증)에서 원천 차단하고 **`409 LAST_ADMIN_PROTECTED`** 를 반환한다.
 - **마지막 슈퍼 관리자 보호:** 마지막 활성 슈퍼 관리자의 `is_super_admin` 회수, `ADMIN` 강등, `DISABLED` 처리는 **`409 LAST_SUPER_ADMIN_PROTECTED`** 로 차단한다. `ADMIN`에서 강등하거나 비활성화하면 플래그도 함께 해제된다.
+- **테스트 모드 (api 1.6.0):** 실제 슈퍼 관리자가 본인 계정으로 다른 역할의 화면·권한을 확인하는 기능이다. `PUT /admin/auth/test-mode`(`role`: `VIEWER`·`MANAGER`·`ADMIN`·`SUPER_ADMIN`, `VIEWER`·`MANAGER` 는 `branchIds` 로 할당 지점 지정)로 켜고 `DELETE /admin/auth/test-mode` 로 끈다. 값은 현재 로그인 세션(`admin_sessions.test_role`·`test_branch_ids`)에만 저장되어 다른 기기·탭의 다른 세션에는 영향이 없고, 로그아웃·세션 만료로 함께 끝난다. 켜져 있는 동안 서버는 세션 인증(`authenticateAdminRequest`) 한 곳에서 역할·슈퍼 관리자 여부·허용 지점을 테스트 값으로 바꿔 모든 관리자 API·SSE 를 그 권한으로 인가한다(예: `VIEWER` 는 쓰기 `403 FORBIDDEN`, `MANAGER` 는 지정 지점 밖 `403 FORBIDDEN_BRANCH`). 켜기·끄기는 **실제** 슈퍼 관리자 여부로 검사하므로(그 외 `403 FORBIDDEN_SUPER_ADMIN_ONLY`) 어떤 테스트 역할에서도 끌 수 있고, 계정이 슈퍼 관리자가 아니게 되면 남은 테스트 값은 무시되어 실제 권한을 넘을 수 없다. 감사 로그·활동 기록은 그대로 실제 계정으로 남고, 켜기·끄기는 감사 로그 `AUTH_TEST_MODE`(`details` 에 역할) 로 남긴다. 웹 푸시는 실제 계정 권한으로 계속 발송된다.
 
 ---
 
@@ -117,6 +118,7 @@
 | **슈퍼 관리자 부여·회수** | `PATCH /admin/users/:id`의 `isSuperAdmin`, 슈퍼 관리자 계정의 수정·비활성화 | **슈퍼 관리자 전용** | **불가** | **불가** | 그 외 `ADMIN`은 `403 FORBIDDEN_SUPER_ADMIN_ONLY`, `role = ADMIN`만 부여 가능, 마지막 슈퍼 관리자 보호(1.3절), 감사 로그 `USER_UPDATE` `isSuperAdmin {before, after}` |
 | **감사 로그** | `GET /admin/activity-logs` | **전용** | **불가** | **불가** | - |
 | **본인 이름 변경** | `PATCH /admin/auth/me` (`name` 1~50자, 콘솔 **계정 설정** ) | 허용 | 허용 | **허용 (본인 한정)** | 감사 로그 `USER_UPDATE` `name {before, after}`(값이 바뀐 경우만) |
+| **테스트 모드** | `PUT`/`DELETE /admin/auth/test-mode` (api 1.6.0) | **슈퍼 관리자 전용** | **불가** | **불가** | 실제 슈퍼 관리자만(그 외 `403 FORBIDDEN_SUPER_ADMIN_ONLY`), 테스트 역할에서도 끌 수 있음. 세션 단위, 1.3절 |
 | **레거시 예약 CSV 업로드** | `POST /admin/migration/reservations` (`preview`/`apply`) | **슈퍼 관리자 전용** | **불가** | **불가** | `role = ADMIN` + `is_super_admin = true` 계정만(그 외 `ADMIN`은 `403 FORBIDDEN_SUPER_ADMIN_ONLY`). `GET /admin/auth/me`의 `isSuperAdmin`으로 콘솔 메뉴 표시. 4.5절 데이터 취급 |
 
 ### 2.2 메모 필드 접근 및 노출 정책

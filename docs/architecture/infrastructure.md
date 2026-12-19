@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.67
-**최근작성일:** 2026.12.19 12:19:49
+**버전:** Draft 0.68
+**최근작성일:** 2026.12.19 12:59:17
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -443,7 +443,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - [x] 운영·dev 서버 `.env` 에 `TELEGRAM_CHAT_ID_TEST`(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18 (v1.2.0 부터 운영 서버의 기술 경보·호스트 스크립트 경보가 이 채널로 감)
 - [x] `prod` VM `<배포 경로>/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 `ops/systemd` 타이머 설치·활성화 확인 — prod 완료(2026.12.07부터 매일 R2 업로드). dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`)
 - [x] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
-- [ ] 웹 푸시 VAPID 키(api 1.5.0): 환경마다 `npx web-push generate-vapid-keys` → `dev`·`prod` 서버 `<배포 경로>/.env` 에 `VAPID_PUBLIC_KEY`·`VAPID_PRIVATE_KEY`·`VAPID_SUBJECT` 입력 후 API 컨테이너 재생성 — 사용자
+- [ ] 웹 푸시 VAPID 키(api 1.5.0): 환경마다 `npx web-push generate-vapid-keys` → `dev`·`prod` 서버 `<배포 경로>/.env` 에 `VAPID_PUBLIC_KEY`·`VAPID_PRIVATE_KEY`·`VAPID_SUBJECT`(`mailto:wangbijib@gmail.com`) 입력 후 `<배포 경로>/ops/restart-api.sh` 실행(API 컨테이너 재생성) — 사용자
 - [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)
 - [x] Stripe Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/stripe`) 등록 (구독 이벤트: `payment_intent.amount_capturable_updated`, `setup_intent.succeeded`, `payment_intent.canceled`, 서명 비밀값 `STRIPE_WEBHOOK_SECRET`) — prod 등록 완료(2026.12.14)
 - [x] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/brevo`) 등록 — prod 수신 확인 2026.12.07
