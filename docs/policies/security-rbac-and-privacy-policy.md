@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**버전:** Draft 0.47
-**최근작성일:** 2026.12.18 15:34:53
+**버전:** Draft 0.48
+**최근작성일:** 2026.12.19 12:20:19
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -132,7 +132,7 @@
 ### 2.3 `VIEWER` 읽기 전용 원칙 (개인 읽음 처리 예외)
 
 - `VIEWER` 역할은 모든 공유 도메인 데이터(예약·슬롯·예약금·이메일·텔레그램·템플릿·사용자)를 변경하는 상태 변경 API(`POST`/`PATCH`/`PUT`/`DELETE`)를 호출할 수 없으며, 각 라우트의 최소 역할 검사(`MANAGER` 이상 또는 `ADMIN`)가 `403 FORBIDDEN`으로 차단한다.
-- **예외 — 개인별 읽음 처리 (`POST /admin/reservations/:id/read`, 전체 읽음 `POST /admin/reservations/read-all`):** 읽음 상태는 전역 공유 플래그가 아니라 사용자별 개인 테이블 **`reservation_reads(user_id, reservation_id, read_at)`** 로 독립 관리되므로, **`VIEWER`도 할당 지점 예약에 한해 본인 시점의 읽음 마킹을 수행할 수 있다.** 이는 다른 관리자의 미확인 표시나 공유 예약 데이터에 영향을 주지 않는다. 헤더 예약 알림의 읽음 표시·배지도 이 본인 읽음 기록을 따른다(v0.18.0, 별도 피드 확인 API 삭제). DB를 바꾸지 않는 메일 템플릿 미리보기(`POST /admin/mail-templates/preview`)와 본인 계정 작업(`PATCH /admin/auth/me`, `POST /admin/auth/logout`)도 `VIEWER`에게 허용한다.
+- **예외 — 개인별 읽음 처리 (`POST /admin/reservations/:id/read`, 전체 읽음 `POST /admin/reservations/read-all`):** 읽음 상태는 전역 공유 플래그가 아니라 사용자별 개인 테이블 **`reservation_reads(user_id, reservation_id, read_at)`** 로 독립 관리되므로, **`VIEWER`도 할당 지점 예약에 한해 본인 시점의 읽음 마킹을 수행할 수 있다.** 이는 다른 관리자의 미확인 표시나 공유 예약 데이터에 영향을 주지 않는다. 헤더 예약 알림의 읽음 표시·배지도 이 본인 읽음 기록을 따른다(v0.18.0, 별도 피드 확인 API 삭제). DB를 바꾸지 않는 메일 템플릿 미리보기(`POST /admin/mail-templates/preview`)와 본인 계정 작업(`PATCH /admin/auth/me`, `POST /admin/auth/logout`), 본인 기기 웹 푸시 구독 저장·삭제(`PUT`/`DELETE /admin/push/subscription`, 본인 세션의 구독만 — 푸시 내용은 그 관리자가 헤더에서 볼 수 있는 알림뿐, api 1.5.0)도 `VIEWER`에게 허용한다.
 
 ---
 

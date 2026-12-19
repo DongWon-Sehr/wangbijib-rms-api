@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.92
-**최근작성일:** 2026.12.18 17:08:41
+**버전:** Draft 0.93
+**최근작성일:** 2026.12.19 12:19:49
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -779,6 +779,9 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/notifications/items/clear` | `VIEWER` | 시스템 알림 전체 비우기 (본인만) |
 | `DELETE` | `/admin/notifications/activity/:id` | `VIEWER` | 예약 알림 항목 1건을 본인에게서 숨김 |
 | `POST` | `/admin/notifications/activity/clear` | `VIEWER` | 예약 알림 전체 비우기 (본인만) |
+| `GET` | `/admin/push/config` | `VIEWER` | 웹 푸시 VAPID 공개키 (서버에 키가 없으면 `null` — 콘솔은 푸시 켜기를 숨김, 6.14절) |
+| `PUT` | `/admin/push/subscription` | `VIEWER` | 이 기기 푸시 구독 저장(현재 로그인 세션에 묶음, 6.14절) |
+| `DELETE` | `/admin/push/subscription` | `VIEWER` | 이 기기 푸시 구독 삭제(본인 세션의 구독만) |
 | `GET` | `/admin/calendar` | `VIEWER` | 월간(`month`)·주간(`week`)·일간(`day`) 캘린더용 날짜·지점·슬롯별 예약 집계 및 예약 칩 조회 |
 | `GET` | `/admin/reservations` | `VIEWER` | 예약 목록 필터·검색·정렬·페이지네이션 조회 (`isRead`는 로그인 사용자별 `reservation_reads` 기준) |
 | `GET` | `/admin/reservations/:id` | `VIEWER` | 예약 상세 + 결제·이메일 로그·텔레그램 로그 조회 |
@@ -1520,6 +1523,16 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - **감사 로그:** 이 예약·결제 건을 대상으로 한 기존 `activity_logs` 는 보관하되 1년 비식별화와 같은 방식으로 고객 PII 를 마스킹한다(대상 요약의 이름, `changes_json` 고객 키, 고객 수행 행의 이메일·이름·IP). 새 행 `RESERVATION_DELETE`(`target_type = 'RESERVATION'`, `target_id` = 예약 ID, `target_summary` = `예약번호 / 날짜 시간 (인원)`, `changes_json` = 예약번호·지점 ID·날짜·시간·인원·상태·예약금 상태·`payments[]`(결제사·종류·상태·통화·금액·주문/가승인/승인/환불 ID·생성 시각 — 결제 증빙, 보안 정책 4.3절)) — 고객 이름·이메일·전화는 남기지 않는다.
 - **알림:** 고객 메일·텔레그램 없음(조용히 삭제). SSE `RESERVATION_CHANGED`(`branchId` 만, `reservationId`·`changeType` 없음)로 열린 콘솔이 목록·캘린더를 다시 불러온다. 활동 피드에는 나오지 않는다.
 - **Response `204 No Content`.** 오류: `404 NOT_FOUND`, `403 FORBIDDEN`, `409 CONFLICT`(위 `reason`), `409 DEPOSIT_JOB_IN_PROGRESS`.
+
+### 6.14 웹 푸시 (`/admin/push/...`, api 1.5.0)
+콘솔을 휴대폰 홈 화면에 추가해 앱처럼 쓸 때, 헤더 알림(시스템 알림 🔔 + 예약 알림)이 새로 생기면 기기로 푸시를 보내고 앱 아이콘 배지 숫자를 맞춘다.
+- **켜짐 조건:** 서버 `.env` 에 `VAPID_PUBLIC_KEY`·`VAPID_PRIVATE_KEY`·`VAPID_SUBJECT` 세 값이 모두 있을 때만. 없으면 `GET /admin/push/config` 가 `{ publicKey: null }`, 구독 저장은 `503 PUSH_DISABLED`, 발송 없음.
+- **`PUT /admin/push/subscription`:** 요청 `{ endpoint, keys: { p256dh, auth } }`(브라우저 `PushSubscription.toJSON()`). `endpoint` 는 `https` 이고 브라우저 푸시 서비스 호스트(`fcm.googleapis.com`·`*.push.apple.com`·`*.push.services.mozilla.com`·`*.notify.windows.com`)만 허용(서버가 그 주소로 요청을 보내므로), 그 밖은 `400 VALIDATION_ERROR`. 같은 `endpoint` 를 다시 저장하면 지금 세션으로 옮기고 `notified_until` 을 지금으로 바꾼다(지난 알림은 보내지 않음). 콘솔은 로그인 후 앱을 열 때마다 다시 저장한다. `204`.
+- **`DELETE /admin/push/subscription`:** 요청 `{ endpoint }`. 본인 세션에 묶인 구독만 지운다(없으면 아무것도 안 함). 콘솔은 로그아웃과 "푸시 알림 끄기" 때 부른다. `204`.
+- **발송:** SSE 이벤트(`SLOT_CHANGED` 제외)가 오면 1.5초 모아서 한 번, 활성 세션(취소·만료 안 됨, 계정 `APPROVED`)에 묶인 구독마다 그 관리자의 헤더 알림을 6.2절과 같은 규칙으로 계산한다. 구독의 `notified_until` 보다 새 알림(읽지 않은 예약 알림, 숨기지 않은 시스템 알림)이 있으면 가장 새 알림 1건으로 푸시 1개를 보낸다. 본인이 한 변경·이미 연 예약은 읽음이라 보내지 않는다.
+  - 내용: `{ title, body, url, count }` — `title` = `신규 예약`·`예약 변경`·`예약 취소` + ` · 지점명`, 또는 시스템 알림 분류(`이메일 반송`·`텔레그램 발송 실패`·`예약금 미결제`·`가입 승인 대기`), 비운영은 앞에 `[DEV]`/`[LOCAL]`. `body` = 항목 요약(여러 건이면 ` 외 N건`). `url` = `/reservations/<id>`(예약 없으면 `/`). `count` = 헤더 배지 합계(시스템 알림 수 + 안 읽은 예약 알림 최대 20) — 앱 아이콘 배지 숫자.
+  - `TTL` 24시간, `urgency: high`. 푸시 서비스가 `404`·`410` 이면 그 구독을 지우고, 그 밖의 실패는 경고 로그만 남긴다. 발송 실패는 알림·예약 처리에 영향을 주지 않는다.
+  - 한계: 배지 숫자는 푸시가 올 때와 앱을 열어 둔 동안만 바뀐다(iOS 는 보이지 않는 푸시를 허용하지 않아, 다른 기기에서 읽어 줄어든 숫자는 다음 푸시나 앱을 열 때 맞춰짐). 이벤트 버스가 프로세스 안에 있어 API 가 여러 인스턴스면 그 인스턴스의 이벤트만 본다(SSE 와 같음).
 
 ---
 

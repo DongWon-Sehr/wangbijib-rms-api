@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.67
-**최근작성일:** 2026.12.18 16:30:42
+**버전:** Draft 0.68
+**최근작성일:** 2026.12.19 12:19:49
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -41,6 +41,7 @@ erDiagram
     admin_users ||--o{ user_branch_permissions : "접근 지점"
     admin_users ||--o{ reservation_reads : "예약 열람 기록"
     admin_users ||--o{ notification_dismissals : "헤더 알림 숨김"
+    admin_sessions ||--o{ push_subscriptions : "웹 푸시 기기"
     admin_users ||--o{ user_oauth_accounts : "Google·Kakao 연동"
     admin_users ||--o{ admin_sessions : "HttpOnly 세션"
     admin_users |o--o{ telegram_channels : "본사 채널 ID 수정자"
@@ -342,6 +343,20 @@ erDiagram
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | 수정 시각 |
 
 `reservation_payments.provider` 는 `paypal` \| `stripe` \| `legacy_squarespace`, `webhook_events.provider` 는 `paypal` \| `stripe` \| `brevo` 값을 가진다(api 1.4.0 부터 둘 다 DB `CHECK`, 아래 `CHECK` 목록 참고). Stripe 결제 행은 `order_id` 와 `authorization_id` 에 같은 PaymentIntent ID(`pi_…`), `capture_id` 에 charge ID(`ch_…`), `refund_id` 에 refund ID(`re_…`)를 넣는다.
+
+#### `push_subscriptions` — 콘솔 기기 웹 푸시 구독 (api 1.5.0, 마이그레이션 `0033_push_subscriptions`)
+
+| 컬럼명 | 타입 | 제약 / 기본값 | 설명 |
+|---|---|---|---|
+| `endpoint` | `TEXT` | `PRIMARY KEY` | 브라우저 푸시 서비스 주소(기기·브라우저마다 하나) |
+| `session_id` | `UUID` | `NOT NULL FK -> admin_sessions(id) ON DELETE CASCADE` | 저장한 로그인 세션 — 세션이 취소·만료되면(로그아웃 포함) 보내지 않고, 세션 행이 지워지면 함께 지워진다 |
+| `p256dh` | `TEXT` | `NOT NULL` | 기기 공개키(푸시 내용 암호화용) |
+| `auth` | `TEXT` | `NOT NULL` | 기기 인증 비밀값 |
+| `notified_until` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 이 기기로 이미 보낸 가장 새 알림 시각 — 이보다 새 알림만 푸시 |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 처음 저장 시각 |
+
+- **인덱스:** `idx_push_subscriptions_session (session_id)` — 세션 삭제 시 CASCADE 용.
+- **규칙:** 같은 기기를 다시 저장하면(새 로그인, 다른 관리자) 그 세션으로 옮긴다. 푸시 서비스가 `404`·`410` 을 주면 행을 지운다 ([reservation-api.md](../api/reservation-api.md) 6.14절).
 
 ### 3.3 메일 템플릿
 
