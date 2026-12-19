@@ -61,6 +61,10 @@ const envSchema = z.object({
   TELEGRAM_BOT_TOKEN: optional,
   TELEGRAM_CHAT_ID_TEST: optional,
   DATA_GO_KR_SERVICE_KEY: optional,
+  // Web Push to the console home-screen app (npx web-push generate-vapid-keys). All three or push stays off.
+  VAPID_PUBLIC_KEY: optional,
+  VAPID_PRIVATE_KEY: optional,
+  VAPID_SUBJECT: optional,
 
   // QA/E2E only: enables POST /api/v1/admin/auth/dev-login. Rejected unless APP_ENV=local.
   DEV_LOGIN_ENABLED: bool,

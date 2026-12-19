@@ -113,17 +113,7 @@ export async function loadAdminPrincipalBySessionToken(
       .from(userOauthAccounts)
       .where(eq(userOauthAccounts.userId, row.userId))
       .orderBy(asc(userOauthAccounts.provider)),
-    row.role === 'ADMIN'
-      ? db
-          .select({ id: branches.id })
-          .from(branches)
-          .orderBy(asc(branches.displayOrder), asc(branches.slug))
-          .then((list) => list.map((b) => b.id))
-      : db
-          .select({ branchId: userBranchPermissions.branchId })
-          .from(userBranchPermissions)
-          .where(eq(userBranchPermissions.userId, row.userId))
-          .then((list) => list.map((b) => b.branchId)),
+    loadBranchIds(db, row.userId, row.role),
   ]);
 
   const providers = Array.from(new Set(oauthRows.map((o) => o.provider)));
@@ -139,6 +129,21 @@ export async function loadAdminPrincipalBySessionToken(
     providers,
     branchIds,
   };
+}
+
+// ADMIN sees every branch; others only the branches granted to them.
+export function loadBranchIds(db: Db, userId: string, role: AdminRole): Promise<string[]> {
+  return role === 'ADMIN'
+    ? db
+        .select({ id: branches.id })
+        .from(branches)
+        .orderBy(asc(branches.displayOrder), asc(branches.slug))
+        .then((list) => list.map((b) => b.id))
+    : db
+        .select({ branchId: userBranchPermissions.branchId })
+        .from(userBranchPermissions)
+        .where(eq(userBranchPermissions.userId, userId))
+        .then((list) => list.map((b) => b.branchId));
 }
 
 // SSE streams re-check their session: revoked/expired session or non-APPROVED account → close.

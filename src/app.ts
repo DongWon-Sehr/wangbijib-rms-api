@@ -291,6 +291,9 @@ export async function buildApp(deps: AppDeps) {
     ...(env.EMAIL_WEBHOOK_SECRET ? { emailWebhookSecret: env.EMAIL_WEBHOOK_SECRET } : {}),
     appEnv: env.APP_ENV,
     ...(notificationConfig ? { runtimeConfig: notificationConfig } : {}),
+    ...(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT
+      ? { push: { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT } }
+      : {}),
   });
   await app.register(paymentRoutes, {
     ...(deps.db ? { db: deps.db } : {}),

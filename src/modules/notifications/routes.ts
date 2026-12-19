@@ -7,6 +7,9 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { DomainError, UnauthorizedError } from '../../infra/http/errors.js';
 import { authenticateAdminRequest } from '../auth/guard.js';
 import { isAdminSessionActive } from '../auth/session.js';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { adminSessions, pushSubscriptions } from '../../infra/db/schema/index.js';
+import { isPushEndpoint, startPushNotifier, type PushConfig } from './push.js';
 import type { NotificationRuntimeConfig } from './service.js';
 import {
   correctEmailAndResend,
@@ -28,6 +31,7 @@ export interface NotificationRoutesOptions {
   emailWebhookSecret?: string;
   appEnv?: 'local' | 'dev' | 'prod';
   runtimeConfig?: NotificationRuntimeConfig;
+  push?: PushConfig;
 }
 
 const uuidSchema = z.uuid();
@@ -296,6 +300,74 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
     (id) => `activity:${id}`,
   );
   clearRoute('/api/v1/admin/notifications/activity/clear', 'Clear the reservation activity feed for the current admin', 'activity');
+
+  // 6.12 Web Push (console home-screen app). Off without VAPID keys: publicKey null, saving a subscription 503.
+  if (opts.db && opts.push) {
+    const stop = startPushNotifier(opts.db, opts.clock, opts.eventBus, opts.push, app.log, opts.appEnv ?? 'local');
+    app.addHook('onClose', async () => stop());
+  }
+  app.get(
+    '/api/v1/admin/push/config',
+    {
+      schema: {
+        tags: ['Admin Notifications'],
+        summary: 'Web Push VAPID public key (null when push is not configured)',
+        response: { 200: z.object({ data: z.object({ publicKey: z.string().nullable() }) }) },
+      },
+    },
+    async (req) => {
+      await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      return { data: { publicKey: opts.push?.publicKey ?? null } };
+    },
+  );
+  const endpointSchema = z.url().max(1000).refine(isPushEndpoint, 'Not a browser push service endpoint.');
+  app.put(
+    '/api/v1/admin/push/subscription',
+    {
+      schema: {
+        tags: ['Admin Notifications'],
+        summary: 'Save this device push subscription for the current session (re-saved after every login)',
+        body: z.object({
+          endpoint: endpointSchema,
+          keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
+        }),
+        response: { 204: z.null() },
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      if (!opts.push) throw new DomainError(503, 'PUSH_DISABLED', 'Web Push is not configured on this server.');
+      const { endpoint, keys } = req.body;
+      // A device saved again (new login, or another admin on it) moves to this session; past alerts do not push.
+      await opts.db!
+        .insert(pushSubscriptions)
+        .values({ endpoint, sessionId: principal.sessionId, p256dh: keys.p256dh, auth: keys.auth })
+        .onConflictDoUpdate({
+          target: pushSubscriptions.endpoint,
+          set: { sessionId: principal.sessionId, p256dh: keys.p256dh, auth: keys.auth, notifiedUntil: sql`now()` },
+        });
+      return reply.status(204).send(null);
+    },
+  );
+  app.delete(
+    '/api/v1/admin/push/subscription',
+    {
+      schema: {
+        tags: ['Admin Notifications'],
+        summary: 'Remove this device push subscription (own sessions only)',
+        body: z.object({ endpoint: z.string().max(1000) }),
+        response: { 204: z.null() },
+      },
+    },
+    async (req, reply) => {
+      const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+      const mySessions = opts.db!.select({ id: adminSessions.id }).from(adminSessions).where(eq(adminSessions.userId, principal.id));
+      await opts.db!
+        .delete(pushSubscriptions)
+        .where(and(eq(pushSubscriptions.endpoint, req.body.endpoint), inArray(pushSubscriptions.sessionId, mySessions)));
+      return reply.status(204).send(null);
+    },
+  );
 
   // 6.11 POST /api/v1/admin/reservations/:id/email/correct-and-resend
   app.post(
