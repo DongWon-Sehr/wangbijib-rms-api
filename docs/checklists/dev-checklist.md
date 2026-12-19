@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.124
-**최근작성일:** 2026.12.19 14:10:23
+**버전:** Draft 0.125
+**최근작성일:** 2026.12.19 14:18:52
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -20,7 +20,7 @@
 
 다른 세션·에이전트가 이어서 작업할 때 이 절부터 읽는다. 저장소 규칙은 각 레포 `AGENTS.md`(문서 버전·작성일, 볼드 띄어쓰기, `gh` 계정, `.env` 수정 금지)를 따른다.
 
-- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신은 api 1.6.1 · console 1.6.2 · booking 1.0.4(2026.12.19 웹 푸시 수정·홈 화면 앱 새 빌드 반영 릴리스; 정식 1.0.0 릴리스 2026.12.17). 공식 오픈 2026.12.16(Squarespace 헤더·모바일 메뉴 → `booking.`) — 공식 오픈 기준으로 실제 예약 유입. Stripe(두 번째 예약금 결제사)는 2026.12.14 운영에서 켰고 현재 운영 결제사는 Stripe(PayPal 꺼 둠, 운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). 2026.12.15 운영 반영된 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · 0.9.1(#129, 마이그레이션 `0019`) · 0.9.2(#130) · 0.9.3 · console 0.10.0(#85) · 0.11.0(#87) · booking 문서 #83 · 0.6.3(#85) · api 0.10.1(#137, 마이그레이션 `0021`·`0022`) · api 0.11.0(#139, 릴리스 #140) · console 0.12.0 · console 0.13.0 · booking 0.8.0(버전별 내용은 [CHANGELOG.md](../CHANGELOG.md)). 1~5단계 api 코드는 남은 일 없음 — 마지막 항목인 4절 취소 메일 예약금 안내 시점 변경(2026.12.08 결정)은 2026.12.15 구현(v0.9.1, 마이그레이션 `0019_cancel_mail_reason`), 운영 반영 2026.12.15. 화면 쪽 남은 일은 console 해외 카드 통계 직접 구현(보류)뿐이다(booking Squarespace 전환은 2026.12.16·12.17 완료). 그 밖에는 사용자 작업(백업 복구 검증, BIMI 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환 마무리(Google 비즈니스 프로필 링크, Elfsight 해지 — 홈페이지 본문 예약 버튼은 2026.12.17 `booking.` 으로 교체 완료)이다. 레거시 CSV 이관(4,224건)·PayPal Sandbox 잔여 확인(종료)·Stripe 잔여 확인은 끝났다.
+- **진행 단계:** 3개 레포 모두 `dev`·`main`(운영) 배포 완료 — 첫 운영 릴리스 2026.12.07(api #76 · booking #37 · console #48), 운영 최신은 api 1.6.2 · console 1.6.2 · booking 1.0.4(2026.12.19 웹 푸시 수정·홈 화면 앱 새 빌드·푸시 글 텔레그램 형식 반영 릴리스; 정식 1.0.0 릴리스 2026.12.17). 공식 오픈 2026.12.16(Squarespace 헤더·모바일 메뉴 → `booking.`) — 공식 오픈 기준으로 실제 예약 유입. Stripe(두 번째 예약금 결제사)는 2026.12.14 운영에서 켰고 현재 운영 결제사는 Stripe(PayPal 꺼 둠, 운영 실카드 확인 범위는 5절 "Stripe 실제 연동 검증"). 2026.12.15 운영 반영된 변경: api 0.9.0(#127, 마스킹 카드·정산 끝난 저장 카드 삭제, 마이그레이션 `0018`) · 0.9.1(#129, 마이그레이션 `0019`) · 0.9.2(#130) · 0.9.3 · console 0.10.0(#85) · 0.11.0(#87) · booking 문서 #83 · 0.6.3(#85) · api 0.10.1(#137, 마이그레이션 `0021`·`0022`) · api 0.11.0(#139, 릴리스 #140) · console 0.12.0 · console 0.13.0 · booking 0.8.0(버전별 내용은 [CHANGELOG.md](../CHANGELOG.md)). 1~5단계 api 코드는 남은 일 없음 — 마지막 항목인 4절 취소 메일 예약금 안내 시점 변경(2026.12.08 결정)은 2026.12.15 구현(v0.9.1, 마이그레이션 `0019_cancel_mail_reason`), 운영 반영 2026.12.15. 화면 쪽 남은 일은 console 해외 카드 통계 직접 구현(보류)뿐이다(booking Squarespace 전환은 2026.12.16·12.17 완료). 그 밖에는 사용자 작업(백업 복구 검증, BIMI 등 — [project-progress.md](project-progress.md) "5. 사용자 남은 작업")과 6단계 전환 마무리(Google 비즈니스 프로필 링크, Elfsight 해지 — 홈페이지 본문 예약 버튼은 2026.12.17 `booking.` 으로 교체 완료)이다. 레거시 CSV 이관(4,224건)·PayPal Sandbox 잔여 확인(종료)·Stripe 잔여 확인은 끝났다.
 - **dev 서버:** `https://dev-api.wangbijib-restaurant.com` 운영 중(`/health` 200·1.0.0, 마이그레이션은 배포 때마다 적용 — 저장소·dev·운영 모두 `0000`~`0028`(`0026_reservation_promo_text` 는 v0.23.0, `0027_branches_max_advance_days_30`·`0028_booking_policy` 는 v0.26.0, 운영 반영 2026.12.17)). Brevo 바운스 웹훅 및 PayPal Sandbox 웹훅(`EMAIL_WEBHOOK_SECRET`, `PAYPAL_WEBHOOK_ID`, `EMAIL_DRY_RUN=false`) 설정·테스트 결제 검증 완료(`NO_SHIPPING` 적용). Sandbox 실카드(PayPal 생성 테스트 카드)로 가승인과 콘솔 50% 부분 승인(`WBJ-ETNSQ4`)을 확인했고, `webhook_events`에 `PAYMENT.AUTHORIZATION.CREATED`·`PAYMENT.CAPTURE.COMPLETED` 수신을 확인했다(남은 Sandbox 확인이던 콘솔 [해제] Void·수동 환불은 운영이 Stripe 라 종료, 2026.12.17). 고객 직접 작업·PayPal 흐름의 메일·텔레그램 발송은 정상 동작 확인. 비운영 메일은 `EMAIL_DRY_RUN`만 검사하며, 텔레그램은 레거시 알림톡 양식 + 전화번호 마스킹 + `[DEV]` 접두어로 발송(로컬 실행 API 는 `[LOCAL]`).
 - **프론트 dev 현황:**
   - `booking`: `https://dev-booking.wangbijib-restaurant.com` 운영 중 (`VITE_PAYPAL_CLIENT_ID` Sandbox 반영, 9인+ 5단계 예약금 스텝바 추가).
