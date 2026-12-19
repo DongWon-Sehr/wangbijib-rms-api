@@ -9,7 +9,7 @@ import { authenticateAdminRequest } from '../auth/guard.js';
 import { isAdminSessionActive } from '../auth/session.js';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { adminSessions, pushSubscriptions } from '../../infra/db/schema/index.js';
-import { isPushEndpoint, startPushNotifier, type PushConfig } from './push.js';
+import { isPushEndpoint, startPushNotifier, vapidKeysMatch, type PushConfig } from './push.js';
 import type { NotificationRuntimeConfig } from './service.js';
 import {
   correctEmailAndResend,
@@ -302,8 +302,11 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
   clearRoute('/api/v1/admin/notifications/activity/clear', 'Clear the reservation activity feed for the current admin', 'activity');
 
   // 6.12 Web Push (console home-screen app). Off without VAPID keys: publicKey null, saving a subscription 503.
-  if (opts.db && opts.push) {
-    const stop = startPushNotifier(opts.db, opts.clock, opts.eventBus, opts.push, app.log, opts.appEnv ?? 'local');
+  // Keys that are not one pair stay off (every send would be 403) and say so at startup.
+  const push = opts.push && vapidKeysMatch(opts.push) ? opts.push : undefined;
+  if (opts.push && !push) app.log.error('VAPID_PUBLIC_KEY is not the pair of VAPID_PRIVATE_KEY: web push is off. Generate a new pair.');
+  if (opts.db && push) {
+    const stop = startPushNotifier(opts.db, opts.clock, opts.eventBus, push, app.log, opts.appEnv ?? 'local');
     app.addHook('onClose', async () => stop());
   }
   app.get(
@@ -317,7 +320,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
     },
     async (req) => {
       await authenticateAdminRequest(req, authCfg(), 'VIEWER');
-      return { data: { publicKey: opts.push?.publicKey ?? null } };
+      return { data: { publicKey: push?.publicKey ?? null } };
     },
   );
   const endpointSchema = z.url().max(1000).refine(isPushEndpoint, 'Not a browser push service endpoint.');
@@ -336,7 +339,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<NotificationRoutesOptions
     },
     async (req, reply) => {
       const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
-      if (!opts.push) throw new DomainError(503, 'PUSH_DISABLED', 'Web Push is not configured on this server.');
+      if (!push) throw new DomainError(503, 'PUSH_DISABLED', 'Web Push is not configured on this server.');
       const { endpoint, keys } = req.body;
       // A device saved again (new login, or another admin on it) moves to this session; past alerts do not push.
       await opts.db!

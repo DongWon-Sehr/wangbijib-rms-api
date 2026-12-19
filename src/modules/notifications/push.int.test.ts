@@ -1,4 +1,5 @@
 // Web Push to the console home-screen app (reservation-api.md 6.12): subscriptions, the send pass, cleanup, off without keys.
+import { createECDH } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import webpush from 'web-push';
@@ -10,7 +11,13 @@ vi.mock('web-push', () => ({ default: { sendNotification: vi.fn() } }));
 const send = vi.mocked(webpush.sendNotification);
 
 const BRANCH = 'f70acea1-b633-485e-9c88-182686743861';
-const VAPID = { VAPID_PUBLIC_KEY: 'test-public-key', VAPID_PRIVATE_KEY: 'test-private-key', VAPID_SUBJECT: 'mailto:ops@wangbijib.test' };
+const ecdh = createECDH('prime256v1');
+ecdh.generateKeys();
+const VAPID = {
+  VAPID_PUBLIC_KEY: ecdh.getPublicKey('base64url'),
+  VAPID_PRIVATE_KEY: ecdh.getPrivateKey('base64url'),
+  VAPID_SUBJECT: 'mailto:ops@wangbijib.test',
+};
 const PUSH = { publicKey: VAPID.VAPID_PUBLIC_KEY, privateKey: VAPID.VAPID_PRIVATE_KEY, subject: VAPID.VAPID_SUBJECT };
 const logger = { warn: vi.fn() } as never;
 const endpoint = (n: string) => `https://fcm.googleapis.com/fcm/send/${n}`;
@@ -71,7 +78,7 @@ describe('web push on', () => {
   });
 
   it('serves the public key and saves, moves and deletes subscriptions (push services only, own only)', async () => {
-    expect((await req(me, 'GET', '/push/config')).json().data).toEqual({ publicKey: 'test-public-key' });
+    expect((await req(me, 'GET', '/push/config')).json().data).toEqual({ publicKey: VAPID.VAPID_PUBLIC_KEY });
     expect((await req(me, 'PUT', '/push/subscription', { endpoint: 'https://evil.example.com/x', keys })).statusCode).toBe(400);
     expect((await req(me, 'PUT', '/push/subscription', { endpoint: 'http://fcm.googleapis.com/x', keys })).statusCode).toBe(400);
 
@@ -126,10 +133,15 @@ describe('web push on', () => {
     await req(other, 'PUT', '/push/subscription', { endpoint: endpoint('flaky'), keys });
     await guestChange();
     send.mockImplementation(async (s) => {
-      throw Object.assign(new Error('push failed'), { statusCode: s.endpoint.endsWith('gone') ? 410 : 500 });
+      throw Object.assign(new Error('push failed'), { statusCode: s.endpoint.endsWith('gone') ? 410 : 403, body: 'BadJwtToken' });
     });
     await expect(runPushCycle(h.db, h.clock, PUSH, logger, 'prod')).resolves.toBeUndefined();
     expect(send).toHaveBeenCalledTimes(2);
+    // The push service's reason is logged with the host, for the 403 a wrong key gets.
+    expect(vi.mocked((logger as { warn: () => void }).warn)).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 403, host: 'fcm.googleapis.com', body: 'BadJwtToken' }),
+      'web push send failed',
+    );
     expect((await subs()).map((s) => s.endpoint)).toEqual([endpoint('flaky')]);
   });
 
@@ -143,9 +155,13 @@ describe('web push on', () => {
   });
 });
 
-describe('web push off without VAPID keys', () => {
+describe.each([
+  ['without VAPID keys', {}],
+  // Keys of two different pairs: every push service would answer 403.
+  ['when the VAPID keys are not one pair', { ...VAPID, VAPID_PUBLIC_KEY: createECDH('prime256v1').generateKeys('base64url') }],
+])('web push off %s', (_, env) => {
   beforeAll(async () => {
-    h = await startHarness();
+    h = await startHarness({ env });
     me = await sessionCookie(h, await createAdmin(h, 'ADMIN', [BRANCH]));
   }, 120_000);
   afterAll(async () => {
