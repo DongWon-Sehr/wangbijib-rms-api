@@ -4,10 +4,11 @@ import type { FastifyBaseLogger } from 'fastify';
 import webpush from 'web-push';
 import type { Db } from '../../infra/db/client.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
-import { adminSessions, adminUsers, pushSubscriptions } from '../../infra/db/schema/index.js';
+import { activityLogs, adminSessions, adminUsers, branches, pushSubscriptions, reservations } from '../../infra/db/schema/index.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { loadBranchIds, type AdminPrincipal } from '../auth/session.js';
 import { getNotificationCounts, listActivityFeed, listNotificationItems } from './service.js';
+import { formatKoVisitDateTime, shortBranchName, telegramTitleEmoji, type TelegramTitle } from './templates.js';
 
 export interface PushConfig {
   publicKey: string;
@@ -26,7 +27,17 @@ const BELL_TITLES = {
   unpaidDeposits: '예약금 미결제',
   pendingApprovalUsers: '가입 승인 대기',
 } as const;
-const ACTIVITY_TITLES = { CREATED: '신규 예약', UPDATED: '예약 변경', CANCELLED: '예약 취소' } as const;
+
+// The Telegram title of the same event (command-service notifyReservation), from the feed log.
+function activityTitle(action: string, changes: Record<string, unknown>): TelegramTitle {
+  if (action === 'RESERVATION_CREATE') return '신규 예약';
+  if (action === 'RESERVATION_CANCEL') return '예약 취소';
+  if (action === 'RESERVATION_TRANSFER') return '지점 이동';
+  const status = changes.status as { before?: string; after?: string } | undefined;
+  if (action === 'RESERVATION_STATUS_CHANGE' && status?.after === 'NO_SHOW') return '노쇼';
+  if (action === 'RESERVATION_STATUS_CHANGE' && status?.before === 'CANCELLED') return '취소 복구';
+  return '예약 변경';
+}
 
 // Push endpoints are browser push services only: the API POSTs to the stored URL, so nothing else is accepted.
 const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /\.push\.apple\.com$/, /\.push\.services\.mozilla\.com$/, /\.notify\.windows\.com$/];
@@ -53,7 +64,10 @@ export function vapidKeysMatch(cfg: PushConfig): boolean {
 interface Alert {
   title: string;
   body: string;
-  url: string;
+  reservationId: string | null;
+  /** Feed alerts: the activity log, whose action (and status change) names the event like Telegram does. */
+  logId?: string;
+  action?: string;
   occurredAt: string;
 }
 
@@ -68,20 +82,52 @@ async function loadAlerts(db: Db, clock: ClockPort, principal: AdminPrincipal) {
     ...bell.map((i) => ({
       title: BELL_TITLES[i.category],
       body: i.summary,
-      url: i.reservationId ? `/reservations/${i.reservationId}` : '/',
+      reservationId: i.reservationId,
       occurredAt: i.occurredAt,
     })),
     // Own actions and already opened reservations are read: they never push.
     ...activity.items
       .filter((i) => !i.isRead)
       .map((i) => ({
-        title: i.branchNameKo ? `${ACTIVITY_TITLES[i.changeType]} · ${i.branchNameKo}` : ACTIVITY_TITLES[i.changeType],
+        title: '예약 변경',
         body: i.summary,
-        url: i.reservationId ? `/reservations/${i.reservationId}` : '/',
+        reservationId: i.reservationId,
+        logId: i.id,
+        action: i.action,
         occurredAt: i.occurredAt,
       })),
   ].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   return { alerts, count: counts.totalBadgeCount + Math.min(activity.unreadCount, ACTIVITY_SHOWN) };
+}
+
+// Same text as the Telegram message (templates.ts formatReservationTelegramText): title "🟢 [중앙점] 신규 예약",
+// body its first dash lines. Alerts without a reservation (가입 승인 대기) keep their own title and summary.
+async function alertText(db: Db, a: Alert): Promise<{ title: string; body: string }> {
+  if (!a.reservationId) return { title: a.title, body: a.body };
+  const [row] = await db
+    .select({ r: reservations, branchNameI18n: branches.nameI18n })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, a.reservationId))
+    .limit(1);
+  if (!row) return { title: a.title, body: a.body };
+  let title = a.title;
+  if (a.logId) {
+    const [log] = await db.select({ changes: activityLogs.changesJson }).from(activityLogs).where(eq(activityLogs.id, a.logId)).limit(1);
+    title = activityTitle(a.action ?? '', log?.changes ?? {});
+  }
+  // Bell alerts (반송, 발송 실패, 미결제) are all warnings, like Telegram's ⚠️ 예약금 미결제.
+  const emoji = a.logId ? telegramTitleEmoji(title) : '⚠️';
+  const { r } = row;
+  return {
+    title: `${emoji} [${shortBranchName(row.branchNameI18n.ko ?? row.branchNameI18n.en)}] ${title}`,
+    body: [
+      `- 예약번호: ${r.reservationCode}`,
+      `- 방문일: ${formatKoVisitDateTime(r.reservedDate, r.slotTime)}`,
+      `- 이름: ${r.guestName}`,
+      `- 인원: ${r.pax}명`,
+    ].join('\n'),
+  };
 }
 
 // One pass: every device on an active session whose admin has a header alert newer than the last one pushed to it.
@@ -124,10 +170,11 @@ export async function runPushCycle(
       const fresh = alerts.filter((a) => new Date(a.occurredAt) > sub.notifiedUntil);
       if (!fresh.length) continue;
       const top = fresh[0]!;
+      const text = await alertText(db, top);
       const payload = JSON.stringify({
-        title: envTag + top.title,
-        body: fresh.length > 1 ? `${top.body} 외 ${fresh.length - 1}건` : top.body,
-        url: top.url,
+        title: envTag + text.title,
+        body: fresh.length > 1 ? `${text.body}\n외 ${fresh.length - 1}건` : text.body,
+        url: top.reservationId ? `/reservations/${top.reservationId}` : '/',
         count,
       });
       try {
