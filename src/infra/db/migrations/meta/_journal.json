@@ -239,6 +239,13 @@
       "when": 1797650202436,
       "tag": "0033_push_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797651779054,
+      "tag": "0034_test_mode",
+      "breakpoints": true
     }
   ]
 }
