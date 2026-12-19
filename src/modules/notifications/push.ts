@@ -1,3 +1,4 @@
+import { createECDH } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import webpush from 'web-push';
@@ -33,6 +34,17 @@ export function isPushEndpoint(endpoint: string): boolean {
   try {
     const u = new URL(endpoint);
     return u.protocol === 'https:' && PUSH_HOSTS.some((h) => h.test(u.hostname));
+  } catch {
+    return false;
+  }
+}
+
+// A public key that is not the private key's pair makes every push service answer 403 (FCM and Apple alike).
+export function vapidKeysMatch(cfg: PushConfig): boolean {
+  try {
+    const ecdh = createECDH('prime256v1');
+    ecdh.setPrivateKey(Buffer.from(cfg.privateKey, 'base64url'));
+    return ecdh.getPublicKey().toString('base64url') === cfg.publicKey;
   } catch {
     return false;
   }
@@ -133,7 +145,9 @@ export async function runPushCycle(
         if (status === 404 || status === 410) {
           await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sub.endpoint));
         } else {
-          logger.warn({ status, err: (err as Error).message }, 'web push send failed');
+          // The push service's body says why (e.g. Apple `BadJwtToken`, FCM key mismatch); no secrets in it.
+          const body = String((err as { body?: unknown }).body ?? '').slice(0, 300);
+          logger.warn({ status, host: new URL(sub.endpoint).hostname, body, err: (err as Error).message }, 'web push send failed');
         }
       }
     }
