@@ -33,7 +33,7 @@ const req = (cookie: string, method: 'GET' | 'PUT' | 'DELETE', url: string, payl
   h.app.inject({ method, url: `/api/v1/admin${url}`, headers: { cookie, origin: CONSOLE_ORIGIN }, ...(payload ? { payload } : {}) });
 const subs = () => h.db.select().from(pushSubscriptions);
 // A guest change on a reservation in my branch: one unread 예약 알림 for me.
-const guestChange = async () => {
+const guestChange = async (action = 'RESERVATION_CREATE', changes: Record<string, unknown> = {}) => {
   const [r] = await h.db
     .insert(reservations)
     .values({
@@ -54,7 +54,8 @@ const guestChange = async () => {
     .returning();
   await h.db.insert(activityLogs).values({
     actorType: 'GUEST',
-    action: 'RESERVATION_CREATE',
+    action,
+    changesJson: changes,
     targetType: 'RESERVATION',
     targetId: r!.id,
     targetSummary: `${r!.reservationCode} Guest 2명`,
@@ -109,8 +110,9 @@ describe('web push on', () => {
     const [target, payload, options] = send.mock.calls[0]!;
     expect(target).toEqual({ endpoint: endpoint('c'), keys });
     const p = JSON.parse(payload as string);
-    expect(p.title).toMatch(/^\[DEV\] 신규 예약/);
-    expect(p.body).toBe(`${r.reservationCode} Guest 2명`);
+    // Same text as the Telegram message: "{emoji} [{지점}] {title}", then its dash lines.
+    expect(p.title).toBe('[DEV] 🟢 [중앙점] 신규 예약');
+    expect(p.body).toBe(`- 예약번호: ${r.reservationCode}\n- 방문일: 2099-02-10 (화) 6:00 PM\n- 이름: Guest\n- 인원: 2명`);
     expect(p.url).toBe(`/reservations/${r.id}`);
     expect(p.count).toBeGreaterThanOrEqual(1);
     expect(options).toMatchObject({ vapidDetails: PUSH });
@@ -126,6 +128,22 @@ describe('web push on', () => {
     await runPushCycle(h.db, h.clock, PUSH, logger, 'dev');
     expect(send).toHaveBeenCalledTimes(1);
     me = await sessionCookie(h, meId);
+  });
+
+  it.each([
+    ['RESERVATION_UPDATE', {}, '🟡 [중앙점] 예약 변경'],
+    ['RESERVATION_CANCEL', {}, '🔴 [중앙점] 예약 취소'],
+    ['RESERVATION_TRANSFER', {}, '🔵 [중앙점] 지점 이동'],
+    ['RESERVATION_STATUS_CHANGE', { status: { before: 'CONFIRMED', after: 'NO_SHOW' } }, '⚫ [중앙점] 노쇼'],
+    ['RESERVATION_STATUS_CHANGE', { status: { before: 'CANCELLED', after: 'CONFIRMED' } }, '🟢 [중앙점] 취소 복구'],
+  ])('titles a %s push like its Telegram message (%j)', async (action, changes, title) => {
+    await req(me, 'PUT', '/push/subscription', { endpoint: endpoint('t'), keys });
+    const r = await guestChange(action, changes);
+    send.mockResolvedValue({ statusCode: 201, body: '', headers: {} });
+    await runPushCycle(h.db, h.clock, PUSH, logger, 'prod');
+    const p = JSON.parse(send.mock.calls[0]![1] as string);
+    expect(p.title).toBe(title);
+    expect(p.body).toMatch(new RegExp(`^- 예약번호: ${r.reservationCode}\n`));
   });
 
   it('deletes a gone subscription (410/404) and keeps it on other errors without throwing', async () => {

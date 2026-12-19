@@ -523,6 +523,8 @@ const TITLE_EMOJI: Record<string, string> = {
   '예약금 미결제': '⚠️',
   '예약금 매입 거절': '⚠️',
 };
+// Also the web push title (push.ts), so both staff channels lead with the same "{emoji} [{지점}] {title}".
+export const telegramTitleEmoji = (title: string): string => TITLE_EMOJI[title.split(' / ')[0]!] ?? '💳';
 
 // Title of the deposit-result message, from what the outbox did and the reservation's state.
 // Follows the status message (예약 취소 / 노쇼) once the provider call is done; the title says why.
@@ -606,7 +608,7 @@ export function shortBranchName(nameKo: string): string {
 // Never includes privateNotes or customer manageUrl (notification-and-template-policy.md 2).
 export function formatReservationTelegramText(input: TelegramReservationMessageInput): string {
   const shortBranch = shortBranchName(input.branchNameKo);
-  const emoji = TITLE_EMOJI[input.title.split(' / ')[0]!] ?? '💳';
+  const emoji = telegramTitleEmoji(input.title);
   const prev = input.previous;
   const changed: string[] = [];
   // Compares what the line shows (formatted, masked), so only visibly different values are marked.

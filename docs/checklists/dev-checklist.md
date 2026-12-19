@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.123
-**최근작성일:** 2026.12.19 14:02:58
+**버전:** Draft 0.124
+**최근작성일:** 2026.12.19 14:10:23
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -244,6 +244,7 @@
 - [x] 콘솔(console 1.2.0, console #150): `시스템 설정 → 서명 관리` 페이지(`GET`/`PUT /admin/mail-signature`, 저장은 `ADMIN`)와 템플릿 편집기의 `[[signature]]` 변수 칩 — console 레포
 - [x] 릴리스 2 — api 1.4.1 (api #189, dev·운영 반영 2026.12.18, 마이그레이션 `0032_provider_neutral_contract`, data-model.md 10절): 운영·dev `CHECK` 열별 값 집계(읽기 전용, 개인정보 없음) 확인 결과 목록 밖 값 없음 → `provider_fee` 재복사·`paypal_fee` DROP, `branches` 네 열·`CHECK`·`activity_feed_seen_at` DROP, 남은 `PAYPAL_*` 작업·옛 직원 요청 키·`LEGACY_DEPOSIT_PENDING`(메일 행·`email_logs`)·`PAYPAL_AUTH_EXPIRED` UPDATE, `chk_outbox_jobs_job_type` 를 `PAYMENT_*` 만으로 좁힘, `CHECK` 11개 `VALIDATE`(재실행 안전). 코드: `PAYMENT_*` 로 저장, 옛 이름 허용(`LEGACY_PAYMENT_JOB_TYPES`·`RENAMED_SYSTEM_CODES`)·deprecated 응답 필드(`paypalFeeUsd`·`jobType`)·옛 경로 `/paypal/…` 제거. 받아들인 위험: 릴리스 2 직후 롤백은 `chk_outbox_jobs_job_type` 수동 완화 필요(1.4.0 이 `PAYPAL_*` 로 씀). 콘솔·예약 사이트 `schema.d.ts` 는 다음 PR 의 api:check 에서 차이가 나므로 재생성(런타임 영향 없음). 테스트 `migrations.0032.int.test.ts`
 - [x] 콘솔 홈 화면 앱 웹 푸시 + 앱 아이콘 배지 (api 1.5.0, 오너 요청 2026.12.19, 마이그레이션 `0033_push_subscriptions`, reservation-api.md 6.14절): `push_subscriptions`(endpoint PK, 로그인 세션 FK CASCADE, `notified_until`), `GET /admin/push/config`·`PUT`/`DELETE /admin/push/subscription`(`VIEWER`, 푸시 서비스 호스트만 허용), SSE 이벤트 1.5초 모음 후 활성 세션 구독마다 헤더 알림 중 `notified_until` 이후 새 항목이면 `web-push` 발송(제목·요약·`/reservations/<id>`·배지 합계), `404`/`410` 구독 삭제, 실패는 경고 로그만. VAPID 키 3개 없으면 꺼짐. 테스트 `push.int.test.ts`(구독 저장·이동·본인만 삭제·호스트 제한, 발송 1회·로그아웃 후 없음, 410 삭제·500 유지, 이벤트 debounce, 키 없으면 꺼짐) — dev·운영 반영 2026.12.19
+- [x] 웹 푸시 글을 텔레그램 예약 알림과 같게 (api 1.6.2, 오너 요청 2026.12.19, reservation-api.md 6.14절): 제목 `{이모지} [{지점 짧은 이름}] {제목}`, 본문 예약번호·방문일·이름·인원 줄. 테스트 `push.int.test.ts`(신규·변경·취소·지점 이동·노쇼·취소 복구 제목, 본문 줄)
 - [ ] dev·prod 서버 `.env` VAPID 키 등록(사용자) 후 실기기(iPhone 홈 화면 앱·Android Chrome) 푸시·배지 확인
 - [x] 슈퍼 관리자 테스트 모드 (api 1.6.0, 오너 요청 2026.12.19 "슈퍼어드민인 경우에, 테스트모드 활성화하기 해서 자기 권한을 가짜로 뷰어/지점매니저/어드민/슈퍼어드민 지정해서 볼수있게 해줘", 마이그레이션 `0034_test_mode`, security-rbac-and-privacy-policy.md 1.3절, reservation-api.md 5절): `admin_sessions.test_role`·`test_branch_ids`, `PUT`/`DELETE /admin/auth/test-mode`(실제 슈퍼 관리자만, 어떤 테스트 역할에서도 끄기 가능), 세션 로더 한 곳에서 역할·슈퍼 관리자·지점 대체(계정이 슈퍼 관리자가 아니면 무시), `me` 에 `testRole`·`realRole`·`realIsSuperAdmin`, 감사 로그 실제 계정·`AUTH_TEST_MODE`. 테스트 `test-mode.int.test.ts`(비 슈퍼 관리자 거부, `VIEWER` 쓰기 403·해제 가능, `MANAGER` 지점 제한·감사 행위자, 세션 단위·로그아웃, 슈퍼 관리자 아니면 무시) + RBAC 매트릭스 — 운영 반영 2026.12.19
 
