@@ -232,6 +232,13 @@
       "when": 1797578739709,
       "tag": "0032_provider_neutral_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797650202436,
+      "tag": "0033_push_subscriptions",
+      "breakpoints": true
     }
   ]
 }
