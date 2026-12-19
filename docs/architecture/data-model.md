@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.68
-**최근작성일:** 2026.12.19 12:19:49
+**버전:** Draft 0.69
+**최근작성일:** 2026.12.19 12:47:53
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -436,6 +436,8 @@ erDiagram
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 세션 만료 시각 (슬라이딩 갱신 시 `LEAST(NOW() + 7 days, absolute_expires_at)`) |
 | `absolute_expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 세션 절대 만료 시각 (`created_at + 30 days`, 슬라이딩 연장 상한) |
 | `revoked_at` | `TIMESTAMPTZ` | `NULL` | 로그아웃·권한 회수 시 즉시 무효화 시각 |
+| `test_role` | `TEXT` | `NULL`, `CHECK (test_role IS NULL OR test_role IN ('VIEWER','MANAGER','ADMIN','SUPER_ADMIN'))` | 슈퍼 관리자 테스트 모드 역할(api 1.6.0, 마이그레이션 `0034_test_mode`). 값이 있고 계정이 실제 슈퍼 관리자일 때만 이 세션을 그 역할로 인가(`SUPER_ADMIN` = `ADMIN` + 슈퍼 관리자) |
+| `test_branch_ids` | `UUID[]` | `NULL` | 테스트 모드 `VIEWER`·`MANAGER` 의 할당 지점(FK 없음 — 저장 시 존재 확인, 지점 삭제 시 해당 ID 는 그냥 매칭되지 않음) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 
 #### `user_branch_permissions` — 관리자-지점 접근 권한
