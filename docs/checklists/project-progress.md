@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 통합 진행 현황 (3개 레포)  
-**버전:** Draft 0.94  
-**최근작성일:** 2026.12.19 14:18:52
+**버전:** Draft 0.95  
+**최근작성일:** 2026.12.19 14:21:52
 **상위 문서:** [README.md](../../README.md)
 
 > 세 레포(`wangbijib-rms-api` · `wangbijib-rms-booking` · `wangbijib-rms-console`)의 단계별 진행·배포 환경·외부 세팅을 한 장으로 본다. 세부 작업은 각 체크리스트에서 관리하고, 이 문서는 단계가 끝나거나 환경이 바뀔 때 함께 갱신한다.
@@ -201,7 +201,7 @@
 - [x] DNS `dev-admin.` CNAME 정리 및 Google·Kakao OAuth 실제 로그인 확인 — DNS 완료(`dev-admin.` → Pages CNAME, 응답 200, 2026.12.18 확인). OAuth: 사용자가 dev 콘솔에 OAuth 로 로그인해 변경사항을 계속 테스트해 옴(사용자 확인 2026.12.18)
 - [x] prod 서버 `<배포 경로>/.env`: `EMAIL_WEBHOOK_SECRET`(없으면 부팅 실패), `R2_*`, `BACKUP_AGE_PUBLIC_KEY` 등 → 첫 배포 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod` — prod 타이머 설치 완료(2026.12.07부터 매일 R2 업로드). dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`)
 - [ ] dev 실브라우저 확인: 콘솔 iOS Safari 모바일 팝업 — (탭 잔여 수 제거는 booking #31, 홀드 재사용은 api #65 통합 테스트로 확인. Sandbox 실결제는 운영 Stripe 로 종료)
-- [ ] (선택) 메일 발신자 프로필 사진: BIMI — SPF 추가·DMARC `p=quarantine; pct=100` 강화 완료(2026.12.18, Gmail `DMARC: PASS` 확인). 로고 `assets/public/brand/wangbijib-bimi.svg` 는 SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함), Gmail 유료 CMC/VMC 는 미룸. 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 v1.1.0 에 추가(dev 반영 전·운영 배포 전), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 남은 일: v1.1.0 dev·운영 배포 후 로고 주소 응답 확인 (setup-checklist)
+- [ ] (선택) 메일 발신자 프로필 사진: BIMI — SPF 추가·DMARC `p=quarantine; pct=100` 강화 완료(2026.12.18, Gmail `DMARC: PASS` 확인). 로고 `assets/public/brand/wangbijib-bimi.svg` 는 SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함), Gmail 유료 CMC/VMC 는 미룸. 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 api v1.1.0 에 추가 — dev·운영 반영 2026.12.18(릴리스 #179), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 2026.12.19 확인: DNS TXT 조회 값 일치, 운영·dev 로고 주소 `200 image/svg+xml`(운영 `max-age=86400`), 운영 응답 SVG 가 저장소 파일과 같음(SHA-1 일치). 남은 일: 받은편지함 로고 표시는 Gmail 유료 CMC/VMC 인증서가 있어야 해서 미룸(사용자 결정) (setup-checklist)
 - [x] Cloudflare Turnstile 위젯 허용 호스트 정리 — 운영·dev 는 사이트 키가 다른 별도 위젯(운영 `…GjEe1nw9mesB4zP`, dev `…GcJyYfZTgM86EI0`). 운영 위젯은 운영 호스트만(로컬 주소는 처음부터 없음), dev 위젯은 dev·로컬 호스트만(운영 호스트는 2026.12.17 제거)
 - [x] 레거시 `reservation` 시트 CSV를 콘솔 **마이그레이션** 메뉴(슈퍼 관리자)에서 업로드 → 미리보기 확인 → 적재 — 5회(2026.12.06~12.16, 재업로드 포함), 4,224건
 - [x] ~~한국어 고객 메일 문구 검토~~ — 종료: 메일 언어 개념 제거 결정(2026.12.06), 모든 메일은 영문 1벌·정의된 내용 그대로 발송
