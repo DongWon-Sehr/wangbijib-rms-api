@@ -558,6 +558,12 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
       .from(activityLogs)
       .where(eq(activityLogs.action, 'RESERVATION_TRANSFER'));
     expect(logs.length).toBe(2);
+    // 예약 알림 reads the transfer like the branch channels: 취소 on the old reservation, 신규 on the new one.
+    const feed = await app.inject({ method: 'GET', url: '/api/v1/admin/notifications/activity?limit=50', headers: { cookie: adminCookie } });
+    const types = Object.fromEntries(
+      feed.json().data.items.filter((i: { action: string }) => i.action === 'RESERVATION_TRANSFER').map((i: { reservationId: string; changeType: string }) => [i.reservationId, i.changeType]),
+    );
+    expect(types).toEqual({ [id]: 'CANCELLED', [moved.id]: 'CREATED' });
   });
   it('duplicate suspects: upcoming CONFIRMED only, ignores masked rows and empty phones; chip ignores the date range', async () => {
     // The list query uses wall-clock "today" (KST), so dates are relative to it.
