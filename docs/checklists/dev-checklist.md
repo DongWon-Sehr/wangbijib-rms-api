@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.116
-**최근작성일:** 2026.12.18 17:15:33
+**버전:** Draft 0.117
+**최근작성일:** 2026.12.19 12:19:49
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -243,6 +243,8 @@
 - [x] 공용 메일 서명 + `[[signature]]` (api 1.4.0, 릴리스 1, api #186, dev·운영 반영 2026.12.18, 마이그레이션 `0031_mail_signature`, 오너 요청 2026.12.18): `mail_signature` 1행, `GET /admin/mail-signature`(`VIEWER`)·`PUT`(`ADMIN`, `sanitizeTemplateHtml`, 감사 로그 `MAIL_SIGNATURE_UPDATE`), `signatureFor` 가 자동 메일 로드(`loadSystemTemplate`)·수동 발송·미리보기에서 서명 HTML 을 `[[signature]]` 값으로 그대로 넣음(v1.4.2(api #192, dev·운영 반영 2026.12.18) 부터 서명 안 변수·`data-if` 처리 안 함, api 자산 상대 `src` → `API_BASE_URL` 절대 주소), 자동 메일 `variables[]` 에 `signature`. 서명 로고 Gmail `mail-sig` → `assets/public/brand/wangbijib-signature-logo.jpg`. 마이그레이션: 저장된 템플릿의 서명 표만 `[[signature]]` 로(본문 유지·재실행 안전·중첩/경계 불명은 건너뜀+`NOTICE`), 서명 초기값은 서명을 고친 템플릿 1개면 그 서명 아니면 시드. 시드 JSON 의 `지점 변경 문의` 도 `[[signature]]` (`mail-signature.int.test.ts`)
 - [x] 콘솔(console 1.2.0, console #150): `시스템 설정 → 서명 관리` 페이지(`GET`/`PUT /admin/mail-signature`, 저장은 `ADMIN`)와 템플릿 편집기의 `[[signature]]` 변수 칩 — console 레포
 - [x] 릴리스 2 — api 1.4.1 (api #189, dev·운영 반영 2026.12.18, 마이그레이션 `0032_provider_neutral_contract`, data-model.md 10절): 운영·dev `CHECK` 열별 값 집계(읽기 전용, 개인정보 없음) 확인 결과 목록 밖 값 없음 → `provider_fee` 재복사·`paypal_fee` DROP, `branches` 네 열·`CHECK`·`activity_feed_seen_at` DROP, 남은 `PAYPAL_*` 작업·옛 직원 요청 키·`LEGACY_DEPOSIT_PENDING`(메일 행·`email_logs`)·`PAYPAL_AUTH_EXPIRED` UPDATE, `chk_outbox_jobs_job_type` 를 `PAYMENT_*` 만으로 좁힘, `CHECK` 11개 `VALIDATE`(재실행 안전). 코드: `PAYMENT_*` 로 저장, 옛 이름 허용(`LEGACY_PAYMENT_JOB_TYPES`·`RENAMED_SYSTEM_CODES`)·deprecated 응답 필드(`paypalFeeUsd`·`jobType`)·옛 경로 `/paypal/…` 제거. 받아들인 위험: 릴리스 2 직후 롤백은 `chk_outbox_jobs_job_type` 수동 완화 필요(1.4.0 이 `PAYPAL_*` 로 씀). 콘솔·예약 사이트 `schema.d.ts` 는 다음 PR 의 api:check 에서 차이가 나므로 재생성(런타임 영향 없음). 테스트 `migrations.0032.int.test.ts`
+- [x] 콘솔 홈 화면 앱 웹 푸시 + 앱 아이콘 배지 (api 1.5.0, 오너 요청 2026.12.19, 마이그레이션 `0033_push_subscriptions`, reservation-api.md 6.14절): `push_subscriptions`(endpoint PK, 로그인 세션 FK CASCADE, `notified_until`), `GET /admin/push/config`·`PUT`/`DELETE /admin/push/subscription`(`VIEWER`, 푸시 서비스 호스트만 허용), SSE 이벤트 1.5초 모음 후 활성 세션 구독마다 헤더 알림 중 `notified_until` 이후 새 항목이면 `web-push` 발송(제목·요약·`/reservations/<id>`·배지 합계), `404`/`410` 구독 삭제, 실패는 경고 로그만. VAPID 키 3개 없으면 꺼짐. 테스트 `push.int.test.ts`(구독 저장·이동·본인만 삭제·호스트 제한, 발송 1회·로그아웃 후 없음, 410 삭제·500 유지, 이벤트 debounce, 키 없으면 꺼짐) — dev 반영, 운영 배포 전
+- [ ] dev·prod 서버 `.env` VAPID 키 등록(사용자) 후 실기기(iPhone 홈 화면 앱·Android Chrome) 푸시·배지 확인
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 

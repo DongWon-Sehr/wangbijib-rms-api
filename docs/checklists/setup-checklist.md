@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**버전:** Draft 0.43
-**최근작성일:** 2026.12.18 11:31:24
+**버전:** Draft 0.44
+**최근작성일:** 2026.12.19 12:19:49
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -115,6 +115,9 @@
   - [x] `booking.`, `dev-booking.`, `admin.`, `dev-admin.` (`CNAME` → 각 Pages 프로젝트) *(2026.12.15 DNS 조회 확인)*
   - [x] `api.` (`A` → `prod` VM Reserved IP), `dev-api.` (`A` → `dev` VM Reserved IP) *(2026.12.03 등록)*
   - [x] Brevo 인증 레코드(`@` `brevo-code` TXT, `brevo1`/`brevo2._domainkey` DKIM CNAME, `_dmarc` TXT) *(2026.12.02 등록, 2026.12.04 DNS 조회 확인)* — SPF `v=spf1 include:spf.brevo.com ~all` 은 2026.12.18 추가(위 BIMI 항목)
+- [ ] **웹 푸시 VAPID 키 등록** (api 1.5.0 · console 1.3.0, 콘솔 홈 화면 앱 푸시·아이콘 배지) — 사용자
+  - 환경(`dev`·`prod`)마다 한 번: 아무 PC 에서 `npx web-push generate-vapid-keys` → 나온 `Public Key`·`Private Key` 를 그 서버 `<배포 경로>/.env` 에 `VAPID_PUBLIC_KEY=`·`VAPID_PRIVATE_KEY=`, 연락처 `VAPID_SUBJECT=mailto:<운영 메일>` 추가 → API 컨테이너 재생성(`docker compose up -d api`, 또는 다음 배포). 로컬 `.env` 는 필요할 때만
+  - 확인: `GET /api/v1/admin/push/config` 가 `publicKey` 를 돌려주면 켜짐. 휴대폰은 콘솔을 홈 화면에 다시 추가(이번에 웹 앱 매니페스트가 생김) → 내 메뉴 "푸시 알림 켜기" → 다른 기기에서 예약 변경 시 푸시·아이콘 배지 확인. iOS 는 16.4 이상, 홈 화면에서 연 앱에서만 가능
 - [x] **공공데이터포털 특일정보 API 활용신청·키 발급** *(2026.12.03 승인)*
   - 공공데이터포털(`data.go.kr`) 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 → 서비스키를 `DATA_GO_KR_SERVICE_KEY`로 로컬·서버 `.env`에 기입 (`sync-public-holidays` 배치·콘솔 "지금 동기화"용)
   - [x] 서비스키(Decoding)를 로컬 `.env`에 기입 완료(로컬 테스트) *(2026.12.03)* — 서버 `.env`에는 API 첫 배포 시 기입 — 마이페이지에서 **Decoding 키** 사용(HTTP 클라이언트가 쿼리 파라미터를 다시 인코딩하므로 Encoding 키를 쓰면 이중 인코딩으로 인증 오류)

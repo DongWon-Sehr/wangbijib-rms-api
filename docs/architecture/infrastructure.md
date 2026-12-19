@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**버전:** Draft 0.66
-**최근작성일:** 2026.12.18 14:42:58
+**버전:** Draft 0.67
+**최근작성일:** 2026.12.19 12:19:49
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -285,6 +285,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID_TEST` | `.env` (서버·로컬) | 텔레그램 봇 토큰(`prod` 필수 시크릿)·DEV 채널(비운영은 `DevGuardTelegramAdapter` 리다이렉트 대상, 운영은 기술 알림 `[PROD] [서버] …` 등 발송 대상(v1.2.0), DB에 의존하지 않음 — 운영·dev 서버 모두 설정됨, 사용자 확인 2026.12.18). **본사 예약(`HQ`)·알림(`ALERT`)·지점별 Chat ID는 환경변수로 두지 않으며** DB(`telegram_channels`·`branches.telegram_chat_id`)에만 저장한다(초기값은 아래 시드 파일, 이후 `ADMIN` 전용 콘솔 설정 — [notification-and-template-policy.md](../policies/notification-and-template-policy.md) 1.2절) |
 | `EMAIL_DRY_RUN` | `.env` (`dev` 서버·로컬) | 비운영 환경 Brevo 오발송 차단 Dry-Run 제어 (`true` 기본, 허용 목록 없음) |
 | `DATA_GO_KR_SERVICE_KEY` | `.env` (서버·로컬) | 공공데이터포털 한국천문연구원 특일정보(`SpcdeInfoService`) 활용신청 서비스키 — `sync-public-holidays` 배치·콘솔 "지금 동기화" 공휴일 조회용 (읽기 전용 공공 API라 `dev`에서도 실제 키 사용 가능). 포털 마이페이지의 **Decoding 키** 를 넣는다(HTTP 클라이언트가 쿼리 파라미터를 인코딩하므로 Encoding 키는 이중 인코딩으로 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`). 승인 직후 약 1시간은 같은 오류가 날 수 있다 |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | `.env` (서버·로컬) | 콘솔 홈 화면 앱 웹 푸시(api 1.5.0, [reservation-api.md](../api/reservation-api.md) 6.14절). `npx web-push generate-vapid-keys` 로 만든 키 쌍과 연락처(`mailto:…` 또는 `https://…`). 세 값이 모두 있어야 켜지고 하나라도 없으면 푸시 꺼짐(오류 아님). 환경(`prod`·`dev`)마다 따로 만든다. 키를 바꾸면 기존 구독은 모두 무효가 되어 각 기기에서 다시 켜야 한다 |
 | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `prod` 서버 `.env` | Cloudflare R2 일일 암호화 백업 업로드 자격증명·버킷명. 호스트 스크립트(`ops/backup-db.sh`)만 읽고 앱 코드는 읽지 않는다. `dev` VM은 백업하지 않으므로 비운다 (5.3절) |
 | `TELEGRAM_CHAT_ID_ALERT` | 서버 `.env` | 시스템알림(DB `ALERT`) Chat ID의 **호스트 스크립트용 사본** — 호스트 스크립트 경보는 `TELEGRAM_CHAT_ID_TEST`(DEV 채널)가 있으면 그쪽으로 가고 이 값은 그것이 비었을 때의 폴백이다(v1.2.0, 앱 코드는 DB `ALERT`를 읽음). 호스트 스크립트는 DB를 읽지 않으므로 예외적으로 파일에 둔다. 봇 토큰은 같은 파일의 `TELEGRAM_BOT_TOKEN`을 그대로 쓴다. 콘솔에서 `ALERT`(비어 있으면 `HQ`) 값을 바꾸면 운영자가 이 값도 수동으로 맞춘다 |
 | `BACKUP_AGE_PUBLIC_KEY` | `prod` 서버 `.env` | `pg_dump` 및 DR 설정 아카이브 암호화용 `age` 공개키(복호화 비밀키는 오프라인 안전 보관) |
@@ -442,6 +443,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 - [x] 운영·dev 서버 `.env` 에 `TELEGRAM_CHAT_ID_TEST`(DEV 방) 이미 설정됨 — 사용자 확인 2026.12.18 (v1.2.0 부터 운영 서버의 기술 경보·호스트 스크립트 경보가 이 채널로 감)
 - [x] `prod` VM `<배포 경로>/.env`에 `R2_*`, `BACKUP_AGE_PUBLIC_KEY`, `TELEGRAM_CHAT_ID_ALERT`(DB `ALERT` 값과 동일) 입력(`dev` VM은 `TELEGRAM_CHAT_ID_ALERT`만) 후 `sudo <배포 경로>/ops/install-systemd.sh --env prod|dev`로 `ops/systemd` 타이머 설치·활성화 확인 — prod 완료(2026.12.07부터 매일 R2 업로드). dev VM 은 호스트 점검 타이머 설치(2026.12.18, `--env dev`)
 - [x] 공공데이터포털 한국천문연구원 특일정보 API 활용신청 및 서비스키(`DATA_GO_KR_SERVICE_KEY`) 발급
+- [ ] 웹 푸시 VAPID 키(api 1.5.0): 환경마다 `npx web-push generate-vapid-keys` → `dev`·`prod` 서버 `<배포 경로>/.env` 에 `VAPID_PUBLIC_KEY`·`VAPID_PRIVATE_KEY`·`VAPID_SUBJECT` 입력 후 API 컨테이너 재생성 — 사용자
 - [x] Brevo 도메인 인증 DNS 등록 (`brevo-code`, DKIM 2개, DMARC — `Authenticated`)
 - [x] Stripe Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/stripe`) 등록 (구독 이벤트: `payment_intent.amount_capturable_updated`, `setup_intent.succeeded`, `payment_intent.canceled`, 서명 비밀값 `STRIPE_WEBHOOK_SECRET`) — prod 등록 완료(2026.12.14)
 - [x] Brevo 바운스 Webhook URL(`https://api.wangbijib-restaurant.com/api/v1/webhooks/brevo`) 등록 — prod 수신 확인 2026.12.07
