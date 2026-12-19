@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.31  
-**최근작성일:** 2026.12.18 15:17:10
+**버전:** Draft 0.32  
+**최근작성일:** 2026.12.19 18:01:14
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -241,7 +241,7 @@ SELECT pg_advisory_xact_lock(
   4. 원래 예약에 활성 `AUTHORIZED` 결제 건이 있으면 그 `reservation_payments` 행의 `reservation_id`를 새 예약으로 옮긴다(가승인 그대로 유지, `Void`·신규 가승인 없음). 새 예약 `deposit_status = 'AUTHORIZED'`, `deposit_amount` 복사, 원래 예약 `deposit_status = 'TRANSFERRED'`. `VOIDED`·`EXPIRED` 등 과거 결제 이력 행은 원래 예약에 남는다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.5절).
 - **고객당 활성 예약 1건 제한 미적용:** 관리자 경로이며 원래 예약이 같은 트랜잭션에서 취소되므로 5.6절 검사를 하지 않는다.
 - **통계:** 원래 예약(`cancel_reason = 'BRANCH_TRANSFER'`)은 취소율 분자·분모에서 모두 제외하고, 새 예약은 일반 예약과 동일하게 집계한다(7.2절).
-- **감사·실시간:** 두 예약 모두 감사 로그 `RESERVATION_TRANSFER`를 기록하고, SSE `RESERVATION_CHANGED`를 원래 예약(`CANCELLED`)·새 예약(`CREATED`)에 각각 발행한다. 활동 피드는 가능하면 "지점 이동" 1건으로 묶어 표시한다(불가하면 2건).
+- **감사·실시간:** 두 예약 모두 감사 로그 `RESERVATION_TRANSFER`를 기록하고, SSE `RESERVATION_CHANGED`를 원래 예약(`CANCELLED`)·새 예약(`CREATED`)에 각각 발행한다. 예약 알림 피드·웹 푸시는 지점 텔레그램 채널과 같게 원래 예약 `취소`·새 예약 `신규` 2건으로 표시한다(오너 결정 2026.12.19, api 1.6.3 — 역할 구분 없이 같음; `지점 이동` 1건 표시는 본사 텔레그램 채널만).
 - **알림:** 원래 지점 채널 `예약 취소`(사유: 새 지점으로 이동), 대상 지점 채널 `신규 예약`(원래 지점에서 이동), 본사 예약 채널 `지점 이동` 1건, 고객에게는 `BOOKING_TRANSFERRED` 메일 1통만 발송한다([notification-and-template-policy.md](./notification-and-template-policy.md) 2절).
 
 ### 5.4 개인별 읽음 상태 관리 (`reservation_reads`)

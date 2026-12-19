@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.48  
-**최근작성일:** 2026.12.19 14:18:52
+**버전:** Draft 0.49  
+**최근작성일:** 2026.12.19 18:01:14
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v1.6.3 (2026.12.19): 지점 이동을 예약 알림 피드·웹 푸시에서 지점 텔레그램 채널처럼 표시 — 원래 예약 `취소`(푸시 `🔴 예약 취소`, `- 사유: {대상 지점}으로 이동`)·새 예약 `신규`(`🟢 신규 예약`, `- {원래 지점}에서 이동`), 예전엔 피드 `변경`·푸시 `🔵 지점 이동`. 역할 구분 없음. API·OpenAPI 변경 없음
 - v1.6.2 (2026.12.19): 웹 푸시 글을 텔레그램 예약 알림과 같게 — 제목 `🟢 [중앙점] 신규 예약`(이벤트별 이모지·지점 짧은 이름: 변경·취소·지점 이동·노쇼·취소 복구, 예약 시스템 알림은 ⚠️), 본문 `- 예약번호`·`- 방문일`·`- 이름`·`- 인원` 줄. API·OpenAPI 변경 없음
 - v1.6.1 (2026.12.19): 웹 푸시 진단 — `VAPID_PUBLIC_KEY` 가 `VAPID_PRIVATE_KEY` 의 짝이 아니면 푸시를 끄고 시작 때 오류 로그(모든 푸시가 `403` 이 되던 설정), 발송 실패 경고 로그에 푸시 서비스 호스트·응답 본문(예: `BadJwtToken`) 추가
 - v1.6.0 (2026.12.19): 슈퍼 관리자 테스트 모드 — `PUT`/`DELETE /admin/auth/test-mode` 로 현재 로그인 세션만 `VIEWER`·`MANAGER`(지점 지정)·`ADMIN`·`SUPER_ADMIN` 권한으로 인가(모든 관리자 API·SSE, 실제 권한을 넘지 못함, 끄기는 어떤 역할에서도 가능, 로그아웃하면 끝남), `GET /admin/auth/me` 에 `testRole`·`realRole`·`realIsSuperAdmin`, 감사 로그는 실제 계정 + `AUTH_TEST_MODE`, 마이그레이션 `0034_test_mode`(`admin_sessions.test_role`·`test_branch_ids`)

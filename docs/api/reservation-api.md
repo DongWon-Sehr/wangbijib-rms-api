@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.96
-**최근작성일:** 2026.12.19 14:10:23
+**버전:** Draft 0.97
+**최근작성일:** 2026.12.19 18:01:14
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1327,7 +1327,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   3. `transferredFrom` / `transferredTo` 양방향 연결
   4. 활성 `AUTHORIZED` 결제 건이 있으면 그 결제 행을 새 예약으로 재연결(가승인 유지) — 새 예약 `depositStatus = "AUTHORIZED"`, 원래 예약 `depositStatus = "TRANSFERRED"`. 과거 `VOIDED`/`EXPIRED` 결제 이력은 원래 예약에 남는다. 결제 대기(`DEPOSIT_PENDING`)·가승인 실패(`AUTH_FAILED`, 거절된 결제 행도 이동하고 재시도 중단 건이 아니면 `DEPOSIT_AUTH_FAILED` 메일 재발송) 예약은 상태·예약금 금액·결제 기한(`depositDueAt`)을 새 예약으로 이어받고, 새 관리 링크로 `DEPOSIT_REQUESTED` 결제 안내 메일을 다시 보낸다(이메일이 없거나 이관 예약의 기한이 이미 지났으면 지점·본사 `⚠️ 예약금 미결제` 텔레그램, v1.3.0).
 - **고객당 활성 예약 1건 제한:** 적용하지 않는다(관리자 경로, 원래 예약이 같은 트랜잭션에서 취소됨).
-- **부수 효과:** 감사 로그 `RESERVATION_TRANSFER`(두 예약 모두), SSE `RESERVATION_CHANGED` 2건(`CANCELLED`/`CREATED`), 텔레그램(원래 지점 `예약 취소`, 대상 지점 `신규 예약`, 본사 예약 채널 `지점 이동` 1건), 고객 메일 `BOOKING_TRANSFERRED` 1통(새 예약번호 + 새 관리 링크; `BOOKING_CANCELLED`/`BOOKING_CONFIRMED`는 별도 발송하지 않음).
+- **부수 효과:** 감사 로그 `RESERVATION_TRANSFER`(두 예약 모두), SSE `RESERVATION_CHANGED` 2건(`CANCELLED`/`CREATED`), 텔레그램(원래 지점 `예약 취소`, 대상 지점 `신규 예약`, 본사 예약 채널 `지점 이동` 1건), 예약 알림 피드·웹 푸시는 지점 채널과 같게 원래 예약 `취소`·새 예약 `신규`(api 1.6.3), 고객 메일 `BOOKING_TRANSFERRED` 1통(새 예약번호 + 새 관리 링크; `BOOKING_CANCELLED`/`BOOKING_CONFIRMED`는 별도 발송하지 않음).
 
 **Request**
 ```json
@@ -1548,7 +1548,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - **`PUT /admin/push/subscription`:** 요청 `{ endpoint, keys: { p256dh, auth } }`(브라우저 `PushSubscription.toJSON()`). `endpoint` 는 `https` 이고 브라우저 푸시 서비스 호스트(`fcm.googleapis.com`·`*.push.apple.com`·`*.push.services.mozilla.com`·`*.notify.windows.com`)만 허용(서버가 그 주소로 요청을 보내므로), 그 밖은 `400 VALIDATION_ERROR`. 같은 `endpoint` 를 다시 저장하면 지금 세션으로 옮기고 `notified_until` 을 지금으로 바꾼다(지난 알림은 보내지 않음). 콘솔은 로그인 후 앱을 열 때마다 다시 저장한다. `204`.
 - **`DELETE /admin/push/subscription`:** 요청 `{ endpoint }`. 본인 세션에 묶인 구독만 지운다(없으면 아무것도 안 함). 콘솔은 로그아웃과 "푸시 알림 끄기" 때 부른다. `204`.
 - **발송:** SSE 이벤트(`SLOT_CHANGED` 제외)가 오면 1.5초 모아서 한 번, 활성 세션(취소·만료 안 됨, 계정 `APPROVED`)에 묶인 구독마다 그 관리자의 헤더 알림을 6.2절과 같은 규칙으로 계산한다. 구독의 `notified_until` 보다 새 알림(읽지 않은 예약 알림, 숨기지 않은 시스템 알림)이 있으면 가장 새 알림 1건으로 푸시 1개를 보낸다. 본인이 한 변경·이미 연 예약은 읽음이라 보내지 않는다.
-  - 내용: `{ title, body, url, count }` — 같은 일의 텔레그램 메시지와 같은 글(api 1.6.2). `title` = 텔레그램 첫 줄 `{이모지} [{지점 짧은 이름}] {제목}`(예: `🟢 [중앙점] 신규 예약`). 예약 알림 제목은 활동 로그로 정한다: 생성 `🟢 신규 예약`, 수정 `🟡 예약 변경`, 취소 `🔴 예약 취소`, 지점 이동 `🔵 지점 이동`, 상태 변경 중 노쇼 `⚫ 노쇼`·취소→확정 `🟢 취소 복구`. 예약이 있는 시스템 알림은 `⚠️ [지점] {분류}`(`이메일 반송`·`텔레그램 발송 실패`·`예약금 미결제`), 예약이 없는 `가입 승인 대기` 는 분류 그대로. 비운영은 앞에 `[DEV]`/`[LOCAL]`. `body` = 텔레그램의 첫 대시 줄 4개(`- 예약번호: …`·`- 방문일: 2026-12-21 (월) 6:30 PM`·`- 이름: …`·`- 인원: N명`, 줄바꿈 구분 — 알림 세로 공간에 맞춰 연락처·예약금·메모 줄은 넣지 않음), 예약 없는 알림은 항목 요약. 여러 건이면 마지막 줄 `외 N건`.
+  - 내용: `{ title, body, url, count }` — 같은 일의 텔레그램 메시지와 같은 글(api 1.6.2). `title` = 텔레그램 첫 줄 `{이모지} [{지점 짧은 이름}] {제목}`(예: `🟢 [중앙점] 신규 예약`). 예약 알림 제목은 활동 로그로 정한다: 생성 `🟢 신규 예약`, 수정 `🟡 예약 변경`, 취소 `🔴 예약 취소`, 지점 이동은 지점 채널처럼 원래 예약 `🔴 예약 취소`(본문 끝 `- 사유: {대상 지점}으로 이동`)·새 예약 `🟢 신규 예약`(`- {원래 지점}에서 이동`) — 본사 채널의 `🔵 지점 이동` 은 쓰지 않음(api 1.6.3, 역할 구분 없음), 상태 변경 중 노쇼 `⚫ 노쇼`·취소→확정 `🟢 취소 복구`. 예약이 있는 시스템 알림은 `⚠️ [지점] {분류}`(`이메일 반송`·`텔레그램 발송 실패`·`예약금 미결제`), 예약이 없는 `가입 승인 대기` 는 분류 그대로. 비운영은 앞에 `[DEV]`/`[LOCAL]`. `body` = 텔레그램의 첫 대시 줄 4개(`- 예약번호: …`·`- 방문일: 2026-12-21 (월) 6:30 PM`·`- 이름: …`·`- 인원: N명`, 줄바꿈 구분 — 알림 세로 공간에 맞춰 연락처·예약금·메모 줄은 넣지 않음), 예약 없는 알림은 항목 요약. 여러 건이면 마지막 줄 `외 N건`.
   - iOS 홈 화면 앱 알림의 둘째 줄 `from {앱 이름}` 은 iOS 가 붙이는 줄이라 푸시 내용으로 없앨 수 없다. 앱 이름은 홈 화면에 추가할 때 정해지고, 콘솔은 `apple-mobile-web-app-title` 을 `왕비집` 으로 둬 짧게 한다(console 1.6.3, console-spec 참고). `url` = `/reservations/<id>`(예약 없으면 `/`). `count` = 헤더 배지 합계(시스템 알림 수 + 안 읽은 예약 알림 최대 20) — 앱 아이콘 배지 숫자.
   - `TTL` 24시간, `urgency: high`. 푸시 서비스가 `404`·`410` 이면 그 구독을 지우고, 그 밖의 실패는 경고 로그 `web push send failed`(상태 코드, 푸시 서비스 호스트, 푸시 서비스 응답 본문 앞 300자 — 예: Apple `BadJwtToken`, api 1.6.1)만 남긴다. 발송 실패는 알림·예약 처리에 영향을 주지 않는다.
   - 한계: 배지 숫자는 푸시가 올 때와 앱을 열어 둔 동안만 바뀐다(iOS 는 보이지 않는 푸시를 허용하지 않아, 다른 기기에서 읽어 줄어든 숫자는 다음 푸시나 앱을 열 때 맞춰짐). 이벤트 버스가 프로세스 안에 있어 API 가 여러 인스턴스면 그 인스턴스의 이벤트만 본다(SSE 와 같음).
