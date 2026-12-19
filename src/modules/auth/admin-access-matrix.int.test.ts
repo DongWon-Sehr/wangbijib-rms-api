@@ -79,6 +79,17 @@ const ROUTES: Record<string, RouteSpec> = {
   'POST /api/v1/admin/notifications/items/clear': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)' },
   'DELETE /api/v1/admin/notifications/activity/{id}': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)', params: rid },
   'POST /api/v1/admin/notifications/activity/clear': { min: 'VIEWER', doc: '예약 알림 피드 (2.3 예외)' },
+  'GET /api/v1/admin/push/config': { min: 'VIEWER', doc: '웹 푸시 (본인 기기)' },
+  'PUT /api/v1/admin/push/subscription': {
+    min: 'VIEWER',
+    doc: '웹 푸시 (본인 기기)',
+    payload: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/matrix', keys: { p256dh: 'k', auth: 'a' } }),
+  },
+  'DELETE /api/v1/admin/push/subscription': {
+    min: 'VIEWER',
+    doc: '웹 푸시 (본인 기기)',
+    payload: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/matrix' }),
+  },
   'POST /api/v1/admin/reservations/{id}/email/correct-and-resend': {
     min: 'MANAGER',
     doc: '알림 / 메일 발송',

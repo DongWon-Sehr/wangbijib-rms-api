@@ -129,6 +129,22 @@ export const notificationDismissals = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.itemKey] })],
 );
 
+// data-model.md 3.2: Web Push subscription of one console device (home-screen app / browser). Bound to the login session
+// it was saved in, so logout, session expiry or a revoked session stops the pushes; the console saves it again after login.
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    endpoint: text().primaryKey(),
+    sessionId: uuid().notNull().references(() => adminSessions.id, { onDelete: 'cascade' }),
+    p256dh: text().notNull(),
+    auth: text().notNull(),
+    // Newest alert item already pushed to this device: only items after it push again.
+    notifiedUntil: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('idx_push_subscriptions_session').on(t.sessionId)],
+);
+
 export const ACTOR_TYPES = ['GUEST', 'ADMIN', 'SYSTEM', 'WEBHOOK'] as const;
 export type ActorType = (typeof ACTOR_TYPES)[number];
 
