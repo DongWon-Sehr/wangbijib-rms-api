@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.125
-**최근작성일:** 2026.12.19 14:18:52
+**버전:** Draft 0.126
+**최근작성일:** 2026.12.19 14:21:52
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -159,7 +159,7 @@
 - [x] 관리자 수동 예약 생성 중복 차단 + 링크 재발송 1건화 — api #77 · console #49 `dev`, api #78 · console #50 prod 배포(2026.12.07): 관리자 수동 생성·전화번호 수정·취소 복구·이메일 교정, 고객 이메일 변경이 공용 `assertNoOtherActiveReservation` 으로 고객 잠금(이메일·전화) 안에서 다른 방문 예정 활성 예약(관리자 경로는 결제 대기 포함, 만료시키지 않음)을 검사해 `409 ACTIVE_RESERVATION_EXISTS`, 레거시 CSV 이관은 해당 행 거부 (`admin-reservations.int.test.ts`, `public-manage.int.test.ts`, `legacy-import.int.test.ts`). 렌더러 `data-if` 다중 변수(`a,b` — 모두 비었을 때만 숨김, `templates.unit.test.ts`). 콘솔 메일 편집기 placeholder를 Jodit 오버레이 대신 본문 CSS(`data-empty`)로 그려 테두리·불러온 내용과 겹치던 문제 수정. `MANAGE_LINK_RESEND` 는 고객의 예약 1건을 상세 표 + 관리 버튼으로 발송(제목 `Your Reservation Link ([[reservation_code]])`), 블록 변수 `[[reservation_list]]` 삭제
 - [x] 변경 메일 상세 표 헤더(2026.12.15, v0.10.1, 마이그레이션 `0021_change_mail_details_header`·`0022_mail_drop_kst` — 운영 반영 2026.12.15): `BOOKING_MODIFIED` 의 예약 상세 표 첫 행에 `What changed` 와 같은 스타일의 `Updated reservation` 헤더 — 시드 본문 + 배포 본문 마이그레이션(첫 행이 `Reservation Code` 인 표만, 이미 있으면 건너뜀), `templates.unit.test.ts`. 고객 메일 `KST` 표기 제거(항목명 `Date & Time`, 푸터 `Korea time`, 가승인 기한 문장) — 시드 + `0022_mail_drop_kst`(배포 본문 문자열 치환). 텔레그램 수동 재발송 API(`POST /admin/reservations/:id/notify/telegram`) 삭제 — 자동 발송만, 콘솔 0.12.0 와 함께 배포. 예약 상세 `emailLogs` 를 모든 역할에 요약 필드로 공개(상세 필드·`telegramLogs` 는 슈퍼 관리자만, `transactional-outbox.int.test.ts`)
 - [x] 변경 알림 전·후 비교(2026.12.15, v0.10.0, 마이그레이션 `0020_change_mail_summary` — 운영 반영 2026.12.15): `[변경]` 텔레그램(지점방·본사방)은 바뀐 줄만 `<s>이전</s> → 새 값` + 제목 아래 `- 변경 항목:` 줄(관리자 수정의 `변경 내역:` 줄 대체), 변경 메일 `BOOKING_MODIFIED` 는 새 변수 `[[change_summary]]`(바뀐 고객 노출 항목만 취소선 표) — `templates.unit.test.ts`, `notifications.unit.test.ts`, `admin-reservations.int.test.ts`. 콘솔 변수 칩 목록에 `change_summary`(계산 문단·본문 전용) 추가는 console 0.11.1
-- [ ] 발신자 프로필 사진(BIMI) — SPF 추가·DMARC `p=quarantine; pct=100` 강화 완료(2026.12.18, Gmail `DMARC: PASS` 확인). 로고 `assets/public/brand/wangbijib-bimi.svg` 는 SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함), Gmail CMC/VMC 미룸. 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 v1.1.0 에 추가(dev 반영 전·운영 배포 전), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 남은 일: v1.1.0 dev·운영 배포 후 로고 주소 응답 확인 (setup-checklist, 사용자 작업)
+- [ ] 발신자 프로필 사진(BIMI) — SPF 추가·DMARC `p=quarantine; pct=100` 강화 완료(2026.12.18, Gmail `DMARC: PASS` 확인). 로고 `assets/public/brand/wangbijib-bimi.svg` 는 SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함), Gmail CMC/VMC 미룸. 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 api v1.1.0 에 추가 — dev·운영 반영 2026.12.18(릴리스 #179), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 2026.12.19 확인: DNS TXT 조회 값 일치, 운영·dev 로고 주소 `200 image/svg+xml`(운영 `max-age=86400`), 운영 응답 SVG 가 저장소 파일과 같음(SHA-1 일치). 남은 일: 받은편지함 로고 표시는 Gmail 유료 CMC/VMC 인증서가 있어야 해서 미룸(사용자 결정) (setup-checklist, 사용자 작업)
 
 ## 4. 9인 이상 예약금 (PayPal · Stripe)
 
