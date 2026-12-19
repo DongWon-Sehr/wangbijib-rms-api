@@ -25,6 +25,8 @@ interface RouteSpec {
   params?: (c: Ctx) => Record<string, string>;
   payload?: (c: Ctx) => unknown;
   sse?: boolean;
+  /** Real super admin only: other roles get 403 FORBIDDEN_SUPER_ADMIN_ONLY instead of FORBIDDEN. */
+  superOnly?: boolean;
 }
 
 const rid = () => ({ id: randomUUID() });
@@ -33,6 +35,9 @@ const hours = Array.from({ length: 7 }, (_, d) => ({ dayOfWeek: d, isClosed: fal
 const ROUTES: Record<string, RouteSpec> = {
   'GET /api/v1/admin/auth/me': { min: 'VIEWER', doc: '1.3 session' },
   'POST /api/v1/admin/auth/logout': { min: 'VIEWER', doc: '1.3 session' },
+  // Test mode: real super admin only, checked on the real role (test-mode.int.test.ts covers the override itself).
+  'PUT /api/v1/admin/auth/test-mode': { min: 'ADMIN', superOnly: true, doc: '1.3 session (테스트 모드)', payload: () => ({ role: 'VIEWER' }) },
+  'DELETE /api/v1/admin/auth/test-mode': { min: 'ADMIN', superOnly: true, doc: '1.3 session (테스트 모드)' },
   'PATCH /api/v1/admin/auth/me': { min: 'VIEWER', doc: '1.3 session (내 이름 변경)', payload: () => ({ name: 'Matrix Name' }) },
   'GET /api/v1/admin/calendar': { min: 'VIEWER', doc: '예약 조회', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
   'GET /api/v1/admin/reservations': { min: 'VIEWER', doc: '예약 조회' },
@@ -376,7 +381,7 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
             if (res.statusCode === 401 || res.statusCode === 403) failures.push(`${key} [${spec.doc}] expected allowed, got ${res.statusCode} ${code}`);
             if (res.statusCode === 400 && code === 'VALIDATION_ERROR' && res.json().error.details?.issues)
               failures.push(`${key} fixture payload invalid: ${res.body.slice(0, 200)}`);
-          } else if (res.statusCode !== 403 || code !== 'FORBIDDEN') {
+          } else if (res.statusCode !== 403 || code !== (spec.superOnly ? 'FORBIDDEN_SUPER_ADMIN_ONLY' : 'FORBIDDEN')) {
             failures.push(`${key} [${spec.doc}] expected 403 FORBIDDEN, got ${res.statusCode} ${code}`);
           }
         }
