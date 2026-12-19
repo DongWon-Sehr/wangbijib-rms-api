@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ADMIN_ROLES, APPROVAL_STATUSES, OAUTH_PROVIDERS } from '../../infra/db/schema/admin.js';
+import { ADMIN_ROLES, APPROVAL_STATUSES, OAUTH_PROVIDERS, TEST_ROLES } from '../../infra/db/schema/admin.js';
 
 export const oauthProviderParamsSchema = z.object({
   provider: z.enum(OAUTH_PROVIDERS),
@@ -33,6 +33,16 @@ export const adminProfileSchema = z.object({
   branchIds: z.array(z.uuid()),
   // admin_users.is_super_admin: the console shows migration and raw notification logs only when true.
   isSuperAdmin: z.boolean(),
+  // Test mode: role/isSuperAdmin/branchIds above are the effective (test) ones; real* are the account's own.
+  testRole: z.enum(TEST_ROLES).nullable(),
+  realRole: z.enum(ADMIN_ROLES),
+  realIsSuperAdmin: z.boolean(),
+});
+
+export const testModeBodySchema = z.object({
+  role: z.enum(TEST_ROLES),
+  // Branches the test VIEWER/MANAGER is scoped to; ignored for ADMIN/SUPER_ADMIN (all branches).
+  branchIds: z.array(z.uuid()).max(100).default([]),
 });
 
 export const adminMeResponseSchema = z.object({

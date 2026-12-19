@@ -54,6 +54,11 @@ export function isSuperAdmin(principal: Pick<AdminPrincipal, 'isSuperAdmin' | 'r
   return principal.role === 'ADMIN' && principal.isSuperAdmin === true;
 }
 
+// The account's real super admin status, ignoring test mode (test mode is only ever set for a real super admin).
+export function isRealSuperAdmin(principal: AdminPrincipal): boolean {
+  return principal.testRole != null || isSuperAdmin(principal);
+}
+
 export function assertSuperAdmin(principal: AdminPrincipal): void {
   if (!isSuperAdmin(principal)) {
     throw new ForbiddenError('Super admin only.', 'FORBIDDEN_SUPER_ADMIN_ONLY');

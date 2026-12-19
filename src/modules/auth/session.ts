@@ -10,6 +10,7 @@ import {
   type AdminRole,
   type ApprovalStatus,
   type OAuthProvider,
+  type TestRole,
 } from '../../infra/db/schema/index.js';
 
 export const SESSION_SLIDING_DAYS = 7;
@@ -27,6 +28,8 @@ export interface AdminPrincipal {
   approvalStatus: ApprovalStatus;
   providers: OAuthProvider[];
   branchIds: string[];
+  /** Test mode role of this session (only ever set for a real super admin); role/isSuperAdmin/branchIds above are already the test ones. */
+  testRole?: TestRole | null;
 }
 
 export function hashSessionToken(rawToken: string): string {
@@ -80,6 +83,8 @@ export async function loadAdminPrincipalBySessionToken(
       role: adminUsers.role,
       isSuperAdmin: adminUsers.isSuperAdmin,
       approvalStatus: adminUsers.approvalStatus,
+      testRole: adminSessions.testRole,
+      testBranchIds: adminSessions.testBranchIds,
     })
     .from(adminSessions)
     .innerJoin(adminUsers, eq(adminUsers.id, adminSessions.userId))
@@ -107,13 +112,19 @@ export async function loadAdminPrincipalBySessionToken(
       .where(eq(adminSessions.id, row.sessionId));
   }
 
+  // Test mode: honoured only while the account is still a real super admin, so it can never exceed the real role.
+  const testRole = row.testRole && row.isSuperAdmin && row.role === 'ADMIN' ? row.testRole : null;
+  const role: AdminRole = testRole === 'SUPER_ADMIN' ? 'ADMIN' : (testRole ?? row.role);
+
   const [oauthRows, branchIds] = await Promise.all([
     db
       .select({ provider: userOauthAccounts.provider })
       .from(userOauthAccounts)
       .where(eq(userOauthAccounts.userId, row.userId))
       .orderBy(asc(userOauthAccounts.provider)),
-    loadBranchIds(db, row.userId, row.role),
+    testRole && role !== 'ADMIN'
+      ? Promise.resolve(row.testBranchIds ?? [])
+      : loadBranchIds(db, row.userId, role),
   ]);
 
   const providers = Array.from(new Set(oauthRows.map((o) => o.provider)));
@@ -123,12 +134,24 @@ export async function loadAdminPrincipalBySessionToken(
     id: row.userId,
     email: row.email,
     name: row.name,
-    role: row.role,
-    isSuperAdmin: row.isSuperAdmin,
+    role,
+    isSuperAdmin: testRole ? testRole === 'SUPER_ADMIN' : row.isSuperAdmin,
     approvalStatus: row.approvalStatus,
     providers,
     branchIds,
+    testRole,
   };
+}
+
+export async function setSessionTestMode(
+  db: Db,
+  sessionId: string,
+  test: { role: TestRole; branchIds: string[] } | null,
+): Promise<void> {
+  await db
+    .update(adminSessions)
+    .set({ testRole: test?.role ?? null, testBranchIds: test ? test.branchIds : null })
+    .where(eq(adminSessions.id, sessionId));
 }
 
 // ADMIN sees every branch; others only the branches granted to them.
