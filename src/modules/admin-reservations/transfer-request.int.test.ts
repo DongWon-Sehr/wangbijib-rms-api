@@ -128,6 +128,8 @@ describe('Branch-change request marker (PostgreSQL integration)', () => {
     expect(d.transferRequestedAt).toBe('2026-12-24T00:00:00.000Z');
     expect(d.status).toBe('CONFIRMED');
     expect(d.version).toBe(r.version); // marker never bumps version
+    // The offered branch is kept on the mail log (newest first: alt-branch send, plain send, booking confirmation).
+    expect(d.emailLogs.map((l: { altBranchId: string | null }) => l.altBranchId)).toEqual([centralId, null, null]);
     expect(await listFlagged()).toEqual([r.id]);
 
     const denied = await app.inject({ method: 'DELETE', url: `/api/v1/admin/reservations/${r.id}/transfer-request`, headers: headers(viewerCookie) });

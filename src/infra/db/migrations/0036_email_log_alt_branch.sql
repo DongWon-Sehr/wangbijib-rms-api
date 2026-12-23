@@ -1,0 +1,2 @@
+ALTER TABLE "email_logs" ADD COLUMN "alt_branch_id" uuid;--> statement-breakpoint
+ALTER TABLE "email_logs" ADD CONSTRAINT "email_logs_alt_branch_id_branches_id_fk" FOREIGN KEY ("alt_branch_id") REFERENCES "public"."branches"("id") ON DELETE set null ON UPDATE no action;

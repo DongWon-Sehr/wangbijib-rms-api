@@ -253,6 +253,13 @@
       "when": 1798000972953,
       "tag": "0035_transfer_requested_at",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798010600007,
+      "tag": "0036_email_log_alt_branch",
+      "breakpoints": true
     }
   ]
 }

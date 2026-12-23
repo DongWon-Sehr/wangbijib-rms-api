@@ -44,7 +44,7 @@ import {
 
 type EmailLog = Pick<
   z.infer<typeof adminReservationDetailResponseSchema>['data']['emailLogs'][number],
-  'id' | 'templateId' | 'systemTemplateCode' | 'status' | 'sentAt' | 'bouncedAt' | 'createdAt'
+  'id' | 'templateId' | 'systemTemplateCode' | 'altBranchId' | 'status' | 'sentAt' | 'bouncedAt' | 'createdAt'
 >;
 
 export interface AdminReservationRoutesOptions {
@@ -87,10 +87,11 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       ? d
       : {
           ...d,
-          emailLogs: d.emailLogs.map(({ id, templateId, systemTemplateCode, status, sentAt, bouncedAt, createdAt }) => ({
+          emailLogs: d.emailLogs.map(({ id, templateId, systemTemplateCode, altBranchId, status, sentAt, bouncedAt, createdAt }) => ({
             id,
             templateId,
             systemTemplateCode,
+            altBranchId,
             status,
             sentAt,
             bouncedAt,

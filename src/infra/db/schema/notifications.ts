@@ -13,6 +13,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { inList } from './columns.js';
+import { branches } from './branches.js';
 import { reservations } from './reservations.js';
 
 export const EMAIL_LOG_STATUSES = ['QUEUED', 'SENT', 'DELIVERED', 'BOUNCED', 'FAILED'] as const;
@@ -81,6 +82,8 @@ export const emailLogs = pgTable(
       onDelete: 'set null',
     }),
     systemTemplateCode: text('system_template_code'),
+    // Alternative branch picked for a requiresAltBranch template (e.g. 지점 변경 문의); null for every other mail.
+    altBranchId: uuid('alt_branch_id').references(() => branches.id, { onDelete: 'set null' }),
     recipientEmail: text('recipient_email').notNull(),
     subject: text('subject').notNull(),
     provider: text('provider').notNull().default('brevo'),
