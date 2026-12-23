@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.99
-**최근작성일:** 2026.12.23 16:27:31
+**버전:** Draft 0.100
+**최근작성일:** 2026.12.24 00:16:52
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1971,7 +1971,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   - `depositCapturedUsd` (순 예약금 승인액, Net Captured USD): 기간 내 `NO_SHOW` 및 위약금 구간 취소(D-2 50% / D-1·당일 100%)로 승인된 예약금(`captured_amount`) 합계에서 사후 환불 완료 금액(`COALESCE(refunded_amount, 0)`)을 차감한 순 승인액 (`SUM(captured_amount - COALESCE(refunded_amount, 0))` — 100% 전액 환불 `REFUNDED` 및 50% 부분 환불 `PARTIALLY_REFUNDED` 모두 정확 반영, `CAPTURE_DECLINED` 건 제외)
   - `depositNetSettlementUsd` (수수료 차감 기준 지점 순정산액, Net Settlement USD): 기간 내 승인 건별 순정산액(`net_amount - (COALESCE(refunded_amount, 0) - COALESCE(refunded_fee, 0))`, `net_amount = captured_amount - provider_fee`)의 합계. 100% 전액 환불 `REFUNDED` 건도 **포함** 하며 `-(provider_fee - refunded_fee)`(PayPal이 돌려주지 않은 지점 부담 수수료)로 반영된다. `CAPTURE_DECLINED` 건 제외
   - **레거시 이관 결제 제외:** 예약금 금액 지표(`depositCapturedUsd`·`depositNetSettlementUsd`)는 `provider = 'legacy_squarespace'` 결제 건을 집계에서 제외한다. 이관 결제 건은 모두 `VOIDED`(승인액·수수료 `NULL`)로 적재되므로 `CAPTURED` 기준 집계에도 자연히 포함되지 않는다(`data-model.md` 8.2절). 이관 예약 자체는 예약 건수·노쇼율·취소율·국가별 집계에 포함된다.
-  - `byCountry`: 예약 생성·수정·마이그레이션 시 `guest_phone`을 `libphonenumber-js`로 파싱(`+1` 등 공통 국가번호는 지역번호 기준 구분)해 저장한 `guest_country_code`(ISO 3166-1 alpha-2) 기준 집계. 국가 식별 불가·비정상 번호는 기본 국가 추정 없이 `UNKNOWN`(이상 데이터)으로 분류
+  - `byCountry`: 예약 생성·수정·마이그레이션 시 `guest_phone`을 `libphonenumber-js`로 파싱(`+1` 등 공통 국가번호는 지역번호 기준 구분)해 저장한 `guest_country_code`(ISO 3166-1 alpha-2) 기준 집계. 국가 식별 불가·비정상 번호는 기본 국가 추정 없이 `UNKNOWN`(이상 데이터)으로 분류. 행마다 `reservations`·`pax`·`share`(이 나라 예약 / 전체 예약)와 함께 `cancelledCount`·`cancelRate`(취소 / 이 나라 예약, `summary.cancelRate` 와 같은 정의), `visitedCount`·`visitedRate`(유효 예약율: 방문 완료 = 시각이 지난 `CONFIRMED` / 이 나라 예약)를 준다. 앞으로 올 `CONFIRMED` 는 두 비율 어느 쪽에도 들어가지 않는다. 분모가 0이면 `null`
 
 **`GET /admin/analytics/overview` Response (`200 OK`)**
 ```json
@@ -2004,10 +2004,10 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
       { "slotTime": "18:00", "bookedTeams": 245 }
     ],
     "byCountry": [
-      { "countryCode": "US", "reservations": 380, "pax": 1420, "share": 0.268 },
-      { "countryCode": "TW", "reservations": 295, "pax": 1110, "share": 0.208 },
-      { "countryCode": "JP", "reservations": 240, "pax": 780, "share": 0.169 },
-      { "countryCode": "UNKNOWN", "reservations": 45, "pax": 150, "share": 0.032 }
+      { "countryCode": "US", "reservations": 380, "pax": 1420, "share": 0.268, "cancelledCount": 38, "visitedCount": 300, "cancelRate": 0.1, "visitedRate": 0.789 },
+      { "countryCode": "TW", "reservations": 295, "pax": 1110, "share": 0.208, "cancelledCount": 20, "visitedCount": 250, "cancelRate": 0.068, "visitedRate": 0.847 },
+      { "countryCode": "JP", "reservations": 240, "pax": 780, "share": 0.169, "cancelledCount": 12, "visitedCount": 210, "cancelRate": 0.05, "visitedRate": 0.875 },
+      { "countryCode": "UNKNOWN", "reservations": 45, "pax": 150, "share": 0.032, "cancelledCount": 5, "visitedCount": 38, "cancelRate": 0.111, "visitedRate": 0.844 }
     ],
     "trend": [
       {

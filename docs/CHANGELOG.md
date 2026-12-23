@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.56  
-**최근작성일:** 2026.12.23 23:59:13
+**버전:** Draft 0.57  
+**최근작성일:** 2026.12.24 00:16:52
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v1.9.0 (2026.12.24): 통계 국가별 분포에 나라별 취소율·유효 예약율 추가 — `byCountry[]` 에 `cancelledCount`·`cancelRate`(취소 / 이 나라 예약), `visitedCount`·`visitedRate`(방문 완료 = 시각이 지난 `CONFIRMED` / 이 나라 예약). 앞으로 올 확정 예약은 두 비율 어디에도 안 들어감
 - v1.8.1 (2026.12.24): 백필 스크립트 `backfill-email-alt-branch` 가 오늘 보낸 메일도 찾도록 Brevo 조회 기간 끝을 오늘로 제한(전에는 내일 날짜를 보내 400). API 응답 형태 변경 없음
 - v1.8.0 (2026.12.23): 지점 변경 문의 메일이 어느 지점을 제안했는지 기록 — `email_logs.alt_branch_id`(마이그레이션 `0036_email_log_alt_branch`, 대체 지점 템플릿 발송 때만 저장, 이전 발송분은 1회 스크립트 `backfill-email-alt-branch`가 Brevo 발송 본문에서 채움), 예약 상세 `emailLogs[].altBranchId`(요약 필드, 전 역할), 감사 로그 `details` 에 `alt=<지점 ID>`
 - v1.7.1 (2026.12.23): 통계 `해외 카드 결제` 임시 외부 페이지(Apps Script) 주소를 새 배포 주소로 교체(`CARD_PAYMENT_REPORT_URL`). API 응답 형태 변경 없음
