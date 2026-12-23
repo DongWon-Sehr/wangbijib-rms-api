@@ -2,13 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.52  
-**최근작성일:** 2026.12.23 14:38:57
+**버전:** Draft 0.53  
+**최근작성일:** 2026.12.23 14:52:02
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
-- v1.7.1 (2026.12.23): 통계 `해외 카드 결제` 임시 외부 페이지(Apps Script) 주소를 새 배포 주소로 교체(`CARD_PAYMENT_REPORT_URL`). API 응답 형태 변경 없음 — dev 반영, 운영 배포 전
+- v1.7.1 (2026.12.23): 통계 `해외 카드 결제` 임시 외부 페이지(Apps Script) 주소를 새 배포 주소로 교체(`CARD_PAYMENT_REPORT_URL`). API 응답 형태 변경 없음
 - v1.7.0 (2026.12.23): 지점 변경 문의 중 표시 — 예약 상태는 `CONFIRMED` 그대로 두고 `reservations.transfer_requested_at`(마이그레이션 `0035_transfer_requested_at`, 방문 예정 `CONFIRMED` 예약은 기존 대체 지점 템플릿 발송 기록으로 채움). `requiresAltBranch` 템플릿 발송 성공 시 설정, 취소·노쇼·지점 이동 시 자동 해제, `DELETE /admin/reservations/:id/transfer-request`(`MANAGER`, 감사 로그 `RESERVATION_TRANSFER_REQUEST_CLEAR`)로 해제. 목록·상세·캘린더 `transferRequestedAt`, 목록 필터 `transferRequested=true`
 - v1.6.3 (2026.12.19): 지점 이동을 예약 알림 피드·웹 푸시에서 지점 텔레그램 채널처럼 표시 — 원래 예약 `취소`(푸시 `🔴 예약 취소`, `- 사유: {대상 지점}으로 이동`)·새 예약 `신규`(`🟢 신규 예약`, `- {원래 지점}에서 이동`), 예전엔 피드 `변경`·푸시 `🔵 지점 이동`. 역할 구분 없음. API·OpenAPI 변경 없음
 - v1.6.2 (2026.12.19): 웹 푸시 글을 텔레그램 예약 알림과 같게 — 제목 `🟢 [중앙점] 신규 예약`(이벤트별 이모지·지점 짧은 이름: 변경·취소·지점 이동·노쇼·취소 복구, 예약 시스템 알림은 ⚠️), 본문 `- 예약번호`·`- 방문일`·`- 이름`·`- 인원` 줄. API·OpenAPI 변경 없음
