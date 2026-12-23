@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.135
-**최근작성일:** 2026.12.23 14:52:02
+**버전:** Draft 0.136
+**최근작성일:** 2026.12.23 22:48:42
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -251,6 +251,7 @@
 - [x] 지점 변경 문의 중 표시 (api 1.7.0, 오너 결정 2026.12.23 "전부 제안한대로 수정해봐. 기존 데이터도 마이그레이션 할 수 있으면 하고.", 마이그레이션 `0035_transfer_requested_at`, reservation-api.md 6.6.2·6.12절): 예약 상태를 늘리지 않고 `reservations.transfer_requested_at` — `requiresAltBranch` 템플릿 발송 성공 시 `CONFIRMED` 예약에 설정(SSE `RESERVATION_CHANGED`, `version` 그대로), 관리자 상태 변경(취소·노쇼)·지점 이동(원래 예약)·고객 취소·예약금 미결제 자동 취소에서 `NULL`, `DELETE /admin/reservations/:id/transfer-request`(`MANAGER`, 멱등, 감사 로그 `RESERVATION_TRANSFER_REQUEST_CLEAR`), 목록 `transferRequested=true`(`CONFIRMED` 만)·목록/상세/캘린더 `transferRequestedAt`(`CONFIRMED` 아니면 `null`), 마이그레이션이 방문 예정 `CONFIRMED` 예약에 기존 발송 기록으로 채움 (`transfer-request.int.test.ts`, `admin-access-matrix.int.test.ts`)
 - [x] 콘솔: `변경 문의 중` 배지·필터 칩·해제 버튼 — console 1.8.0 (브랜치 `feat/transfer-request-and-slot-ui`)
 - [x] 통계 `해외 카드 결제` 임시 페이지 주소 교체 (api 1.7.1, `CARD_PAYMENT_REPORT_URL`, 예전 배포는 Apps Script 오류 페이지)
+- [x] 지점 변경 문의 메일의 대체 지점 기록 (api 1.8.0, 2026.12.23 오너 결정): `email_logs.alt_branch_id`(`0036_email_log_alt_branch`), 예약 상세 `emailLogs[].altBranchId`, 감사 로그 `alt=`, 이전 발송분 1회 백필 `node dist/scripts/backfill-email-alt-branch.js --apply`(Brevo 본문, dev·prod 실행은 배포 후) (`transfer-request.int.test.ts`, `transactional-outbox.int.test.ts`, `backfill-email-alt-branch.unit.test.ts`)
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
