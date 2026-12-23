@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.97
-**최근작성일:** 2026.12.19 18:01:14
+**버전:** Draft 0.98
+**최근작성일:** 2026.12.23 13:48:11
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -806,6 +806,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/reservations` | `MANAGER` | 관리자 수동 예약 생성 (전화·현장·80인+ 대형 단체, 즉시 `CONFIRMED`, 9인 이상이면 `DEPOSIT_PENDING` + 예약금 결제 안내 메일, 1시간 안에 미결제면 자동 취소) |
 | `PATCH` | `/admin/reservations/:id` | `MANAGER` | 예약 정보(일시·인원·`guestName`·`guestPhone`·`internalNotes`·`privateNotes`) 수정 (`branchId`·`notes` 수정 불가, `version` 낙관적 락 필수) |
 | `POST` | `/admin/reservations/:id/transfer` | `MANAGER` | 지점 이동 — 원래 예약 취소(`BRANCH_TRANSFER`) + 대상 지점 새 예약 생성 + 가승인 이전 (원래·대상 지점 모두 권한 필요, `Idempotency-Key` 필수) |
+| `DELETE` | `/admin/reservations/:id/transfer-request` | `MANAGER` | 지점 변경 문의 중 표시(`transferRequestedAt`) 해제 — 고객이 지점을 유지할 때 (6.6.2절, 멱등) |
 | `PATCH` | `/admin/reservations/:id/status` | `MANAGER` | 예약 상태 변경 (`CONFIRMED`/`NO_SHOW`/`CANCELLED`) — 취소·노쇼 예약금 처리(`depositAction`: `VOID` \| `CAPTURE_50` \| `CAPTURE_100`)는 이 엔드포인트로만 수행 |
 | `DELETE` | `/admin/reservations/:id` | `ADMIN` | 예약 영구 삭제(테스트 예약 등) — 결제 건·메일/텔레그램 로그·outbox·읽음까지 삭제, 목록·캘린더·통계에서 빠짐. 돈이 잡혀 있거나 남아 있으면 `409` (6.13절) |
 | `POST` | `/admin/reservations/:id/read` | `VIEWER` | 로그인 사용자 개인 예약 읽음(`isRead = true`) 멱등 처리 (`reservation_reads`, `VIEWER` 이상 전원 허용) |
@@ -820,7 +821,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 
 - **직원 화면 노출 범위 (확정된 예약만):** 직원용 예약 API는 한 번이라도 `CONFIRMED` 가 된 예약(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만 다룬다. 9인+ 결제 대기 임시 점유(`PENDING_PAYMENT`)와 결제 미완료·실패·이탈로 끝난 예약(`EXPIRED`)은 DB와 시스템 로그(`activity_logs`·`reservation_payments`·Webhook 로그)에만 남는다.
   - `GET /admin/reservations`(목록·검색·건수), `GET /admin/calendar`, 중복 의심(`isDuplicateSuspect`·`duplicateCount`), 알림(Bell) 카운트·항목, `GET /admin/emails/bounced`에서 제외한다. `status` 필터에 `PENDING_PAYMENT`·`EXPIRED`를 넣어도 무시한다(이 값만 지정하면 결과 없음).
-  - `GET /admin/reservations/:id`, `PATCH /admin/reservations/:id`, `PATCH /admin/reservations/:id/status`, `POST /admin/reservations/:id/transfer`, `POST /admin/reservations/:id/read`, `DELETE /admin/reservations/:id`는 해당 예약 ID에 **`404 NOT_FOUND`** 를 반환한다. 응답 `status`는 `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` 중 하나다.
+  - `GET /admin/reservations/:id`, `PATCH /admin/reservations/:id`, `PATCH /admin/reservations/:id/status`, `POST /admin/reservations/:id/transfer`, `DELETE /admin/reservations/:id/transfer-request`, `POST /admin/reservations/:id/read`, `DELETE /admin/reservations/:id`는 해당 예약 ID에 **`404 NOT_FOUND`** 를 반환한다. 응답 `status`는 `CONFIRMED` \| `NO_SHOW` \| `CANCELLED` 중 하나다.
   - 신규 예약 텔레그램(`신규 예약`)·SSE `RESERVATION_CHANGED`(`changeType: "CREATED"`)·활동 피드 `RESERVATION_CREATE`는 9인+ 예약의 경우 PayPal 가승인 확정(`CONFIRMED`) 시점에만 발생한다(결제 대기 생성 시 없음). 결제 대기 만료 시의 SSE(`changeType: "CANCELLED"`)는 슬롯 잔여 수 갱신용이며 목록에는 영향이 없다.
   - **잔여 정원은 계속 임시 점유를 차감한다:** 결제 대기 건은 TTL 동안 실제로 슬롯을 막으므로 `GET /admin/slots/effective`(7.3절)의 `bookedTeams`(일간 캘린더 셀·슬롯 설정·수동 예약 시간 선택의 잔여 수)는 미만료 `PENDING_PAYMENT`를 포함한다. 반면 `GET /admin/calendar`의 `bookedTeams`는 확정(`CONFIRMED`) 예약만 센다.
 
@@ -1031,6 +1032,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   - `telegramStatus`: 콤마 구분 다중 필터 `PENDING` | `SENT` | `PARTIAL_FAILED` | `FAILED` | `SKIPPED` (예: `FAILED,PARTIAL_FAILED` — 콘솔 `텔레그램 실패` 칩). 응답 행의 `telegramStatus`와 같은 규칙으로 판정하며, 허용 외 값은 `400 VALIDATION_ERROR`
   - `search`: 예약번호, 고객명, 이메일, 전화번호, 메모 부분 일치 검색
   - `unreadOnly`: `true` | `false` (로그인 사용자 개인 `reservation_reads` 기준 미열람 예약만 필터)
+  - `transferRequested`: `true`이면 지점 변경 문의 중(`status = CONFIRMED` 이고 `transferRequestedAt` 있음) 행만 — 콘솔 `변경 문의 중` 칩(api 1.7.0)
   - `duplicatesOnly`: `true`이면 중복 의심(`isDuplicateSuspect`) 행만. 이때와 `meta.duplicateCount`는 `dateFrom`/`dateTo`를 **무시** 한다(중복 의심 자체가 방문 예정 기준이라 날짜 범위와 무관 — 콘솔 `중복 의심` 칩)
   - `sortBy`: `reservedAt` (기본) | `createdAt` | `pax`
   - `sortOrder`: `asc` | `desc` (기본 `desc`)
@@ -1064,6 +1066,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
       "emailBounceStatus": "NONE",
       "telegramStatus": "SENT",
       "telegramLastSentAt": "2026-12-23T09:00:00.000Z",
+      "transferRequestedAt": null,
       "version": 1,
       "notes": "Window seat if possible",
       "internalNotes": null,
@@ -1085,6 +1088,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - `depositAmountUsd`: 예약의 예약금(가승인) 금액(`reservations.deposit_amount`, 예약금 없으면 `0`). `depositCapturedAmountUsd`: 결제 건 `captured_amount` 합계(승인 전 `null`). 콘솔은 두 값으로 `가승인 $200.00` · `부분 승인 ($200.00 중 $100.00)` · `승인 $200.00` 을 표시한다(상세 `GET /admin/reservations/:id` 도 동일 필드).
 - `isRead`: `reservation_reads` 테이블에서 현재 로그인 사용자(`admin_users.id`)의 열람 레코드 존재 여부로 개인별 산출한다.
 - `telegramLastSentAt`: `telegram_logs` 기준 해당 예약의 마지막 텔레그램 발송 시각(`MAX(sent_at)`, 미발송 시 `null`).
+- `transferRequestedAt` (api 1.7.0): 지점 변경 문의 중 표시 — 직원이 `requiresAltBranch` 템플릿 메일(예: `지점 변경 문의`)을 보낸 시각(`reservations.transfer_requested_at`). 예약 상태는 `CONFIRMED` 그대로이며(슬롯·리마인더·예약금 잡·고객 관리 페이지 영향 없음), `CONFIRMED` 가 아니면 항상 `null`. 6.12절 발송 시 설정, 취소·노쇼·지점 이동 시 자동 해제, 고객이 지점을 유지하면 6.6.2절로 해제. 상세·캘린더(`week`·`day` 예약 칩)에도 같은 필드가 있다.
 - **파생 상태 (DB 요약 컬럼 없음):** `telegramStatus`·`telegramLastSentAt`·`emailBounceStatus`는 `reservations`에 저장하지 않고 조회 시점에 로그에서 계산한다([data-model.md](../architecture/data-model.md) 4장 파생 상태 계산 규칙).
   - `telegramStatus`: 해당 예약의 최신 이벤트 발송 묶음(`telegram_logs`) 기준 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정, 수동 재발송 시 지점 채널 미설정) `SKIPPED`이며 실패로 세지 않는다.
   - `emailBounceStatus`: 현재 `guestEmail`로 보낸 최신 `email_logs` 행이 `BOUNCED`이면 `BOUNCED`, 이전(다른) 주소에만 바운스가 있고 현재 주소에는 없으면 `CORRECTED`, 그 외 `NONE`.
@@ -1136,6 +1140,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
     "emailBounceStatus": "NONE",
     "telegramStatus": "SENT",
     "telegramLastSentAt": "2026-12-23T09:00:00.000Z",
+    "transferRequestedAt": null,
     "version": 2,
     "createdAt": "2026-11-30T06:04:15.000Z",
     "updatedAt": "2026-11-30T06:05:10.000Z",
@@ -1345,6 +1350,12 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - **Response `201 Created`:** 새 예약의 `GET /admin/reservations/:id`와 동일 구조(`transferredFrom`에 원래 예약 요약 포함).
 - **주요 에러:** `400 VALIDATION_ERROR`, `400 MAX_PAX_EXCEEDED`, `403 FORBIDDEN_BRANCH`, `409 CONFLICT`, `409 VERSION_CONFLICT`, `409 SLOT_FULL`, `409 BRANCH_CLOSED`, `409 REAUTHORIZATION_REQUIRED`, `409 IDEMPOTENCY_MISMATCH`, `409 IDEMPOTENCY_IN_PROGRESS`
 
+### 6.6.2 `DELETE /admin/reservations/:id/transfer-request` (지점 변경 문의 해제, api 1.7.0)
+지점 변경 문의 메일(6.12절 `requiresAltBranch` 템플릿)에 고객이 "지금 지점 유지"로 답했거나 문의를 접을 때 `transferRequestedAt` 을 지운다. 고객이 이동에 동의하면 이 API 대신 6.6.1절 지점 이동을 쓴다(원래 예약 표시는 자동 해제, 새 예약은 표시 없이 생성).
+- **권한:** `MANAGER` 이상, 예약 지점 권한(`403 FORBIDDEN_BRANCH`), `VIEWER` `403`. 콘솔 `Origin` 검사 대상. 본문·`version`·`Idempotency-Key` 없음 — `version` 을 올리지 않으므로 열린 수정 화면이 `VERSION_CONFLICT` 를 받지 않는다.
+- **처리:** 표시가 있으면 `NULL` + 감사 로그 `RESERVATION_TRANSFER_REQUEST_CLEAR`(`changes_json.transferRequestedAt` before/after, 예약 알림 피드에는 안 나옴) + SSE `RESERVATION_CHANGED`(`UPDATED`). 이미 없으면 아무것도 바꾸지 않고 같은 응답(멱등). 고객 메일·텔레그램 없음.
+- **Response `200 OK`:** `GET /admin/reservations/:id` 와 같은 구조(`transferRequestedAt: null`). 오류: `404 NOT_FOUND`(없는 ID·`PENDING_PAYMENT`·`EXPIRED`), `403 FORBIDDEN`/`FORBIDDEN_BRANCH`.
+
 ### 6.7 `PATCH /admin/reservations/:id/status`
 예약 상태를 변경한다. **정상 방문은 별도 방문 마킹(`VISITED`) 없이 `CONFIRMED` 상태를 유지** 하며, 매장 직원은 **방문일 기준 2일 이내(방문 당일 D+0 ~ D+1)** 에 노쇼가 발생한 경우에만 `NO_SHOW`로 수동 마킹한다. 방문일 D+1 23:59 KST까지 노쇼 미처리된 `CONFIRMED` + `AUTHORIZED` 예약은 매시간(방문일 +2일 `00:00 KST` 이후 대상) 자동 릴리즈 배치(`auto-void-visited-deposits`)가 정상 방문으로 판단해 자동 `Void` 처리하며, 고객이 현장 즉시 해제를 요청하는 경우 `POST /admin/reservations/:id/deposit/void`를 수동 호출할 수 있다.
 - **취소·노쇼 예약금 처리는 이 엔드포인트의 `depositAction`으로만 수행** 한다(상태 변경과 단일 활성 결제 건 처리를 한 번에 묶음). 별도 승인 엔드포인트는 없으며, `/deposit/void`는 정상 방문 해제(상태 `CONFIRMED` 유지) 전용이다. `NO_SHOW`는 항상 `CAPTURE_100`이다(다른 값 지정 시 `400 VALIDATION_ERROR`). 예약금이 이미 `VOIDED`·`CAPTURED` 등으로 정리된 예약에 `depositAction`을 지정하면 `409 CONFLICT`(`details.reason: "INVALID_DEPOSIT_STATE"`).
@@ -1517,6 +1528,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 ### 6.12 `POST /admin/reservations/:id/email/send-template`
 고객에게 메일을 수동 발송한다. 요청 본문에 **`templateId`(DB 직원 수동 템플릿) 또는 `systemTemplate: "BOOKING_CONFIRMED"`(확인 메일 재발송 — 코드 템플릿, 현재 관리 링크 포함) 중 정확히 하나** 를 지정한다(둘 다 있거나 둘 다 없으면 `400 VALIDATION_ERROR`). 수동 템플릿의 `requiresAltBranch === true`인 경우 `altBranchId`가 필수다(누락 또는 존재하지 않는 `altBranchId`면 `400 VALIDATION_ERROR`; 비활성(`isActive = false`)·없는 템플릿은 `404 NOT_FOUND`).
+- **지점 변경 문의 표시 (api 1.7.0):** `requiresAltBranch === true` 템플릿 발송이 성공하면 `CONFIRMED` 예약의 `transferRequestedAt` 을 발송 시각으로 설정한다(다시 보내면 갱신, `version` 은 그대로, SSE `RESERVATION_CHANGED` `UPDATED`). 다른 상태 예약·일반 템플릿·`systemTemplate` 은 표시하지 않는다. 해제는 6.6.2절·취소·노쇼·지점 이동.
 - **치환 변수(`[[...]]`):** `[[customer_name]]`, `[[pax]]`, `[[reservation_date]]`, `[[reservation_time]]`, `[[branch_name_en]]`, `[[branch_address]]`, `[[branch_google_link]]`, `[[deposit_amount]]`, `[[alt_branch_name_en]]`, `[[alt_branch_address]]`, `[[alt_branch_google_link]]`, `[[reservation_code]]`, `[[manage_url]]`, `[[custom_note]]`(요청 `variables.customNote` 값), `[[branch_name_ko]]`, `[[notes]]`, `[[booking_url]]`, `[[deposit_status]]`을 지원한다.
 
 **Request**
