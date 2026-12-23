@@ -100,6 +100,8 @@ export const reservations = pgTable(
     anonymizedAt: timestamp({ withTimezone: true }),
     // Visit date the day-before reminder was sent for; a date change makes the new date eligible again.
     reminderSentDate: date(),
+    // Staff mailed a requiresAltBranch template and wait for the guest's answer; cleared on cancel/no-show/transfer or by staff.
+    transferRequestedAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -651,6 +651,7 @@ export async function cancelManageReservation(
             status: 'CANCELLED',
             cancelReason: normalizedReason,
             cancelledAt: now,
+            transferRequestedAt: null,
             version: r.version + 1,
             updatedAt: now,
           })

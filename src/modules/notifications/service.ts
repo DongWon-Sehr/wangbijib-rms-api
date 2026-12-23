@@ -827,6 +827,7 @@ export async function sendManualTemplateEmail(
   let html: string;
   let templateId: string | null = null;
   let systemTemplateCode: string | null = null;
+  let asksBranchChange = false;
 
   if (input.systemTemplate === 'BOOKING_CONFIRMED') {
     const rendered = renderSystemEmail('BOOKING_CONFIRMED', ctx, await requireSystemTemplate(db, 'BOOKING_CONFIRMED'));
@@ -847,6 +848,7 @@ export async function sendManualTemplateEmail(
     const body = renderVariables(tpl.bodyHtml, ctx, true, '', await signatureFor(db, tpl.bodyHtml));
     html = wrapBrandEmailHtml(subject, body, ctx.logoUrl);
     templateId = tpl.id;
+    asksBranchChange = tpl.requiresAltBranch;
   }
 
   const now = cfg.outbox.clock.now();
@@ -882,6 +884,24 @@ export async function sendManualTemplateEmail(
     targetSummary: `${row.reservation.reservationCode} / ${row.reservation.guestName}`,
     details: systemTemplateCode ? `system=${systemTemplateCode}` : `template=${templateId}`,
   });
+
+  // A branch-change mail keeps the reservation CONFIRMED and marks it 변경 문의 중 until the guest answers.
+  if (asksBranchChange) {
+    const marked = await db
+      .update(reservations)
+      .set({ transferRequestedAt: now, updatedAt: now })
+      .where(and(eq(reservations.id, reservationId), eq(reservations.status, 'CONFIRMED')))
+      .returning({ id: reservations.id });
+    if (marked.length) {
+      cfg.outbox.eventBus.emit({
+        type: 'RESERVATION_CHANGED',
+        branchId: row.reservation.branchId,
+        reservationId,
+        changeType: 'UPDATED',
+        occurredAt: now.toISOString(),
+      });
+    }
+  }
 
   return {
     reservationId,

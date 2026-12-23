@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.69
-**최근작성일:** 2026.12.19 12:47:53
+**버전:** Draft 0.70
+**최근작성일:** 2026.12.23 13:48:11
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -206,6 +206,7 @@ erDiagram
 | `no_show_at` | `TIMESTAMPTZ` | `NULL` | 관리자 노쇼 수동 마킹 시각 |
 | `anonymized_at` | `TIMESTAMPTZ` | `NULL` | 1년 경과 개인정보 마스킹 완료 시각 |
 | `reminder_sent_date` | `DATE` | `NULL` | 방문 전날 리마인더(`VISIT_REMINDER`)를 보낸 방문 일자. `send-visit-reminders` 잡이 outbox 적재와 같은 트랜잭션에서 선점하며, `reserved_date` 와 다르면(방문일 변경) 다시 발송 대상. 방문 전날(KST)에 만든 예약(`created_at`)이나 방문 전날 방문일을 바꾼 예약(`activity_logs` `RESERVATION_UPDATE` 의 `reservedDate`)은 발송하지 않음 |
+| `transfer_requested_at` | `TIMESTAMPTZ` | `NULL` | 지점 변경 문의 중 표시(api 1.7.0, 마이그레이션 `0035_transfer_requested_at`). 직원이 `requires_alt_branch = true` 템플릿을 보낸 시각 — 예약 상태는 `CONFIRMED` 유지(새 상태를 두지 않음: `PENDING_PAYMENT` 는 만료 잡이 자동 만료시킴). 취소(관리자·고객·예약금 미결제 자동 취소)·노쇼·지점 이동(원래 예약) 시 `NULL`, 지점 이동 새 예약은 `NULL` 로 생성, 고객이 지점 유지 시 직원이 `DELETE /admin/reservations/:id/transfer-request` 로 `NULL`. API 는 `CONFIRMED` 가 아니면 `null` 로 내려 남은 값이 보이지 않게 한다. 마이그레이션이 방문 예정(`reserved_date >= 오늘 KST`) `CONFIRMED`·미이동 예약에 그 템플릿 발송 기록(`email_logs.status IN ('SENT','DELIVERED')`)의 마지막 `sent_at` 을 채움(`IS NULL` 행만, 재실행 안전) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 예약 접수·생성 시각 (이관 과거 데이터의 `booking_request_date`도 `created_at`으로 통합 적재) |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 수정 시각 |
 
@@ -370,7 +371,7 @@ erDiagram
 | `name` | `TEXT` | `NOT NULL` | 관리자 UI 표시명 |
 | `subject` | `TEXT` | `NOT NULL` | 이메일 제목 (치환 변수 지원) |
 | `body_html` | `TEXT` | `NOT NULL` | 이메일 HTML 본문 |
-| `requires_alt_branch` | `BOOLEAN` | `NOT NULL DEFAULT false` | 대안 지점 선택 입력 필수 여부 (문자열 치환 변수 추론 대신 명시적 플래그로 제어) |
+| `requires_alt_branch` | `BOOLEAN` | `NOT NULL DEFAULT false` | 대안 지점 선택 입력 필수 여부 (문자열 치환 변수 추론 대신 명시적 플래그로 제어). 이 템플릿 발송이 성공하면 `CONFIRMED` 예약에 `reservations.transfer_requested_at` 을 설정(지점 변경 문의 중, api 1.7.0) |
 | `system_code` | `TEXT` | `NULL UNIQUE` | 자동 메일 코드 (`NULL` = 직원 수동 템플릿). 값이 있으면 수정만 가능 |
 | `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` | 사용 여부 (자동 메일 행은 `false`면 발송하지 않음) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |

@@ -38,6 +38,11 @@ export const adminListReservationsQuerySchema = z.object({
   emailBounceStatus: z.enum(['BOUNCED', 'CORRECTED', 'NONE']).optional(),
   // CSV of PENDING,SENT,PARTIAL_FAILED,FAILED,SKIPPED (derived like the row's telegramStatus).
   telegramStatus: z.string().optional(),
+  // true = CONFIRMED reservations waiting for the guest's answer to a branch-change mail (transferRequestedAt set).
+  transferRequested: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   sortBy: z.enum(['reservedAt', 'createdAt', 'pax']).default('reservedAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
   page: z.coerce.number().int().min(1).default(1),
@@ -89,6 +94,8 @@ export const adminReservationSummarySchema = z.object({
   emailBounceStatus: z.enum(['NONE', 'BOUNCED', 'CORRECTED']),
   telegramStatus: z.enum(['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED']),
   telegramLastSentAt: z.string().nullable(),
+  /** When staff mailed a branch-change request (requiresAltBranch template); null when none is open. */
+  transferRequestedAt: z.string().nullable(),
   version: z.number().int(),
   notes: z.string().nullable(),
   /** Branch promotion (English) the guest booked with; null when none applied. */
