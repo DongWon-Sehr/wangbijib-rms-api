@@ -32,6 +32,16 @@ describe('fetchBrevoBody', () => {
     expect(urls[0]).toContain('messageId=%3Cm%40x%3E&startDate=2026-12-21&endDate=2026-12-23');
     expect(urls[1]).toBe('https://api.brevo.com/v3/smtp/emails/u-1');
   });
+  it('never asks Brevo for an endDate after today', async () => {
+    const urls: string[] = [];
+    const fake = (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ transactionalEmails: [] }), { status: 200 });
+    }) as typeof fetch;
+    await fetchBrevoBody('k', 'm', new Date(), fake);
+    expect(urls[0]).toContain(`endDate=${new Date().toISOString().slice(0, 10)}`);
+  });
+
   it('returns null when Brevo no longer has the mail', async () => {
     const fake = (async () => new Response(JSON.stringify({ transactionalEmails: [] }), { status: 200 })) as unknown as typeof fetch;
     expect(await fetchBrevoBody('k', 'm', new Date(), fake)).toBeNull();
