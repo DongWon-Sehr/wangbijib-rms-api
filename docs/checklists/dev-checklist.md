@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.133
-**최근작성일:** 2026.12.23 14:04:30
+**버전:** Draft 0.134
+**최근작성일:** 2026.12.23 14:39:07
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -250,6 +250,7 @@
 - [x] 슈퍼 관리자 테스트 모드 (api 1.6.0, 오너 요청 2026.12.19 "슈퍼어드민인 경우에, 테스트모드 활성화하기 해서 자기 권한을 가짜로 뷰어/지점매니저/어드민/슈퍼어드민 지정해서 볼수있게 해줘", 마이그레이션 `0034_test_mode`, security-rbac-and-privacy-policy.md 1.3절, reservation-api.md 5절): `admin_sessions.test_role`·`test_branch_ids`, `PUT`/`DELETE /admin/auth/test-mode`(실제 슈퍼 관리자만, 어떤 테스트 역할에서도 끄기 가능), 세션 로더 한 곳에서 역할·슈퍼 관리자·지점 대체(계정이 슈퍼 관리자가 아니면 무시), `me` 에 `testRole`·`realRole`·`realIsSuperAdmin`, 감사 로그 실제 계정·`AUTH_TEST_MODE`. 테스트 `test-mode.int.test.ts`(비 슈퍼 관리자 거부, `VIEWER` 쓰기 403·해제 가능, `MANAGER` 지점 제한·감사 행위자, 세션 단위·로그아웃, 슈퍼 관리자 아니면 무시) + RBAC 매트릭스 — 운영 반영 2026.12.19
 - [x] 지점 변경 문의 중 표시 (api 1.7.0, 오너 결정 2026.12.23 "전부 제안한대로 수정해봐. 기존 데이터도 마이그레이션 할 수 있으면 하고.", 마이그레이션 `0035_transfer_requested_at`, reservation-api.md 6.6.2·6.12절): 예약 상태를 늘리지 않고 `reservations.transfer_requested_at` — `requiresAltBranch` 템플릿 발송 성공 시 `CONFIRMED` 예약에 설정(SSE `RESERVATION_CHANGED`, `version` 그대로), 관리자 상태 변경(취소·노쇼)·지점 이동(원래 예약)·고객 취소·예약금 미결제 자동 취소에서 `NULL`, `DELETE /admin/reservations/:id/transfer-request`(`MANAGER`, 멱등, 감사 로그 `RESERVATION_TRANSFER_REQUEST_CLEAR`), 목록 `transferRequested=true`(`CONFIRMED` 만)·목록/상세/캘린더 `transferRequestedAt`(`CONFIRMED` 아니면 `null`), 마이그레이션이 방문 예정 `CONFIRMED` 예약에 기존 발송 기록으로 채움 (`transfer-request.int.test.ts`, `admin-access-matrix.int.test.ts`)
 - [x] 콘솔: `변경 문의 중` 배지·필터 칩·해제 버튼 — console 1.8.0 (브랜치 `feat/transfer-request-and-slot-ui`)
+- [x] 통계 `해외 카드 결제` 임시 페이지 주소 교체 (api 1.7.1, `CARD_PAYMENT_REPORT_URL`, 예전 배포는 Apps Script 오류 페이지)
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
