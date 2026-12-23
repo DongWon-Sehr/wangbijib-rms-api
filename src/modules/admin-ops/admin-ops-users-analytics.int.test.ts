@@ -884,7 +884,21 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       expect(d.summary).not.toHaveProperty('bookingRate');
       expect(d.byBranch[0]).not.toHaveProperty('slotCapacity');
       expect(d.byBranch[0]).not.toHaveProperty('count');
-      expect(d.byCountry[0]).toMatchObject({ countryCode: 'US', reservations: 2, share: 0.5 });
+      expect(d.byCountry[0]).toMatchObject({
+        countryCode: 'US',
+        reservations: 2,
+        share: 0.5,
+        cancelledCount: 1,
+        visitedCount: 1,
+        cancelRate: 0.5,
+        visitedRate: 0.5,
+      });
+      // Upcoming confirmed: neither cancelled nor visited yet.
+      expect(d.byCountry.find((c: { countryCode: string }) => c.countryCode === 'UNKNOWN')).toMatchObject({
+        reservations: 1,
+        cancelRate: 0,
+        visitedRate: 0,
+      });
       // 2026-12-01 is a Tuesday → ISO week starts Monday 2026-11-30; 12-07 starts the next week.
       expect(d.trend.map((t: { bucket: string }) => t.bucket)).toEqual(['2026-11-30', '2026-12-07']);
       expect(d.bySlotTime.find((s: { slotTime: string }) => s.slotTime === '18:00')).toEqual({ slotTime: '18:00', bookedTeams: 2 });

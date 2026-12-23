@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**버전:** Draft 0.137
-**최근작성일:** 2026.12.23 22:54:24
+**버전:** Draft 0.138
+**최근작성일:** 2026.12.24 00:16:52
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -252,6 +252,7 @@
 - [x] 콘솔: `변경 문의 중` 배지·필터 칩·해제 버튼 — console 1.8.0 (브랜치 `feat/transfer-request-and-slot-ui`)
 - [x] 통계 `해외 카드 결제` 임시 페이지 주소 교체 (api 1.7.1, `CARD_PAYMENT_REPORT_URL`, 예전 배포는 Apps Script 오류 페이지)
 - [x] 지점 변경 문의 메일의 대체 지점 기록 (api 1.8.0, 2026.12.23 오너 결정): `email_logs.alt_branch_id`(`0036_email_log_alt_branch`), 예약 상세 `emailLogs[].altBranchId`, 감사 로그 `alt=`, 이전 발송분 1회 백필 `node dist/scripts/backfill-email-alt-branch.js --apply`(Brevo 본문, dev·prod 실행은 배포 후) (`transfer-request.int.test.ts`, `transactional-outbox.int.test.ts`, `backfill-email-alt-branch.unit.test.ts`)
+- [x] 통계 국가별 취소율·유효 예약율 (api 1.9.0, 2026.12.24 오너 요청): `GET /admin/analytics/overview` `byCountry[]` 에 `cancelledCount`·`cancelRate`(취소 / 이 나라 예약), `visitedCount`·`visitedRate`(방문 완료 = 도래한 `CONFIRMED` / 이 나라 예약), 분모 0이면 `null` (`admin-ops-users-analytics.int.test.ts`) — 콘솔 국가별 표 `취소율`·`유효 예약율` 열
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
