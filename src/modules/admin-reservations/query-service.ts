@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, ilike, inArray, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, lte, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { isVisitDone, VISIT_DONE_AFTER_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
@@ -169,6 +169,11 @@ function buildBouncedExpr(): SQL {
   ) = 'BOUNCED'`;
 }
 
+// Only an upcoming CONFIRMED reservation can wait for a branch-change answer; any other status hides a stale marker.
+function transferRequestedIso(row: Pick<typeof reservations.$inferSelect, 'status' | 'transferRequestedAt'>) {
+  return row.status === 'CONFIRMED' && row.transferRequestedAt ? row.transferRequestedAt.toISOString() : null;
+}
+
 export function formatAdminSummary(
   row: typeof reservations.$inferSelect,
   branchNameKo: string,
@@ -207,6 +212,7 @@ export function formatAdminSummary(
     emailBounceStatus: derived?.emailBounceStatus ?? ('NONE' as const),
     telegramStatus: derived?.telegramStatus ?? ('SKIPPED' as const),
     telegramLastSentAt: derived?.telegramLastSentAt ?? (null as string | null),
+    transferRequestedAt: transferRequestedIso(row),
     version: row.version,
     notes: row.notes,
     promoText: row.promoText,
@@ -233,6 +239,7 @@ export async function listAdminReservations(
     duplicatesOnly?: boolean;
     emailBounceStatus?: 'BOUNCED' | 'CORRECTED' | 'NONE';
     telegramStatus?: string;
+    transferRequested?: boolean;
     sortBy: 'reservedAt' | 'createdAt' | 'pax';
     sortOrder: 'asc' | 'desc';
     page: number;
@@ -289,6 +296,10 @@ export async function listAdminReservations(
         sql`, `,
       )})`,
     );
+  }
+
+  if (query.transferRequested) {
+    conditions.push(eq(reservations.status, 'CONFIRMED'), isNotNull(reservations.transferRequestedAt));
   }
 
   if (query.unreadOnly) {
@@ -992,6 +1003,7 @@ export async function getAdminCalendar(
       status: r.status,
       displayStatus: isStaffVisibleStatus(r.status) ? toDisplayStatus(r.status, r.reservedAt, query.now) : r.status,
       depositStatus: r.depositStatus,
+      transferRequestedAt: transferRequestedIso(r),
       isRead: readSet.has(r.id),
     });
   }
