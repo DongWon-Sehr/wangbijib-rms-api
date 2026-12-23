@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.57
-**최근작성일:** 2026.12.18 17:08:41
+**버전:** Draft 0.58
+**최근작성일:** 2026.12.23 13:48:11
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -189,6 +189,7 @@
   - **발송 이력:** `email_logs.system_template_code`에 코드를 기록하고 `email_logs.template_id`는 `NULL`로 둔다.
 - **직원 수동 템플릿 (DB):** `mail_templates` 의 `system_code IS NULL` 행이 지점 운영·고객 응대 목적의 직원 수동 템플릿이다(생성·수정·삭제·수동 발송 모두 이 행만 대상). 수동 발송 이력은 `email_logs.template_id`로 연결한다.
 - **대체 지점 필요 여부 명시 (`requires_alt_branch BOOLEAN`):** 대체 지점 선택 필수 여부는 명시적 DB 컬럼 **`requires_alt_branch BOOLEAN NOT NULL DEFAULT false`** 로 선언한다. `requires_alt_branch = true`인 템플릿 발송 시 `altBranchId`가 누락되면 `400 VALIDATION_ERROR`를 반환한다.
+- **지점 변경 문의 중 표시 (api 1.7.0):** `requires_alt_branch = true` 템플릿 발송이 성공하면 `CONFIRMED` 예약의 `reservations.transfer_requested_at` 을 발송 시각으로 설정한다. 예약 상태는 바꾸지 않으므로 슬롯·리마인더·예약금 잡·고객 관리 페이지는 그대로다. 콘솔은 목록 `transferRequested=true` 필터로 답을 기다리는 예약을 모아 본다. 고객이 이동에 동의하면 지점 이동(표시 자동 해제), 유지하면 `DELETE /admin/reservations/:id/transfer-request`, 취소·노쇼도 자동 해제([reservation-api.md](../api/reservation-api.md) 6.6.2·6.12절).
 - **언어 개념 없음:** 메일에는 언어(로케일) 개념이 없다. 모든 메일은 정의·저장된 내용 그대로 발송하며, 번역이나 고객별 언어 선택을 하지 않는다. 운영 언어는 영어다 — 자동 메일은 저장된 영문 문구 1벌, 직원 수동 템플릿은 저장된 제목·본문 그대로(브랜드 외곽·푸터도 영문 고정, `<html>`에 `lang` 속성 없음). `reservations`·`mail_templates`에는 언어 컬럼이 없다(`locale` 컬럼은 마이그레이션 `0008_drop_locale_columns`로 삭제). 고객 예약 화면의 en/ko UI 번역은 화면 표시용일 뿐 메일과 무관하다.
 - **지점명은 번역하지 않음:** 자동 메일(상세 표·제목·본문)은 지점 영문명만 쓴다(예: `Myeongdong`, 한글명 괄호 병기 없음). 직원 수동 템플릿은 작성한 그대로 발송하므로 치환 변수는 이름 그대로의 값을 넣는다(`[[branch_name_en]]` 영문명, `[[branch_name_ko]]` 한글명). 직원용 텔레그램 메시지의 한글 지점명은 내부용이라 해당 없다.
 - **레거시 이관:** 레거시 `mail_template` 시트 9개 중 `지점 변경 문의` (id `4e643f4a-fd39-4d02-84a6-c9b5b7f58ab5`, `requires_alt_branch = true`, 제목 `[Wangbijib] Request to change your reservation branch`)만 시드 스크립트(`node dist/scripts/seed.js`, 환경별 1회)가 같은 시드 파일에서 삭제 가능한 직원 수동 템플릿으로 넣는다(`ON CONFLICT DO NOTHING`, 배포 마이그레이션은 넣지 않으므로 삭제 후 되살아나지 않음). 나머지 8개는 이관하지 않는다 — 확정·변경·취소·환불은 자동 메일로 대체, 예약금 요청·확인·미납 리마인더는 예약 시 예약금을 결제하므로 불필요, 레거시 당일 리마인더는 자동 메일 `VISIT_REMINDER` (전날 발송)로 대체. CLI `mail_template` 시트 가져오기는 남아 있으나 롤아웃에서는 쓰지 않는다.

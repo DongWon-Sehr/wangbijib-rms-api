@@ -12,6 +12,7 @@ import {
   createAdminReservation,
   deleteAdminReservation,
   transferAdminReservation,
+  clearAdminTransferRequest,
   updateAdminReservation,
 } from './command-service.js';
 import {
@@ -160,6 +161,7 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
           ? { emailBounceStatus: req.query.emailBounceStatus }
           : {}),
         ...(req.query.telegramStatus ? { telegramStatus: req.query.telegramStatus } : {}),
+        ...(req.query.transferRequested !== undefined ? { transferRequested: req.query.transferRequested } : {}),
       });
     },
   );
@@ -410,6 +412,31 @@ export const adminReservationRoutes: FastifyPluginAsyncZod<AdminReservationRoute
       });
       reply.header('Cache-Control', 'no-store');
       return reply.status(201).send(result.body);
+    },
+  );
+  app.delete(
+    '/api/v1/admin/reservations/:id/transfer-request',
+    {
+      schema: {
+        tags: ['admin-reservations'],
+        summary: 'Clear the branch-change request marker (transferRequestedAt) when the guest keeps the branch (MANAGER+). Idempotent',
+        params: reservationIdParamsSchema,
+        response: { 200: adminReservationDetailResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      const cfg = authCfg();
+      const principal = await authenticateAdminRequest(req, cfg, 'MANAGER');
+      reply.header('Cache-Control', 'no-store');
+      const data = await clearAdminTransferRequest(cfg.db, cfg.clock, principal, req.params.id, req.ip);
+      opts.notifications?.outbox.eventBus.emit({
+        type: 'RESERVATION_CHANGED',
+        branchId: data.branchId,
+        reservationId: data.id,
+        changeType: 'UPDATED',
+        occurredAt: cfg.clock.now().toISOString(),
+      });
+      return { data: forViewer(principal, data) };
     },
   );
   app.delete(

@@ -761,6 +761,7 @@ export async function changeAdminReservationStatus(
               : existing.cancelReason,
         noShowAt:
           body.status === 'NO_SHOW' ? now : body.status === 'CONFIRMED' ? null : existing.noShowAt,
+        transferRequestedAt: null,
         version: existing.version + 1,
         updatedAt: now,
       })
@@ -824,6 +825,43 @@ export async function changeAdminReservationStatus(
   triggerOutbox(notifications);
   const detail = await getAdminReservationDetail(db, principal, reservationId);
   return depositProcessing ? { ...detail, depositProcessing } : detail;
+}
+
+// The guest answered a branch-change mail by staying (or staff gave up asking): drop the 변경 문의 중 marker.
+// Idempotent; version is untouched like isRead, so an open edit form does not hit VERSION_CONFLICT.
+export async function clearAdminTransferRequest(
+  db: Db,
+  clock: ClockPort,
+  principal: AdminPrincipal,
+  reservationId: string,
+  ip?: string | null,
+) {
+  const [existing] = await db.select().from(reservations).where(eq(reservations.id, reservationId)).limit(1);
+  if (!existing || !isStaffVisibleStatus(existing.status)) throw new NotFoundError('Reservation not found.');
+  assertBranchAccess(principal, existing.branchId);
+
+  const requestedAt = existing.transferRequestedAt;
+  if (requestedAt) {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(reservations)
+        .set({ transferRequestedAt: null, updatedAt: clock.now() })
+        .where(eq(reservations.id, existing.id));
+      await writeActivityLog(tx, {
+        actorType: 'ADMIN',
+        actorId: principal.id,
+        actorEmail: principal.email,
+        actorName: principal.name,
+        ip: ip ?? null,
+        action: 'RESERVATION_TRANSFER_REQUEST_CLEAR',
+        targetType: 'RESERVATION',
+        targetId: existing.id,
+        targetSummary: `${existing.reservationCode} / ${existing.guestName} (${existing.pax})`,
+        changes: { transferRequestedAt: { before: requestedAt.toISOString(), after: null } },
+      });
+    });
+  }
+  return getAdminReservationDetail(db, principal, reservationId);
 }
 
 export async function transferAdminReservation(
@@ -952,6 +990,7 @@ export async function transferAdminReservation(
         depositStatus:
           carriesDeposit ? 'TRANSFERRED' : existing.depositStatus,
         transferredToReservationId: created.id,
+        transferRequestedAt: null,
         version: existing.version + 1,
         updatedAt: now,
       })

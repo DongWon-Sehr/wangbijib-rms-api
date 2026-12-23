@@ -338,7 +338,7 @@ export async function holdSavedCardsJob(
     const done = await db.transaction(async (tx) => {
       const [res] = await tx
         .update(reservations)
-        .set({ status: 'CANCELLED', cancelReason: legacy ? 'DEPOSIT_UNPAID' : 'DEPOSIT_AUTH_FAILED', cancelledAt: now, version: r.version + 1, updatedAt: now })
+        .set({ status: 'CANCELLED', cancelReason: legacy ? 'DEPOSIT_UNPAID' : 'DEPOSIT_AUTH_FAILED', cancelledAt: now, transferRequestedAt: null, version: r.version + 1, updatedAt: now })
         .where(and(eq(reservations.id, r.id), eq(reservations.status, 'CONFIRMED'), eq(reservations.depositStatus, r.depositStatus)))
         .returning();
       if (!res) return false;
