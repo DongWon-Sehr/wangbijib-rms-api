@@ -686,6 +686,7 @@ export async function getAdminReservationDetail(
       id: l.id,
       templateId: l.templateId,
       systemTemplateCode: l.systemTemplateCode,
+      altBranchId: l.altBranchId,
       recipientEmail: l.recipientEmail,
       subject: l.subject,
       provider: l.provider,

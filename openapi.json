@@ -4333,6 +4333,12 @@
                                   "null"
                                 ]
                               },
+                              "altBranchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "recipientEmail": {
                                 "type": "string"
                               },
@@ -4387,6 +4393,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
+                              "altBranchId",
                               "status",
                               "sentAt",
                               "bouncedAt",
@@ -5187,6 +5194,12 @@
                                   "null"
                                 ]
                               },
+                              "altBranchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "recipientEmail": {
                                 "type": "string"
                               },
@@ -5241,6 +5254,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
+                              "altBranchId",
                               "status",
                               "sentAt",
                               "bouncedAt",
@@ -5832,6 +5846,12 @@
                                   "null"
                                 ]
                               },
+                              "altBranchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "recipientEmail": {
                                 "type": "string"
                               },
@@ -5886,6 +5906,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
+                              "altBranchId",
                               "status",
                               "sentAt",
                               "bouncedAt",
@@ -6580,6 +6601,12 @@
                                   "null"
                                 ]
                               },
+                              "altBranchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "recipientEmail": {
                                 "type": "string"
                               },
@@ -6634,6 +6661,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
+                              "altBranchId",
                               "status",
                               "sentAt",
                               "bouncedAt",
@@ -7200,6 +7228,12 @@
                                   "null"
                                 ]
                               },
+                              "altBranchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "recipientEmail": {
                                 "type": "string"
                               },
@@ -7254,6 +7288,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
+                              "altBranchId",
                               "status",
                               "sentAt",
                               "bouncedAt",
@@ -7764,6 +7799,12 @@
                                   "null"
                                 ]
                               },
+                              "altBranchId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "recipientEmail": {
                                 "type": "string"
                               },
@@ -7818,6 +7859,7 @@
                               "id",
                               "templateId",
                               "systemTemplateCode",
+                              "altBranchId",
                               "status",
                               "sentAt",
                               "bouncedAt",

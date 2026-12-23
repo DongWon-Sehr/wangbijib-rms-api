@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.98
-**최근작성일:** 2026.12.23 13:48:11
+**버전:** Draft 0.99
+**최근작성일:** 2026.12.23 16:27:31
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1214,6 +1214,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
         "id": "55555555-5555-4555-8555-555555555501",
         "templateId": null,
         "systemTemplateCode": "BOOKING_CONFIRMED",
+        "altBranchId": null,
         "recipientEmail": "jane.doe@example.com",
         "subject": "Reservation Confirmed — Wangbijib",
         "provider": "brevo",
@@ -1251,14 +1252,14 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   }
 }
 ```
-- **알림 로그 노출 (v0.10.1):** 슈퍼 관리자(`isSuperAdmin`, 5.2절)는 `emailLogs[]`/`telegramLogs[]` 전체 필드를 받는다. 그 외 관리자(`ADMIN`·`MANAGER`·`VIEWER`)는 `emailLogs[]` 를 요약 필드 `id`·`templateId`·`systemTemplateCode`·`status`·`sentAt`·`bouncedAt`·`createdAt` 만 받고, 상세 필드 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 는 서버가 응답에서 뺀다(스키마상 선택 필드, 키 자체가 없음). `telegramLogs[]` 는 그 외 관리자에게 `[]` 다. 또 모든 관리자에게 요약 필드를 준다 — `lastEmailSentAt`(최신 메일 로그 `sentAt`, 없으면 `null`), `lastTelegramSentAt`(최신 텔레그램 로그 `sentAt`, 없으면 `null`), `branchTelegramChannelUnset`(최신 `BRANCH` 타깃 텔레그램 로그 상태가 `SKIPPED`이면 `true`). 콘솔은 슈퍼 관리자에게 알림 로그 타임라인 전체(수신 주소·제목·오류 포함)를, 그 외에는 메일 발송 요약 목록(메일 종류·상태·시각)과 "최근 메일 발송 / 최근 텔레그램 발송" 시각(없으면 `—`)을 표시하며 지점 채널 미설정 안내는 `branchTelegramChannelUnset`으로 판단한다. 생성·수정·상태 변경·지점 이동 응답의 상세 객체도 같은 규칙을 따른다.
+- **알림 로그 노출 (v0.10.1):** 슈퍼 관리자(`isSuperAdmin`, 5.2절)는 `emailLogs[]`/`telegramLogs[]` 전체 필드를 받는다. 그 외 관리자(`ADMIN`·`MANAGER`·`VIEWER`)는 `emailLogs[]` 를 요약 필드 `id`·`templateId`·`systemTemplateCode`·`altBranchId`·`status`·`sentAt`·`bouncedAt`·`createdAt` 만 받고, 상세 필드 `recipientEmail`·`subject`·`provider`·`providerMessageId`·`errorMessage` 는 서버가 응답에서 뺀다(스키마상 선택 필드, 키 자체가 없음). `telegramLogs[]` 는 그 외 관리자에게 `[]` 다. 또 모든 관리자에게 요약 필드를 준다 — `lastEmailSentAt`(최신 메일 로그 `sentAt`, 없으면 `null`), `lastTelegramSentAt`(최신 텔레그램 로그 `sentAt`, 없으면 `null`), `branchTelegramChannelUnset`(최신 `BRANCH` 타깃 텔레그램 로그 상태가 `SKIPPED`이면 `true`). 콘솔은 슈퍼 관리자에게 알림 로그 타임라인 전체(수신 주소·제목·오류 포함)를, 그 외에는 메일 발송 요약 목록(메일 종류·상태·시각)과 "최근 메일 발송 / 최근 텔레그램 발송" 시각(없으면 `—`)을 표시하며 지점 채널 미설정 안내는 `branchTelegramChannelUnset`으로 판단한다. 생성·수정·상태 변경·지점 이동 응답의 상세 객체도 같은 규칙을 따른다.
 - `suggestedEmail`: 현재 `guestEmail`의 도메인 오타 교정 제안(없으면 `null`).
 - `totalAuthorizedAmountUsd`: 단일 활성 `AUTHORIZED` 결제 건의 `authorizedAmountUsd` (예약당 활성 가승인은 최대 1건).
 - `transferredFrom` / `transferredTo`: 지점 이동 연결 예약 요약 `{ "id", "reservationCode", "branchId", "branchNameKo" }` (새 예약은 `transferredFrom`, 이동된 원래 예약은 `transferredTo`, 해당 없으면 `null`). 콘솔은 "이전 예약 WBJ-… / 이동된 예약 WBJ-…" 링크로 표시한다.
 - `depositExpiresAt`: 단일 활성 `AUTHORIZED` 결제 건의 만료 시각 (`expires_at`, 활성 가승인이 없으면 `null`).
 - `depositDueAt` (v1.3.0): 결제 대기(`DEPOSIT_PENDING`) 예약금의 결제 기한(ISO 시각, `reservations.deposit_due_at`). 이 시각까지 미결제면 자동 취소(이관 예약은 결제 안내 메일을 보낸 행만). 그 밖의 상태는 `null`. 목록(6.4절) 항목에도 같은 필드가 있다.
 - `payments[].provider`: 예약금을 받은 결제사(`paypal` \| `stripe` \| `legacy_squarespace`). **`ADMIN` 에게만 값을 내려 주고 `MANAGER`·`VIEWER` 에게는 `null`** 이다(직원은 결제사를 구분할 필요가 없고, 정산·결제사 문의는 `ADMIN` 업무). `payments[].status` 에는 `CARD_SAVED`(Stripe 카드 저장, 방문 3일 전 가승인 예정)가 추가됐다. `payments[].cardBrand`·`payments[].cardLast4`: 예약금을 낸 카드의 브랜드(대문자)와 끝 4자리. 모든 역할에 내려 주며, 결제사가 카드 정보를 주지 않은 건(PayPal 지갑 결제, 이 필드 이전의 결제 건)은 `null` 이다.
-- `emailLogs[].templateId` / `emailLogs[].systemTemplateCode`: 직원 수동 템플릿 발송은 `templateId`, 자동 발송 메일은 코드 템플릿 코드(`systemTemplateCode`)를 반환하며 나머지는 `null`이다.
+- `emailLogs[].templateId` / `emailLogs[].systemTemplateCode`: 직원 수동 템플릿 발송은 `templateId`, 자동 발송 메일은 코드 템플릿 코드(`systemTemplateCode`)를 반환하며 나머지는 `null`이다. `emailLogs[].altBranchId`(api 1.8.0): 대체 지점 템플릿(`requiresAltBranch`)으로 보낸 메일이면 그때 고른 지점 ID, 아니면 `null`(지점 이름은 콘솔이 지점 목록에서 찾음). 감사 로그 `EMAIL_SEND_TEMPLATE` 의 `details` 에도 `alt=<지점 ID>` 를 붙인다.
 - `emailLogs[].providerMessageId`: Brevo 메시지 ID(바운스 Webhook 매칭 키, 발송 실패 건은 `null`). `emailLogs[].errorMessage` / `telegramLogs[].errorMessage`: 제공사 응답 본문을 포함한 전체 오류(8KB 초과 시 `…[truncated N chars]`로 절단).
 - `payments[].refundedAmountUsd`: 승인 완료(`CAPTURED`) 건에 대해 사후 수동 환불(100% 전액 또는 50% 부분 환불)된 금액(USD, 미환불 시 `null`).
 - `depositJobs[]`: 이 예약의 예약금 결제 작업(`outbox_jobs` 중 `PAYMENT_VOID` / `PAYMENT_CAPTURE` / `PAYMENT_REFUND`, PayPal·Stripe 공통, **최근 갱신(`updatedAt`)순** — 첫 항목이 현재 결제 작업). 작업 종류는 `paymentJobType`(`PAYMENT_VOID` / `PAYMENT_CAPTURE` / `PAYMENT_REFUND`, api 1.4.0)이다(옛 이름 필드 `jobType` 은 api 1.4.1 에서 제거, [data-model.md](../architecture/data-model.md) 10절). `status`는 `PENDING`(대기·재시도 대기, `nextAttemptAt`에 다음 시도) / `RUNNING` / `DONE` / `DEAD`(재시도 한도 초과·영구 오류), `attempts`는 시도 횟수, `lastError`는 마지막 오류(8KB 상한, 성공 시 `null`), `updatedAt`은 마지막 시도(실패) 시각. 콘솔은 첫 항목이 `DEAD`이면 예약금 영역에 실패(작업 종류·시각·오류)와 다시 누를 원래 버튼을 안내하고(6.9절), `PENDING`/`RUNNING` 작업이 있으면 `재시도 중`(다음 시도 시각·오류)을 표시하며 결제 버튼을 막는다. `DEAD` 작업을 원래 버튼으로 다시 실행하면 같은 행이 `PENDING`으로 돌아가므로 지난 실패는 남지 않는다. 메일·텔레그램 작업은 포함하지 않는다.

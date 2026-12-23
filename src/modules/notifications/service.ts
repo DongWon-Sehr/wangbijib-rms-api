@@ -827,6 +827,7 @@ export async function sendManualTemplateEmail(
   let html: string;
   let templateId: string | null = null;
   let systemTemplateCode: string | null = null;
+  let loggedAltBranchId: string | null = null; // only for templates that use the alternative branch
   let asksBranchChange = false;
 
   if (input.systemTemplate === 'BOOKING_CONFIRMED') {
@@ -844,6 +845,7 @@ export async function sendManualTemplateEmail(
     if (tpl.requiresAltBranch && !altBranch) {
       throw new ValidationError('This template requires altBranchId.', { field: 'altBranchId' });
     }
+    if (tpl.requiresAltBranch) loggedAltBranchId = altBranch!.id;
     subject = renderVariables(tpl.subject, ctx, false);
     const body = renderVariables(tpl.bodyHtml, ctx, true, '', await signatureFor(db, tpl.bodyHtml));
     html = wrapBrandEmailHtml(subject, body, ctx.logoUrl);
@@ -864,6 +866,7 @@ export async function sendManualTemplateEmail(
       reservationId,
       templateId,
       systemTemplateCode,
+      altBranchId: loggedAltBranchId,
       recipientEmail: row.reservation.guestEmail,
       subject,
       provider: sent.provider,
@@ -882,7 +885,7 @@ export async function sendManualTemplateEmail(
     targetType: 'RESERVATION',
     targetId: reservationId,
     targetSummary: `${row.reservation.reservationCode} / ${row.reservation.guestName}`,
-    details: systemTemplateCode ? `system=${systemTemplateCode}` : `template=${templateId}`,
+    details: systemTemplateCode ? `system=${systemTemplateCode}` : `template=${templateId}${loggedAltBranchId ? ` alt=${loggedAltBranchId}` : ''}`,
   });
 
   // A branch-change mail keeps the reservation CONFIRMED and marks it 변경 문의 중 until the guest answers.

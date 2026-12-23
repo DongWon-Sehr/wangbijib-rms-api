@@ -136,6 +136,8 @@ export const adminReservationDetailSchema = adminReservationSummarySchema.extend
       id: z.string(),
       templateId: z.string().nullable(),
       systemTemplateCode: z.string().nullable(),
+      // Alternative branch offered by a requiresAltBranch template (the console shows its name); null otherwise.
+      altBranchId: z.string().nullable(),
       recipientEmail: z.string().optional(),
       subject: z.string().optional(),
       provider: z.string().nullable().optional(),

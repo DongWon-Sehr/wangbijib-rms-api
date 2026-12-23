@@ -242,7 +242,7 @@ describe('transactional outbox for reservation notifications', () => {
     expect(sent!.recipientEmail).toBe('logs@example.com');
 
     // Other roles (non-super ADMIN, VIEWER): mail log summary only, no detail fields, no Telegram logs.
-    const summaryKeys = ['bouncedAt', 'createdAt', 'id', 'sentAt', 'status', 'systemTemplateCode', 'templateId'];
+    const summaryKeys = ['altBranchId', 'bouncedAt', 'createdAt', 'id', 'sentAt', 'status', 'systemTemplateCode', 'templateId'];
     for (const c of [plainAdminCookie, viewerCookie]) {
       const res = await h.app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${id}`, headers: { cookie: c, origin } });
       expect(res.statusCode).toBe(200);
