@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.70
-**최근작성일:** 2026.12.23 13:48:11
+**버전:** Draft 0.71
+**최근작성일:** 2026.12.23 22:48:42
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -478,6 +478,7 @@ erDiagram
 | `reservation_id` | `UUID` | `NULL FK -> reservations(id) ON DELETE SET NULL` | 연관 예약 ID |
 | `template_id` | `UUID` | `NULL FK -> mail_templates(id) ON DELETE SET NULL` | 직원 수동 발송 시 사용한 `mail_templates` ID (자동 발송 메일은 `NULL`) |
 | `system_template_code` | `TEXT` | `NULL` | 자동 발송 메일의 코드 템플릿 식별자 (`BOOKING_CONFIRMED`, `BOOKING_MODIFIED`, `BOOKING_CANCELLED`, `DEPOSIT_VOIDED`, `DEPOSIT_CAPTURED`, `DEPOSIT_REFUNDED`, `MANAGE_LINK_RESEND`, `PAYMENT_EXPIRED_VOIDED`, `BOOKING_TRANSFERRED`, `VISIT_REMINDER`; 수동 템플릿 발송은 `NULL`) |
+| `alt_branch_id` | `UUID` | `NULL`, FK → `branches.id` (`ON DELETE SET NULL`) | 대체 지점이 필요한 템플릿(`requires_alt_branch = true`, 예: `지점 변경 문의`)을 보낼 때 고른 지점(api 1.8.0, 마이그레이션 `0036_email_log_alt_branch`). 그 밖의 메일은 `NULL`. 이전 발송분은 1회 스크립트 `node dist/scripts/backfill-email-alt-branch.js [--apply]`(기본 dry run)가 Brevo 에 남은 발송 본문(`provider_message_id` → 본문)에서 예약 지점이 아닌 지점의 주소(없으면 영어 이름)를 하나만 찾은 경우에 채운다(못 찾거나 둘 이상이면 비워 둠) |
 | `recipient_email` | `TEXT` | `NOT NULL` | 수신자 이메일 |
 | `subject` | `TEXT` | `NOT NULL` | 발송 제목 |
 | `provider` | `TEXT` | `NOT NULL DEFAULT 'brevo'` | 발송 제공사 (`brevo`; 추상화 확장 시 `ses`, `resend` 등 허용) |
