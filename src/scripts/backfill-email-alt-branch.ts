@@ -30,7 +30,8 @@ export async function fetchBrevoBody(
   const day = (d: Date) => d.toISOString().slice(0, 10);
   const headers = { 'api-key': apiKey, accept: 'application/json' };
   const from = new Date(sentAt.getTime() - 86_400_000);
-  const to = new Date(sentAt.getTime() + 86_400_000);
+  // Brevo rejects an endDate after today (mails sent today failed with 400).
+  const to = new Date(Math.min(sentAt.getTime() + 86_400_000, Date.now()));
   const listUrl = `https://api.brevo.com/v3/smtp/emails?messageId=${encodeURIComponent(messageId)}&startDate=${day(from)}&endDate=${day(to)}`;
   const list = await fetchFn(listUrl, { headers });
   if (!list.ok) throw new Error(`Brevo list ${list.status}: ${await list.text()}`);
