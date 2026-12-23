@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**버전:** Draft 0.32  
-**최근작성일:** 2026.12.19 18:01:14
+**버전:** Draft 0.33  
+**최근작성일:** 2026.12.24 00:16:52
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -291,7 +291,7 @@ SELECT pg_advisory_xact_lock(
 | **유효 예약 (`bookedTeams`)** | `CONFIRMED + NO_SHOW` | - 슬롯 정원이 운영 중 바뀌고 과거 정원 이력을 보관하지 않으므로 예약율(정원 대비)은 제공하지 않는다(2026.12.06 제거) |
 | **노쇼율 (`noShowRate`)** | `NO_SHOW / (도래한 CONFIRMED + NO_SHOW)` | - **도래 기준:** `reserved_at <= NOW()`인 비취소 예약만 분모에 포함 (Implicit Visited + `NO_SHOW`)<br>- 아직 방문 시각이 도래하지 않은 미래 `CONFIRMED` 예약은 분모에서 제외해 노쇼율 과소 추정 방지 |
 | **취소율 (`cancelRate`)** | `CANCELLED / (CONFIRMED + NO_SHOW + CANCELLED)` | - **`EXPIRED` 및 `PENDING_PAYMENT` 완전 제외** (결제 미완료 이탈을 고객 취소로 혼동하지 않음)<br>- **지점 이동 원래 예약(`cancel_reason = 'BRANCH_TRANSFER'`)은 분자·분모 모두 제외** (이동된 새 예약은 정상 집계) |
-| **국가별 분포 (`byCountry`)** | `COUNT(*)` 및 `SUM(pax)` by `guest_country_code` | - `libphonenumber-js` 파싱 결과(`ISO 3166-1 alpha-2`). `+1` 등 공통 국가번호는 지역번호로 구분하며, 식별 불가·비정상 번호는 기본 국가 추정 없이 **`UNKNOWN`** 으로 집계 |
+| **국가별 분포 (`byCountry`)** | `COUNT(*)` 및 `SUM(pax)` by `guest_country_code` | - `libphonenumber-js` 파싱 결과(`ISO 3166-1 alpha-2`). `+1` 등 공통 국가번호는 지역번호로 구분하며, 식별 불가·비정상 번호는 기본 국가 추정 없이 **`UNKNOWN`** 으로 집계<br>- 나라별 `share` = 이 나라 예약 / 전체 예약, `cancelRate` = `CANCELLED` / 이 나라 예약, `visitedRate`(유효 예약율) = 방문 완료(도래한 `CONFIRMED`) / 이 나라 예약. 미래 `CONFIRMED` 는 두 비율 어디에도 들어가지 않는다 |
 
 ---
 

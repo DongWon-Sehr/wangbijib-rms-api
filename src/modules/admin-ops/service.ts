@@ -1628,6 +1628,11 @@ export async function getAdminAnalytics(
         reservations: c.reservations,
         pax: c.pax,
         share: ratio(c.reservations, total.reservations),
+        cancelledCount: c.cancelled,
+        visitedCount: c.pastConfirmed,
+        cancelRate: ratio(c.cancelled, c.reservations),
+        // 방문 완료 = CONFIRMED whose time has passed; upcoming confirmed count in neither rate.
+        visitedRate: ratio(c.pastConfirmed, c.reservations),
       }))
       .sort((a, b) => b.reservations - a.reservations),
     trend: [...byBucket.entries()]
