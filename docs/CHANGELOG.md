@@ -8,7 +8,7 @@
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
-- v1.11.0 (2026.12.24): 테스트 모드를 슈퍼 관리자뿐 아니라 모든 `ADMIN` 이 사용 — 실제 `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`, 일반 `ADMIN` 은 `SUPER_ADMIN` 테스트 역할을 고를 수 없음(`403 FORBIDDEN_SUPER_ADMIN_ONLY`), 테스트 중에도 슈퍼 관리자 전용 기능은 막힘. `me` 의 `realIsSuperAdmin` 이 실제 값을 내려 줌 — dev 반영, 운영 배포 전
+- v1.11.0 (2026.12.24): 테스트 모드를 슈퍼 관리자뿐 아니라 모든 `ADMIN` 이 사용 — 실제 `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`, 일반 `ADMIN` 은 `SUPER_ADMIN` 테스트 역할을 고를 수 없음(`403 FORBIDDEN_SUPER_ADMIN_ONLY`), 테스트 중에도 슈퍼 관리자 전용 기능은 막힘. `me` 의 `realIsSuperAdmin` 이 실제 값을 내려 줌
 - v1.10.0 (2026.12.24): 권한 조정 — 수동 메일 템플릿 생성·수정·삭제는 `ADMIN` 전용(지점관리자는 조회·발송만), 통계(`/admin/analytics/overview`·`/card-payments`)는 `MANAGER` 이상(열람전용 `VIEWER` 는 `403`). 콘솔은 같은 권한으로 메뉴를 숨기거나 읽기 전용으로 보여 줌
 - v1.9.0 (2026.12.24): 통계 국가별 분포에 나라별 취소율·유효 예약율 추가 — `byCountry[]` 에 `cancelledCount`·`cancelRate`(취소 / 이 나라 예약), `visitedCount`·`visitedRate`(방문 완료 = 시각이 지난 `CONFIRMED` / 이 나라 예약). 앞으로 올 확정 예약은 두 비율 어디에도 안 들어감
 - v1.8.1 (2026.12.24): 백필 스크립트 `backfill-email-alt-branch` 가 오늘 보낸 메일도 찾도록 Brevo 조회 기간 끝을 오늘로 제한(전에는 내일 날짜를 보내 400). API 응답 형태 변경 없음
