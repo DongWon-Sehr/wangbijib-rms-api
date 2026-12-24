@@ -598,10 +598,10 @@ export function formatKoVisitDateTime(reservedDate: string, slotTime: string): s
 }
 
 // Branch label in reservation Telegram titles (policy 1.2, 2026.12.18): "왕비집 명동중앙점" → "중앙점",
-// "왕비집 종로점" → "종로점", "한식왕비집 을지로점" → "한식 을지로점"; full name if nothing is left.
+// "왕비집 종로점" → "종로점", "한식왕비집 을지로점" → "한식 을지로점", "왕비집 시청무교점" → "시청점" (owner 2026.12.24); full name if nothing is left.
 export function shortBranchName(nameKo: string): string {
   const short = nameKo.startsWith('왕비집 명동') ? nameKo.slice('왕비집 명동'.length) : nameKo.replace('왕비집', ' ');
-  return short.replace(/\s+/g, ' ').trim() || nameKo;
+  return short.replace(/\s+/g, ' ').trim().replace(/^시청무교점$/, '시청점') || nameKo;
 }
 
 // Output is Telegram HTML (send with parseMode 'HTML'): every interpolated value is escaped.
