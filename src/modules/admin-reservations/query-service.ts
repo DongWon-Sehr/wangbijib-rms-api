@@ -35,6 +35,7 @@ import {
 } from '../notifications/status-helper.js';
 import { loadEffectiveSlots } from '../slots/effective.js';
 import { formatKstDate, toHHMM } from '../slots/policy.js';
+import { openPaxIncrease } from '../payments/policy.js';
 
 const TELEGRAM_FILTER_STATUSES = ['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED'] as const;
 
@@ -183,6 +184,7 @@ export function formatAdminSummary(
     emailBounceStatus?: DerivedEmailBounceStatus;
     telegramStatus?: DerivedTelegramStatus;
     telegramLastSentAt?: string | null;
+    pendingPaxChange?: ReturnType<typeof openPaxIncrease>;
   },
 ) {
   // Safety net: an unpaid hold never leaves an admin endpoint (also narrows status for the response schema).
@@ -213,6 +215,7 @@ export function formatAdminSummary(
     telegramStatus: derived?.telegramStatus ?? ('SKIPPED' as const),
     telegramLastSentAt: derived?.telegramLastSentAt ?? (null as string | null),
     transferRequestedAt: transferRequestedIso(row),
+    pendingPaxChange: derived?.pendingPaxChange ?? null,
     version: row.version,
     notes: row.notes,
     promoText: row.promoText,
@@ -388,8 +391,19 @@ export async function listAdminReservations(
   const emailLogsByRes = new Map<string, Array<typeof emailLogs.$inferSelect>>();
   const tgLogsByRes = new Map<string, Array<typeof telegramLogs.$inferSelect>>();
   let tgJobAt = new Map<string, Date>();
+  let paxRequests: Array<typeof reservationPayments.$inferSelect> = [];
   if (rows.length) {
     const rowIds = rows.map((r) => r.reservation.id);
+    paxRequests = await db
+      .select()
+      .from(reservationPayments)
+      .where(
+        and(
+          inArray(reservationPayments.reservationId, rowIds),
+          eq(reservationPayments.paymentKind, 'INCREMENTAL'),
+          eq(reservationPayments.status, 'CREATED'),
+        ),
+      );
     const [reads, eLogs, tLogs, jobAt] = await Promise.all([
       db
         .select({ reservationId: reservationReads.reservationId })
@@ -441,6 +455,7 @@ export async function listAdminReservations(
             emailBounceStatus: eStatus,
             telegramStatus: tg.status,
             telegramLastSentAt: tg.lastSentAt,
+            pendingPaxChange: openPaxIncrease(paxRequests.filter((p) => p.reservationId === r.reservation.id), r.reservation, null),
           },
         ),
         depositExpiresAt: r.depositExpiresAt ? new Date(r.depositExpiresAt).toISOString() : null,
@@ -614,6 +629,7 @@ export async function getAdminReservationDetail(
   const eStatus = deriveEmailBounceStatus(row.reservation.guestEmail, eLogs);
   const tg = deriveTelegramStatus(tLogs, tgJobAt.get(row.reservation.id) ?? null, new Date());
   const activePayment = pLogs.find((p) => p.status === 'AUTHORIZED');
+  const pendingPaxChange = openPaxIncrease(pLogs, row.reservation, null);
 
   const base = formatAdminSummary(
     row.reservation,
@@ -624,6 +640,7 @@ export async function getAdminReservationDetail(
       emailBounceStatus: eStatus,
       telegramStatus: tg.status,
       telegramLastSentAt: tg.lastSentAt,
+      pendingPaxChange,
     },
   );
 

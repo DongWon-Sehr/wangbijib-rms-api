@@ -60,6 +60,7 @@ import {
   DEPOSIT_REQUEST_MIN_LEAD_MS,
   depositRequestDeadline,
   owedDepositDeadline,
+  STAFF_PAX_REQUEST,
 } from '../payments/policy.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { getAdminReservationDetail } from './query-service.js';
@@ -128,6 +129,81 @@ async function requestDeposit(
     extraTelegramLine: open
       ? `직원 연락 필요: ${reservation.guestEmail ? '결제 안내 메일 템플릿이 꺼져 있어' : '고객 이메일이 없어'} 결제 안내 메일을 보내지 못했습니다. ${due}까지 결제 링크를 전달해 주세요(미결제 시 자동 취소).`
       : '직원 연락 필요: 결제 기한이 지나 결제 안내 메일을 보내지 않았습니다. 자동 취소되지 않으니 고객에게 연락해 주세요.',
+  });
+}
+
+async function hasLegacyPayment(tx: Pick<Db, 'select'>, reservationId: string): Promise<boolean> {
+  const [legacy] = await tx
+    .select({ id: reservationPayments.id })
+    .from(reservationPayments)
+    .where(and(eq(reservationPayments.reservationId, reservationId), eq(reservationPayments.provider, 'legacy_squarespace')))
+    .limit(1);
+  return Boolean(legacy);
+}
+
+// A later staff edit keeps an open party-increase request payable (new version, date and time); a new party size
+// replaces it. A guest's own checkout is left alone (it fails on the version check, as before).
+async function carryStaffPaxRequest(
+  tx: Pick<Db, 'update'>,
+  reservationId: string,
+  next: { version: number; reservedDate: string; slotTime: string; paxChanged: boolean; now: Date },
+): Promise<void> {
+  const open = and(
+    eq(reservationPayments.reservationId, reservationId),
+    eq(reservationPayments.paymentKind, 'INCREMENTAL'),
+    eq(reservationPayments.status, 'CREATED'),
+    sql`${reservationPayments.rawPayload}->>'requestedBy' = ${STAFF_PAX_REQUEST}`,
+  );
+  if (next.paxChanged) {
+    await tx.update(reservationPayments).set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: next.now }).where(open);
+    return;
+  }
+  await tx
+    .update(reservationPayments)
+    .set({
+      baseVersion: next.version,
+      pendingChangesJson: sql`coalesce(${reservationPayments.pendingChangesJson}, '{}'::jsonb) || ${JSON.stringify({ reservedDate: next.reservedDate, slotTime: next.slotTime })}::jsonb`,
+      updatedAt: next.now,
+    })
+    .where(open);
+}
+
+// Party-increase request mail: shows the new size and deposit; unpaid, nothing changes (no auto-cancel). No email or the
+// template turned off: branch + HQ are told to pass the manage link on.
+async function requestPaxIncrease(
+  db: Pick<Db, 'select' | 'insert'>,
+  cfg: NotificationRuntimeConfig | undefined,
+  reservationId: string,
+  req: { pax: number; depositUsd: number; dueAt: Date },
+): Promise<void> {
+  if (!cfg) return;
+  const [row] = await db
+    .select({ reservation: reservations, branch: branches })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+  if (!row) return;
+  const mailable = row.reservation.guestEmail && (await loadSystemTemplate(db, 'PAX_INCREASE_REQUESTED'));
+  if (mailable) {
+    // The mail reads the requested size and deposit; `previous` gives the "Guests 8 -> 9" change row.
+    await enqueueReservationEventNotifications(db, cfg, {
+      reservation: { ...row.reservation, pax: req.pax, depositAmount: req.depositUsd.toFixed(2), depositStatus: 'DEPOSIT_PENDING', depositDueAt: req.dueAt },
+      branch: row.branch,
+      previous: row.reservation,
+      emailTemplate: 'PAX_INCREASE_REQUESTED',
+      emailRequestKey: `pax-increase-request:${reservationId}:${req.dueAt.getTime()}`,
+      sendTelegram: false,
+    });
+    return;
+  }
+  const due = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(req.dueAt);
+  await enqueueReservationEventNotifications(db, cfg, {
+    ...row,
+    telegramTitle: '예약금 미결제',
+    telegramTargets: ['BRANCH', 'HQ'],
+    telegramEventType: 'DEPOSIT_PENDING_STAFF_CONTACT',
+    extraTelegramLine: `직원 연락 필요: ${row.reservation.guestEmail ? '결제 안내 메일 템플릿이 꺼져 있어' : '고객 이메일이 없어'} 인원 변경(${row.reservation.pax}→${req.pax}명) 결제 안내 메일을 보내지 못했습니다. ${due}까지 예약 관리 링크를 전달해 주세요(미결제 시 원래 인원 유지).`,
   });
 }
 
@@ -488,12 +564,22 @@ export async function updateAdminReservation(
       });
     }
 
-    // A party grown from 8 or fewer to 9+ by staff now owes the deposit (payment-and-deposit-policy.md 3.6). A visit
-    // already under way or past is only a headcount correction: no deposit.
-    const grows =
-      existing.status === 'CONFIRMED' && existing.depositStatus === 'NA' && calcDepositUsd(existing.pax) === 0 && calcDepositUsd(nextPax) > 0 && nextReservedAt > now;
-    if (grows) assertDepositRequestLead(nextReservedAt, now);
-    const startsDeposit = grows ? depositRequestDeadline(now) : null;
+    // Staff raising the party into a higher deposit tier (8 -> 9+, 11 -> 21) asks the guest to pay first: the new size
+    // waits in an INCREMENTAL payment row and applies on payment; unpaid within an hour, the reservation stays as it was
+    // (payment-and-deposit-policy.md 3.4.1). A visit already under way or past is only a headcount correction: no deposit.
+    // A deposit paid on the old website is not a hold here, so its party changes as before.
+    const nextDepositUsd = calcDepositUsd(nextPax);
+    const heldUsd = existing.depositStatus === 'NA' ? 0 : existing.depositStatus === 'AUTHORIZED' ? Number(existing.depositAmount) : null;
+    const raises =
+      existing.status === 'CONFIRMED' &&
+      heldUsd !== null &&
+      nextDepositUsd > heldUsd &&
+      nextReservedAt > now &&
+      !(await hasLegacyPayment(tx, existing.id));
+    if (raises) assertDepositRequestLead(nextReservedAt, now);
+    const appliedPax = raises ? existing.pax : nextPax;
+    // A saved card is not held yet: the amount it will be held for just goes up (same as a guest's own change, policy 3.6).
+    const raisesSavedCard = existing.depositStatus === 'CARD_SAVED' && nextDepositUsd > Number(existing.depositAmount);
 
     const updatedRows = await tx
       .update(reservations)
@@ -501,7 +587,7 @@ export async function updateAdminReservation(
         reservedDate: nextDate,
         slotTime: nextSlotSql,
         reservedAt: nextReservedAt,
-        pax: nextPax,
+        pax: appliedPax,
         guestName: nextGuestName,
         guestPhone: nextGuestPhone,
         guestCountryCode: nextCountryCode,
@@ -513,9 +599,7 @@ export async function updateAdminReservation(
           : {}),
         // Still owed: show what the guest will pay for the new party (deadline and mail unchanged).
         ...(existing.depositStatus === 'DEPOSIT_PENDING' && calcDepositUsd(nextPax) > 0 ? { depositAmount: calcDepositUsd(nextPax).toFixed(2) } : {}),
-        ...(startsDeposit
-          ? { depositStatus: 'DEPOSIT_PENDING' as const, depositAmount: calcDepositUsd(nextPax).toFixed(2), depositDueAt: startsDeposit }
-          : {}),
+        ...(raisesSavedCard ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
         version: existing.version + 1,
         updatedAt: now,
       })
@@ -524,6 +608,33 @@ export async function updateAdminReservation(
 
     if (!updatedRows.length) {
       throw new ConflictError('VERSION_CONFLICT', 'Reservation version conflict.');
+    }
+    if (raisesSavedCard) {
+      await tx
+        .update(reservationPayments)
+        .set({ authorizedAmount: nextDepositUsd.toFixed(2), updatedAt: now })
+        .where(and(eq(reservationPayments.reservationId, existing.id), eq(reservationPayments.status, 'CARD_SAVED')));
+    }
+    const paxRequestDueAt = raises ? depositRequestDeadline(now) : null;
+    await carryStaffPaxRequest(tx, existing.id, {
+      version: existing.version + 1,
+      reservedDate: nextDate,
+      slotTime: toHHMM(nextSlotSql),
+      paxChanged: nextPax !== existing.pax,
+      now,
+    });
+    if (paxRequestDueAt) {
+      await tx.insert(reservationPayments).values({
+        reservationId: existing.id,
+        paymentKind: 'INCREMENTAL',
+        authorizedAmount: nextDepositUsd.toFixed(2),
+        currency: 'USD',
+        status: 'CREATED',
+        pendingChangesJson: { reservedDate: nextDate, slotTime: toHHMM(nextSlotSql), pax: nextPax, notes: existing.notes },
+        baseVersion: existing.version + 1,
+        pendingExpiresAt: paxRequestDueAt,
+        rawPayload: { requestedBy: STAFF_PAX_REQUEST },
+      });
     }
     // No deposit needed any more: a payment-request mail not sent yet is dropped (DONE + reason, never sent).
     if (existing.depositStatus === 'DEPOSIT_PENDING' && calcDepositUsd(nextPax) === 0) {
@@ -547,7 +658,8 @@ export async function updateAdminReservation(
     if (nextSlotSql !== existing.slotTime) {
       changes.slotTime = { before: toHHMM(existing.slotTime), after: toHHMM(nextSlotSql) };
     }
-    if (nextPax !== existing.pax) changes.pax = { before: existing.pax, after: nextPax };
+    if (appliedPax !== existing.pax) changes.pax = { before: existing.pax, after: appliedPax };
+    if (paxRequestDueAt) changes.paxRequested = { before: existing.pax, after: nextPax };
     if (nextGuestName !== existing.guestName) {
       changes.guestName = { before: existing.guestName, after: nextGuestName };
     }
@@ -570,9 +682,11 @@ export async function updateAdminReservation(
       action: 'RESERVATION_UPDATE',
       targetType: 'RESERVATION',
       targetId: existing.id,
-      targetSummary: `${existing.reservationCode} / ${nextGuestName} (${nextPax})`,
+      targetSummary: `${existing.reservationCode} / ${nextGuestName} (${appliedPax})`,
       changes,
-      details: body.reason ?? null,
+      details: paxRequestDueAt
+        ? [body.reason, `인원 ${existing.pax}→${nextPax}명 변경 요청: 예약금 $${nextDepositUsd.toFixed(2)} USD 결제 후 반영`].filter(Boolean).join(' / ')
+        : (body.reason ?? null),
     });
 
     // Memo-only edits (internal/private notes) notify nobody; telegram only for date/time/pax.
@@ -588,7 +702,9 @@ export async function updateAdminReservation(
         previous: existing,
       });
     }
-    if (startsDeposit) await requestDeposit(tx, notifications, { id: existing.id, guestEmail: existing.guestEmail, depositDueAt: startsDeposit }, now);
+    if (paxRequestDueAt) {
+      await requestPaxIncrease(tx, notifications, existing.id, { pax: nextPax, depositUsd: nextDepositUsd, dueAt: paxRequestDueAt });
+    }
   });
   triggerOutbox(notifications);
   return getAdminReservationDetail(db, principal, reservationId);

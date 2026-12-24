@@ -42,9 +42,21 @@ export async function findReservationWithBranchById(dbOrTx: Db | Tx, reservation
     )
     .orderBy(asc(reservationPayments.createdAt));
 
+  // Open replacement orders (not history): a party increase staff asked for shows on the manage page.
+  const openIncrements = await dbOrTx
+    .select()
+    .from(reservationPayments)
+    .where(
+      and(
+        eq(reservationPayments.reservationId, reservationId),
+        eq(reservationPayments.paymentKind, 'INCREMENTAL'),
+        eq(reservationPayments.status, 'CREATED'),
+      ),
+    );
+
   // Booking rules are shared by every branch (booking_policy); merged in so callers read them off the branch.
   const branch = { ...row.branch, ...(await getBookingPolicy(dbOrTx)) };
-  return { ...row, branch, transferredToBranchNameI18n, payments };
+  return { ...row, branch, transferredToBranchNameI18n, payments, openIncrements };
 }
 
 export async function findReservationByCode(db: Db, reservationCode: string) {

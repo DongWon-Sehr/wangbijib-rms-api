@@ -32,7 +32,7 @@ import {
   DEPOSIT_REQUEST_MIN_LEAD_MS,
   diffCalendarDays,
   type PaymentTestDeposit,
-  owedDepositDeadline, savedCardHoldAt,
+  owedDepositDeadline, savedCardHoldAt, openPaxIncrease, STAFF_PAX_REQUEST,
   savesCardFirst,
 } from '../payments/policy.js';
 import {
@@ -137,6 +137,10 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     depositRetryDeadline:
       isConfirmed && canPayOwedDeposit(r, now) ? owedDepositDeadline(r).toISOString() : null,
     depositHoldAmountUsd: savedCard ? Number(savedCard.authorizedAmount) : null,
+    staffPaxRequest: (() => {
+      const req = openPaxIncrease(loaded.openIncrements, r, now, true);
+      return req && { pax: req.pax, newDepositAmountUsd: req.depositAmountUsd, expiresAt: req.expiresAt };
+    })(),
     payments: payments.map((p) => ({
       id: p.id,
       paymentKind: p.paymentKind,
@@ -553,11 +557,22 @@ async function createReauthorizationOrder(
     );
   }
 
-  const paymentExpiresAt = new Date(now.getTime() + PAYMENT_TTL_MS);
+  let paymentExpiresAt = new Date(now.getTime() + PAYMENT_TTL_MS);
+  let staffRequest = false;
   await deps.db.transaction(async (tx) => {
     // policy 3.4: at most one pending replacement order per reservation (unique partial index).
     // Row lock serializes concurrent PATCHes so the later one replaces the earlier pending order.
     await tx.select({ id: reservations.id }).from(reservations).where(eq(reservations.id, r.id)).for('update');
+    // Paying the size staff asked for keeps the request's own deadline (policy 3.4.1), however long the checkout is open.
+    const open = await tx
+      .select()
+      .from(reservationPayments)
+      .where(and(eq(reservationPayments.reservationId, r.id), eq(reservationPayments.paymentKind, 'INCREMENTAL'), eq(reservationPayments.status, 'CREATED')));
+    const asked = openPaxIncrease(open, r, now, true);
+    if (asked && asked.pax === plan.pendingChanges.pax) {
+      paymentExpiresAt = new Date(asked.expiresAt);
+      staffRequest = true;
+    }
     await expirePendingReplacementOrders(tx, r.id, now);
     await tx.insert(reservationPayments).values({
       reservationId: r.id,
@@ -570,7 +585,7 @@ async function createReauthorizationOrder(
       pendingChangesJson: plan.pendingChanges,
       baseVersion: r.version,
       pendingExpiresAt: paymentExpiresAt,
-      rawPayload: order.raw ?? null,
+      rawPayload: staffRequest ? { ...(order.raw ?? {}), requestedBy: STAFF_PAX_REQUEST } : (order.raw ?? null),
     });
   });
 

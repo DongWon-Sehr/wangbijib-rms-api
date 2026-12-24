@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**문서버전:** Draft 0.104
-**최근작성일:** 2026.12.24 15:40:02
+**문서버전:** Draft 0.105
+**최근작성일:** 2026.12.24 18:22:55
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -105,6 +105,7 @@
 | `bookingMode` | `ONLINE` \| `WALK_IN_ONLY` \| `HIDDEN` | 지점 예약 노출 모드 (`ONLINE`: 온라인 예약 가능, `WALK_IN_ONLY`: 워크인 전용 안내 노출, `HIDDEN`: 고객 화면 비노출) |
 | `displayStatus` | `CONFIRMED` \| `VISITED` \| `NO_SHOW` \| `CANCELLED` | 관리자 응답 전용 표시 상태 (v0.12.0, DB 저장 없음). `VISITED`(방문완료) = `status` 가 `CONFIRMED` 이고 방문 시각 + 10분(`VISIT_DONE_AFTER_MS`, 노쇼 처리 가능 시작 시각과 같음)이 지난 예약. 그 외에는 `status` 와 같다. 노쇼 확정·취소·예약금 처리는 `status` 기준 그대로 |
 | `depositStatus` | `NA` \| `PENDING` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `CAPTURE_DECLINED` \| `TRANSFERRED` \| `CARD_SAVED` \| `AUTH_FAILED` \| `DEPOSIT_PENDING` | 예약의 예약금 상태 (`DEPOSIT_PENDING`: 결제 대기 — 예약금을 내지 않은 9인 이상 예약(직원 생성·증원, 레거시 이관. v1.2.0 까지 `LEGACY_PENDING`) — 결제 기한 전이면 관리 화면에서 `DEPOSIT_RETRY` 로 결제, 관리 화면 응답 `depositRetryDeadline` 은 그 예약의 기한(`deposit_due_at` — 직원 요청은 요청 후 1시간, 이관 예약은 방문 2일 전 00:00 KST), [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절·[data-model.md](../architecture/data-model.md) 8.2절; `PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `CAPTURE_DECLINED`: 위약금 승인 거절 — 매장 손실 처리, `TRANSFERRED`: 지점 이동으로 가승인을 새 예약으로 이전한 원래 예약 — 승인·정산·통계 제외) |
+- `staffPaxRequest` (api 1.12.0): 직원이 늘린 인원의 결제 요청 — `{ pax, newDepositAmountUsd, expiresAt }` 또는 `null`. 고객이 `{ version, pax }` 로 `PATCH` 하면 증원 재가승인 응답(`requiresAdditionalDeposit: true`, `paymentExpiresAt` = 이 `expiresAt`)이 온다. 미결제로 기한이 지나면 예약은 그대로다(payment-and-deposit-policy.md 3.4.1절).
 | `paymentStatus` | `CREATED` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `FAILED` \| `CAPTURE_DECLINED` \| `VOID_PENDING` | 결제 트랜잭션 상태 (`PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `VOID_PENDING`: 증원 재가승인으로 교체되어 해제 대기 중) |
 | `paymentKind` | `INITIAL` \| `INCREMENTAL` | 결제 건 구분 (`INITIAL`: 최초 예약 가승인, `INCREMENTAL`: 증원 재가승인(교체) — 인원 증가로 예약금 구간 상승 시 새 전체 예약금액으로 받은 교체 가승인) |
 | `telegramStatus` | `PENDING` \| `SENT` \| `PARTIAL_FAILED` \| `FAILED` \| `SKIPPED` | 매장·본사 예약 채널 텔레그램 알림 발송 상태 (DB 컬럼 없이 `telegram_logs`에서 조회 시 계산, 6.4절) |
@@ -1088,6 +1089,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - `depositAmountUsd`: 예약의 예약금(가승인) 금액(`reservations.deposit_amount`, 예약금 없으면 `0`). `depositCapturedAmountUsd`: 결제 건 `captured_amount` 합계(승인 전 `null`). 콘솔은 두 값으로 `가승인 $200.00` · `부분 승인 ($200.00 중 $100.00)` · `승인 $200.00` 을 표시한다(상세 `GET /admin/reservations/:id` 도 동일 필드).
 - `isRead`: `reservation_reads` 테이블에서 현재 로그인 사용자(`admin_users.id`)의 열람 레코드 존재 여부로 개인별 산출한다.
 - `telegramLastSentAt`: `telegram_logs` 기준 해당 예약의 마지막 텔레그램 발송 시각(`MAX(sent_at)`, 미발송 시 `null`).
+- `pendingPaxChange` (api 1.12.0): 고객 결제를 기다리는 증원 — `{ pax, depositAmountUsd, expiresAt }` 또는 `null`. 직원이 예약금 구간이 오르도록 인원을 늘렸을 때(`pax` 는 결제 전까지 원래 값, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.4.1절)와 고객이 관리 화면에서 증원 결제 중일 때 채워진다. 결제되면 `pax` 반영, 기한이 지나면 `null`(예약은 그대로).
 - `transferRequestedAt` (api 1.7.0): 지점 변경 문의 중 표시 — 직원이 `requiresAltBranch` 템플릿 메일(예: `지점 변경 문의`)을 보낸 시각(`reservations.transfer_requested_at`). 예약 상태는 `CONFIRMED` 그대로이며(슬롯·리마인더·예약금 잡·고객 관리 페이지 영향 없음), `CONFIRMED` 가 아니면 항상 `null`. 6.12절 발송 시 설정, 취소·노쇼·지점 이동 시 자동 해제, 고객이 지점을 유지하면 6.6.2절로 해제. 상세·캘린더(`week`·`day` 예약 칩)에도 같은 필드가 있다.
 - **파생 상태 (DB 요약 컬럼 없음):** `telegramStatus`·`telegramLastSentAt`·`emailBounceStatus`는 `reservations`에 저장하지 않고 조회 시점에 로그에서 계산한다([data-model.md](../architecture/data-model.md) 4장 파생 상태 계산 규칙).
   - `telegramStatus`: 해당 예약의 최신 이벤트 발송 묶음(`telegram_logs`) 기준 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정, 수동 재발송 시 지점 채널 미설정) `SKIPPED`이며 실패로 세지 않는다.
