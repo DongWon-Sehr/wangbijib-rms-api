@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**버전:** Draft 0.72
-**최근작성일:** 2026.12.24 11:28:51
+**문서버전:** Draft 0.75
+**최근작성일:** 2026.12.24 15:40:02
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -287,7 +287,7 @@ erDiagram
 | `refunded_amount` | `NUMERIC(10,2)` | `NULL` | 사후 수동 환불 완료 금액 (USD 기준; 100% 전액 환불 시 `captured_amount`와 동일, 50% 부분 환불 시 `captured_amount × 50%`; `/analytics` 순승인액 계산 시 차감 기준) |
 | `provider_fee` | `NUMERIC(10,2)` | `NULL` | 결제사(PG) 결제 수수료, 결제사 공통 (PayPal `Capture` 응답 `seller_receivable_breakdown.paypal_fee`, Stripe 잔액 거래 `fee`; USD 기준, 본사→지점 정산 시 지점 부담; `Void` 시 `NULL`). api 1.4.0 에서 `paypal_fee` 를 이 이름으로 바꿈(10절): `0030` 이 열을 추가·복사하고 `paypal_fee` 는 릴리스 2 까지 DB 에만 남는다(1.4.0 은 읽지도 쓰지도 않음) |
 | `refunded_fee` | `NUMERIC(10,2)` | `NULL` | 환불 시 PayPal이 돌려준 결제 수수료 누적액 (`seller_payable_breakdown.paypal_fee`, USD; 최종 부담 수수료 = `provider_fee - refunded_fee`, 마이그레이션 `0010`) |
-| `net_amount` | `NUMERIC(10,2)` | `NULL` | 본사 PayPal 계정 순수령액이자 지점 정산 기준액 (`captured_amount - provider_fee`, `seller_receivable_breakdown` 추출, USD 기준; `Void` 시 `NULL`) |
+| `net_amount` | `NUMERIC(10,2)` | `NULL` | 결제사 순수령액(결제 수수료를 뺀 실제 매입금액)이자 지점 정산 기준액 (`captured_amount - provider_fee`, `seller_receivable_breakdown` 추출, USD 기준; `Void` 시 `NULL`) |
 | `penalty_rate` | `SMALLINT` | `NULL` | 적용된 취소·노쇼 위약금 비율 (`0`·`50`·`100`. `0`: 정상 방문·D-3 이전 취소·관리자 면제 `Void`, `50`: D-2 취소 50% `Partial Capture`, `100`: D-1·당일 취소 또는 노쇼 100% `Full Capture`) |
 | `capture_reason` | `TEXT` | `NULL` | 예약금 승인 사유 (`NO_SHOW`: 노쇼 확정, `LATE_CANCEL_50`: D-2 취소 50% 위약금, `LATE_CANCEL_100`: D-1·당일 취소 100% 위약금, `ADMIN_MANUAL`: 관리자 취소 예외로 `CAPTURE_50`/`CAPTURE_100`을 직접 선택한 승인 — 임의 금액 승인 없음) |
 | `currency` | `CHAR(3)` | `NOT NULL DEFAULT 'USD'` | 통화 코드 |
@@ -311,7 +311,7 @@ erDiagram
 > - 확정 예약에서 인원 증가로 예약금 구간이 상승하거나 날짜 연기로 활성 가승인 만료 범위(`new reserved_date + 2일 <= expires_at`)를 벗어나면 기존 `reservations`를 즉시 덮어쓰지 않고 `payment_kind = 'INCREMENTAL'`, `status = 'CREATED'`, `authorized_amount = MAX(calcDeposit(newPax), 현재 활성 가승인액)`(새 전체 예약금액, 차액 아님 — 인원 축소 시 감액 없음; 증원은 정의상 `calcDeposit(newPax)`), `pending_changes_json`, `pending_expires_at = NOW() + 10분`으로 새 주문을 생성한다. 예약당 결제 대기 주문은 1건(`uq_reservation_payments_one_pending_incremental` 부분 유니크 인덱스).
 > - 재가승인이 성공하면 같은 DB 트랜잭션에서 새 건을 `AUTHORIZED`로, 기존 활성 건을 `VOID_PENDING`으로 전환하고(해제 완료 시 `VOIDED`) 변경사항과 `reservations.deposit_amount = authorized_amount`를 반영하며, 기존 가승인의 PayPal 해제를 `PAYMENT_VOID` outbox 작업으로 기록한다(고객 카드에 잠시 두 홀드가 보일 수 있고 기존 홀드 해제에 영업일 3~7일 소요 가능). 새 가승인이 실패·만료되면 기존 예약과 기존 가승인은 그대로 유지된다.
 > - `Void` / `Partial Capture(50%)` / `Full Capture(100%)` / `Refund`는 단일 대상 결제 건에 대한 `outbox_jobs` 작업 1건을 상태 변경과 같은 트랜잭션에 기록한 뒤 실행하며, 실패 시 결제 건은 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 남겨 `process-outbox` 잡이 자동 재시도한다(3.5절 `outbox_jobs`).
-> - 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며, PayPal `Capture` 응답(및 `PAYMENT.CAPTURE.COMPLETED` Webhook)의 `seller_receivable_breakdown`에서 추출한 `provider_fee`와 `net_amount`를 저장해 본사→지점 정산(수수료 지점 부담, 순수령액 기준)의 원장 근거로 사용한다.
+> - 모든 `Capture` 금액은 **사용 중인 결제사(PayPal·Stripe)로 매입** 되며, PayPal `Capture` 응답(및 `PAYMENT.CAPTURE.COMPLETED` Webhook)의 `seller_receivable_breakdown`에서 추출한 `provider_fee`와 `net_amount`를 저장해 본사→지점 정산(수수료 지점 부담, 순수령액 기준)의 원장 근거로 사용한다.
 > - 승인 완료(`CAPTURED`) 건의 사후 수동 환불(`100%` 전액 또는 `50%` 부분 환불) 시 실제 환불액을 `refunded_amount`에 기록하고 상태를 `REFUNDED` 또는 `PARTIALLY_REFUNDED`로 전환하며, `/analytics` 순승인액 집계에서 `COALESCE(refunded_amount, 0)`를 차감해 전액·부분 환불을 모두 정확히 반영한다.
 
 ---
@@ -437,7 +437,7 @@ erDiagram
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 세션 만료 시각 (슬라이딩 갱신 시 `LEAST(NOW() + 7 days, absolute_expires_at)`) |
 | `absolute_expires_at` | `TIMESTAMPTZ` | `NOT NULL` | 세션 절대 만료 시각 (`created_at + 30 days`, 슬라이딩 연장 상한) |
 | `revoked_at` | `TIMESTAMPTZ` | `NULL` | 로그아웃·권한 회수 시 즉시 무효화 시각 |
-| `test_role` | `TEXT` | `NULL`, `CHECK (test_role IS NULL OR test_role IN ('VIEWER','MANAGER','ADMIN','SUPER_ADMIN'))` | 슈퍼 관리자 테스트 모드 역할(api 1.6.0, 마이그레이션 `0034_test_mode`). 값이 있고 계정이 실제 슈퍼 관리자일 때만 이 세션을 그 역할로 인가(`SUPER_ADMIN` = `ADMIN` + 슈퍼 관리자) |
+| `test_role` | `TEXT` | `NULL`, `CHECK (test_role IS NULL OR test_role IN ('VIEWER','MANAGER','ADMIN','SUPER_ADMIN'))` | 테스트 모드 역할(api 1.6.0, 마이그레이션 `0034_test_mode`). 값이 있고 계정이 실제 `ADMIN` 일 때만 이 세션을 그 역할로 인가(api 1.11.0). `SUPER_ADMIN`(= `ADMIN` + 슈퍼 관리자)은 계정이 실제 슈퍼 관리자일 때만 적용 |
 | `test_branch_ids` | `UUID[]` | `NULL` | 테스트 모드 `VIEWER`·`MANAGER` 의 할당 지점(FK 없음 — 저장 시 존재 확인, 지점 삭제 시 해당 ID 는 그냥 매칭되지 않음) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성 시각 |
 
@@ -790,7 +790,7 @@ WHERE branch_id = $1
 > - **인원 축소 (9인+ 구간 내 축소 및 9인+→8인 이하 축소 모두):** **예약금 감액 및 자동 `Void` 없이 원래 가승인 금액을 그대로 유지** 한다. 따라서 인원 축소는 D-2 이후에도 변경 마감(30분 전)까지 허용되며, D-2 이후에는 위약금 우회 방지를 위해 고객 **날짜 변경(연기)** 만 차단한다.
 > - **D-3 이전(`daysUntilVisit >= 3`) 취소 또는 정상 방문 (8인 이하로 축소한 `AUTHORIZED` 건 포함):** 위약금 `0%` → 활성 `AUTHORIZED` 건 PayPal `Void` (`penalty_rate = 0`, `capture_reason = NULL`, `voided_at` 기록). 정상 방문 건은 방문일 기준 2일 이내(D+0 ~ D+1) 노쇼 미마킹 시 방문일 +2일 `00:00 KST` 이후 매시간 실행되는 배치(`auto-void-visited-deposits`)가 자동 `Void` 실행하며, 현장 요청 시 콘솔 수동 즉시 `Void`도 가능하다.
 > - **D-2(`daysUntilVisit === 2`) 취소:** 위약금 `50%` → 활성 `AUTHORIZED` 건 PayPal `Partial Capture` (`authorized_amount × 50%` + `final_capture: true`, 잔여 50% 자동 해제, `penalty_rate = 50`, `capture_reason = 'LATE_CANCEL_50'`, `captured_amount`·`provider_fee`·`net_amount` 기록).
-> - **D-1·방문 당일 취소(`daysUntilVisit <= 1`) 또는 노쇼(`NO_SHOW`):** 위약금 `100%` → 인원 축소 여부와 무관하게 활성 `AUTHORIZED` 건의 가승인액 전체 PayPal `Full Capture` (`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'` 또는 `'NO_SHOW'`, `captured_amount`·`provider_fee`·`net_amount` 기록). 모든 `Capture` 금액은 본사 PayPal 계정으로 승인되며, 본사가 각 지점에 수수료 차감 순수령액(`net_amount`) 기준으로 정산한다.
+> - **D-1·방문 당일 취소(`daysUntilVisit <= 1`) 또는 노쇼(`NO_SHOW`):** 위약금 `100%` → 인원 축소 여부와 무관하게 활성 `AUTHORIZED` 건의 가승인액 전체 PayPal `Full Capture` (`final_capture: true`, `penalty_rate = 100`, `capture_reason = 'LATE_CANCEL_100'` 또는 `'NO_SHOW'`, `captured_amount`·`provider_fee`·`net_amount` 기록). 모든 `Capture` 금액은 사용 중인 결제사(PayPal·Stripe)로 매입되며, 본사가 각 지점에 수수료 차감 순수령액(`net_amount`) 기준으로 정산한다.
 > - **관리자 수동 취소 예외 및 사후 수동 환불 (`MANAGER` 이상):** 가승인(`AUTHORIZED`) 상태의 관리자 수동 취소 시 기본은 현재 KST D-Day 정책을 자동 제안하되 `MANAGER` 이상(`ADMIN` 및 할당 지점 `MANAGER`)은 0~2일 전 구간에서도 `reason` 입력 후 `VOID`(100% 해제)·`CAPTURE_50`(50% 해제)·`CAPTURE_100`(100% 승인) 선택이 가능하다(`PATCH /admin/reservations/:id/status`의 `depositAction`, 노쇼는 항상 `CAPTURE_100`). 승인 완료(`CAPTURED`) 건도 `MANAGER` 이상이 이중 확인 및 `reason` 입력 후 `refundRate: 100 | 50`을 명시 선택해 사후 환불할 수 있으며, `refunded_amount`와 상태(`REFUNDED` / `PARTIALLY_REFUNDED`)를 기록해 `/analytics` 순승인액 계산에서 차감한다. 상세는 [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 참조.
 
 ---

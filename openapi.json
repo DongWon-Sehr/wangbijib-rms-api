@@ -2999,7 +2999,7 @@
     },
     "/api/v1/admin/auth/test-mode": {
       "put": {
-        "summary": "Super admin: view the console as another role (this session only)",
+        "summary": "Admin: view the console as another role (this session only; SUPER_ADMIN for super admins)",
         "tags": [
           "admin-auth"
         ],
@@ -3155,7 +3155,7 @@
         }
       },
       "delete": {
-        "summary": "Super admin: turn test mode off (back to the real role)",
+        "summary": "Admin: turn test mode off (back to the real role)",
         "tags": [
           "admin-auth"
         ],

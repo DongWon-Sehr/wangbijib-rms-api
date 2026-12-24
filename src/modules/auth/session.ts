@@ -28,8 +28,10 @@ export interface AdminPrincipal {
   approvalStatus: ApprovalStatus;
   providers: OAuthProvider[];
   branchIds: string[];
-  /** Test mode role of this session (only ever set for a real super admin); role/isSuperAdmin/branchIds above are already the test ones. */
+  /** Test mode role of this session (only ever set for a real ADMIN); role/isSuperAdmin/branchIds above are already the test ones. */
   testRole?: TestRole | null;
+  /** The account's real super admin status, ignoring test mode. Optional so hand-built principals fall back to isSuperAdmin. */
+  realIsSuperAdmin?: boolean;
 }
 
 export function hashSessionToken(rawToken: string): string {
@@ -112,8 +114,10 @@ export async function loadAdminPrincipalBySessionToken(
       .where(eq(adminSessions.id, row.sessionId));
   }
 
-  // Test mode: honoured only while the account is still a real super admin, so it can never exceed the real role.
-  const testRole = row.testRole && row.isSuperAdmin && row.role === 'ADMIN' ? row.testRole : null;
+  // Test mode: honoured only while the account is still a real ADMIN (SUPER_ADMIN only for a real super admin), so it never exceeds the real role.
+  const realIsSuperAdmin = row.isSuperAdmin && row.role === 'ADMIN';
+  const testRole =
+    row.testRole && row.role === 'ADMIN' && (row.testRole !== 'SUPER_ADMIN' || realIsSuperAdmin) ? row.testRole : null;
   const role: AdminRole = testRole === 'SUPER_ADMIN' ? 'ADMIN' : (testRole ?? row.role);
 
   const [oauthRows, branchIds] = await Promise.all([
@@ -140,6 +144,7 @@ export async function loadAdminPrincipalBySessionToken(
     providers,
     branchIds,
     testRole,
+    realIsSuperAdmin,
   };
 }
 

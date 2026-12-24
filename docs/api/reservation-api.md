@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.101
-**최근작성일:** 2026.12.24 10:41:27
+**문서버전:** Draft 0.104
+**최근작성일:** 2026.12.24 15:40:02
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -138,7 +138,7 @@
   - `daysUntilVisit === 1` (D-1 00:00~23:59 KST) 또는 `daysUntilVisit <= 0` (당일 방문 1분 전까지 취소 / `NO_SHOW`): 위약금 **100%** → 활성 `AUTHORIZED` 결제 건의 가승인액 전체 PayPal **`Full Capture`** (`final_capture: true`)
   - **D-2 이후 위약금 구간 날짜 연기 차단 (`daysUntilVisit <= 2`):** `depositStatus === "AUTHORIZED"` 예약은 고객 **날짜 변경(연기)** 만 차단(`409 MODIFY_RESTRICTED_PENALTY_WINDOW`)하며, 동일 날짜 내 시간 변경(새 슬롯 6시간 전 충족 시)·요청사항(`notes`) 수정·인원 축소(원래 가승인 유지)·인원 증가(구간 상승 시 증원 재가승인(교체))는 변경 마감(30분 전)까지 허용한다.
   - **정상 방문 자동 릴리즈 (`Auto-Void`, 방문일 +2일):** 방문 여부(`VISITED`)를 별도 마킹하지 않으며, 매장 직원은 **방문일 기준 2일 이내(방문 당일 D+0 ~ D+1)** 에만 노쇼를 수동 마킹(`NO_SHOW` + `Capture`)한다. 매시간(방문일 +2일 `00:00 KST` 이후 대상) 자동 릴리즈 배치(`auto-void-visited-deposits`)가 `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - INTERVAL '2 days'` 예약의 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 자동 `Void`(수수료 `$0`)한다(현장 요청 시 콘솔 수동 즉시 `Void` 병행 가능).
-  - **Capture 발생 경로 및 본사→지점 정산 흐름 (수수료 지점 부담):** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생한 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며, 본사는 PayPal `seller_receivable_breakdown`에서 추출한 `provider_fee`를 제외한 순수령액(`net_amount = captured_amount - provider_fee`) 기준으로 각 지점에 정산한다(PayPal 수수료는 지점 부담).
+  - **Capture 발생 경로 및 본사→지점 정산 흐름 (수수료 지점 부담):** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생한 모든 `Capture` 금액은 **사용 중인 결제사(PayPal·Stripe)로 매입** 되며, 본사는 PayPal `seller_receivable_breakdown`에서 추출한 `provider_fee`를 제외한 순수령액(`net_amount = captured_amount - provider_fee`) 기준으로 각 지점에 정산한다(PayPal 수수료는 지점 부담).
 
 ---
 
@@ -725,8 +725,8 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 | `POST` | `/admin/auth/logout` | Admin 세션 | 현재 `admin_sessions` 레코드 무효화(`revoked_at`) 및 쿠키 제거 |
 | `GET` | `/admin/auth/me` | Admin 세션 | 로그인 사용자 정보, `role`, `approvalStatus`, 허용 `branchIds`, 슈퍼 관리자 여부(`isSuperAdmin`) 조회 |
 | `PATCH` | `/admin/auth/me` | Admin 세션 | 본인 이름(닉네임) 변경 — 콘솔 **계정 설정** (`/account`) |
-| `PUT` | `/admin/auth/test-mode` | Admin 세션(실제 슈퍼 관리자) | 테스트 모드 켜기·바꾸기 — 이 세션을 지정 역할·지점으로 인가 (api 1.6.0) |
-| `DELETE` | `/admin/auth/test-mode` | Admin 세션(실제 슈퍼 관리자) | 테스트 모드 끄기 (api 1.6.0) |
+| `PUT` | `/admin/auth/test-mode` | Admin 세션(실제 `ADMIN`, api 1.11.0) | 테스트 모드 켜기·바꾸기 — 이 세션을 지정 역할·지점으로 인가 (api 1.6.0) |
+| `DELETE` | `/admin/auth/test-mode` | Admin 세션(실제 `ADMIN`, api 1.11.0) | 테스트 모드 끄기 (api 1.6.0) |
 
 **`GET /admin/auth/oauth/:provider/start?redirectUri=...` Response `200 OK`**
 ```json
@@ -761,7 +761,7 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 }
 ```
 - `email`: `string | null` (Kakao 이메일 미제공 계정은 `null`)
-- `testRole`·`realRole`·`realIsSuperAdmin` (api 1.6.0): 테스트 모드가 켜져 있으면 `testRole` 이 그 역할(`VIEWER`·`MANAGER`·`ADMIN`·`SUPER_ADMIN`)이고 `role`·`isSuperAdmin`·`branchIds` 는 테스트 값(서버가 실제로 인가하는 값), `realRole`·`realIsSuperAdmin` 은 계정의 실제 값이다. 꺼져 있으면 `testRole = null` 이고 real 값이 `role`·`isSuperAdmin` 과 같다. 콘솔은 `realIsSuperAdmin` 으로 **테스트 모드** 메뉴를 표시한다.
+- `testRole`·`realRole`·`realIsSuperAdmin` (api 1.6.0): 테스트 모드가 켜져 있으면 `testRole` 이 그 역할(`VIEWER`·`MANAGER`·`ADMIN`·`SUPER_ADMIN`)이고 `role`·`isSuperAdmin`·`branchIds` 는 테스트 값(서버가 실제로 인가하는 값), `realRole`·`realIsSuperAdmin` 은 계정의 실제 값이다. 꺼져 있으면 `testRole = null` 이고 real 값이 `role`·`isSuperAdmin` 과 같다. 콘솔은 `realRole === 'ADMIN'` 으로 **테스트 모드** 메뉴를 표시하고, `realIsSuperAdmin` 이 `true` 일 때만 `SUPER_ADMIN` 선택지를 보여 준다(api 1.11.0).
 - `isSuperAdmin`: 저장된 `admin_users.is_super_admin` 값(`role = ADMIN`일 때만 `true` 가능, DB 체크 제약). 콘솔 **마이그레이션** 메뉴·원본 알림 로그 타임라인·슈퍼 관리자 부여 UI 표시 기준. OAuth 로그인·`dev-login` 응답의 같은 프로필 객체에도 포함된다.
 
 **`PATCH /admin/auth/me` Request**
@@ -776,12 +776,12 @@ URL의 관리 토큰(`reservation_id.version.HMAC`)을 파싱해 예약을 조�
 { "role": "MANAGER", "branchIds": ["11111111-1111-4111-8111-111111111101"] }
 ```
 - `role` (필수): `VIEWER` \| `MANAGER` \| `ADMIN` \| `SUPER_ADMIN`. `branchIds`(선택, 기본 `[]`, 최대 100개): `VIEWER`·`MANAGER` 의 할당 지점, `ADMIN`·`SUPER_ADMIN` 은 무시(전 지점). 없는 지점 ID 는 `400 VALIDATION_ERROR`.
-- 실제 계정이 슈퍼 관리자가 아니면 `403 FORBIDDEN_SUPER_ADMIN_ONLY`(테스트 중인 역할과 무관하게 실제 값으로 검사). 켜져 있을 때 다시 호출하면 값을 바꾼다. 현재 세션(`admin_sessions.test_role`·`test_branch_ids`)에만 저장되고 로그아웃·만료로 끝난다. CSRF(Origin) 검증 대상.
+- 실제 계정이 `ADMIN` 이 아니면 `403 FORBIDDEN`, 실제 슈퍼 관리자가 아닌 `ADMIN` 이 `role: SUPER_ADMIN` 을 보내면 `403 FORBIDDEN_SUPER_ADMIN_ONLY`(둘 다 테스트 중인 역할과 무관하게 실제 값으로 검사, api 1.11.0). 일반 `ADMIN` 도 `branchIds` 로 어느 지점이든 고를 수 있다. 켜져 있을 때 다시 호출하면 값을 바꾼다. 현재 세션(`admin_sessions.test_role`·`test_branch_ids`)에만 저장되고 로그아웃·만료로 끝난다. CSRF(Origin) 검증 대상.
 - 응답은 `GET /admin/auth/me`와 같은 프로필 객체(테스트 값 반영). 감사 로그 `AUTH_TEST_MODE`(`details: "test mode on: MANAGER (1 branches)"`, 실제 계정으로 기록).
 - 켜져 있는 동안 모든 관리자 API·SSE 는 테스트 역할·지점으로 인가되고(security-rbac-and-privacy-policy.md 1.3절), 감사·활동 로그의 행위자는 실제 계정이다. SSE 는 연결 시점 권한으로 걸러지므로 콘솔은 켜기·끄기 뒤 페이지를 새로 고친다.
 
 **`DELETE /admin/auth/test-mode`** (api 1.6.0)
-- 실제 슈퍼 관리자만(그 외 `403 FORBIDDEN_SUPER_ADMIN_ONLY`), 어떤 테스트 역할에서도 호출 가능. 켜져 있었으면 끄고 `AUTH_TEST_MODE`(`details: "test mode off: <역할>"`)를 남긴다. 응답은 실제 값의 프로필 객체.
+- 실제 `ADMIN` 만(그 외 `403 FORBIDDEN`, api 1.11.0), 어떤 테스트 역할에서도 호출 가능. 켜져 있었으면 끄고 `AUTH_TEST_MODE`(`details: "test mode off: <역할>"`)를 남긴다. 응답은 실제 값의 프로필 객체.
 
 ---
 
@@ -1397,7 +1397,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   | 노쇼 복구 (`NO_SHOW`→`CONFIRMED`) | 없음 | 없음 |
   | 취소 복구 (`CANCELLED`→`CONFIRMED`) | `BOOKING_CONFIRMED` | `취소 복구` (eventType `BOOKING_RESTORED`) |
 - **노쇼 마킹 가능 구간 (서버 강제):** `status = "NO_SHOW"`는 `reserved_at + 10분 <= NOW()`이고 `today_kst <= reserved_date + 1일`(방문일 D+1 23:59 KST까지)일 때만 허용하며, 그 외에는 `409 NO_SHOW_WINDOW_INVALID`를 반환한다.
-- **승인 경로 및 정산:** 모든 `Capture` 금액은 **본사 PayPal 계정으로 승인** 되며(PayPal `POST /v2/payments/authorizations/{authorizationId}/capture`, `final_capture: true`, `PayPal-Request-Id: capture:{paymentId}`), 성공 시 `seller_receivable_breakdown`에서 추출한 `payment.provider_fee`, `payment.net_amount`와 함께 `payment.status = "CAPTURED"`, `payment.captured_amount`, `payment.penalty_rate`, `payment.capture_reason`을 기록하고 `reservation.depositStatus = "CAPTURED"`로 확정한다. 본사는 수수료를 제외한 순수령액 기준으로 각 지점에 정산한다. 인원 축소 여부와 무관하게 활성 가승인액 기준으로 승인한다.
+- **승인 경로 및 정산:** 모든 `Capture` 금액은 **사용 중인 결제사(PayPal·Stripe)로 매입** 되며(PayPal `POST /v2/payments/authorizations/{authorizationId}/capture`, `final_capture: true`, `PayPal-Request-Id: capture:{paymentId}`), 성공 시 `seller_receivable_breakdown`에서 추출한 `payment.provider_fee`, `payment.net_amount`와 함께 `payment.status = "CAPTURED"`, `payment.captured_amount`, `payment.penalty_rate`, `payment.capture_reason`을 기록하고 `reservation.depositStatus = "CAPTURED"`로 확정한다. 본사는 수수료를 제외한 순수령액 기준으로 각 지점에 정산한다. 인원 축소 여부와 무관하게 활성 가승인액 기준으로 승인한다.
 - **예약금 처리:** 상태 변경과 outbox 작업(`PAYMENT_VOID`/`PAYMENT_CAPTURE`)을 한 트랜잭션으로 커밋한 뒤 PayPal 호출을 실행하므로, 응답은 상태 변경 결과(예약 상세)이며, 예약금 처리(`VOID`/`CAPTURE_*`)가 실행된 경우에만 `depositProcessing: "COMPLETED" | "RETRYING"`를 포함한다(6.9절).
 - **주요 에러:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `409 VERSION_CONFLICT`, `409 NO_SHOW_WINDOW_INVALID`, `409 CONFLICT`, `409 BRANCH_CLOSED`, `409 SLOT_FULL`
 
