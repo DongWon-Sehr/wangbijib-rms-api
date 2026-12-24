@@ -160,7 +160,7 @@ const ROUTES: Record<string, RouteSpec> = {
   'POST /api/v1/admin/holidays/sync': { min: 'ADMIN', doc: '공휴일 관리 · 동기화', payload: () => ({ year: 2026 }) },
   'GET /api/v1/admin/mail-templates': { min: 'VIEWER', doc: '수동 메일 템플릿 (조회만)' },
   'POST /api/v1/admin/mail-templates': {
-    min: 'MANAGER',
+    min: 'ADMIN',
     doc: '수동 메일 템플릿',
     payload: () => ({ name: 'T', subject: 'S', bodyHtml: '<p>B</p>' }),
   },
@@ -169,8 +169,8 @@ const ROUTES: Record<string, RouteSpec> = {
     doc: '수동 메일 템플릿 (조회만)',
     payload: () => ({ subject: 'S', bodyHtml: '<p>B</p>' }),
   },
-  'PATCH /api/v1/admin/mail-templates/{id}': { min: 'MANAGER', doc: '수동 메일 템플릿', params: rid, payload: () => ({ name: 'T2' }) },
-  'DELETE /api/v1/admin/mail-templates/{id}': { min: 'MANAGER', doc: '수동 메일 템플릿', params: rid },
+  'PATCH /api/v1/admin/mail-templates/{id}': { min: 'ADMIN', doc: '수동 메일 템플릿', params: rid, payload: () => ({ name: 'T2' }) },
+  'DELETE /api/v1/admin/mail-templates/{id}': { min: 'ADMIN', doc: '수동 메일 템플릿', params: rid },
   'GET /api/v1/admin/mail-template-presets': { min: 'VIEWER', doc: '메일 템플릿 프리셋 블록 (조회만)' },
   'GET /api/v1/admin/system-mail-templates': { min: 'VIEWER', doc: '자동 메일 템플릿 (조회만)' },
   'PUT /api/v1/admin/system-mail-templates/{code}': {
@@ -208,8 +208,8 @@ const ROUTES: Record<string, RouteSpec> = {
   'GET /api/v1/admin/users': { min: 'ADMIN', doc: '사용자·권한·승인' },
   'PATCH /api/v1/admin/users/{id}': { min: 'ADMIN', doc: '사용자·권한·승인', params: rid, payload: () => ({ role: 'VIEWER' }) },
   'GET /api/v1/admin/activity-logs': { min: 'ADMIN', doc: '감사 로그' },
-  'GET /api/v1/admin/analytics/overview': { min: 'VIEWER', doc: '예약 통계', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
-  'GET /api/v1/admin/analytics/card-payments': { min: 'VIEWER', doc: '해외 카드 결제 통계 (임시 외부 페이지)' },
+  'GET /api/v1/admin/analytics/overview': { min: 'MANAGER', doc: '예약 통계', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
+  'GET /api/v1/admin/analytics/card-payments': { min: 'MANAGER', doc: '해외 카드 결제 통계 (임시 외부 페이지)' },
   'POST /api/v1/admin/branches': {
     min: 'ADMIN',
     doc: '지점 관리 (생성)',

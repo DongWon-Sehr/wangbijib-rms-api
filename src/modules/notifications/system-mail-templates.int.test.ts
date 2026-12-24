@@ -99,7 +99,7 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
     const delSystem = await app.inject({
       method: 'DELETE',
       url: `/api/v1/admin/mail-templates/${items[0]!.id}`,
-      headers: { cookie: cookies.MANAGER, origin: CONSOLE_ORIGIN },
+      headers: { cookie: cookies.ADMIN, origin: CONSOLE_ORIGIN },
     });
     expect(delSystem.statusCode).toBe(404);
     expect(await list()).toHaveLength(13);
