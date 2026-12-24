@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**버전:** Draft 0.100
-**최근작성일:** 2026.12.24 00:16:52
+**버전:** Draft 0.101
+**최근작성일:** 2026.12.24 10:41:27
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1774,9 +1774,9 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
 | `GET` | `/admin/mail-templates` | `VIEWER` | 수동 메일 템플릿 전체 조회 (`requiresAltBranch` 포함) |
-| `POST` | `/admin/mail-templates` | `MANAGER` | 수동 템플릿 생성 (`isActive` 선택, 기본 `true`) |
-| `PATCH` | `/admin/mail-templates/:id` | `MANAGER` | 템플릿 이름(`name`)·제목(`subject`)·본문(`bodyHtml`)·`requiresAltBranch`·`isActive` 수정 |
-| `DELETE` | `/admin/mail-templates/:id` | `MANAGER` | 수동 템플릿 삭제 |
+| `POST` | `/admin/mail-templates` | `ADMIN` | 수동 템플릿 생성 (`isActive` 선택, 기본 `true`) |
+| `PATCH` | `/admin/mail-templates/:id` | `ADMIN` | 템플릿 이름(`name`)·제목(`subject`)·본문(`bodyHtml`)·`requiresAltBranch`·`isActive` 수정 |
+| `DELETE` | `/admin/mail-templates/:id` | `ADMIN` | 수동 템플릿 삭제 |
 | `POST` | `/admin/mail-templates/preview` | `VIEWER` | 저장하지 않은 초안(`subject` ≤200자, `bodyHtml` ≤100,000자, 선택 `systemCode`)을 샘플 데이터로 렌더링 — 발송·저장·감사 로그 없음 |
 
 - **`POST /admin/mail-templates/preview`:** 실제 수동 발송과 같은 방식(저장 시와 같은 허용 목록 HTML 정리, 변수 HTML 이스케이프, 브랜드 외곽 `wrapBrandEmailHtml`)으로 렌더링해 `{ "data": { "subject": "...", "html": "<!DOCTYPE html>..." } }`를 반환한다. 샘플 값은 고객 `Jane Doe`·4명·`WBJ-SAMPLE`·오늘(KST)+7일 18:30이고, 지점 변수는 표시 순서 첫 번째 지점, 대체 지점 변수(`[[alt_*]]`)는 두 번째 지점의 실제 정보를 쓴다. 콘솔은 결과를 빈 `sandbox` iframe에 표시한다(스크립트 미실행).
@@ -1958,8 +1958,8 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 | Method | Path | 최소 권한 | 설명 |
 |---|---|---|---|
-| `GET` | `/admin/analytics/overview` | `VIEWER` | 기간·지점별 유효 예약 수, 노쇼율·취소율, 전화번호 국가코드 기준 국가별 예약 분포, 시계열 추이 조회 (`?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD&branchIds=&groupBy=day\|week\|month`, 단일 `branchId` 별칭 허용) |
-| `GET` | `/admin/analytics/card-payments` | `VIEWER` | 해외 카드 결제 통계(임시 외부 페이지) 주소와 지금 삽입 가능한지 여부. 응답 `{ "data": { "url": "https://script.google.com/…/exec", "available": true } }`. 서버가 그 주소를 직접 호출해(5초 제한) 2xx 응답이고, Google 로그인 화면으로 넘어가지 않았고, `X-Frame-Options` 헤더가 없을 때만 `available: true` — 콘솔은 `true` 면 `iframe` 으로 띄우고 `false` 면 오류 화면을 보여 준다. 주소는 코드 상수(`admin-ops/external-report.ts`)이며, 카드 결제 통계를 직접 구현하면 이 경로는 삭제한다 |
+| `GET` | `/admin/analytics/overview` | `MANAGER` | 기간·지점별 유효 예약 수, 노쇼율·취소율, 전화번호 국가코드 기준 국가별 예약 분포, 시계열 추이 조회 (`?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD&branchIds=&groupBy=day\|week\|month`, 단일 `branchId` 별칭 허용) |
+| `GET` | `/admin/analytics/card-payments` | `MANAGER` | 해외 카드 결제 통계(임시 외부 페이지) 주소와 지금 삽입 가능한지 여부. 응답 `{ "data": { "url": "https://script.google.com/…/exec", "available": true } }`. 서버가 그 주소를 직접 호출해(5초 제한) 2xx 응답이고, Google 로그인 화면으로 넘어가지 않았고, `X-Frame-Options` 헤더가 없을 때만 `available: true` — 콘솔은 `true` 면 `iframe` 으로 띄우고 `false` 면 오류 화면을 보여 준다. 주소는 코드 상수(`admin-ops/external-report.ts`)이며, 카드 결제 통계를 직접 구현하면 이 경로는 삭제한다 |
 
 - **조회 기간 상한:** `dateFrom` ~ `dateTo` 기간은 **최대 366일** 까지 허용하며, 초과 시 `400 VALIDATION_ERROR`를 반환한다.
 - **`groupBy`:** 기본 `day`. `week`는 월요일 시작 주의 시작일(`YYYY-MM-DD`), `month`는 `YYYY-MM`을 `trend[].bucket`으로 쓴다. 비율은 소수 셋째 자리 반올림.

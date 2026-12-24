@@ -10777,7 +10777,7 @@
         }
       },
       "post": {
-        "summary": "Create a manual mail template (MANAGER+)",
+        "summary": "Create a manual mail template (ADMIN)",
         "tags": [
           "Admin Operations"
         ],
@@ -10885,7 +10885,7 @@
     },
     "/api/v1/admin/mail-templates/{id}": {
       "patch": {
-        "summary": "Update a manual mail template (MANAGER+)",
+        "summary": "Update a manual mail template (ADMIN)",
         "tags": [
           "Admin Operations"
         ],
@@ -10941,7 +10941,7 @@
         }
       },
       "delete": {
-        "summary": "Delete a manual mail template (MANAGER+)",
+        "summary": "Delete a manual mail template (ADMIN)",
         "tags": [
           "Admin Operations"
         ],

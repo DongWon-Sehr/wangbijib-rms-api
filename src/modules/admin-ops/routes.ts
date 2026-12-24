@@ -540,7 +540,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     {
       schema: {
         tags: ['Admin Operations'],
-        summary: 'Create a manual mail template (MANAGER+)',
+        summary: 'Create a manual mail template (ADMIN)',
         body: z.object({
           name: z.string().min(1).max(120),
           subject: z.string().min(1).max(200),
@@ -551,7 +551,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       },
     },
     async (req, reply) => {
-      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       const data = await createMailTemplate(opts.db!, principal, req.body);
       return reply.status(201).send({ data });
     },
@@ -582,7 +582,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     {
       schema: {
         tags: ['Admin Operations'],
-        summary: 'Update a manual mail template (MANAGER+)',
+        summary: 'Update a manual mail template (ADMIN)',
         params: z.object({ id: uuidSchema }),
         body: z.object({
           name: z.string().min(1).max(120).optional(),
@@ -594,7 +594,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
       },
     },
     async (req) => {
-      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       const data = await updateMailTemplate(
         opts.db!,
         principal,
@@ -619,12 +619,12 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     {
       schema: {
         tags: ['Admin Operations'],
-        summary: 'Delete a manual mail template (MANAGER+)',
+        summary: 'Delete a manual mail template (ADMIN)',
         params: z.object({ id: uuidSchema }),
       },
     },
     async (req, reply) => {
-      const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+      const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
       await deleteMailTemplate(opts.db!, principal, req.params.id);
       return reply.status(204).send(null);
     },
@@ -1022,7 +1022,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         },
       },
       async (req) => {
-        const principal = await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+        const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
         const { dateFrom, dateTo, groupBy, branchIds, branchId } = req.query;
         const data = await getAdminAnalytics(
           opts.db!,
@@ -1050,7 +1050,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         },
       },
       async (req) => {
-        await authenticateAdminRequest(req, authCfg(), 'VIEWER');
+        await authenticateAdminRequest(req, authCfg(), 'MANAGER');
         return { data: { url: CARD_PAYMENT_REPORT_URL, available: await isEmbeddable(CARD_PAYMENT_REPORT_URL) } };
       },
     );

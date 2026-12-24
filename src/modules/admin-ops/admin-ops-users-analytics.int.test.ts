@@ -938,11 +938,19 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       });
       expect(empty.json().data.summary).toMatchObject({ totalReservations: 0, noShowRate: null, cancelRate: null });
 
+      // VIEWER has no analytics since api 1.10.0; a branch-scoped MANAGER sees only their branch.
       const viewer = await makeUser('VIEWER', 'APPROVED', [other.id]);
-      const scoped = await app.inject({
+      const noViewer = await app.inject({
         method: 'GET',
         url: '/api/v1/admin/analytics/overview?dateFrom=2026-12-01&dateTo=2026-12-07',
         headers: { cookie: viewer.cookie },
+      });
+      expect(noViewer.statusCode).toBe(403);
+      const manager = await makeUser('MANAGER', 'APPROVED', [other.id]);
+      const scoped = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/analytics/overview?dateFrom=2026-12-01&dateTo=2026-12-07',
+        headers: { cookie: manager.cookie },
       });
       expect(scoped.statusCode).toBe(200);
       expect(scoped.json().data.byBranch.map((x: { branchId: string }) => x.branchId)).toEqual([other.id]);
@@ -950,7 +958,7 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
       const forbidden = await app.inject({
         method: 'GET',
         url: `/api/v1/admin/analytics/overview?branchIds=${b.id}&dateFrom=2026-12-01&dateTo=2026-12-07`,
-        headers: { cookie: viewer.cookie },
+        headers: { cookie: manager.cookie },
       });
       expect(forbidden.statusCode).toBe(403);
       expect(forbidden.json().error.code).toBe('FORBIDDEN_BRANCH');
