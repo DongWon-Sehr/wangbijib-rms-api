@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**문서버전:** Draft 0.60
-**최근작성일:** 2026.12.24 14:02:33
+**문서버전:** Draft 0.61
+**최근작성일:** 2026.12.24 16:21:39
 **적용 범위:** 트랜잭션 이메일 발송·바운스 처리, 매장 텔레그램 알림, 메일 템플릿 관리 (`wangbijib-rms-api`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -44,7 +44,7 @@
   | `[배포]` | GitHub Actions 배포 결과 | `[PROD] ✅ [배포] API - 성공` / `[PROD] ❌ [배포] API - 실패 (롤백 확인 필요)` (dev 는 `[DEV]`, 1.3절) |
 
   호스트 스크립트는 같은 `.env` 의 `APP_ENV` 로 `[PROD] `(prod)·`[DEV] `(dev) 를 붙인다(그 외 값·미설정은 접두어 없음).
-- **예약 메시지 지점 표기 (2026.12.18 확정):** 지점·통합 예약알림의 예약 메시지는 분류 태그 없이 `{이모지} [{지점}] {제목}` 을 유지한다. `{지점}` 은 한글 지점명에서 앞의 "왕비집 명동" 을 떼고(왕비집 명동본점 → 본점, 왕비집 명동중앙점 → 중앙점, 왕비집 명동2호점 → 2호점), 그 밖에는 "왕비집" 만 뗀다(왕비집 육호점 → 육호점, 왕비집 종로점 → 종로점, 왕비집 시청무교점 → 시청무교점, 한식왕비집 중앙점 → 한식 중앙점, 한식왕비집 을지로점 → 한식 을지로점, 한식왕비집 명동점 → 한식 명동점). 공백은 정리하고, 남는 글자가 없으면 전체 이름을 쓴다(`shortBranchName`).
+- **예약 메시지 지점 표기 (2026.12.18 확정):** 지점·통합 예약알림의 예약 메시지는 분류 태그 없이 `{이모지} [{지점}] {제목}` 을 유지한다. `{지점}` 은 한글 지점명에서 앞의 "왕비집 명동" 을 떼고(왕비집 명동본점 → 본점, 왕비집 명동중앙점 → 중앙점, 왕비집 명동2호점 → 2호점), 그 밖에는 "왕비집" 만 뗀다(왕비집 육호점 → 육호점, 왕비집 종로점 → 종로점, 한식왕비집 중앙점 → 한식 중앙점, 한식왕비집 을지로점 → 한식 을지로점, 한식왕비집 명동점 → 한식 명동점). 예외로 왕비집 시청무교점은 시청점으로 줄인다(2026.12.24 오너 결정). 공백은 정리하고, 남는 글자가 없으면 전체 이름을 쓴다(`shortBranchName`). 텔레그램 예약 메시지와 웹앱 푸시 알림 제목이 같은 표기를 쓴다.
 - **시스템알림 (`ALERT`, `sendSystemAlertTelegram`):** 관리자 가입 승인 대기(`USER_SIGNUP_PENDING`), 가입 대기 7일 경과 리마인더(`USER_PENDING_REMINDER`, 계정당 1회), 관리자 가입 승인 완료(`USER_APPROVED`)·거절(`USER_REJECTED`) (v1.2.0 신규), 고객 메일 반송(`EMAIL_BOUNCED`), 지연 승인 가승인 자동 해제(`PAYMENT_EXPIRED_VOIDED`), 예약금 가승인 상태 이상(`PAYMENT_AUTH_NOT_HELD`, 예약 미확정이라 지점 알림이 나가지 않음).
   - 가입 승인 대기·7일 경과 리마인더는 HTML 모드로 보내고(이름·이메일 이스케이프), 마지막 줄에 콘솔 승인 페이지 링크 `승인 페이지 열기`(`{CONSOLE_ORIGIN}/settings?tab=users&status=PENDING` — 콘솔이 `status`를 읽어 승인 대기 목록을 연다)를 단다. `CONSOLE_ORIGIN`이 `https://`가 아니면(로컬 등) 링크 대신 "콘솔 설정 > 사용자에서 승인·거절해 주세요." 문구를 쓴다.
   - 가입 승인 완료·거절은 `POST /admin/users/:id/approve`·`/reject` 성공 직후 HTML 모드(본문 이스케이프)로 1건 보낸다. 승인: `[어드민] 가입 신청 - 승인` / 이름 / 이메일 / 역할 / 지점(`ADMIN` 은 `전체`) / 처리자. 거절: `[어드민] 가입 신청 - 거절` / 이름 / 이메일 / 사유 / 처리자. 이메일은 가입 승인 대기 알림과 같이 마스킹하지 않는다(`ADMIN` 전용 채널). 재개(`reopen`)·비활성화(`PATCH`)는 알림 없음.
