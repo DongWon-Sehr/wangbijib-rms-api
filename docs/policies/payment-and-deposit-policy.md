@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**문서버전:** Draft 0.48
-**최근작성일:** 2026.12.24 14:24:09
+**문서버전:** Draft 0.49
+**최근작성일:** 2026.12.24 18:22:55
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 예약금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -159,6 +159,20 @@ sequenceDiagram
    - **유효 만료일 (API `depositExpiresAt`):** 활성 결제 건의 `expires_at`. 날짜 연기 시 재가승인 필요 여부(`new reserved_date + 2일 <= expires_at`, 5절)를 이 값으로 판정한다. 재가승인(교체)이 확정되면 새 건의 29일 만료 기간이 새로 시작되는 이점이 있다.
    - **실행 대상:** `Void` / `Partial Capture(50%)` / `Full Capture(100%)`는 활성 `AUTHORIZED` 건 1건에, `Refund`는 승인 완료(`CAPTURED`) 건에 대해 PayPal API를 실행한다.
    - **실패 복구 (Outbox 자동 재시도):** 예약 상태 변경(취소·노쇼 등)과 결제 `outbox_jobs`를 한 트랜잭션에 커밋한 뒤 실행하므로, PayPal 호출이 실패해도 예약 상태 변경은 이미 확정되어 있다. 실패한 결제 건은 `AUTHORIZED`(환불 시 `CAPTURED`)로 남아 `process-outbox`(매 1분, 최대 1시간 간격 백오프, 최대 8회)가 자동 재시도한다. API는 `200 OK`와 함께 `depositProcessing`(성공 시 `"COMPLETED"`, 재시도 대기 시 `"RETRYING"`)을 반환하며, 최대 시도 초과·영구 오류(`DEAD`) 건은 DEV 채널 `[배치] 알림 발송 작업 - 최종 실패` 알림과 함께 콘솔 예약금 영역에 실패(작업 종류·시각·사유)로 표시되고, 직원이 **원래 결제 버튼을 다시 눌러** 처리한다(해제 `[예약금 환불]` = `deposit/void`, 노쇼 승인 `[노쇼 위약금 승인]` = `deposit/capture`, 환불 `[환불 (Refund)]` = `deposit/refund`). 별도 `[재시도]` 버튼·API는 없다. 규칙은 6.4절 끝 **DEAD 작업 다시 처리** 참조.
+
+### 3.4.1 직원 증원 — 결제 후 반영 (v1.12.0)
+
+직원이 콘솔(`PATCH /admin/reservations/:id`)에서 인원을 예약금 구간이 오르도록 늘리면(8인 이하 → 9인 이상, 가승인 `$100` 인 11인 → 21인 등) 늘린 인원은 **고객이 새 인원 기준 예약금을 결제해야 반영** 된다. 결정: 대표 2026.12.24("1시간 지나면 다시 원래 인원으로", 8인 → 9인 이상의 자동 취소를 대체).
+
+- **대상:** `CONFIRMED`, 방문 전, `deposit_status` 가 `NA`(잡힌 금액 0) 또는 `AUTHORIZED`(잡힌 금액 = `deposit_amount`)이고 `calcDepositUsd(새 인원)` 이 잡힌 금액보다 클 때. 이전 홈페이지(`legacy_squarespace`) 결제 예약은 제외(인원 바로 반영). 방문 2시간 전부터는 `422 DEPOSIT_REQUEST_TOO_LATE`(5.3.1절과 같음).
+- **저장:** 예약의 `pax` 는 그대로 두고(날짜·시간·이름 등 다른 수정은 바로 반영), `reservation_payments` 에 `INCREMENTAL` · `CREATED` 행을 만든다: `order_id` 없음, `authorized_amount` = 새 예약금, `pending_changes_json` = 새 `pax`·`reservedDate`·`slotTime`·`notes`, `base_version` = 저장 후 버전, `pending_expires_at` = 요청 + 1시간(`depositRequestDeadline`), `raw_payload.requestedBy = 'STAFF'`. 열린 대기 주문은 예약당 1건(3.4절 2항)이라 이전 대기 주문은 `EXPIRED`.
+- **고객 안내:** `PAX_INCREASE_REQUESTED` 메일(이름 "인원 변경 예약금 결제 요청", 새 인원·예약금·결제 기한, 인원 이전 → 새 값 표). 이메일이 없거나 템플릿이 꺼져 있으면 지점·본사 텔레그램 `⚠️ 예약금 미결제`("직원 연락 필요 … 예약 관리 링크를 전달해 주세요(미결제 시 원래 인원 유지)").
+- **결제:** 관리 화면(`GET /public/manage/:token` 의 `staffPaxRequest`)에서 고객이 그 인원으로 `PATCH` 하면 3.4절 재가승인 흐름 그대로 진행한다. 이때 새 주문의 결제 기한은 10분이 아니라 직원 요청의 기한을 이어받는다. 확정되면 새 인원 반영, 기존 가승인 해제.
+- **미결제:** 기한이 지나면 만료 배치(매 1분)가 요청 행만 `EXPIRED` 로 바꾼다. **예약은 원래 인원·원래 예약금 그대로이며 자동 취소하지 않는다.**
+- **요청 중 직원 수정:** 인원을 건드리지 않는 수정(메모·일시 등)은 요청을 유지한다(`base_version`·날짜·시간을 새 값으로 갱신). 인원을 다시 바꾸면 요청은 `EXPIRED` 되고 새 인원 기준으로 다시 판단한다. 고객이 관리 화면에서 다른 변경을 저장하면 기존 규칙대로 대기 주문이 만료된다.
+- **카드 저장(`CARD_SAVED`) 예약:** 잡힌 금액이 없으므로 요청 없이 인원과 가승인 예정 금액(`deposit_amount`·결제 행 `authorized_amount`)을 바로 올린다(3.6절 고객 변경과 같음).
+- **직원 화면:** 목록·상세 응답의 `pendingPaxChange`(`pax`·`depositAmountUsd`·`expiresAt`, 고객 본인 증원 결제 중에도 표시)로 "인원 변경 결제 대기" 를 보여 준다.
+- 콘솔 9인 이상 **생성** 은 그대로 `DEPOSIT_PENDING` + 1시간 안 미결제 시 자동 취소(3.6절)다.
 
 ### 3.5 관리자 지점 이동 시 가승인 이전 (`TRANSFERRED`)
 
