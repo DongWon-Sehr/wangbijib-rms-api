@@ -96,6 +96,8 @@ export const adminReservationSummarySchema = z.object({
   telegramLastSentAt: z.string().nullable(),
   /** When staff mailed a branch-change request (requiresAltBranch template); null when none is open. */
   transferRequestedAt: z.string().nullable(),
+  /** Party increase waiting for the guest's deposit (staff request or the guest's own checkout); pax applies on payment. */
+  pendingPaxChange: z.object({ pax: z.number().int(), depositAmountUsd: z.number(), expiresAt: z.string() }).nullable(),
   version: z.number().int(),
   notes: z.string().nullable(),
   /** Branch promotion (English) the guest booked with; null when none applied. */

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**문서버전:** Draft 0.34  
-**최근작성일:** 2026.12.24 14:02:33
+**문서버전:** Draft 0.35  
+**최근작성일:** 2026.12.24 18:22:55
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -221,8 +221,8 @@ SELECT pg_advisory_xact_lock(
 - **상태:** 즉시 `CONFIRMED`로 생성하며 `created_by_admin_id`에 생성자를 기록한다.
 - **마감·예약 가능 기간:** 고객용 신규 마감(6시간 전)·예약 가능 기간(`max_advance_days`) 제한을 적용하지 않는다. 과거 일시는 불가.
 - **정원·인원:** 기본적으로 슬롯 정원과 지점 `max_pax`를 검증하며, 초과가 필요하면 `allowOverbooking: true` + `reason` 필수(최대 100인, 감사 로그 기록).
-- **예약금 (v1.3.0):** 9인 이상이면 예약 상태는 `CONFIRMED` 그대로 결제 대기(`DEPOSIT_PENDING`, 금액은 온라인과 같은 예약금 구간)로 두고 예약금 결제 안내 메일(`DEPOSIT_REQUESTED` 템플릿, 이름 "예약금 결제 요청")을 자동으로 보낸다. 직원이 8인 이하 예약을 9인 이상으로 수정해도 같다. 버튼·끄기 옵션은 없다. 8인 이하는 예약금 없음(`deposit_status = 'NA'`).
-  - **결제 기한은 요청 시각 + 1시간** (콘솔 생성 시각, 또는 8인 이하→9인 이상 수정 시각 기준, 방문일과 무관·당일 포함, `reservations.deposit_due_at`, `depositRequestDeadline`). 기한까지 미결제면 기존 자동 취소 경로(`hold-saved-cards`, 5분 주기 — 기한 후 최대 5분 안)로 자동 취소(`cancel_reason = 'DEPOSIT_UNPAID'`, `BOOKING_CANCELLED` 메일 + 지점·본사 `예약 취소` 텔레그램). 리마인더 없음. **방문(날짜+시간, KST) 2시간 전부터는 9인 이상 콘솔 생성과 8인 이하→9인 이상 수정(콘솔 `PATCH /admin/reservations/:id`, 고객 `PATCH /public/manage/:token` 의 `pax`)을 `422 DEPOSIT_REQUEST_TOO_LATE` 로 거부** 한다(9인 이상만 해당, 8인 이하 예약·9인 이상→9인 이상 변경은 영향 없음. 이미 시작·지난 방문의 콘솔 인원 정정은 예약금 없이 허용). 이메일이 없으면 메일 없이 지점·본사 텔레그램 `⚠️ 예약금 미결제`("직원 연락 필요 … 결제 링크를 전달해 주세요")로 알리고 기한이 지나면 똑같이 자동 취소한다. 지점 이동(5.3.2절) 때 결제 대기 상태·예약금·기한은 새 예약으로 이어받고 새 관리 링크로 결제 안내 메일을 다시 보낸다. 결정: 대표 2026.12.18(같은 날 "방문 2일 전 00:00 / 리마인더 전날 10:00" 안을 "요청 후 1시간, 리마인더 없음, 방문 2시간 전부터 9인 이상 추가·증원 불가"로 변경). 세부는 [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절.
+- **예약금 (v1.3.0):** 9인 이상이면 예약 상태는 `CONFIRMED` 그대로 결제 대기(`DEPOSIT_PENDING`, 금액은 온라인과 같은 예약금 구간)로 두고 예약금 결제 안내 메일(`DEPOSIT_REQUESTED` 템플릿, 이름 "예약금 결제 요청")을 자동으로 보낸다. 직원이 기존 예약의 인원을 예약금 구간이 오르도록 늘리면(8인 이하 → 9인 이상, 11인 → 21인 등, v1.12.0) 인원은 고객이 1시간 안에 새 예약금을 결제해야 반영되고, 미결제면 원래 인원 그대로 유지된다(자동 취소 없음, 대표 결정 2026.12.24, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.4.1절). 버튼·끄기 옵션은 없다. 8인 이하는 예약금 없음(`deposit_status = 'NA'`).
+  - **결제 기한은 요청 시각 + 1시간** (콘솔 생성 시각 기준, 방문일과 무관·당일 포함, `reservations.deposit_due_at`, `depositRequestDeadline`). 기한까지 미결제면 기존 자동 취소 경로(`hold-saved-cards`, 5분 주기 — 기한 후 최대 5분 안)로 자동 취소(`cancel_reason = 'DEPOSIT_UNPAID'`, `BOOKING_CANCELLED` 메일 + 지점·본사 `예약 취소` 텔레그램). 리마인더 없음. **방문(날짜+시간, KST) 2시간 전부터는 9인 이상 콘솔 생성과 8인 이하→9인 이상 수정(콘솔 `PATCH /admin/reservations/:id`, 고객 `PATCH /public/manage/:token` 의 `pax`)을 `422 DEPOSIT_REQUEST_TOO_LATE` 로 거부** 한다(9인 이상만 해당, 8인 이하 예약·9인 이상→9인 이상 변경은 영향 없음. 이미 시작·지난 방문의 콘솔 인원 정정은 예약금 없이 허용). 이메일이 없으면 메일 없이 지점·본사 텔레그램 `⚠️ 예약금 미결제`("직원 연락 필요 … 결제 링크를 전달해 주세요")로 알리고 기한이 지나면 똑같이 자동 취소한다. 지점 이동(5.3.2절) 때 결제 대기 상태·예약금·기한은 새 예약으로 이어받고 새 관리 링크로 결제 안내 메일을 다시 보낸다. 결정: 대표 2026.12.18(같은 날 "방문 2일 전 00:00 / 리마인더 전날 10:00" 안을 "요청 후 1시간, 리마인더 없음, 방문 2시간 전부터 9인 이상 추가·증원 불가"로 변경). 세부는 [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절.
 - **약관 동의:** 고객의 온라인 동의 절차가 없으므로 `policy_version`, `policy_agreed_at`은 `NULL`로 둔다.
 - **알림:** `guestEmail`로 확정 메일(관리 링크 포함)을 발송하고, 지점·본사 예약 채널 텔레그램에 신규 예약 알림을 보낸다.
 - **고객당 활성 예약 1건 제한 적용:** 5.6절과 같이 동일 고객(정규화 이메일 또는 E.164 전화번호)의 방문 예정 활성 예약이 있으면 `409 ACTIVE_RESERVATION_EXISTS` 로 거부한다. 고객 생성과 달리 결제 대기(`PENDING_PAYMENT`) 건도 차단 대상이며 만료시키지 않는다. 콘솔은 기존 예약을 수정하도록 안내한다.

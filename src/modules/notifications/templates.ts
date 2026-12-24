@@ -17,6 +17,7 @@ export const SYSTEM_EMAIL_TEMPLATE_CODES = [
   'DEPOSIT_AUTH_FAILED',
   'DEPOSIT_HOLD_PLACED',
   'DEPOSIT_REQUESTED',
+  'PAX_INCREASE_REQUESTED',
 ] as const;
 export type SystemEmailTemplateCode = (typeof SYSTEM_EMAIL_TEMPLATE_CODES)[number];
 
@@ -416,6 +417,11 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
     description: '예약금을 아직 결제하지 않은 9인 이상 예약(결제 대기)에 발송합니다 — 직원이 콘솔에서 9인 이상으로 만들거나 8인 이하에서 9인 이상으로 수정했을 때, 결제 대기 예약을 지점 이동했을 때, 이전 홈페이지 예약을 가져올 때 1회 발송합니다. 직원 요청의 결제 기한은 요청 후 1시간(리마인더 없음), 이관 예약은 방문 3일 전 23:59이며 이관 예약만 기한 전날 10:00 KST부터 리마인더로 1회 더 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 그 예약의 결제 기한 일시(KST)로 채워집니다.',
     variables: [...BASE_VARS, 'deposit_notice'],
   },
+  PAX_INCREASE_REQUESTED: {
+    name: '인원 변경 예약금 결제 요청',
+    description: '직원이 콘솔에서 인원을 예약금 구간이 오르도록 늘렸을 때(8인 이하 → 9인 이상, 11인 → 21인 등) 발송합니다. 늘린 인원은 고객이 1시간 안에 예약 관리 화면에서 새 인원 기준 예약금을 결제해야 반영되고, 결제하지 않으면 예약은 원래 인원 그대로 유지된다고 안내합니다(자동 취소 없음). [[pax]]·[[deposit_amount]]는 요청한 새 인원·예약금, [[change_summary]]는 인원 이전 값 → 새 값, [[deposit_notice]]는 결제 기한 일시(KST)로 채워집니다.',
+    variables: [...BASE_VARS, 'change_summary', 'deposit_notice'],
+  },
 };
 
 /** Code-computed [[deposit_notice]] (empty unless the case applies) and per-code variable defaults. */
@@ -430,7 +436,7 @@ function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { c
       depositNotice: `<strong>Deposit:</strong> Nothing is held on your card today. A temporary hold of ${formatUsd(deposit)} will be placed on your saved card on <strong>${when} (Korea time)</strong>, 3 days before your visit. It is released after a normal visit and only charged if the cancellation policy applies.<br><br>If the hold cannot be placed, we will email you. You then have until 11:59 PM Korea time that day to enter your card details again; otherwise the reservation is cancelled automatically, free of charge.`,
     };
   }
-  if (code === 'DEPOSIT_REQUESTED') {
+  if (code === 'DEPOSIT_REQUESTED' || code === 'PAX_INCREASE_REQUESTED') {
     // The reservation's own deadline (payment-and-deposit-policy.md 3.6); 00:00 KST reads as 11:59 PM the day before.
     const when = ctx.depositDueAt
       ? new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(deadlineForDisplay(ctx.depositDueAt))

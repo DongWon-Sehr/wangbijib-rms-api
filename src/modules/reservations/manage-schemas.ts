@@ -74,6 +74,8 @@ export const manageReservationDetailSchema = z.object({
   depositHoldAt: z.iso.datetime().nullable(),
   // AUTH_FAILED / DEPOSIT_PENDING only: the reservation is cancelled unless the deposit is paid again before this time.
   depositRetryDeadline: z.iso.datetime().nullable(),
+  /** Staff raised the party size: it applies once the guest pays newDepositAmountUsd by expiresAt (PATCH with this pax). */
+  staffPaxRequest: z.object({ pax: z.number().int(), newDepositAmountUsd: z.number(), expiresAt: z.iso.datetime() }).nullable(),
   depositHoldAmountUsd: z.number().nullable(),
   payments: z.array(managePaymentItemSchema),
   cancellationPreview: cancellationPreviewSchema.nullable(),

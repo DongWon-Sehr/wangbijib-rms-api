@@ -1302,6 +1302,37 @@
                             }
                           ]
                         },
+                        "staffPaxRequest": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "newDepositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "expiresAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                }
+                              },
+                              "required": [
+                                "pax",
+                                "newDepositAmountUsd",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "depositHoldAmountUsd": {
                           "type": [
                             "number",
@@ -1494,6 +1525,7 @@
                         "depositExpiresAt",
                         "depositHoldAt",
                         "depositRetryDeadline",
+                        "staffPaxRequest",
                         "depositHoldAmountUsd",
                         "payments",
                         "cancellationPreview",
@@ -1792,6 +1824,37 @@
                                 }
                               ]
                             },
+                            "staffPaxRequest": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "pax": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "newDepositAmountUsd": {
+                                      "type": "number"
+                                    },
+                                    "expiresAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                    }
+                                  },
+                                  "required": [
+                                    "pax",
+                                    "newDepositAmountUsd",
+                                    "expiresAt"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "depositHoldAmountUsd": {
                               "type": [
                                 "number",
@@ -1996,6 +2059,7 @@
                             "depositExpiresAt",
                             "depositHoldAt",
                             "depositRetryDeadline",
+                            "staffPaxRequest",
                             "depositHoldAmountUsd",
                             "payments",
                             "cancellationPreview",
@@ -3738,6 +3802,35 @@
                               "null"
                             ]
                           },
+                          "pendingPaxChange": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "pax": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "depositAmountUsd": {
+                                    "type": "number"
+                                  },
+                                  "expiresAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "pax",
+                                  "depositAmountUsd",
+                                  "expiresAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "version": {
                             "type": "integer",
                             "minimum": -9007199254740991,
@@ -3800,6 +3893,7 @@
                           "telegramStatus",
                           "telegramLastSentAt",
                           "transferRequestedAt",
+                          "pendingPaxChange",
                           "version",
                           "notes",
                           "promoText",
@@ -4111,6 +4205,35 @@
                             "null"
                           ]
                         },
+                        "pendingPaxChange": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "depositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "expiresAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "pax",
+                                "depositAmountUsd",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "version": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -4485,6 +4608,7 @@
                         "telegramStatus",
                         "telegramLastSentAt",
                         "transferRequestedAt",
+                        "pendingPaxChange",
                         "version",
                         "notes",
                         "promoText",
@@ -4712,6 +4836,35 @@
                                     "null"
                                   ]
                                 },
+                                "pendingPaxChange": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "pax": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "depositAmountUsd": {
+                                          "type": "number"
+                                        },
+                                        "expiresAt": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "pax",
+                                        "depositAmountUsd",
+                                        "expiresAt"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
                                 "version": {
                                   "type": "integer",
                                   "minimum": -9007199254740991,
@@ -4774,6 +4927,7 @@
                                 "telegramStatus",
                                 "telegramLastSentAt",
                                 "transferRequestedAt",
+                                "pendingPaxChange",
                                 "version",
                                 "notes",
                                 "promoText",
@@ -4970,6 +5124,35 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "pendingPaxChange": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "depositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "expiresAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "pax",
+                                "depositAmountUsd",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "version": {
@@ -5346,6 +5529,7 @@
                         "telegramStatus",
                         "telegramLastSentAt",
                         "transferRequestedAt",
+                        "pendingPaxChange",
                         "version",
                         "notes",
                         "promoText",
@@ -5624,6 +5808,35 @@
                             "null"
                           ]
                         },
+                        "pendingPaxChange": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "depositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "expiresAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "pax",
+                                "depositAmountUsd",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "version": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -5998,6 +6211,7 @@
                         "telegramStatus",
                         "telegramLastSentAt",
                         "transferRequestedAt",
+                        "pendingPaxChange",
                         "version",
                         "notes",
                         "promoText",
@@ -6377,6 +6591,35 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "pendingPaxChange": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "depositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "expiresAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "pax",
+                                "depositAmountUsd",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "version": {
@@ -6760,6 +7003,7 @@
                         "telegramStatus",
                         "telegramLastSentAt",
                         "transferRequestedAt",
+                        "pendingPaxChange",
                         "version",
                         "notes",
                         "promoText",
@@ -7006,6 +7250,35 @@
                             "null"
                           ]
                         },
+                        "pendingPaxChange": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "depositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "expiresAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "pax",
+                                "depositAmountUsd",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "version": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -7380,6 +7653,7 @@
                         "telegramStatus",
                         "telegramLastSentAt",
                         "transferRequestedAt",
+                        "pendingPaxChange",
                         "version",
                         "notes",
                         "promoText",
@@ -7577,6 +7851,35 @@
                             "null"
                           ]
                         },
+                        "pendingPaxChange": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "pax": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "depositAmountUsd": {
+                                  "type": "number"
+                                },
+                                "expiresAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "pax",
+                                "depositAmountUsd",
+                                "expiresAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "version": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -7951,6 +8254,7 @@
                         "telegramStatus",
                         "telegramLastSentAt",
                         "transferRequestedAt",
+                        "pendingPaxChange",
                         "version",
                         "notes",
                         "promoText",
@@ -10864,7 +11168,8 @@
                       "PAYMENT_EXPIRED_VOIDED",
                       "DEPOSIT_AUTH_FAILED",
                       "DEPOSIT_HOLD_PLACED",
-                      "DEPOSIT_REQUESTED"
+                      "DEPOSIT_REQUESTED",
+                      "PAX_INCREASE_REQUESTED"
                     ]
                   }
                 },
@@ -11042,7 +11347,8 @@
                 "PAYMENT_EXPIRED_VOIDED",
                 "DEPOSIT_AUTH_FAILED",
                 "DEPOSIT_HOLD_PLACED",
-                "DEPOSIT_REQUESTED"
+                "DEPOSIT_REQUESTED",
+                "PAX_INCREASE_REQUESTED"
               ]
             },
             "in": "path",

@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**문서버전:** Draft 0.61  
-**최근작성일:** 2026.12.24 16:21:39
+**문서버전:** Draft 0.63  
+**최근작성일:** 2026.12.24 18:40:12
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v1.12.0 (2026.12.24): 직원 증원 결제 후 반영 — 콘솔에서 인원을 예약금 구간이 오르도록 늘리면(8인 이하 → 9인 이상, 11인 → 21인 등) 인원은 그대로 두고 고객에게 `PAX_INCREASE_REQUESTED` 결제 요청 메일(새 자동 메일)을 보냄. 고객이 1시간 안에 관리 화면(`staffPaxRequest`)에서 결제하면 새 인원 반영, 미결제면 원래 인원 유지(자동 취소 없음). 목록·상세에 `pendingPaxChange`. 카드 저장 예약은 가승인 예정 금액을 바로 올림
 - v1.11.1 (2026.12.24): 텔레그램 예약 메시지·웹앱 푸시 알림 제목의 지점 표기에서 왕비집 시청무교점을 `시청점` 으로 줄임
 - v1.11.0 (2026.12.24): 테스트 모드를 슈퍼 관리자뿐 아니라 모든 `ADMIN` 이 사용 — 실제 `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`, 일반 `ADMIN` 은 `SUPER_ADMIN` 테스트 역할을 고를 수 없음(`403 FORBIDDEN_SUPER_ADMIN_ONLY`), 테스트 중에도 슈퍼 관리자 전용 기능은 막힘. `me` 의 `realIsSuperAdmin` 이 실제 값을 내려 줌
 - v1.10.0 (2026.12.24): 권한 조정 — 수동 메일 템플릿 생성·수정·삭제는 `ADMIN` 전용(지점관리자는 조회·발송만), 통계(`/admin/analytics/overview`·`/card-payments`)는 `MANAGER` 이상(열람전용 `VIEWER` 는 `403`). 콘솔은 같은 권한으로 메뉴를 숨기거나 읽기 전용으로 보여 줌
