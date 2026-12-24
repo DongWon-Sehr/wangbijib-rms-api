@@ -13,7 +13,7 @@ import type { ClockPort } from '../../ports/clock.port.js';
 import type { OAuthPort } from '../../ports/oauth.port.js';
 import type { TelegramNotifierPort } from '../../ports/telegram.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
-import { authenticateAdminRequest, isRealSuperAdmin, isSuperAdmin } from './guard.js';
+import { authenticateAdminRequest, isRealAdmin, isRealSuperAdmin, isSuperAdmin } from './guard.js';
 import {
   adminMeResponseSchema,
   logoutResponseSchema,
@@ -63,7 +63,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
     isSuperAdmin: isSuperAdmin(p),
     testRole: p.testRole ?? null,
     realRole: p.testRole ? ('ADMIN' as const) : p.role,
-    realIsSuperAdmin: p.testRole ? true : isSuperAdmin(p),
+    realIsSuperAdmin: isRealSuperAdmin(p),
   });
 
   const cookieAttrs = {
@@ -357,8 +357,8 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
     },
   );
 
-  // Test mode (super admin only): this session is authorized as the chosen role until cleared or logout.
-  // Both routes accept any effective role (min VIEWER) and check the REAL super admin status, so it can always be turned off.
+  // Test mode (real ADMIN only; the SUPER_ADMIN test role only for a real super admin): this session is authorized as the chosen role until cleared or logout.
+  // Both routes accept any effective role (min VIEWER) and check the REAL role, so it can always be turned off.
   const testModeAuth = async (req: FastifyRequest) => {
     const principal = await authenticateAdminRequest(req, {
       db: opts.db!,
@@ -366,8 +366,8 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
       sessionCookieName: opts.sessionCookieName,
       consoleOrigin: opts.consoleOrigin,
     });
-    if (!isRealSuperAdmin(principal)) {
-      throw new ForbiddenError('Super admin only.', 'FORBIDDEN_SUPER_ADMIN_ONLY');
+    if (!isRealAdmin(principal)) {
+      throw new ForbiddenError('Admin only.', 'FORBIDDEN');
     }
     return principal;
   };
@@ -390,7 +390,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
     {
       schema: {
         tags: ['admin-auth'],
-        summary: 'Super admin: view the console as another role (this session only)',
+        summary: 'Admin: view the console as another role (this session only; SUPER_ADMIN for super admins)',
         body: testModeBodySchema,
         response: { 200: adminMeResponseSchema },
       },
@@ -399,6 +399,9 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
       if (!opts.db) throw new Error('Database not configured');
       const principal = await testModeAuth(req);
       const { role } = req.body;
+      if (role === 'SUPER_ADMIN' && !isRealSuperAdmin(principal)) {
+        throw new ForbiddenError('Super admin only.', 'FORBIDDEN_SUPER_ADMIN_ONLY');
+      }
       const scoped = role === 'VIEWER' || role === 'MANAGER';
       const branchIds = scoped ? Array.from(new Set(req.body.branchIds)) : [];
       if (branchIds.length > 0) {
@@ -427,7 +430,7 @@ export const adminAuthRoutes: FastifyPluginAsyncZod<AdminAuthRoutesOptions> = as
     {
       schema: {
         tags: ['admin-auth'],
-        summary: 'Super admin: turn test mode off (back to the real role)',
+        summary: 'Admin: turn test mode off (back to the real role)',
         response: { 200: adminMeResponseSchema },
       },
     },
