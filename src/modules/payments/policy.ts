@@ -60,6 +60,31 @@ export function depositRetryDeadline(reservedDateKst: string): Date {
 export const DEPOSIT_REQUEST_TTL_MS = 3_600_000;
 // Such a request is refused when the visit starts in less than this.
 export const DEPOSIT_REQUEST_MIN_LEAD_MS = 2 * 3_600_000;
+/** rawPayload.requestedBy of an INCREMENTAL row staff opened (party increase waiting for the guest's deposit). */
+export const STAFF_PAX_REQUEST = 'STAFF';
+
+/**
+ * Party increase waiting for the guest's deposit (payment-and-deposit-policy.md 3.4.1): the open INCREMENTAL row whose
+ * pending size is above the current one. staffOnly = only a request staff made (not the guest's own checkout).
+ */
+export function openPaxIncrease(
+  payments: Array<{ paymentKind: string; status: string; pendingExpiresAt: Date | null; pendingChangesJson: unknown; rawPayload: unknown; authorizedAmount: string }>,
+  reservation: { status: string; pax: number },
+  // null: trust the row status (staff screens read the DB clock-free; the TTL job expires rows every minute).
+  now: Date | null,
+  staffOnly = false,
+): { pax: number; depositAmountUsd: number; expiresAt: string } | null {
+  if (reservation.status !== 'CONFIRMED') return null;
+  for (const p of payments) {
+    const pax = (p.pendingChangesJson as { pax?: unknown } | null)?.pax;
+    if (p.paymentKind !== 'INCREMENTAL' || p.status !== 'CREATED' || !p.pendingExpiresAt || (now && p.pendingExpiresAt <= now)) continue;
+    if (typeof pax !== 'number' || pax <= reservation.pax) continue;
+    if (staffOnly && (p.rawPayload as { requestedBy?: unknown } | null)?.requestedBy !== STAFF_PAX_REQUEST) continue;
+    return { pax, depositAmountUsd: Number(p.authorizedAmount), expiresAt: p.pendingExpiresAt.toISOString() };
+  }
+  return null;
+}
+
 export function depositRequestDeadline(requestedAt: Date): Date {
   return new Date(requestedAt.getTime() + DEPOSIT_REQUEST_TTL_MS);
 }

@@ -1,5 +1,5 @@
 // Staff-made 9+ reservations owe the deposit (payment-and-deposit-policy.md 3.6): DEPOSIT_PENDING + the deposit payment
-// request mail on create / growth from 8 or fewer, staff alert when it cannot be mailed, kept on branch transfer.
+// request mail on create, staff alert when it cannot be mailed, kept on branch transfer.
 import { randomUUID } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { branches, mailTemplates, outboxJobs, reservationPayments, reservations,
 import { issueManageToken } from '../../infra/http/manage-token.js';
 import { seedMailTemplates } from '../../infra/db/seed-mail-templates.js';
 import { createPaymentOutboxHandler } from '../payments/outbox-handler.js';
-import { holdSavedCardsJob } from '../payments/jobs.js';
+import { expirePendingPaymentsJob, holdSavedCardsJob } from '../payments/jobs.js';
 import { sendLegacyDepositRemindersJob } from '../notifications/visit-reminder.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
@@ -53,6 +53,12 @@ const manageToken = async (id: string) => {
 const jobs = (reservationId: string) => h.db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, reservationId));
 const depositMails = async (reservationId: string) =>
   (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_REQUESTED');
+const paxMails = async (reservationId: string) =>
+  (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'PAX_INCREASE_REQUESTED');
+const openRequest = async (reservationId: string) =>
+  (await h.db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, reservationId))).filter(
+    (p) => p.paymentKind === 'INCREMENTAL' && p.status === 'CREATED',
+  );
 const staffAlerts = async (reservationId: string) =>
   (await jobs(reservationId)).filter((j) => j.jobType === 'TELEGRAM_SEND' && (j.payloadJson as { text: string }).text.includes('예약금 미결제'));
 
@@ -123,18 +129,6 @@ describe('staff-made 9+ reservation deposit request', () => {
     h.clock.set(NOW);
   });
 
-  it('grown from 8 to 9+ by staff: deadline = edit + 1 hour; further edits do not mail again', async () => {
-    const r = await create('2027-01-22', 8);
-    h.clock.set(kst('2026-12-24T15:00:00'));
-    const up = await call('PATCH', `/${r.id}`, { version: r.version, pax: 12, allowOverbooking: false });
-    expect(up.json().data).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 100, depositDueAt: kst('2026-12-24T16:00:00') });
-    expect(await depositMails(r.id)).toHaveLength(1);
-    const again = await call('PATCH', `/${r.id}`, { version: up.json().data.version, pax: 14, allowOverbooking: false });
-    expect(again.json().data.depositDueAt).toBe(kst('2026-12-24T16:00:00'));
-    expect(await depositMails(r.id)).toHaveLength(1);
-    h.clock.set(NOW);
-  });
-
   it('no reminder for a staff request; unpaid at the deadline: auto-cancelled', async () => {
     const r = await create('2027-01-24', 10);
     for (const at of ['2026-12-24T09:50:00', '2026-12-25T10:00:00']) {
@@ -148,23 +142,6 @@ describe('staff-made 9+ reservation deposit request', () => {
     h.clock.set(kst('2026-12-24T10:00:00'));
     await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
     expect(await status(r.id)).toMatchObject({ status: 'CANCELLED', cancelReason: 'DEPOSIT_UNPAID' });
-    h.clock.set(NOW);
-  });
-
-  it('no email: no mail, branch + HQ told to pass the link on; still auto-cancelled at the deadline', async () => {
-    // Staff create needs an email; an older row without one can still grow to 9+.
-    const noEmail = await create('2027-01-25', 8);
-    await h.db.update(reservations).set({ guestEmail: '' }).where(eq(reservations.id, noEmail.id));
-    await call('PATCH', `/${noEmail.id}`, { version: noEmail.version, pax: 10, allowOverbooking: false });
-    expect(await depositMails(noEmail.id)).toHaveLength(0);
-    const alerts = await staffAlerts(noEmail.id);
-    expect(alerts.map((a) => (a.payloadJson as { targetType: string }).targetType).sort()).toEqual(['BRANCH', 'HQ']);
-    expect((alerts[0]!.payloadJson as { text: string }).text).toContain(
-      '직원 연락 필요: 고객 이메일이 없어 결제 안내 메일을 보내지 못했습니다. 12/24 10:00까지 결제 링크를 전달해 주세요(미결제 시 자동 취소).',
-    );
-    h.clock.set(kst('2026-12-24T10:00:00'));
-    await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
-    expect((await status(noEmail.id)).status).toBe('CANCELLED');
     h.clock.set(NOW);
   });
 
@@ -201,19 +178,6 @@ describe('staff-made 9+ reservation deposit request', () => {
     h.clock.set(kst('2026-12-24T10:00:00'));
     await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
     expect((await status(r.id)).status).toBe('CANCELLED');
-    h.clock.set(NOW);
-  });
-
-  it('9 -> 8 -> 9: the second request gets its own mail and deadline', async () => {
-    const r = await create('2027-01-27', 9);
-    const down = (await call('PATCH', `/${r.id}`, { version: r.version, pax: 8, allowOverbooking: false })).json().data;
-    expect(down).toMatchObject({ depositStatus: 'NA', depositAmountUsd: 0, depositDueAt: null });
-    h.clock.set(kst('2026-12-24T12:00:00'));
-    const up = (await call('PATCH', `/${r.id}`, { version: down.version, pax: 9, allowOverbooking: false })).json().data;
-    expect(up).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositDueAt: kst('2026-12-24T13:00:00') });
-    const mails = await depositMails(r.id);
-    expect(mails).toHaveLength(2);
-    expect(mails.map((m) => m.requestKey)).toContain(`deposit-request:${r.id}:${Date.parse(kst('2026-12-24T13:00:00'))}`);
     h.clock.set(NOW);
   });
 
@@ -254,5 +218,116 @@ describe('staff-made 9+ reservation deposit request', () => {
     const r = await create('2027-01-28', 10);
     const res = await call('POST', `/${r.id}/deposit/legacy-paid`, { amountUsd: 100 });
     expect([res.statusCode, res.json().error.code]).toEqual([409, 'LEGACY_PAID_NOT_ALLOWED']);
+  });
+});
+
+// Staff raising the party into a higher deposit tier (payment-and-deposit-policy.md 3.4.1, owner 2026.12.24): the new size
+// applies only when the guest pays within an hour; unpaid, the reservation stays as it was (never cancelled).
+describe('staff party increase waits for the deposit', () => {
+  const kst = (s: string) => new Date(`${s}+09:00`).toISOString();
+  const NOW = '2026-12-24T00:00:00.000Z';
+  const row = async (id: string) => (await h.db.select().from(reservations).where(eq(reservations.id, id)))[0]!;
+  const hold = async (id: string, usd: number) => {
+    await h.db.update(reservations).set({ depositStatus: 'AUTHORIZED', depositAmount: usd.toFixed(2), depositDueAt: null }).where(eq(reservations.id, id));
+    await h.db.insert(reservationPayments).values({
+      reservationId: id, provider: 'paypal', orderId: `ORD-${id}`, authorizationId: `AUTH-${id}`, authorizedAmount: usd.toFixed(2), status: 'AUTHORIZED',
+      authorizedAt: new Date(NOW), expiresAt: new Date('2027-01-21T00:00:00Z'),
+    });
+  };
+
+  it('8 -> 12: pax stays 8, request row + mail (new size, deposit, deadline), console and manage page show it', async () => {
+    const r = await create('2027-01-12', 8);
+    const up = await call('PATCH', `/${r.id}`, { version: r.version, pax: 12, allowOverbooking: false });
+    expect(up.statusCode, up.body).toBe(200);
+    expect(up.json().data).toMatchObject({
+      pax: 8, depositStatus: 'NA', depositDueAt: null,
+      pendingPaxChange: { pax: 12, depositAmountUsd: 100, expiresAt: kst('2026-12-24T10:00:00') },
+    });
+    const [req] = await openRequest(r.id);
+    expect(req).toMatchObject({ orderId: null, authorizedAmount: '100.00', baseVersion: up.json().data.version, rawPayload: { requestedBy: 'STAFF' } });
+    expect(await depositMails(r.id)).toHaveLength(0);
+    const [mail] = await paxMails(r.id);
+    const html = (mail!.payloadJson as { html: string }).html;
+    expect(html).toContain('updated your party size to 12 guests');
+    expect(html).toContain('$100');
+    expect(html).toContain('Payment deadline:</strong> Dec 24, 2026, 10:00 AM (Korea time)');
+    const list = (await h.app.inject({ method: 'GET', url: '/api/v1/admin/reservations?dateType=reserved&dateFrom=2027-01-12&dateTo=2027-01-12', headers: { cookie } })).json().data;
+    expect(list.find((x: { id: string }) => x.id === r.id).pendingPaxChange).toMatchObject({ pax: 12 });
+    const page = (await h.app.inject({ method: 'GET', url: `/api/v1/public/manage/${await manageToken(r.id)}` })).json().data;
+    expect(page).toMatchObject({ pax: 8, depositRetryDeadline: null, staffPaxRequest: { pax: 12, newDepositAmountUsd: 100, expiresAt: kst('2026-12-24T10:00:00') } });
+  });
+
+  it('unpaid at the deadline: request expires, reservation stays CONFIRMED with the old size', async () => {
+    const r = await create('2027-01-13', 8);
+    await call('PATCH', `/${r.id}`, { version: r.version, pax: 9, allowOverbooking: false });
+    h.clock.set(kst('2026-12-24T10:00:00'));
+    await expirePendingPaymentsJob(h.db, h.clock, h.eventBus);
+    await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
+    expect(await row(r.id)).toMatchObject({ status: 'CONFIRMED', pax: 8, depositStatus: 'NA' });
+    expect(await openRequest(r.id)).toHaveLength(0);
+    const detail = (await h.app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${r.id}`, headers: { cookie } })).json().data;
+    expect(detail.pendingPaxChange).toBeNull();
+    h.clock.set(NOW);
+  });
+
+  it('11 -> 21 on a held $100: guest pays $200 from the manage page within the hour, then 21 applies and the old hold is released', async () => {
+    const r = await create('2027-01-14', 11);
+    await hold(r.id, 100);
+    const v = (await row(r.id)).version;
+    const up = (await call('PATCH', `/${r.id}`, { version: v, pax: 21, allowOverbooking: false })).json().data;
+    expect(up).toMatchObject({ pax: 11, depositStatus: 'AUTHORIZED', pendingPaxChange: { pax: 21, depositAmountUsd: 200 } });
+    h.clock.set(kst('2026-12-24T09:55:00'));
+    const token = await manageToken(r.id);
+    const pay = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: up.version, pax: 21 } });
+    expect(pay.statusCode, pay.body).toBe(200);
+    // The guest's checkout keeps the staff deadline (10:00), not 10 minutes from now.
+    expect(pay.json().data).toMatchObject({ requiresAdditionalDeposit: true, newDepositAmountUsd: 200, paymentExpiresAt: kst('2026-12-24T10:00:00') });
+    const [order] = await openRequest(r.id);
+    expect(order!.rawPayload).toMatchObject({ requestedBy: 'STAFF' });
+    const done = await h.app.inject({
+      method: 'POST', url: `/api/v1/public/manage/${token}/payment/authorize-additional`, headers: { 'idempotency-key': randomUUID() }, payload: { orderId: order!.orderId },
+    });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(await row(r.id)).toMatchObject({ pax: 21, depositStatus: 'AUTHORIZED', depositAmount: '200.00' });
+    h.clock.set(NOW);
+  });
+
+  it('a memo edit keeps the request payable; another pax edit replaces it; same tier (9 -> 11 on $100) applies at once', async () => {
+    const r = await create('2027-01-15', 8);
+    const up = (await call('PATCH', `/${r.id}`, { version: r.version, pax: 10, allowOverbooking: false })).json().data;
+    const memo = (await call('PATCH', `/${r.id}`, { version: up.version, internalNotes: 'window seat', allowOverbooking: false })).json().data;
+    const [kept] = await openRequest(r.id);
+    expect(kept).toMatchObject({ baseVersion: memo.version, pendingChangesJson: { pax: 10 } });
+    expect(memo.pendingPaxChange).toMatchObject({ pax: 10 });
+    const other = (await call('PATCH', `/${r.id}`, { version: memo.version, pax: 7, allowOverbooking: false })).json().data;
+    expect(other).toMatchObject({ pax: 7, pendingPaxChange: null });
+    expect(await openRequest(r.id)).toHaveLength(0);
+
+    const nine = await create('2027-01-16', 9);
+    await hold(nine.id, 100);
+    const same = (await call('PATCH', `/${nine.id}`, { version: (await row(nine.id)).version, pax: 11, allowOverbooking: false })).json().data;
+    expect(same).toMatchObject({ pax: 11, pendingPaxChange: null });
+  });
+
+  it('no email: branch + HQ told to pass the manage link on; unpaid keeps the old size', async () => {
+    const noEmail = await create('2027-01-17', 8);
+    await h.db.update(reservations).set({ guestEmail: '' }).where(eq(reservations.id, noEmail.id));
+    await call('PATCH', `/${noEmail.id}`, { version: noEmail.version, pax: 10, allowOverbooking: false });
+    expect(await paxMails(noEmail.id)).toHaveLength(0);
+    const alerts = await staffAlerts(noEmail.id);
+    expect(alerts.map((a) => (a.payloadJson as { targetType: string }).targetType).sort()).toEqual(['BRANCH', 'HQ']);
+    expect((alerts[0]!.payloadJson as { text: string }).text).toContain(
+      '직원 연락 필요: 고객 이메일이 없어 인원 변경(8→10명) 결제 안내 메일을 보내지 못했습니다. 10:00까지 예약 관리 링크를 전달해 주세요(미결제 시 원래 인원 유지).',
+    );
+  });
+
+  it('saved card (not held yet): 11 -> 21 raises the amount to hold at once, no request', async () => {
+    const r = await create('2027-01-18', 11);
+    await h.db.update(reservations).set({ depositStatus: 'CARD_SAVED', depositAmount: '100.00', depositDueAt: null }).where(eq(reservations.id, r.id));
+    await h.db.insert(reservationPayments).values({ reservationId: r.id, provider: 'stripe', orderId: `seti_${r.id}`, authorizedAmount: '100.00', status: 'CARD_SAVED' });
+    const up = (await call('PATCH', `/${r.id}`, { version: (await row(r.id)).version, pax: 21, allowOverbooking: false })).json().data;
+    expect(up).toMatchObject({ pax: 21, depositStatus: 'CARD_SAVED', depositAmountUsd: 200, pendingPaxChange: null });
+    const [saved] = (await h.db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, r.id)));
+    expect(saved!.authorizedAmount).toBe('200.00');
   });
 });
