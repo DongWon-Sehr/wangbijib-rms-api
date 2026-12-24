@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**문서버전:** Draft 0.70
-**최근작성일:** 2026.12.24 14:02:33
+**문서버전:** Draft 0.71
+**최근작성일:** 2026.12.24 14:24:09
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -376,7 +376,7 @@ Git에는 `.env.example` 템플릿 하나만 추적한다. (이 문서의 `<배�
 
 - **1순위 연동:** PayPal Business REST API + JS SDK(`Debit or Credit Card` 인라인 카드 폼, `intent: "AUTHORIZE"`) — 게스트 Visa/Master 카드결제 지원(`PayPal Account Optional` 활성화 필수, 사업자 KYC 완료 필요).
 - **정책 연계:** Authorization 홀드는 최대 29일 유지되며, 한국 PayPal Business 계정은 USD·해외 발급 카드 전용으로 동작한다. 본 서비스는 외국인 타겟(국내 고객은 캐치테이블·네이버예약 별도 운영)이며 PayPal 이 결제사로 켜져 있는 동안은 전 지점 공통 최대 예약 가능 기간(`booking_policy.max_advance_days`, 기본 21일·상한 30일)을 **21일(3주) 이하** 로 제한하므로 장기 재승인 및 국내 카드 분기가 불필요하다.
-- **본사 계정 통합 승인 및 지점 정산:** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생하는 모든 `Capture` 금액은 **본사 PayPal 비즈니스 계정으로 승인(입금)** 되며, PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 `provider_fee`와 `net_amount`를 DB에 저장해 본사가 각 지점에 **PayPal 결제 수수료를 제외한 순수령액(`net_amount`) 기준으로 정산** 한다(수수료는 지점 부담).
+- **결제사 매입 및 지점 정산:** 노쇼 확정(100%), 고객 늦은 취소 자동 승인(D-2 50% / D-1·당일 100%), 관리자 취소 선택 승인(`CAPTURE_50`/`CAPTURE_100`)으로 발생하는 모든 `Capture` 금액은 **사용 중인 결제사(PayPal·Stripe)로 매입** 되며, PayPal `Capture` 응답의 `seller_receivable_breakdown`에서 추출한 `provider_fee`와 `net_amount`를 DB에 저장해 본사가 각 지점에 **결제 수수료를 제외한 순수령액(`net_amount`) 기준으로 정산** 한다(수수료는 지점 부담).
 - **확장성:** 백엔드에 `PaymentProviderPort` 인터페이스를 추상화해 향후 한국 해외PG(Eximbay / PortOne 등) 기반 WeChat Pay·Alipay·Line Pay·카드 빌링키로 확장·교체 가능하도록 설계한다.
 
 ### 6.3 3-Repo 계약 관리 (OpenAPI 3.1)
