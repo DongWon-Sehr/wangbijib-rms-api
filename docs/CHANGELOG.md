@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**버전:** Draft 0.58  
-**최근작성일:** 2026.12.24 10:41:27
+**문서버전:** Draft 0.59  
+**최근작성일:** 2026.12.24 14:02:33
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
