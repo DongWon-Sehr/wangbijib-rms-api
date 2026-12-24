@@ -40,8 +40,8 @@ describe('Branch-change request marker (PostgreSQL integration)', () => {
     db = database.db;
     await runMigrations(db);
     await seedDatabase(db, null);
-    // 2026-12-24 09:00 KST
-    const clock = new FixedClockAdapter('2026-12-24T00:00:00.000Z');
+    // 2030-06-01 09:00 KST: kept ahead of real time, because outbox jobs are due at the DB's now() and the worker compares with this clock
+    const clock = new FixedClockAdapter('2030-06-01T00:00:00.000Z');
     app = await buildApp({ env, db, checkDb: database.ping, adapters: { clock, oauth: new FakeOAuthAdapter() }, logger: false });
 
     const [jongno] = await db.select().from(branches).where(eq(branches.slug, 'jongno')).limit(1);
@@ -90,7 +90,7 @@ describe('Branch-change request marker (PostgreSQL integration)', () => {
       headers: headers(adminCookie, { 'idempotency-key': randomUUID() }),
       payload: {
         branchId: jongnoId,
-        reservedDate: `2026-12-${25 + seq}`, // one per date: a slot holds one team
+        reservedDate: `2030-06-${10 + seq}`, // one per date: a slot holds one team
         slotTime: '18:00',
         pax: 2,
         guestName: `Guest ${"abcdefgh"[seq]}`,
@@ -125,7 +125,7 @@ describe('Branch-change request marker (PostgreSQL integration)', () => {
 
     expect((await send(r.id, altTplId)).statusCode).toBe(200);
     const d = await detail(r.id);
-    expect(d.transferRequestedAt).toBe('2026-12-24T00:00:00.000Z');
+    expect(d.transferRequestedAt).toBe('2030-06-01T00:00:00.000Z');
     expect(d.status).toBe('CONFIRMED');
     expect(d.version).toBe(r.version); // marker never bumps version
     // The offered branch is kept on the mail log (newest first: alt-branch send, plain send, booking confirmation).
