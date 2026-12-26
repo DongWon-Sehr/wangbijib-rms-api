@@ -9,7 +9,6 @@ import { assertSuperAdmin, authenticateAdminRequest } from '../auth/guard.js';
 import { MAIL_TEMPLATE_PRESETS, SYSTEM_EMAIL_TEMPLATE_CODES } from '../notifications/templates.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { getMailSignature } from '../notifications/signature.js';
-import { CARD_PAYMENT_REPORT_URL, isEmbeddable } from './external-report.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
 import { getSiteSettings, setAllLocationsMap } from './site-settings.js';
 import { getBookingPolicy, updateBookingPolicy } from './booking-policy.js';
@@ -1037,21 +1036,6 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
           opts.clock,
         );
         return { data };
-      },
-    );
-
-    app.get(
-      '/api/v1/admin/analytics/card-payments',
-      {
-        schema: {
-          tags: ['Admin Operations'],
-          summary: 'Temporary external card-payment report: URL and whether it can be embedded right now',
-          response: { 200: z.object({ data: z.object({ url: z.string(), available: z.boolean() }) }) },
-        },
-      },
-      async (req) => {
-        await authenticateAdminRequest(req, authCfg(), 'MANAGER');
-        return { data: { url: CARD_PAYMENT_REPORT_URL, available: await isEmbeddable(CARD_PAYMENT_REPORT_URL) } };
       },
     );
   }
