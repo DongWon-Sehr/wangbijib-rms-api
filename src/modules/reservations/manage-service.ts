@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { isVisitDone, PAYMENT_TTL_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
@@ -459,8 +459,9 @@ export async function patchManageReservation(
     }
 
     if (emailChanged || nonEmailChanged) {
-      // policy 3.4: any version change invalidates a pending replacement order.
-      await expirePendingReplacementOrders(tx, r.id, now);
+      // policy 3.4: any version change invalidates the guest's own pending replacement order. A staff request stays open: it ends
+      // only on staff's replace, the guest's payment or its deadline (3.4.1), so a notes or email edit leaves it payable.
+      await expirePendingReplacementOrders(tx, r.id, now, true);
 
       const changes: Record<string, { before: unknown; after: unknown }> = {};
       if (dateChanged) changes.reservedDate = { before: r.reservedDate, after: nextDate };
@@ -538,7 +539,7 @@ export async function patchManageReservation(
   return outcome.response;
 }
 
-async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservationId: string, now: Date) {
+async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservationId: string, now: Date, keepStaffRequest = false) {
   await tx
     .update(reservationPayments)
     .set({ status: 'EXPIRED', updatedAt: now })
@@ -547,6 +548,7 @@ async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservatio
         eq(reservationPayments.reservationId, reservationId),
         eq(reservationPayments.paymentKind, 'INCREMENTAL'),
         eq(reservationPayments.status, 'CREATED'),
+        keepStaffRequest ? sql`coalesce(${reservationPayments.rawPayload}->>'requestedBy', '') <> ${STAFF_PAX_REQUEST}` : undefined,
       ),
     );
 }

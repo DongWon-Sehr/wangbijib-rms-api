@@ -195,13 +195,19 @@ describe('staff-made 9+ reservation deposit request', () => {
     const up = (await call('PATCH', `/${r.id}`, { version: r.version, pax: 20, allowOverbooking: false })).json().data;
     expect(up).toMatchObject({
       pax: 19, depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 100, depositDueAt: r.depositDueAt,
-      pendingPaxChange: { pax: 20, depositAmountUsd: 200, expiresAt: r.depositDueAt },
+      pendingPaxChange: { pax: 20, depositAmountUsd: 200, expiresAt: r.depositDueAt, cancelsIfUnpaid: true },
     });
     const back = (await call('PATCH', `/${r.id}`, { version: up.version, pax: 12, allowOverbooking: false })).json().data;
     expect(back).toMatchObject({ pax: 12, depositAmountUsd: 100, depositDueAt: r.depositDueAt, pendingPaxChange: null });
     expect(await openRequest(r.id)).toHaveLength(0);
-    expect(await depositMails(r.id)).toHaveLength(1); // the first request only: the raise mails DEPOSIT_AMOUNT_CHANGED instead
-    expect(await amountMails(r.id)).toHaveLength(1); // lowering sends no deposit mail
+    // The unsent 20 / $200 mail is closed with the replaced request; the guest was never asked, so the original request goes out
+    // for 12 guests and $100 (the first one was closed by the raise).
+    expect(await amountMails(r.id)).toEqual([expect.objectContaining({ status: 'DONE', lastError: 'Cancelled: staff request ended' })]);
+    const requests = await depositMails(r.id);
+    expect(requests.map((m) => m.status).sort()).toEqual(['DONE', 'PENDING']);
+    const fresh = requests.find((m) => m.status === 'PENDING')!;
+    expect(htmlOf(fresh)).toContain('$100');
+    expect(htmlOf(fresh)).not.toContain('$200');
     expect(await modifiedMails(r.id)).toHaveLength(1); // the decrease only
     const down = (await call('PATCH', `/${r.id}`, { version: back.version, pax: 8, allowOverbooking: false })).json().data;
     expect(down).toMatchObject({ depositStatus: 'NA', depositAmountUsd: 0, depositDueAt: null });
@@ -255,7 +261,7 @@ describe('staff party increase waits for the deposit', () => {
     expect(up.statusCode, up.body).toBe(200);
     expect(up.json().data).toMatchObject({
       pax: 8, depositStatus: 'NA', depositDueAt: null,
-      pendingPaxChange: { pax: 12, depositAmountUsd: 100, expiresAt: kst('2026-12-24T10:00:00') },
+      pendingPaxChange: { pax: 12, depositAmountUsd: 100, expiresAt: kst('2026-12-24T10:00:00'), cancelsIfUnpaid: false },
     });
     const [req] = await openRequest(r.id);
     expect(req).toMatchObject({ orderId: null, authorizedAmount: '100.00', baseVersion: up.json().data.version, rawPayload: { requestedBy: 'STAFF' } });
@@ -279,6 +285,8 @@ describe('staff party increase waits for the deposit', () => {
     await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
     expect(await row(r.id)).toMatchObject({ status: 'CONFIRMED', pax: 8, depositStatus: 'NA' });
     expect(await openRequest(r.id)).toHaveLength(0);
+    // Its request mail, still unsent, can no longer be paid.
+    expect(await paxMails(r.id)).toEqual([expect.objectContaining({ status: 'DONE', lastError: 'Cancelled: staff request ended' })]);
     const detail = (await h.app.inject({ method: 'GET', url: `/api/v1/admin/reservations/${r.id}`, headers: { cookie } })).json().data;
     expect(detail.pendingPaxChange).toBeNull();
     h.clock.set(NOW);
@@ -316,11 +324,37 @@ describe('staff party increase waits for the deposit', () => {
     const other = (await call('PATCH', `/${r.id}`, { version: memo.version, pax: 7, allowOverbooking: false })).json().data;
     expect(other).toMatchObject({ pax: 7, pendingPaxChange: null });
     expect(await openRequest(r.id)).toHaveLength(0);
+    expect(await paxMails(r.id)).toEqual([expect.objectContaining({ status: 'DONE', lastError: 'Cancelled: staff request ended' })]);
 
     const nine = await create('2027-01-16', 9);
     await hold(nine.id, 100);
     const same = (await call('PATCH', `/${nine.id}`, { version: (await row(nine.id)).version, pax: 11, allowOverbooking: false })).json().data;
     expect(same).toMatchObject({ pax: 11, pendingPaxChange: null });
+  });
+
+  it('8 -> 12 open, the guest edits notes: the request stays open and payable; paying applies 12', async () => {
+    const r = await create('2027-01-10', 8);
+    const up = (await call('PATCH', `/${r.id}`, { version: r.version, pax: 12, allowOverbooking: false })).json().data;
+    h.clock.set(kst('2026-12-24T09:30:00'));
+    try {
+      const token = await manageToken(r.id);
+      const notes = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: up.version, notes: 'high chair please' } });
+      expect(notes.statusCode, notes.body).toBe(200);
+      expect(notes.json().data).toMatchObject({ pax: 8, staffPaxRequest: { pax: 12, expiresAt: kst('2026-12-24T10:00:00') } });
+      expect(await openRequest(r.id)).toHaveLength(1);
+      expect(await paxMails(r.id)).toEqual([expect.objectContaining({ status: 'PENDING' })]);
+      const pay = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: notes.json().data.version, pax: 12 } });
+      expect(pay.statusCode, pay.body).toBe(200);
+      expect(pay.json().data).toMatchObject({ requiresAdditionalDeposit: true, newDepositAmountUsd: 100, paymentExpiresAt: kst('2026-12-24T10:00:00') });
+      const [order] = await openRequest(r.id);
+      const done = await h.app.inject({
+        method: 'POST', url: `/api/v1/public/manage/${token}/payment/authorize-additional`, headers: { 'idempotency-key': randomUUID() }, payload: { orderId: order!.orderId },
+      });
+      expect(done.statusCode, done.body).toBe(200);
+      expect(await row(r.id)).toMatchObject({ pax: 12, notes: 'high chair please' });
+    } finally {
+      h.clock.set(NOW);
+    }
   });
 
   it('no email: branch + HQ told to pass the manage link on; unpaid keeps the old size', async () => {
@@ -592,7 +626,7 @@ describe('staff party increase waits for the deposit', () => {
     const r = await create('2027-01-21', 10);
     await h.db.update(reservations).set({ guestEmail: '', privateNotes: LEGACY_PRIVATE_NOTE_MARKER }).where(eq(reservations.id, r.id));
     const up = await call('PATCH', `/${r.id}`, { version: r.version, pax: 20, allowOverbooking: false });
-    expect(up.json().data).toMatchObject({ pax: 10, pendingPaxChange: { pax: 20 } });
+    expect(up.json().data).toMatchObject({ pax: 10, pendingPaxChange: { pax: 20, cancelsIfUnpaid: false } });
     const alert = (await staffAlerts(r.id)).find((a) => (a.payloadJson as { text: string }).text.includes('인원 10→20명 변경 요청'));
     expect((alert!.payloadJson as { text: string }).text).not.toContain('자동 취소');
     const logs = await h.db.select().from(activityLogs).where(eq(activityLogs.targetId, r.id));

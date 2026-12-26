@@ -7,6 +7,7 @@ import { ExternalProviderError } from '../../ports/email.port.js';
 import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import {
+  cancelUnsentStaffRequestMails,
   processOutboxBatch,
   providerErrorText,
   triggerOutboxImmediate,
@@ -14,7 +15,7 @@ import {
 } from '../notifications/outbox.js';
 import { enqueueReservationEventNotifications, type NotificationRuntimeConfig } from '../notifications/service.js';
 import { enqueueDepositVoid } from './deposit-actions.js';
-import { depositRetryDeadline, owedDepositDeadline, savedCardHoldAt } from './policy.js';
+import { depositRetryDeadline, owedDepositDeadline, savedCardHoldAt, STAFF_PAX_REQUEST } from './policy.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 
 // Expires PENDING_PAYMENT reservations and CREATED INCREMENTAL orders past the payment TTL (PAYMENT_TTL_MS, set at creation).
@@ -74,10 +75,15 @@ export async function expirePendingPaymentsJob(
       id: reservationPayments.id,
       reservationId: reservationPayments.reservationId,
       authorizedAmount: reservationPayments.authorizedAmount,
+      rawPayload: reservationPayments.rawPayload,
     });
 
   // backend-architecture.md 6.2 ②: only the replacement order expires; the confirmed reservation is untouched.
   for (const p of expiredInc) {
+    // A staff request past its deadline: a still-unsent request mail would ask for a size that can no longer be paid.
+    if ((p.rawPayload as { requestedBy?: unknown } | null)?.requestedBy === STAFF_PAX_REQUEST) {
+      await cancelUnsentStaffRequestMails(db, p.reservationId, now);
+    }
     await writeActivityLog(db, {
       actorType: 'SYSTEM',
       action: 'PAYMENT_EXPIRE',

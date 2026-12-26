@@ -3833,12 +3833,16 @@
                                   },
                                   "expiresAt": {
                                     "type": "string"
+                                  },
+                                  "cancelsIfUnpaid": {
+                                    "type": "boolean"
                                   }
                                 },
                                 "required": [
                                   "pax",
                                   "depositAmountUsd",
-                                  "expiresAt"
+                                  "expiresAt",
+                                  "cancelsIfUnpaid"
                                 ],
                                 "additionalProperties": false
                               },
@@ -4236,12 +4240,16 @@
                                 },
                                 "expiresAt": {
                                   "type": "string"
+                                },
+                                "cancelsIfUnpaid": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
                                 "pax",
                                 "depositAmountUsd",
-                                "expiresAt"
+                                "expiresAt",
+                                "cancelsIfUnpaid"
                               ],
                               "additionalProperties": false
                             },
@@ -4867,12 +4875,16 @@
                                         },
                                         "expiresAt": {
                                           "type": "string"
+                                        },
+                                        "cancelsIfUnpaid": {
+                                          "type": "boolean"
                                         }
                                       },
                                       "required": [
                                         "pax",
                                         "depositAmountUsd",
-                                        "expiresAt"
+                                        "expiresAt",
+                                        "cancelsIfUnpaid"
                                       ],
                                       "additionalProperties": false
                                     },
@@ -5157,12 +5169,16 @@
                                 },
                                 "expiresAt": {
                                   "type": "string"
+                                },
+                                "cancelsIfUnpaid": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
                                 "pax",
                                 "depositAmountUsd",
-                                "expiresAt"
+                                "expiresAt",
+                                "cancelsIfUnpaid"
                               ],
                               "additionalProperties": false
                             },
@@ -5839,12 +5855,16 @@
                                 },
                                 "expiresAt": {
                                   "type": "string"
+                                },
+                                "cancelsIfUnpaid": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
                                 "pax",
                                 "depositAmountUsd",
-                                "expiresAt"
+                                "expiresAt",
+                                "cancelsIfUnpaid"
                               ],
                               "additionalProperties": false
                             },
@@ -6624,12 +6644,16 @@
                                 },
                                 "expiresAt": {
                                   "type": "string"
+                                },
+                                "cancelsIfUnpaid": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
                                 "pax",
                                 "depositAmountUsd",
-                                "expiresAt"
+                                "expiresAt",
+                                "cancelsIfUnpaid"
                               ],
                               "additionalProperties": false
                             },
@@ -7281,12 +7305,16 @@
                                 },
                                 "expiresAt": {
                                   "type": "string"
+                                },
+                                "cancelsIfUnpaid": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
                                 "pax",
                                 "depositAmountUsd",
-                                "expiresAt"
+                                "expiresAt",
+                                "cancelsIfUnpaid"
                               ],
                               "additionalProperties": false
                             },
@@ -7882,12 +7910,16 @@
                                 },
                                 "expiresAt": {
                                   "type": "string"
+                                },
+                                "cancelsIfUnpaid": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
                                 "pax",
                                 "depositAmountUsd",
-                                "expiresAt"
+                                "expiresAt",
+                                "cancelsIfUnpaid"
                               ],
                               "additionalProperties": false
                             },

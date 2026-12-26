@@ -98,6 +98,26 @@ export async function cancelUnsentDepositMails(
   return closed.length;
 }
 
+// A staff party-increase request ended (replaced by a new size, expired, moved away): its unsent mail (PAX_INCREASE_REQUESTED, or
+// DEPOSIT_AMOUNT_CHANGED for an owed deposit) still asks for the old size and amount, so it is closed like the above (3.4.0).
+export async function cancelUnsentStaffRequestMails(tx: Pick<Db, 'update'>, reservationId: string, now: Date): Promise<number> {
+  const closed = await tx
+    .update(outboxJobs)
+    .set({ status: 'DONE', lastError: 'Cancelled: staff request ended', updatedAt: now })
+    .where(
+      and(
+        eq(outboxJobs.reservationId, reservationId),
+        eq(outboxJobs.status, 'PENDING'),
+        or(
+          like(outboxJobs.requestKey, `deposit-amount-changed:${reservationId}:%`),
+          like(outboxJobs.requestKey, `pax-increase-request:${reservationId}:%`),
+        ),
+      ),
+    )
+    .returning({ id: outboxJobs.id });
+  return closed.length;
+}
+
 export async function enqueueOutboxJob(
   dbOrTx: Pick<Db, 'insert'>,
   input: {

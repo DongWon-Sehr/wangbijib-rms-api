@@ -32,7 +32,7 @@ import {
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
 import { autoCancelsWhenUnpaid } from '../payments/jobs.js';
-import { cancelUnsentDepositMails, triggerOutboxImmediate } from '../notifications/outbox.js';
+import { cancelUnsentDepositMails, cancelUnsentStaffRequestMails, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   deriveGuestCountryCode,
   generateReservationCode,
@@ -219,7 +219,7 @@ async function carryStaffPaxRequest(
   reservationId: string,
   // dueAt: an unpaid deposit's deadline moves with the date (AUTH_FAILED), and its open request with it.
   next: { version: number; reservedDate: string; slotTime: string; paxChanged: boolean; now: Date; dueAt?: Date },
-): Promise<void> {
+): Promise<boolean> {
   const open = and(
     eq(reservationPayments.reservationId, reservationId),
     eq(reservationPayments.paymentKind, 'INCREMENTAL'),
@@ -227,8 +227,9 @@ async function carryStaffPaxRequest(
     sql`${reservationPayments.rawPayload}->>'requestedBy' = ${STAFF_PAX_REQUEST}`,
   );
   if (next.paxChanged) {
-    await tx.update(reservationPayments).set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: next.now }).where(open);
-    return;
+    // Returns whether a request ended, so its unsent mail is closed (cancelUnsentStaffRequestMails).
+    const ended = await tx.update(reservationPayments).set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: next.now }).where(open).returning({ id: reservationPayments.id });
+    return ended.length > 0;
   }
   await tx
     .update(reservationPayments)
@@ -239,6 +240,7 @@ async function carryStaffPaxRequest(
       updatedAt: next.now,
     })
     .where(open);
+  return false;
 }
 
 // Party-increase request mail: shows the new size and deposit; unpaid, nothing changes (no auto-cancel). No email or the
@@ -723,7 +725,7 @@ export async function updateAdminReservation(
     }
     const paxRequestDueAt = raises ? depositRequestDeadline(now) : raisesOwed ? owedDueAt : null;
     const paxRequestUsd = raisesOwed ? nextOwedUsd : nextDepositUsd;
-    await carryStaffPaxRequest(tx, existing.id, {
+    const requestEnded = await carryStaffPaxRequest(tx, existing.id, {
       version: existing.version + 1,
       reservedDate: nextDate,
       slotTime: toHHMM(nextSlotSql),
@@ -747,14 +749,19 @@ export async function updateAdminReservation(
     // The deposit changed (owed amount raised, lowered or dropped; saved-card amount raised): an unsent deposit mail shows the old
     // amount, so it is dropped. Raised: DEPOSIT_AMOUNT_CHANGED goes out below. Lowered: no new mail (3.4.0: a decrease never asks for
     // payment), unless that dropped mail was the guest's only request: then it goes out with the new amount.
+    // A replaced staff request: its unsent mail asks for the old size (19 -> 20 then 12 must not mail 20 guests). If the guest still
+    // owes the original deposit and was never asked for it, the original request goes out instead (3.4.0).
+    let closed = requestEnded ? await cancelUnsentStaffRequestMails(tx, existing.id, now) : 0;
     if (raisesOwed || raisesSavedCard || (owed && nextOwedUsd < owedUsd)) {
-      const closed = await cancelUnsentDepositMails(
+      closed += await cancelUnsentDepositMails(
         tx,
         existing.id,
         nextOwedUsd === 0 ? 'Cancelled: deposit no longer required' : 'Cancelled: deposit amount changed',
         now,
       );
-      if (notifications && owed && nextOwedUsd > 0 && nextOwedUsd < owedUsd) await resendUnsentDepositRequest(tx, notifications, existing.id, closed, now);
+    }
+    if (notifications && owed && nextOwedUsd > 0 && !raisesOwed && (nextOwedUsd < owedUsd || requestEnded)) {
+      await resendUnsentDepositRequest(tx, notifications, existing.id, closed, now);
     }
     const cancelsIfUnpaid = raisesOwed && (await autoCancelsWhenUnpaid(tx, existing.id));
 
@@ -1257,6 +1264,7 @@ export async function transferAdminReservation(
           eq(reservationPayments.status, 'CREATED'),
         ),
       );
+    await cancelUnsentStaffRequestMails(tx, existing.id, now);
 
     const diff = {
       branchId: { before: existing.branchId, after: targetBranch.id },
