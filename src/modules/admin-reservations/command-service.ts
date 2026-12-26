@@ -28,8 +28,10 @@ import type { AdminPrincipal } from '../auth/session.js';
 import {
   enqueueReservationEventNotifications,
   loadSystemTemplate,
+  resendUnsentDepositRequest,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
+import { autoCancelsWhenUnpaid } from '../payments/jobs.js';
 import { cancelUnsentDepositMails, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   deriveGuestCountryCode,
@@ -166,6 +168,7 @@ async function mailDepositChange(
           .where(and(eq(reservationPayments.reservationId, r.id), sql`${reservationPayments.rawPayload}->>'holdRetryStopped' = 'true'`))
           .limit(1)
       : [];
+  const cancels = owed && (await autoCancelsWhenUnpaid(db, r.id));
   const blocker = !r.guestEmail
     ? '고객 이메일 없음'
     : stopped
@@ -194,7 +197,7 @@ async function mailDepositChange(
       telegramTitle: r.depositStatus === 'AUTH_FAILED' ? '예약금 가승인 실패' : '예약금 미결제',
       telegramTargets: ['BRANCH', 'HQ'],
       telegramEventType: 'DEPOSIT_PENDING_STAFF_CONTACT',
-      extraTelegramLine: `직원 연락 필요: 인원 ${r.pax}→${request?.pax ?? r.pax}명 변경 요청(예약금 $${(request?.depositUsd ?? Number(r.depositAmount)).toFixed(2)})의 예약금 변경 안내 메일을 보내지 못했습니다(${blocker}). 고객에게 예약 관리 링크를 전달해 주세요(결제해야 인원 반영${stopped ? '' : ', 기한까지 미결제 시 예약 자동 취소'}).`,
+      extraTelegramLine: `직원 연락 필요: 인원 ${r.pax}→${request?.pax ?? r.pax}명 변경 요청(예약금 $${(request?.depositUsd ?? Number(r.depositAmount)).toFixed(2)})의 예약금 변경 안내 메일을 보내지 못했습니다(${blocker}). 고객에게 예약 관리 링크를 전달해 주세요(결제해야 인원 반영${cancels ? ', 기한까지 미결제 시 예약 자동 취소' : ''}).`,
     });
   }
   return false;
@@ -661,7 +664,8 @@ export async function updateAdminReservation(
     // (an imported row staff handle) the size applies at once, as before.
     const owedUp = existing.status === 'CONFIRMED' && owed && nextOwedUsd > owedUsd && nextReservedAt > now;
     const raisesOwed = owedUp && owedDueAt !== null && now < owedDueAt;
-    if (raises || owedUp) assertDepositRequestLead(nextReservedAt, now);
+    // Past the deadline the owed size applies at once (no request), so it is a headcount correction, not a deposit request.
+    if (raises || raisesOwed) assertDepositRequestLead(nextReservedAt, now);
     const appliedPax = raises || raisesOwed ? existing.pax : nextPax;
     // A saved card is not held yet: the amount it will be held for just goes up (same as a guest's own change, policy 3.6).
     const raisesSavedCard = existing.depositStatus === 'CARD_SAVED' && nextPax > existing.pax && nextDepositUsd > Number(existing.depositAmount);
@@ -741,15 +745,18 @@ export async function updateAdminReservation(
       });
     }
     // The deposit changed (owed amount raised, lowered or dropped; saved-card amount raised): an unsent deposit mail shows the old
-    // amount, so it is dropped. Raised: DEPOSIT_AMOUNT_CHANGED goes out below. Lowered: no new mail (3.4.0: a decrease never asks for payment).
+    // amount, so it is dropped. Raised: DEPOSIT_AMOUNT_CHANGED goes out below. Lowered: no new mail (3.4.0: a decrease never asks for
+    // payment), unless that dropped mail was the guest's only request: then it goes out with the new amount.
     if (raisesOwed || raisesSavedCard || (owed && nextOwedUsd < owedUsd)) {
-      await cancelUnsentDepositMails(
+      const closed = await cancelUnsentDepositMails(
         tx,
         existing.id,
         nextOwedUsd === 0 ? 'Cancelled: deposit no longer required' : 'Cancelled: deposit amount changed',
         now,
       );
+      if (notifications && owed && nextOwedUsd > 0 && nextOwedUsd < owedUsd) await resendUnsentDepositRequest(tx, notifications, existing.id, closed, now);
     }
+    const cancelsIfUnpaid = raisesOwed && (await autoCancelsWhenUnpaid(tx, existing.id));
 
     const changes: Record<string, { before: unknown; after: unknown }> = {};
     if (nextDate !== existing.reservedDate) {
@@ -787,7 +794,7 @@ export async function updateAdminReservation(
       details: paxRequestDueAt
         ? [
             body.reason,
-            `인원 ${existing.pax}→${nextPax}명 변경 요청: 예약금 $${paxRequestUsd.toFixed(2)} USD 결제 후 반영${raisesOwed ? '(기한까지 미결제 시 예약 자동 취소)' : ''}`,
+            `인원 ${existing.pax}→${nextPax}명 변경 요청: 예약금 $${paxRequestUsd.toFixed(2)} USD 결제 후 반영${cancelsIfUnpaid ? '(기한까지 미결제 시 예약 자동 취소)' : ''}`,
           ]
             .filter(Boolean)
             .join(' / ')

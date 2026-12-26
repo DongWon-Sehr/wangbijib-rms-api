@@ -79,8 +79,8 @@ export async function cancelUnsentDepositMails(
   reservationId: string,
   reason: 'Cancelled: deposit amount changed' | 'Cancelled: deposit no longer required',
   now: Date,
-): Promise<void> {
-  await tx
+): Promise<number> {
+  const closed = await tx
     .update(outboxJobs)
     .set({ status: 'DONE', lastError: reason, updatedAt: now })
     .where(
@@ -93,7 +93,9 @@ export async function cancelUnsentDepositMails(
           sql`${outboxJobs.payloadJson}->>'systemTemplateCode' in ('DEPOSIT_AUTH_FAILED', 'DEPOSIT_AMOUNT_CHANGED')`,
         ),
       ),
-    );
+    )
+    .returning({ id: outboxJobs.id });
+  return closed.length;
 }
 
 export async function enqueueOutboxJob(

@@ -3,7 +3,7 @@
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
 **문서버전:** Draft 0.107
-**최근작성일:** 2026.12.26 19:02:13
+**최근작성일:** 2026.12.26 19:20:29
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -105,7 +105,7 @@
 | `bookingMode` | `ONLINE` \| `WALK_IN_ONLY` \| `HIDDEN` | 지점 예약 노출 모드 (`ONLINE`: 온라인 예약 가능, `WALK_IN_ONLY`: 워크인 전용 안내 노출, `HIDDEN`: 고객 화면 비노출) |
 | `displayStatus` | `CONFIRMED` \| `VISITED` \| `NO_SHOW` \| `CANCELLED` | 관리자 응답 전용 표시 상태 (v0.12.0, DB 저장 없음). `VISITED`(방문완료) = `status` 가 `CONFIRMED` 이고 방문 시각 + 10분(`VISIT_DONE_AFTER_MS`, 노쇼 처리 가능 시작 시각과 같음)이 지난 예약. 그 외에는 `status` 와 같다. 노쇼 확정·취소·예약금 처리는 `status` 기준 그대로 |
 | `depositStatus` | `NA` \| `PENDING` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `CAPTURE_DECLINED` \| `TRANSFERRED` \| `CARD_SAVED` \| `AUTH_FAILED` \| `DEPOSIT_PENDING` | 예약의 예약금 상태 (`DEPOSIT_PENDING`: 결제 대기 — 예약금을 내지 않은 예약금 대상 인원 예약(직원 생성·증원, 레거시 이관. v1.2.0 까지 `LEGACY_PENDING`) — 결제 기한 전이면 관리 화면에서 `DEPOSIT_RETRY` 로 결제, 관리 화면 응답 `depositRetryDeadline` 은 그 예약의 기한(`deposit_due_at` — 직원 요청은 요청 후 1시간, 이관 예약은 방문 2일 전 00:00 KST), [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절·[data-model.md](../architecture/data-model.md) 8.2절; `PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `CAPTURE_DECLINED`: 위약금 승인 거절 — 매장 손실 처리, `TRANSFERRED`: 지점 이동으로 가승인을 새 예약으로 이전한 원래 예약 — 승인·정산·통계 제외) |
-- `staffPaxRequest` (api 1.12.0): 직원이 늘린 인원의 결제 요청 — `{ pax, newDepositAmountUsd, expiresAt }` 또는 `null`. 고객이 `{ version, pax }` 로 `PATCH` 하면 증원 재가승인 응답(`requiresAdditionalDeposit: true`, `paymentExpiresAt` = 이 `expiresAt`)이 온다. 미결제로 기한이 지나면 예약은 그대로다(payment-and-deposit-policy.md 3.4.1절). 결제 대기·가승인 실패 예약의 요청(`expiresAt` = 원래 결제 기한 `depositRetryDeadline`)은 미결제면 예약이 자동 취소되고, 열려 있는 동안 이전 금액 재결제(`{ version }` 또는 요청보다 적은 인원)는 `409 STAFF_PAX_REQUEST_OPEN` 이다.
+- `staffPaxRequest` (api 1.12.0): 직원이 늘린 인원의 결제 요청 — `{ pax, newDepositAmountUsd, expiresAt, cancelsIfUnpaid }` 또는 `null` (`cancelsIfUnpaid`: 기한까지 미결제면 예약 전체가 자동 취소되는지 — 자동 취소 대상 미납 예약만 `true`). 고객이 `{ version, pax }` 로 `PATCH` 하면 증원 재가승인 응답(`requiresAdditionalDeposit: true`, `paymentExpiresAt` = 이 `expiresAt`)이 온다. 미결제로 기한이 지나면 예약은 그대로다(payment-and-deposit-policy.md 3.4.1절). 결제 대기·가승인 실패 예약의 요청(`expiresAt` = 원래 결제 기한 `depositRetryDeadline`)은 미결제면 예약이 자동 취소되고, 열려 있는 동안 이전 금액 재결제(`{ version }` 또는 요청보다 적은 인원)는 `409 STAFF_PAX_REQUEST_OPEN` 이다. 요청 인원으로의 결제는 공개 최대 인원(지점 `maxPax`·79명) 검사를 하지 않는다(직원 초과 예약 인원).
 | `paymentStatus` | `CREATED` \| `AUTHORIZED` \| `CAPTURED` \| `VOIDED` \| `EXPIRED` \| `PARTIALLY_REFUNDED` \| `REFUNDED` \| `FAILED` \| `CAPTURE_DECLINED` \| `VOID_PENDING` | 결제 트랜잭션 상태 (`PARTIALLY_REFUNDED`: 50% 사후 부분 환불, `REFUNDED`: 100% 전액 환불, `VOID_PENDING`: 증원 재가승인으로 교체되어 해제 대기 중) |
 | `paymentKind` | `INITIAL` \| `INCREMENTAL` | 결제 건 구분 (`INITIAL`: 최초 예약 가승인, `INCREMENTAL`: 증원 재가승인(교체) — 현재 구간 금액이 더 큰 인원 증가 시 새 전체 예약금액으로 받은 교체 가승인) |
 | `telegramStatus` | `PENDING` \| `SENT` \| `PARTIAL_FAILED` \| `FAILED` \| `SKIPPED` | 매장·본사 예약 채널 텔레그램 알림 발송 상태 (DB 컬럼 없이 `telegram_logs`에서 조회 시 계산, 6.4절) |

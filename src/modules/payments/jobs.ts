@@ -156,6 +156,27 @@ export async function autoVoidVisitedDepositsJob(
 
 // Stripe cards saved at booking (CARD_SAVED): places the hold once the visit is 3 days away, and drops the saved
 // card of a reservation that is no longer confirmed (payment-and-deposit-policy.md 3.6).
+// Which owed (DEPOSIT_PENDING / AUTH_FAILED) rows the deadline auto-cancels (holdSavedCardsJob); guest and staff wording follows it.
+function autoCancelsUnpaid() {
+  return and(
+    // Staff-requested DEPOSIT_PENDING always (no email: staff passed the link on); an imported one only if the guest
+    // got the payment-link mail, the rest are staff's (data-model.md 8.2).
+    sql`(${reservations.depositStatus} <> 'DEPOSIT_PENDING' OR position(${LEGACY_PRIVATE_NOTE_MARKER} in coalesce(${reservations.privateNotes}, '')) = 0 OR EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-pending:' || ${reservations.id}))`,
+    // A hold stopped for a provider error (stopSavedCardHold) is staff's to handle, not the guest's fault.
+    sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.raw_payload->>'holdRetryStopped' = 'true')`,
+  );
+}
+
+/** An owed reservation that the deadline would cancel if still unpaid (false for staff-handled rows). */
+export async function autoCancelsWhenUnpaid(db: Pick<Db, 'select'>, reservationId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: reservations.id })
+    .from(reservations)
+    .where(and(eq(reservations.id, reservationId), inArray(reservations.depositStatus, ['AUTH_FAILED', 'DEPOSIT_PENDING']), autoCancelsUnpaid()))
+    .limit(1);
+  return Boolean(row);
+}
+
 export async function holdSavedCardsJob(
   db: Db,
   clock: ClockPort,
@@ -324,11 +345,7 @@ export async function holdSavedCardsJob(
       and(
         eq(reservations.status, 'CONFIRMED'),
         inArray(reservations.depositStatus, ['AUTH_FAILED', 'DEPOSIT_PENDING']),
-        // Staff-requested DEPOSIT_PENDING always (no email: staff passed the link on); an imported one only if the guest
-        // got the payment-link mail, the rest are staff's (data-model.md 8.2).
-        sql`(${reservations.depositStatus} <> 'DEPOSIT_PENDING' OR position(${LEGACY_PRIVATE_NOTE_MARKER} in coalesce(${reservations.privateNotes}, '')) = 0 OR EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-pending:' || ${reservations.id}))`,
-        // A hold stopped for a provider error (stopSavedCardHold) is staff's to handle, not the guest's fault.
-        sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.raw_payload->>'holdRetryStopped' = 'true')`,
+        autoCancelsUnpaid(),
       ),
     );
   let cancelled = 0;

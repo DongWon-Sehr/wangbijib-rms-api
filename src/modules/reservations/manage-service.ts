@@ -22,8 +22,10 @@ import { cancelUnsentDepositMails, enqueueOutboxJob, processOutboxBatch, trigger
 import {
   enqueueReservationEventNotifications,
   loadSystemTemplate,
+  resendUnsentDepositRequest,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
+import { autoCancelsWhenUnpaid } from '../payments/jobs.js';
 import { brandLogoUrl, formatDateEn, formatTime12, renderSystemEmail } from '../notifications/templates.js';
 import {
   calcCancelPenaltyRate,
@@ -92,7 +94,8 @@ const canPayOwedDeposit = (r: { depositStatus: string; depositDueAt: Date | null
 const reservationSummary = (r: { reservationCode: string; guestName: string; pax: number }) =>
   `${r.reservationCode} / ${r.guestName} (${r.pax})`;
 
-function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservationDetail {
+// cancelsIfUnpaid: autoCancelsWhenUnpaid (an open staff request on an owed deposit tells the guest it auto-cancels only then).
+function buildManageDetail(loaded: LoadedReservation, now: Date, cancelsIfUnpaid: boolean): ManageReservationDetail {
   const { reservation: r, branch: b, transferredToBranchNameI18n, payments } = loaded;
   const modifyCutoffAt = new Date(r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000);
   const cancelCutoffAt = new Date(r.reservedAt.getTime() - b.cancelCutoffMinutes * 60_000);
@@ -139,7 +142,7 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     depositHoldAmountUsd: savedCard ? Number(savedCard.authorizedAmount) : null,
     staffPaxRequest: (() => {
       const req = openPaxIncrease(loaded.openIncrements, r, now, true);
-      return req && { pax: req.pax, newDepositAmountUsd: req.depositAmountUsd, expiresAt: req.expiresAt };
+      return req && { pax: req.pax, newDepositAmountUsd: req.depositAmountUsd, expiresAt: req.expiresAt, cancelsIfUnpaid };
     })(),
     payments: payments.map((p) => ({
       id: p.id,
@@ -192,7 +195,7 @@ export async function getManageReservation(
     throw invalidManageTokenError();
   }
 
-  return buildManageDetail(loaded, deps.clock.now());
+  return buildManageDetail(loaded, deps.clock.now(), await autoCancelsWhenUnpaid(deps.db, loaded.reservation.id));
 }
 
 export async function patchManageReservation(
@@ -344,7 +347,8 @@ export async function patchManageReservation(
       );
     }
 
-    if (slotChanged || nextPax !== r.pax) {
+    // The size staff asked for may be above the public cap (staff can overbook): paying it is not a public booking.
+    if (slotChanged || (nextPax !== r.pax && staffAsk?.pax !== nextPax)) {
       assertAvailabilityPreconditions({
         now,
         branchSlug: b.slug,
@@ -436,13 +440,15 @@ export async function patchManageReservation(
     }
 
     // A smaller party lowered (or dropped) the owed deposit: an unsent payment-request mail with the old amount is dropped, no new mail.
+    // Still owed and that mail never went out: the original request is sent with the new amount instead.
     if (awaitsDeposit(r.depositStatus) && !active && nextDepositUsd < Number(r.depositAmount)) {
-      await cancelUnsentDepositMails(
+      const closed = await cancelUnsentDepositMails(
         tx,
         r.id,
         nextDepositUsd === 0 ? 'Cancelled: deposit no longer required' : 'Cancelled: deposit amount changed',
         now,
       );
+      if (deps.notifications && nextDepositUsd > 0) await resendUnsentDepositRequest(tx, deps.notifications, r.id, closed, now);
     }
 
     if (savedCard && nextDepositUsd !== Number(savedCard.authorizedAmount)) {
@@ -495,6 +501,7 @@ export async function patchManageReservation(
         payments: loaded.payments.map((p) => (p.id === savedCard?.id ? { ...p, authorizedAmount: nextDepositUsd.toFixed(2) } : p)),
       },
       now,
+      await autoCancelsWhenUnpaid(tx, r.id),
     );
     const newManageToken = emailChanged
       ? issueManageToken(deps.manageTokenSecret, updated.id, updated.manageTokenVersion)
