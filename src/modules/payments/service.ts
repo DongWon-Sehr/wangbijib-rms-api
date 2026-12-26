@@ -535,6 +535,8 @@ export async function authorizeAdditionalPublicReservation(
           ...(changes.notes !== undefined ? { notes: changes.notes } : {}),
           depositStatus: settled,
           depositAmount: expectedAmount.toFixed(2),
+          // Paid: an unpaid deposit's deadline (DEPOSIT_PENDING) no longer applies.
+          depositDueAt: null,
           version: r.version + 1,
           updatedAt: now,
         })

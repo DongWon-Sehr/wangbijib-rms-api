@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**문서버전:** Draft 0.141
-**최근작성일:** 2026.12.24 15:40:02
+**문서버전:** Draft 0.142
+**최근작성일:** 2026.12.26 17:07:55
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -161,7 +161,7 @@
 - [x] 변경 알림 전·후 비교(2026.12.15, v0.10.0, 마이그레이션 `0020_change_mail_summary` — 운영 반영 2026.12.15): `[변경]` 텔레그램(지점방·본사방)은 바뀐 줄만 `<s>이전</s> → 새 값` + 제목 아래 `- 변경 항목:` 줄(관리자 수정의 `변경 내역:` 줄 대체), 변경 메일 `BOOKING_MODIFIED` 는 새 변수 `[[change_summary]]`(바뀐 고객 노출 항목만 취소선 표) — `templates.unit.test.ts`, `notifications.unit.test.ts`, `admin-reservations.int.test.ts`. 콘솔 변수 칩 목록에 `change_summary`(계산 문단·본문 전용) 추가는 console 0.11.1
 - [ ] 발신자 프로필 사진(BIMI) — SPF 추가·DMARC `p=quarantine; pct=100` 강화 완료(2026.12.18, Gmail `DMARC: PASS` 확인). 로고 `assets/public/brand/wangbijib-bimi.svg` 는 SVG 디자인 확정(사용자 결정 2026.12.18, 원본 구름 꼬리 포함), Gmail CMC/VMC 미룸. 서빙은 공용 브랜드 이미지 라우트 `GET /api/v1/assets/brand/:file`(기존 PNG 라우트를 대체, `.svg` → `image/svg+xml`, 1일 캐시, `app.test.ts`)로 api v1.1.0 에 추가 — dev·운영 반영 2026.12.18(릴리스 #179), `default._bimi` TXT `v=BIMI1; l=https://api.wangbijib-restaurant.com/api/v1/assets/brand/wangbijib-bimi.svg;` 는 사용자가 2026.12.18 등록. 2026.12.19 확인: DNS TXT 조회 값 일치, 운영·dev 로고 주소 `200 image/svg+xml`(운영 `max-age=86400`), 운영 응답 SVG 가 저장소 파일과 같음(SHA-1 일치). 남은 일: 받은편지함 로고 표시는 Gmail 유료 CMC/VMC 인증서가 있어야 해서 미룸(사용자 결정) (setup-checklist, 사용자 작업)
 
-## 4. 9인 이상 예약금 (PayPal · Stripe)
+## 4. 단체 예약금 — 예약금 대상 인원 (PayPal · Stripe)
 
 - [x] PayPal Adapter (Orders v2 `AUTHORIZE`), 10분 TTL ([payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md))
 - [x] `POST /public/reservations/:code/paypal/authorize` (4.4절)
@@ -203,6 +203,14 @@
   - [x] api 버그(v1.3.0, api #183, dev·운영 반영 2026.12.18): 결제 대기 예약을 지점 이동하면 새 예약이 `NA` 가 되어 예약금·리마인더·자동 취소가 사라지던 문제 → 상태·금액·기한(`deposit_due_at`)을 이어받고 새 관리 링크로 결제 안내 메일 재발송. 가승인 실패(`AUTH_FAILED`) 예약도 같이 이어받음(거절 결제 행 이동, `DEPOSIT_AUTH_FAILED` 재발송)(`src/modules/admin-reservations/command-service.ts` transfer)
   - [x] console(1.1.0, console #147): 상태 이름 `레거시 대기` → `결제 대기`, 예약금 필터·배지·안내 문구, `depositDueAt` 표시, `DEPOSIT_REQUEST_TOO_LATE` 메시지 (console dev-checklist)
   - [x] booking(1.0.2, booking #120): 관리 화면 결제 대기(`DEPOSIT_PENDING`) "previous website" 문구 일반화, 기한(`depositRetryDeadline`) 시각 표시, `DEPOSIT_REQUEST_TOO_LATE` 안내 (booking dev-checklist)
+- [ ] 예약금 구간표 콘솔 설정 (결정 2026.12.26 — 모든 구간을 콘솔에서 편집, 기본 구간표 5~8인 `$50`·9~19인 `$100` … 70~79인 `$700`, 인원 변경 규칙 같은 날 결정, 문서 먼저 반영: [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 2.1절·3.4.0절)
+  - [ ] api: 마이그레이션 `0038_deposit_tiers` — `booking_policy.deposit_tiers`(JSONB `NOT NULL`, 기본 구간표, 기존 행은 기본값) 추가, `0037_small_group_deposit` 의 두 열·`CHECK` 삭제(0037·0038 모두 v1.13.0, 0037 열을 읽은 배포 버전 없음, [data-model.md](../architecture/data-model.md))
+  - [ ] api: `calcDepositUsd` 가 현재 구간표로 계산(들어가는 구간의 금액, 없으면 `$0`, `DEPOSIT_MIN_PAX` 고정 9 대신 구간표, 빈 표면 아무도 대상 아님) — 공개 생성·홀드 재사용·가용성 `depositAmountUsd`·고객 증원 재가승인·직원 생성/증원 결제 대기·2시간 전 거부·`PAYMENT_TEST_EMAILS` 오버라이드(구간 금액 > 0 일 때만)·지점 이동이 모두 같은 기준을 쓰는지, 구간표 변경이 기존 예약에 소급하지 않는지(변경 전 6인 무료 예약 → 7인 증원 시 `$50` 결제), 구간 경계·빈 인원·빈 표·금액이 인원 순이 아닌 표 테스트. 레거시 이관은 이전 규칙 상수 유지
+  - [ ] api: 인원 변경 규칙(3.4.0절) — 현재 구간표 기준, 증가는 새 금액이 더 클 때만 재가승인(고객 즉시·직원 결제 요청 1시간), 감소는 추가 결제 없음·낸 예약금 유지, 미납 청구는 증가 시 `MAX`·감소 시 `MIN`(구간 밖이면 `NA`), `CARD_SAVED` 예정 금액은 증가 시에만 올림, 2시간 전에는 예약금이 늘어나는 증가만 거부
+  - [ ] api: `GET /public/booking-policy` 응답과 `PATCH /admin/booking-policy`(`ADMIN` 이상) 본문에 `depositTiers`(표 전체 교체, 0~20행·정수·`1 <= minPax <= maxPax <= 79`·`amountUsd` 1~10000·오름차순·겹침 없음, 위반 `400 VALIDATION_ERROR` `details.reason = "DEPOSIT_TIERS_INVALID"`(+`details.row`), 감사 로그 `BOOKING_POLICY_UPDATE` 에 `changes.depositTiers.before/after`, `SLOT_CHANGED`) — 새 관리자 조회 API 없음
+  - [ ] api: `DEPOSIT_REQUEST_TOO_LATE` 등 "9인 이상" 고정 문구를 "예약금 대상 인원" 으로 일반화
+  - [ ] console: `운영설정` 예약 정책 화면에 예약금 구간 표 편집(시작 인원·끝 인원·금액 행 추가·수정·삭제, `ADMIN` 이상 수정, `MANAGER` 읽기 전용, `VIEWER` 메뉴 숨김 — 설정 화면 `MANAGER` 이상, API 차단 아님), 9인 고정 표시·안내 문구 정리 (console dev-checklist)
+  - [ ] booking: 인원별 예약금 기준 상수(`DEPOSIT_MIN_PAX`) 대신 `GET /public/booking-policy` 의 `depositTiers` 로 예상 안내, 최종 금액은 가용성 `depositAmountUsd`·생성 응답, 5~8인 결제 단계 안내 확인 (booking dev-checklist)
 
 ## 5. 운영 기능
 

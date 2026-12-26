@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { isVisitDone } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
@@ -30,7 +30,7 @@ import {
   loadSystemTemplate,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
-import { triggerOutboxImmediate } from '../notifications/outbox.js';
+import { cancelUnsentDepositMails, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   deriveGuestCountryCode,
   generateReservationCode,
@@ -64,6 +64,7 @@ import {
 } from '../payments/policy.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { getAdminReservationDetail } from './query-service.js';
+import { getBookingPolicy } from '../admin-ops/booking-policy.js';
 
 type NotifyInput = Omit<
   Parameters<typeof enqueueReservationEventNotifications>[2],
@@ -93,7 +94,7 @@ function triggerOutbox(cfg: NotificationRuntimeConfig | undefined): void {
   cfg?.holdSavedCardsNow?.();
 }
 
-// A DEPOSIT_PENDING reservation (staff-made 9+, or moved by a branch transfer) gets the deposit payment request mail,
+// A DEPOSIT_PENDING reservation (staff-made deposit-sized party, or moved by a branch transfer) gets the deposit payment request mail,
 // the same one and request key as an imported legacy deposit (payment-and-deposit-policy.md 3.6): the reminder,
 // auto-cancel and the console's unpaid list key on it. No email (or a moved row already past its deadline): no mail,
 // branch + HQ are told to call the guest.
@@ -110,7 +111,7 @@ async function requestDeposit(
   if (mailable) {
     await notifyReservation(db, cfg, reservation.id, {
       emailTemplate: 'DEPOSIT_REQUESTED',
-      // One mail per request (a party back to 9+ after dropping to 8 is asked again). Imported rows use the bare
+      // One mail per request (a party back into the deposit range after dropping below it is asked again). Imported rows use the bare
       // `legacy-deposit-pending:<id>` key.
       emailRequestKey: `deposit-request:${reservation.id}:${reservation.depositDueAt.getTime()}`,
       sendTelegram: false,
@@ -132,6 +133,73 @@ async function requestDeposit(
   });
 }
 
+// Staff raised the deposit of a booking that holds nothing yet: the guest gets one DEPOSIT_AMOUNT_CHANGED mail in place of
+// BOOKING_MODIFIED (payment-and-deposit-policy.md 3.4.0). A saved card waiting for its hold: the new size applied at once.
+// Owed (DEPOSIT_PENDING / AUTH_FAILED): `request` is the size staff asked for, applied once paid by the unchanged deadline
+// (owedDepositDeadline, 3.4.1); the mail shows the requested size and amount. Returns false when it was not mailed: the
+// caller sends BOOKING_MODIFIED as before and, for an owed deposit, branch + HQ are told to pass the request on. A hold
+// stopped by our own provider error (the guest was never told of the refusal) is not mailed either.
+async function mailDepositChange(
+  db: Pick<Db, 'select' | 'insert'>,
+  cfg: NotificationRuntimeConfig | undefined,
+  reservationId: string,
+  previous: typeof reservations.$inferSelect,
+  now: Date,
+  request?: { pax: number; depositUsd: number },
+): Promise<boolean> {
+  if (!cfg) return false;
+  const [row] = await db
+    .select({ reservation: reservations, branch: branches })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+  if (!row) return false;
+  const r = row.reservation;
+  const owed = r.depositStatus === 'DEPOSIT_PENDING' || r.depositStatus === 'AUTH_FAILED';
+  const deadline = owedDepositDeadline(r);
+  const [stopped] =
+    r.depositStatus === 'AUTH_FAILED'
+      ? await db
+          .select({ id: reservationPayments.id })
+          .from(reservationPayments)
+          .where(and(eq(reservationPayments.reservationId, r.id), sql`${reservationPayments.rawPayload}->>'holdRetryStopped' = 'true'`))
+          .limit(1)
+      : [];
+  const blocker = !r.guestEmail
+    ? '고객 이메일 없음'
+    : stopped
+      ? '시스템 오류로 가승인 중단'
+      : owed && now >= deadline
+        ? '결제 기한 지남'
+        : !(await loadSystemTemplate(db, 'DEPOSIT_AMOUNT_CHANGED'))
+          ? '메일 템플릿 꺼짐'
+          : null;
+  if (!blocker) {
+    await enqueueReservationEventNotifications(db, cfg, {
+      ...row,
+      // The mail reads the requested size and deposit; `previous` gives the "Guests 6 -> 10" change row.
+      ...(request ? { reservation: { ...r, pax: request.pax, depositAmount: request.depositUsd.toFixed(2) } } : {}),
+      previous,
+      emailTemplate: 'DEPOSIT_AMOUNT_CHANGED',
+      // One mail per raise: a second raise must not be deduped against the first.
+      emailRequestKey: `deposit-amount-changed:${r.id}:${now.getTime()}`,
+      sendTelegram: false,
+    });
+    return true;
+  }
+  if (owed) {
+    await enqueueReservationEventNotifications(db, cfg, {
+      ...row,
+      telegramTitle: r.depositStatus === 'AUTH_FAILED' ? '예약금 가승인 실패' : '예약금 미결제',
+      telegramTargets: ['BRANCH', 'HQ'],
+      telegramEventType: 'DEPOSIT_PENDING_STAFF_CONTACT',
+      extraTelegramLine: `직원 연락 필요: 인원 ${r.pax}→${request?.pax ?? r.pax}명 변경 요청(예약금 $${(request?.depositUsd ?? Number(r.depositAmount)).toFixed(2)})의 예약금 변경 안내 메일을 보내지 못했습니다(${blocker}). 고객에게 예약 관리 링크를 전달해 주세요(결제해야 인원 반영${stopped ? '' : ', 기한까지 미결제 시 예약 자동 취소'}).`,
+    });
+  }
+  return false;
+}
+
 async function hasLegacyPayment(tx: Pick<Db, 'select'>, reservationId: string): Promise<boolean> {
   const [legacy] = await tx
     .select({ id: reservationPayments.id })
@@ -146,7 +214,8 @@ async function hasLegacyPayment(tx: Pick<Db, 'select'>, reservationId: string): 
 async function carryStaffPaxRequest(
   tx: Pick<Db, 'update'>,
   reservationId: string,
-  next: { version: number; reservedDate: string; slotTime: string; paxChanged: boolean; now: Date },
+  // dueAt: an unpaid deposit's deadline moves with the date (AUTH_FAILED), and its open request with it.
+  next: { version: number; reservedDate: string; slotTime: string; paxChanged: boolean; now: Date; dueAt?: Date },
 ): Promise<void> {
   const open = and(
     eq(reservationPayments.reservationId, reservationId),
@@ -163,6 +232,7 @@ async function carryStaffPaxRequest(
     .set({
       baseVersion: next.version,
       pendingChangesJson: sql`coalesce(${reservationPayments.pendingChangesJson}, '{}'::jsonb) || ${JSON.stringify({ reservedDate: next.reservedDate, slotTime: next.slotTime })}::jsonb`,
+      ...(next.dueAt ? { pendingExpiresAt: next.dueAt } : {}),
       updatedAt: next.now,
     })
     .where(open);
@@ -207,10 +277,10 @@ async function requestPaxIncrease(
   });
 }
 
-// 9+ needs the deposit paid within an hour of the request, so it cannot be asked for less than 2 hours before the visit.
+// A staff-requested deposit is paid within an hour of the request, so it cannot be asked for less than 2 hours before the visit.
 function assertDepositRequestLead(reservedAt: Date, now: Date): void {
   if (reservedAt.getTime() - now.getTime() < DEPOSIT_REQUEST_MIN_LEAD_MS) {
-    throw new DomainError(422, 'DEPOSIT_REQUEST_TOO_LATE', '방문 2시간 전부터는 9인 이상 예약(예약금 결제 필요)을 추가하거나 9인 이상으로 늘릴 수 없습니다.', {
+    throw new DomainError(422, 'DEPOSIT_REQUEST_TOO_LATE', '방문 2시간 전부터는 예약금 결제가 필요한 예약을 추가하거나, 예약금이 늘어나도록 인원을 바꿀 수 없습니다.', {
       reservedAt: reservedAt.toISOString(),
     });
   }
@@ -352,7 +422,7 @@ export async function createAdminReservation(
   const guestCountryCode = deriveGuestCountryCode(guestPhone);
   const slotTimeSql = `${body.slotTime}:00`;
   const now = clock.now();
-  const deposit = calcDepositUsd(body.pax);
+  const deposit = calcDepositUsd(body.pax, (await getBookingPolicy(db)).depositTiers);
   if (deposit > 0) assertDepositRequestLead(kstDateTimeToUtc(body.reservedDate, slotTimeSql), now);
   const depositDueAt = deposit > 0 ? depositRequestDeadline(now) : null;
 
@@ -399,7 +469,7 @@ export async function createAdminReservation(
           internalNotes: body.internalNotes ?? null,
           privateNotes: body.privateNotes ?? null,
           status: 'CONFIRMED',
-          // 9+ owes the online deposit tiers, paid from the mailed link (payment-and-deposit-policy.md 3.6).
+          // A deposit-sized party owes the online deposit tiers, paid from the mailed link (payment-and-deposit-policy.md 3.6).
           depositStatus: deposit > 0 ? 'DEPOSIT_PENDING' : 'NA',
           depositAmount: deposit.toFixed(2),
           depositDueAt,
@@ -564,22 +634,37 @@ export async function updateAdminReservation(
       });
     }
 
-    // Staff raising the party into a higher deposit tier (8 -> 9+, 11 -> 21) asks the guest to pay first: the new size
+    // Staff raising the party into a higher deposit tier (4 -> 5, 8 -> 9, 11 -> 21) asks the guest to pay first: the new size
     // waits in an INCREMENTAL payment row and applies on payment; unpaid within an hour, the reservation stays as it was
     // (payment-and-deposit-policy.md 3.4.1). A visit already under way or past is only a headcount correction: no deposit.
     // A deposit paid on the old website is not a hold here, so its party changes as before.
-    const nextDepositUsd = calcDepositUsd(nextPax);
+    // Pax-change deposit rule (payment-and-deposit-policy.md 3.4.0): current tiers, compared by amount (tiers may have gaps
+    // or dip). Not retroactive: an unchanged party keeps its stored deposit even if the tiers changed since.
+    const nextDepositUsd = nextPax === existing.pax ? Number(existing.depositAmount) : calcDepositUsd(nextPax, (await getBookingPolicy(tx)).depositTiers);
+    // An unpaid deposit (refused hold, staff request) follows the party: up only with more guests, down only with fewer.
+    const owedUsd = Number(existing.depositAmount);
+    const nextOwedUsd =
+      nextPax > existing.pax ? Math.max(nextDepositUsd, owedUsd) : nextPax < existing.pax ? Math.min(nextDepositUsd, owedUsd) : owedUsd;
     const heldUsd = existing.depositStatus === 'NA' ? 0 : existing.depositStatus === 'AUTHORIZED' ? Number(existing.depositAmount) : null;
     const raises =
       existing.status === 'CONFIRMED' &&
       heldUsd !== null &&
+      nextPax > existing.pax && // a smaller party never asks for a deposit
       nextDepositUsd > heldUsd &&
       nextReservedAt > now &&
       !(await hasLegacyPayment(tx, existing.id));
-    if (raises) assertDepositRequestLead(nextReservedAt, now);
-    const appliedPax = raises ? existing.pax : nextPax;
+    const owed = existing.depositStatus === 'AUTH_FAILED' || existing.depositStatus === 'DEPOSIT_PENDING';
+    // The unpaid deposit's deadline after this edit (AUTH_FAILED: from the new date); a request opened now keeps it.
+    const owedDueAt = owed ? owedDepositDeadline({ ...existing, reservedDate: nextDate }) : null;
+    // An unpaid deposit that grows with the party: the new size waits for payment like `raises`, but by the original
+    // deadline, and unpaid the whole reservation is auto-cancelled as before (3.4.1, owner 2026.12.26). Past the deadline
+    // (an imported row staff handle) the size applies at once, as before.
+    const owedUp = existing.status === 'CONFIRMED' && owed && nextOwedUsd > owedUsd && nextReservedAt > now;
+    const raisesOwed = owedUp && owedDueAt !== null && now < owedDueAt;
+    if (raises || owedUp) assertDepositRequestLead(nextReservedAt, now);
+    const appliedPax = raises || raisesOwed ? existing.pax : nextPax;
     // A saved card is not held yet: the amount it will be held for just goes up (same as a guest's own change, policy 3.6).
-    const raisesSavedCard = existing.depositStatus === 'CARD_SAVED' && nextDepositUsd > Number(existing.depositAmount);
+    const raisesSavedCard = existing.depositStatus === 'CARD_SAVED' && nextPax > existing.pax && nextDepositUsd > Number(existing.depositAmount);
 
     const updatedRows = await tx
       .update(reservations)
@@ -594,11 +679,13 @@ export async function updateAdminReservation(
         internalNotes: nextInternalNotes,
         privateNotes: nextPrivateNotes,
         // An owed deposit (refused hold, unpaid legacy deposit) is no longer owed once the party needs none.
-        ...((existing.depositStatus === 'AUTH_FAILED' || existing.depositStatus === 'DEPOSIT_PENDING') && calcDepositUsd(nextPax) === 0
+        ...((existing.depositStatus === 'AUTH_FAILED' || existing.depositStatus === 'DEPOSIT_PENDING') && nextOwedUsd === 0
           ? { depositStatus: 'NA' as const, depositAmount: '0.00', depositDueAt: null }
           : {}),
-        // Still owed: show what the guest will pay for the new party (deadline and mail unchanged).
-        ...(existing.depositStatus === 'DEPOSIT_PENDING' && calcDepositUsd(nextPax) > 0 ? { depositAmount: calcDepositUsd(nextPax).toFixed(2) } : {}),
+        // Still owed: show what the guest will pay for the new party (deadline and mail unchanged). A raise waits in its request.
+        ...(owed && nextOwedUsd > 0 && !raisesOwed
+          ? { depositAmount: nextOwedUsd.toFixed(2) }
+          : {}),
         ...(raisesSavedCard ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
         version: existing.version + 1,
         updatedAt: now,
@@ -615,19 +702,36 @@ export async function updateAdminReservation(
         .set({ authorizedAmount: nextDepositUsd.toFixed(2), updatedAt: now })
         .where(and(eq(reservationPayments.reservationId, existing.id), eq(reservationPayments.status, 'CARD_SAVED')));
     }
-    const paxRequestDueAt = raises ? depositRequestDeadline(now) : null;
+    // The owed amount changed: a checkout the guest opened at the old amount can no longer complete (its authorize finds it
+    // EXPIRED; a Stripe hold confirmed on it anyway is voided as a late one). Reopening the payment screen prices the new amount.
+    // Before the request below is opened, so it is not expired with them.
+    if (owed && nextOwedUsd !== owedUsd) {
+      await tx
+        .update(reservationPayments)
+        .set({ status: 'EXPIRED', updatedAt: now })
+        .where(
+          and(
+            eq(reservationPayments.reservationId, existing.id),
+            eq(reservationPayments.paymentKind, 'INCREMENTAL'),
+            eq(reservationPayments.status, 'CREATED'),
+          ),
+        );
+    }
+    const paxRequestDueAt = raises ? depositRequestDeadline(now) : raisesOwed ? owedDueAt : null;
+    const paxRequestUsd = raisesOwed ? nextOwedUsd : nextDepositUsd;
     await carryStaffPaxRequest(tx, existing.id, {
       version: existing.version + 1,
       reservedDate: nextDate,
       slotTime: toHHMM(nextSlotSql),
       paxChanged: nextPax !== existing.pax,
       now,
+      ...(owedDueAt ? { dueAt: owedDueAt } : {}),
     });
     if (paxRequestDueAt) {
       await tx.insert(reservationPayments).values({
         reservationId: existing.id,
         paymentKind: 'INCREMENTAL',
-        authorizedAmount: nextDepositUsd.toFixed(2),
+        authorizedAmount: paxRequestUsd.toFixed(2),
         currency: 'USD',
         status: 'CREATED',
         pendingChangesJson: { reservedDate: nextDate, slotTime: toHHMM(nextSlotSql), pax: nextPax, notes: existing.notes },
@@ -636,19 +740,15 @@ export async function updateAdminReservation(
         rawPayload: { requestedBy: STAFF_PAX_REQUEST },
       });
     }
-    // No deposit needed any more: a payment-request mail not sent yet is dropped (DONE + reason, never sent).
-    if (existing.depositStatus === 'DEPOSIT_PENDING' && calcDepositUsd(nextPax) === 0) {
-      await tx
-        .update(outboxJobs)
-        .set({ status: 'DONE', lastError: 'Cancelled: deposit no longer required', updatedAt: now })
-        .where(
-          and(
-            eq(outboxJobs.reservationId, existing.id),
-            eq(outboxJobs.status, 'PENDING'),
-            // The import mail carries the legacy prefix.
-            or(like(outboxJobs.requestKey, `deposit-request:${existing.id}%`), eq(outboxJobs.requestKey, `legacy-deposit-pending:${existing.id}`)),
-          ),
-        );
+    // The deposit changed (owed amount raised, lowered or dropped; saved-card amount raised): an unsent deposit mail shows the old
+    // amount, so it is dropped. Raised: DEPOSIT_AMOUNT_CHANGED goes out below. Lowered: no new mail (3.4.0: a decrease never asks for payment).
+    if (raisesOwed || raisesSavedCard || (owed && nextOwedUsd < owedUsd)) {
+      await cancelUnsentDepositMails(
+        tx,
+        existing.id,
+        nextOwedUsd === 0 ? 'Cancelled: deposit no longer required' : 'Cancelled: deposit amount changed',
+        now,
+      );
     }
 
     const changes: Record<string, { before: unknown; after: unknown }> = {};
@@ -685,7 +785,12 @@ export async function updateAdminReservation(
       targetSummary: `${existing.reservationCode} / ${nextGuestName} (${appliedPax})`,
       changes,
       details: paxRequestDueAt
-        ? [body.reason, `인원 ${existing.pax}→${nextPax}명 변경 요청: 예약금 $${nextDepositUsd.toFixed(2)} USD 결제 후 반영`].filter(Boolean).join(' / ')
+        ? [
+            body.reason,
+            `인원 ${existing.pax}→${nextPax}명 변경 요청: 예약금 $${paxRequestUsd.toFixed(2)} USD 결제 후 반영${raisesOwed ? '(기한까지 미결제 시 예약 자동 취소)' : ''}`,
+          ]
+            .filter(Boolean)
+            .join(' / ')
         : (body.reason ?? null),
     });
 
@@ -694,15 +799,19 @@ export async function updateAdminReservation(
     const customerVisible = ['reservedDate', 'slotTime', 'pax', 'guestName', 'guestPhone'].some(
       (k) => k in changes,
     );
+    // A raised unpaid/saved-card deposit: its DEPOSIT_AMOUNT_CHANGED mail (change summary included) replaces BOOKING_MODIFIED.
+    const depositMailed =
+      (raisesOwed || raisesSavedCard) &&
+      (await mailDepositChange(tx, notifications, existing.id, existing, now, raisesOwed ? { pax: nextPax, depositUsd: nextOwedUsd } : undefined));
     if (customerVisible) {
       await notifyReservation(tx, notifications, reservationId, {
-        emailTemplate: 'BOOKING_MODIFIED',
+        ...(depositMailed ? {} : { emailTemplate: 'BOOKING_MODIFIED' as const }),
         telegramTitle: '예약 변경',
         sendTelegram: ['reservedDate', 'slotTime', 'pax'].some((k) => k in changes),
         previous: existing,
       });
     }
-    if (paxRequestDueAt) {
+    if (raises && paxRequestDueAt) {
       await requestPaxIncrease(tx, notifications, existing.id, { pax: nextPax, depositUsd: nextDepositUsd, dueAt: paxRequestDueAt });
     }
   });

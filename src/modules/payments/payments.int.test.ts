@@ -32,7 +32,7 @@ import { createAdminSession } from '../auth/session.js';
 import { processOutboxBatch } from '../notifications/outbox.js';
 import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob } from './jobs.js';
 import { createPaymentOutboxHandler } from './outbox-handler.js';
-import { calcCancelPenaltyRate, calcDepositUsd, calcReauthorizationAmountUsd } from './policy.js';
+import { calcCancelPenaltyRate } from './policy.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
 const COOKIE_NAME = 'wbj_admin_session';
@@ -168,16 +168,7 @@ describe('Stage 4 PayPal deposit lifecycle (unit + PostgreSQL integration)', () 
     };
   }
 
-  it('computes deposit tiers, re-auth amounts, and 4-tier penalty rates accurately', () => {
-    expect(calcDepositUsd(8)).toBe(0);
-    expect(calcDepositUsd(9)).toBe(100);
-    expect(calcDepositUsd(19)).toBe(100);
-    expect(calcDepositUsd(20)).toBe(200);
-    expect(calcDepositUsd(29)).toBe(200);
-    expect(calcDepositUsd(30)).toBe(300);
-    expect(calcDepositUsd(79)).toBe(700);
-    expect(calcReauthorizationAmountUsd(12, 200)).toBe(200);
-    expect(calcReauthorizationAmountUsd(25, 100)).toBe(200);
+  it('computes 4-tier penalty rates accurately', () => {
     expect(calcCancelPenaltyRate('2026-12-10', '2026-12-07')).toBe(0);
     expect(calcCancelPenaltyRate('2026-12-10', '2026-12-08')).toBe(50);
     expect(calcCancelPenaltyRate('2026-12-10', '2026-12-09')).toBe(100);

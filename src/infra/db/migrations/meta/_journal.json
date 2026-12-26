@@ -260,6 +260,20 @@
       "when": 1798010600007,
       "tag": "0036_email_log_alt_branch",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798268987937,
+      "tag": "0037_small_group_deposit",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798271233267,
+      "tag": "0038_deposit_tiers",
+      "breakpoints": true
     }
   ]
 }

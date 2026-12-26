@@ -1,0 +1,5 @@
+-- api 1.13.0 (additive): small-group deposit tier (data-model.md booking_policy). The existing row takes 5~8인 $50 on deploy; a 1.12.x container ignores the columns.
+ALTER TABLE "booking_policy" ADD COLUMN "small_group_deposit_min_pax" integer DEFAULT 5 NOT NULL;--> statement-breakpoint
+ALTER TABLE "booking_policy" ADD COLUMN "small_group_deposit_usd" integer DEFAULT 50 NOT NULL;--> statement-breakpoint
+ALTER TABLE "booking_policy" ADD CONSTRAINT "chk_booking_policy_small_group_deposit_min_pax" CHECK ("booking_policy"."small_group_deposit_min_pax" >= 1 AND "booking_policy"."small_group_deposit_min_pax" <= 8);--> statement-breakpoint
+ALTER TABLE "booking_policy" ADD CONSTRAINT "chk_booking_policy_small_group_deposit_usd" CHECK ("booking_policy"."small_group_deposit_usd" >= 0 AND "booking_policy"."small_group_deposit_usd" <= 1000);

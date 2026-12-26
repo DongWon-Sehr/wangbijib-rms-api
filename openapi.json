@@ -1266,6 +1266,9 @@
                         "totalAuthorizedAmountUsd": {
                           "type": "number"
                         },
+                        "depositAmountUsd": {
+                          "type": "number"
+                        },
                         "depositExpiresAt": {
                           "anyOf": [
                             {
@@ -1522,6 +1525,7 @@
                         "status",
                         "depositStatus",
                         "totalAuthorizedAmountUsd",
+                        "depositAmountUsd",
                         "depositExpiresAt",
                         "depositHoldAt",
                         "depositRetryDeadline",
@@ -1786,6 +1790,9 @@
                               ]
                             },
                             "totalAuthorizedAmountUsd": {
+                              "type": "number"
+                            },
+                            "depositAmountUsd": {
                               "type": "number"
                             },
                             "depositExpiresAt": {
@@ -2056,6 +2063,7 @@
                             "status",
                             "depositStatus",
                             "totalAuthorizedAmountUsd",
+                            "depositAmountUsd",
                             "depositExpiresAt",
                             "depositHoldAt",
                             "depositRetryDeadline",
@@ -9081,7 +9089,7 @@
     },
     "/api/v1/public/reservations/{code}/payment/authorize": {
       "post": {
-        "summary": "Authorize the deposit (PayPal order or Stripe intent) and confirm a 9+ guest reservation",
+        "summary": "Authorize the deposit (PayPal order or Stripe intent) and confirm a guest reservation that needs a deposit",
         "tags": [
           "Public Payments"
         ],
@@ -10216,7 +10224,7 @@
     },
     "/api/v1/public/booking-policy": {
       "get": {
-        "summary": "Booking rules shared by every branch (cutoffs and booking window)",
+        "summary": "Booking rules shared by every branch (cutoffs, booking window and deposit tiers)",
         "tags": [
           "public"
         ],
@@ -10250,13 +10258,38 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 30
+                        },
+                        "depositTiers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "minPax": {
+                                "type": "number"
+                              },
+                              "maxPax": {
+                                "type": "number"
+                              },
+                              "amountUsd": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "minPax",
+                              "maxPax",
+                              "amountUsd"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Deposit tiers, sorted by minPax. PATCH replaces the whole table: 0-20 rows of integers, 1 <= minPax <= maxPax <= 79, amountUsd 1-10000, ascending without overlap (gaps = no deposit); otherwise 400 VALIDATION_ERROR with details.reason DEPOSIT_TIERS_INVALID (and details.row, 0-based, when one row is at fault)."
                         }
                       },
                       "required": [
                         "bookingCutoffHours",
                         "modifyCutoffMinutes",
                         "cancelCutoffMinutes",
-                        "maxAdvanceDays"
+                        "maxAdvanceDays",
+                        "depositTiers"
                       ],
                       "additionalProperties": false
                     }
@@ -10304,6 +10337,29 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 30
+                  },
+                  "depositTiers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "minPax": {
+                          "type": "number"
+                        },
+                        "maxPax": {
+                          "type": "number"
+                        },
+                        "amountUsd": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "minPax",
+                        "maxPax",
+                        "amountUsd"
+                      ]
+                    },
+                    "description": "Deposit tiers, sorted by minPax. PATCH replaces the whole table: 0-20 rows of integers, 1 <= minPax <= maxPax <= 79, amountUsd 1-10000, ascending without overlap (gaps = no deposit); otherwise 400 VALIDATION_ERROR with details.reason DEPOSIT_TIERS_INVALID (and details.row, 0-based, when one row is at fault)."
                   }
                 }
               }
@@ -10340,13 +10396,38 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 30
+                        },
+                        "depositTiers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "minPax": {
+                                "type": "number"
+                              },
+                              "maxPax": {
+                                "type": "number"
+                              },
+                              "amountUsd": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "minPax",
+                              "maxPax",
+                              "amountUsd"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Deposit tiers, sorted by minPax. PATCH replaces the whole table: 0-20 rows of integers, 1 <= minPax <= maxPax <= 79, amountUsd 1-10000, ascending without overlap (gaps = no deposit); otherwise 400 VALIDATION_ERROR with details.reason DEPOSIT_TIERS_INVALID (and details.row, 0-based, when one row is at fault)."
                         }
                       },
                       "required": [
                         "bookingCutoffHours",
                         "modifyCutoffMinutes",
                         "cancelCutoffMinutes",
-                        "maxAdvanceDays"
+                        "maxAdvanceDays",
+                        "depositTiers"
                       ],
                       "additionalProperties": false
                     }
@@ -11169,7 +11250,8 @@
                       "DEPOSIT_AUTH_FAILED",
                       "DEPOSIT_HOLD_PLACED",
                       "DEPOSIT_REQUESTED",
-                      "PAX_INCREASE_REQUESTED"
+                      "PAX_INCREASE_REQUESTED",
+                      "DEPOSIT_AMOUNT_CHANGED"
                     ]
                   }
                 },
@@ -11348,7 +11430,8 @@
                 "DEPOSIT_AUTH_FAILED",
                 "DEPOSIT_HOLD_PLACED",
                 "DEPOSIT_REQUESTED",
-                "PAX_INCREASE_REQUESTED"
+                "PAX_INCREASE_REQUESTED",
+                "DEPOSIT_AMOUNT_CHANGED"
               ]
             },
             "in": "path",

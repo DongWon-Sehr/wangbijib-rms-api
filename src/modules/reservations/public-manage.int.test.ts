@@ -8,8 +8,9 @@ import { loadEnv } from '../../config/env.js';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
-import { branches, outboxJobs, reservations } from '../../infra/db/schema/index.js';
+import { bookingPolicy, branches, outboxJobs, reservations } from '../../infra/db/schema/index.js';
 import { seedDatabase } from '../branches/seed.js';
+import { NINE_PLUS_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)', () => {
   let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
@@ -25,6 +26,8 @@ describe('Public manage APIs, CORS, and Rate Limiting (PostgreSQL integration)',
     database = createDb(container.getConnectionUri());
     db = database.db;
     await runMigrations(db);
+    // These cases pin the 9+ tiers (8 = no deposit): no 5-8 tier.
+    await db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS });
     await seedDatabase(db, null);
 
     // 2026-12-24 09:00 KST

@@ -18,7 +18,7 @@ import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { defaultDepositAction, enqueueDepositAction } from '../payments/deposit-actions.js';
 import { checkout, listEnabledProviders, PAYPAL_MAX_ADVANCE_DAYS, pickCheckoutProvider } from '../payments/providers.js';
-import { enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
+import { cancelUnsentDepositMails, enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
   loadSystemTemplate,
@@ -28,7 +28,6 @@ import { brandLogoUrl, formatDateEn, formatTime12, renderSystemEmail } from '../
 import {
   calcCancelPenaltyRate,
   calcDepositUsd,
-  calcReauthorizationAmountUsd,
   DEPOSIT_REQUEST_MIN_LEAD_MS,
   diffCalendarDays,
   type PaymentTestDeposit,
@@ -132,6 +131,7 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     status: r.status,
     depositStatus: r.depositStatus,
     totalAuthorizedAmountUsd,
+    depositAmountUsd: Number(r.depositAmount),
     depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
     depositHoldAt: savedCard ? savedCardHoldAt(r.reservedDate).toISOString() : null,
     depositRetryDeadline:
@@ -262,12 +262,29 @@ export async function patchManageReservation(
     // A saved card needs no new checkout: its hold is placed later for whatever the deposit is then.
     const savedCard = savedCardPayment(loaded.payments);
     const currentAuthorizedUsd = active ? Number(active.authorizedAmount) : savedCard ? Number(savedCard.authorizedAmount) : 0;
-    const nextDepositUsd = calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd, r.guestEmail, deps.paymentTestDeposit);
-    // A change that makes the deposit bigger (8 -> 9+, or a tier up like 19 -> 20) needs a payment, so it is refused
-    // from 2 hours before the visit, as in the console (payment-and-deposit-policy.md 3.6, owner 2026.12.18).
+    // Pax-change deposit rule (payment-and-deposit-policy.md 3.4.0): current tiers, compared by amount (tiers may have gaps
+    // or dip). Not retroactive: an unchanged party keeps its stored deposit even if the tiers changed since.
+    // Paying the size staff asked for charges the amount that was mailed (stored on the request), not a recalculation (3.4.1).
+    const staffAsk = openPaxIncrease(loaded.openIncrements, r, now, true);
+    const tierDepositUsd =
+      nextPax === r.pax
+        ? Number(r.depositAmount)
+        : staffAsk?.pax === nextPax
+          ? staffAsk.depositAmountUsd
+          : calcDepositUsd(nextPax, b.depositTiers, r.guestEmail, deps.paymentTestDeposit);
     const heldOrOwedUsd = active || savedCard ? currentAuthorizedUsd : Number(r.depositAmount);
+    // More guests: never below what is held or owed. Fewer: a held deposit stays; an unpaid one drops to the new tier (or away).
+    const nextDepositUsd =
+      nextPax > r.pax
+        ? Math.max(tierDepositUsd, heldOrOwedUsd)
+        : nextPax < r.pax && !active && !savedCard
+          ? Math.min(tierDepositUsd, heldOrOwedUsd)
+          : heldOrOwedUsd;
+    // A change that makes the deposit bigger (no deposit -> deposit, or a higher tier amount) needs a payment, so it is refused
+    // from 2 hours before the visit, as in the console (payment-and-deposit-policy.md 3.6, owner 2026.12.18).
     if (
-      calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > heldOrOwedUsd &&
+      nextPax > r.pax && // a smaller party never asks for a deposit
+      tierDepositUsd > heldOrOwedUsd &&
       kstDateTimeToUtc(nextDate, nextSlotSec).getTime() - now.getTime() < DEPOSIT_REQUEST_MIN_LEAD_MS
     ) {
       throw new DomainError(422, 'DEPOSIT_REQUEST_TOO_LATE', 'Changes that need an additional deposit must be made at least 2 hours before the visit. Please contact the restaurant.');
@@ -278,16 +295,24 @@ export async function patchManageReservation(
         'Date changes are not available within 2 days of a visit with a deposit hold. Please contact the restaurant.',
       );
     }
-    const paxReauth = !savedCard && nextPax > r.pax && calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > currentAuthorizedUsd;
+    const paxReauth = !savedCard && nextPax > r.pax && tierDepositUsd > currentAuthorizedUsd;
     // The hold must outlive the no-show window: the (newDate + 2d) auto-void (04:00 KST margin) runs before expiry.
     const dateReauth =
       dateChanged &&
       active?.expiresAt != null &&
       kstDateTimeToUtc(addDaysYmd(nextDate, 2), '04:00') > active.expiresAt;
-    // The hold on the saved card was refused: any request from the manage page opens a new checkout (policy 3.6).
-    const retryDeposit = canPayOwedDeposit(r, now) && !active && nextDepositUsd > 0;
-    // Down to a party that needs no deposit (8 or fewer): nothing is owed any more, so no auto-cancel either.
+    // The hold on the saved card was refused: any request from the manage page opens a new checkout (policy 3.6),
+    // except a smaller party, which applies at once with the owed amount lowered (3.4.0: a decrease never asks for payment).
+    const retryDeposit = canPayOwedDeposit(r, now) && !active && nextDepositUsd > 0 && nextPax >= r.pax;
+    // Down to a party that needs no deposit (below the deposit threshold): nothing is owed any more, so no auto-cancel either.
     const depositDropped = awaitsDeposit(r.depositStatus) && !active && nextDepositUsd === 0;
+    // Staff asked for a bigger party on an unpaid deposit: only that size and amount can be paid until its deadline (3.4.1).
+    if (retryDeposit && staffAsk && nextPax < staffAsk.pax) {
+      throw new ConflictError(
+        'STAFF_PAX_REQUEST_OPEN',
+        `The restaurant has asked to change your party size to ${staffAsk.pax} guests. Please pay the deposit for ${staffAsk.pax} guests.`,
+      );
+    }
     const reauthorizationReason: ReauthorizationReason | null = retryDeposit
       ? 'DEPOSIT_RETRY'
       : paxReauth && dateReauth
@@ -394,6 +419,8 @@ export async function patchManageReservation(
         guestEmail: emailChanged ? normalizedNewEmail : r.guestEmail,
         ...(savedCard ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
         ...(depositDropped ? { depositStatus: 'NA' as const, depositAmount: '0.00' } : {}),
+        // Still owed after a smaller party: the guest now owes the new tier amount.
+        ...(awaitsDeposit(r.depositStatus) && !active && nextDepositUsd > 0 ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
         manageTokenVersion: nextTokenVersion,
         version: r.version + 1,
         updatedAt: now,
@@ -405,6 +432,16 @@ export async function patchManageReservation(
       throw new ConflictError(
         'VERSION_CONFLICT',
         'Reservation was modified by another request. Please reload and try again.',
+      );
+    }
+
+    // A smaller party lowered (or dropped) the owed deposit: an unsent payment-request mail with the old amount is dropped, no new mail.
+    if (awaitsDeposit(r.depositStatus) && !active && nextDepositUsd < Number(r.depositAmount)) {
+      await cancelUnsentDepositMails(
+        tx,
+        r.id,
+        nextDepositUsd === 0 ? 'Cancelled: deposit no longer required' : 'Cancelled: deposit amount changed',
+        now,
       );
     }
 

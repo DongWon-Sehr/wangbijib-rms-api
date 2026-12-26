@@ -43,7 +43,7 @@ const envSchema = z.object({
   // Stripe is optional everywhere: without the secret key it cannot be switched on in the console.
   STRIPE_SECRET_KEY: optional,
   STRIPE_WEBHOOK_SECRET: optional,
-  // Real-card test only: these guest emails get PAYMENT_TEST_DEPOSIT_USD instead of the tier deposit (9+ pax).
+  // Real-card test only: these guest emails get PAYMENT_TEST_DEPOSIT_USD instead of the tier deposit (from the deposit threshold).
   PAYMENT_TEST_EMAILS: z
     .string()
     .optional()

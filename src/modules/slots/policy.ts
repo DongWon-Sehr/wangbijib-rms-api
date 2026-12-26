@@ -1,4 +1,5 @@
-import { calcDepositUsd, MAX_PUBLIC_PAX } from '../../config/constants.js';
+import { MAX_PUBLIC_PAX } from '../../config/constants.js';
+import { calcDepositUsd, type DepositTier } from '../payments/policy.js';
 import { ConflictError, ValidationError } from '../../infra/http/errors.js';
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -47,6 +48,7 @@ export interface AvailabilityPolicyInput {
   date: string;
   pax: number;
   branch: {
+    depositTiers: readonly DepositTier[];
     bookingMode: 'ONLINE' | 'WALK_IN_ONLY' | 'HIDDEN';
     maxPax: number;
     bookingCutoffHours: number;
@@ -166,7 +168,7 @@ export function evaluateAvailability(input: AvailabilityPolicyInput): Availabili
     }
   }
 
-  const depositAmountUsd = calcDepositUsd(pax);
+  const depositAmountUsd = calcDepositUsd(pax, branch.depositTiers);
   return {
     branchSlug,
     date,

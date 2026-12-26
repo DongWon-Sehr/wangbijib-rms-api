@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 백엔드 아키텍처 상세설계  
-**문서버전:** Draft 0.44
-**최근작성일:** 2026.12.24 14:02:33
+**문서버전:** Draft 0.45
+**최근작성일:** 2026.12.26 16:56:18
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [데이터 모델 상세설계](./data-model.md) · [인프라 상세설계](./infrastructure.md) · [예약 API 명세](../api/reservation-api.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -117,7 +117,7 @@ src/
 ├── server.ts                    # 엔트리포인트 (env 검증, listen, Graceful Shutdown)
 ├── config/
 │   ├── env.ts                   # Zod 환경변수 스키마 검증 및 Fail-Fast 가드
-│   ├── constants.ts             # 정책 상수 (예약금 구간, TTL 10분, 최대 79인 등)
+│   ├── constants.ts             # 정책 상수 (TTL 10분, 최대 79인 등 — 예약금 구간표는 DB booking_policy.deposit_tiers, 계산은 modules/payments/policy.ts)
 │   └── fixture-env.ts           # 테스트·OpenAPI 추출용 고정 env
 ├── infra/
 │   ├── db/
@@ -215,7 +215,7 @@ PostgreSQL 커넥션 풀 고갈, Advisory Lock 장기 점유, 외부 API 지연�
 SELECT pg_advisory_xact_lock(hashtextextended($1, 0));
 ```
 
-### 4.2 9인+ 단체 예약 3-Phase 처리 및 보상 흐름
+### 4.2 예약금 대상 인원(기본 5인 이상) 예약 3-Phase 처리 및 보상 흐름
 
 ```mermaid
 sequenceDiagram
@@ -226,7 +226,7 @@ sequenceDiagram
     participant PayPal as PayPal API
     participant Notify as Brevo / Telegram
 
-    Client->>API: POST /api/v1/public/reservations (9인+, Idempotency-Key)
+    Client->>API: POST /api/v1/public/reservations (예약금 대상 인원, Idempotency-Key)
     Note over API: Turnstile 검증 (TX 밖)
     API->>PG: BEGIN TX + pg_advisory_xact_lock(slotKey·cust-email·cust-phone 정렬)
     API->>PG: 고객 활성 예약 검사(있으면 409 ACTIVE_RESERVATION_EXISTS) + 잔여 슬롯 확인 + INSERT PENDING_PAYMENT (TTL 10분)
@@ -400,6 +400,6 @@ flowchart LR
 
 | 테스트 계층 | 도구 / 환경 | 주요 검증 대상 |
 |---|---|---|
-| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 예약금 산정(1~79인 구간), 신규 마감(6시간) / 고객 변경 마감(30분) / 고객 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일이면 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
+| **1. 순수 단위 테스트 (Unit)** | Vitest (DB·네트워크 없음) | `policy.ts` 전수 검증: 예약금 산정(1~79인 기본 구간표, 구간 경계·구간 사이 빈 인원·빈 구간표·금액이 인원 순이 아닌 표, 구간표 검증 포함), 신규 마감(6시간) / 고객 변경 마감(30분) / 고객 취소 마감(1분), `booking_mode`→`branch_operating_hours`(공휴일이면 일요일 행)→`slot_overrides`→`slot_defaults` 4단계 우선순위, `telegramStatus`·`emailBounceStatus` 로그 파생 규칙, 상태 전이 규칙, `libphonenumber-js` 국가 파싱 |
 | **2. DB 통합·동시성 테스트 (Integration)** | Vitest + **Testcontainers PostgreSQL 16** | 실제 Drizzle 마이그레이션 적용 후: **동시 예약 경합** (정원 1 슬롯에 10개 병렬 요청 → 정확히 1건 확정 / 9건 `409 SLOT_FULL`), 일시 교차 변경·지점 이동 데드락 없음 검증, 지점 이동 원자성(원래 `CANCELLED`/`TRANSFERRED` + 새 예약 `AUTHORIZED` 결제 행 재연결, 신규 슬롯 마감 시 전체 롤백), `version` 낙관적 락 충돌, `Idempotency-Key`·`webhook_events` 멱등성, `ON DELETE RESTRICT` 결제 보호, 예약당 활성 가승인 1건(`uq_reservation_payments_one_authorized`)·증원 재가승인 교체 원자성, 9종 배치 잡·`outbox_jobs` 재시도 |
-| **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 1~8인 즉시 확정, 9인+ 가승인/지연 만료 자동 Void, 방문일 +2일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`provider_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |
+| **3. E2E API 시나리오 테스트** | Fastify `app.inject()` + **Fake Adapters 6종** | `src/app.ts` 팩토리에 `FakePaymentAdapter`·`FakeEmailAdapter`·`FakeTelegramAdapter`·`FixedClockAdapter` 주입 → 예약금 비대상 즉시 확정, 예약금 대상(기본 구간표 5인 이상) 가승인/지연 만료 자동 Void, 방문일 +2일 정상 방문 자동 `Void`, 고객 비회원 관리 링크 변경·취소, 관리자 노쇼·위약금 승인(`captured_amount`·`provider_fee`·`net_amount`), RBAC/지점 권한 격리 검증 |

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, min, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, min, or, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../../infra/db/client.js';
 import {
@@ -70,6 +70,30 @@ export function providerErrorText(err: unknown): string {
 function computeBackoffMs(attempts: number): number {
   // 1m, 2m, 4m, 8m, 16m, 32m, capped at 60m
   return Math.min(60, 2 ** Math.max(0, attempts - 1)) * 60_000;
+}
+
+// Mail HTML is rendered at enqueue: when the owed deposit changes, unsent payment-request mails (deposit request, legacy import,
+// refused-hold notice, deposit-change notice) still show the old amount, so they are closed (DONE + reason, never sent). payment-and-deposit-policy.md 3.4.0
+export async function cancelUnsentDepositMails(
+  tx: Pick<Db, 'update'>,
+  reservationId: string,
+  reason: 'Cancelled: deposit amount changed' | 'Cancelled: deposit no longer required',
+  now: Date,
+): Promise<void> {
+  await tx
+    .update(outboxJobs)
+    .set({ status: 'DONE', lastError: reason, updatedAt: now })
+    .where(
+      and(
+        eq(outboxJobs.reservationId, reservationId),
+        eq(outboxJobs.status, 'PENDING'),
+        or(
+          like(outboxJobs.requestKey, `deposit-request:${reservationId}%`),
+          eq(outboxJobs.requestKey, `legacy-deposit-pending:${reservationId}`),
+          sql`${outboxJobs.payloadJson}->>'systemTemplateCode' in ('DEPOSIT_AUTH_FAILED', 'DEPOSIT_AMOUNT_CHANGED')`,
+        ),
+      ),
+    );
 }
 
 export async function enqueueOutboxJob(

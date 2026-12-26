@@ -69,6 +69,8 @@ export const manageReservationDetailSchema = z.object({
     'DEPOSIT_PENDING',
   ]),
   totalAuthorizedAmountUsd: z.number(),
+  // The reservation's stored deposit (reservations.deposit_amount): the amount owed while AUTH_FAILED / DEPOSIT_PENDING, 0 when none.
+  depositAmountUsd: z.number(),
   depositExpiresAt: z.iso.datetime().nullable(),
   // CARD_SAVED only: when the saved card will be held, and for how much.
   depositHoldAt: z.iso.datetime().nullable(),

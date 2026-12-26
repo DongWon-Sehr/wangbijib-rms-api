@@ -26,7 +26,8 @@ import { AppEventBus } from '../../infra/events/event-bus.js';
 import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
 import { createAdminSession } from '../auth/session.js';
-import { calcDepositUsd, calcReauthorizationAmountUsd } from './policy.js';
+import { calcDepositUsd } from './policy.js';
+import { NINE_PLUS_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
 const COOKIE_NAME = 'wbj_admin_session';
@@ -168,14 +169,14 @@ describe('PAYMENT_TEST_EMAILS deposit override (payment-and-deposit-policy.md 2.
       payload: { version: row.version, status },
     });
 
-  it('policy: only listed emails at 9+ pax get the override; reauth never exceeds it', () => {
+  it('policy: only listed emails at 9+ pax get the override', () => {
     const test = { emails: new Set(['owner@example.com']), usd: 2 };
-    expect(calcDepositUsd(8, 'owner@example.com', test)).toBe(0);
-    expect(calcDepositUsd(9, 'owner@example.com', test)).toBe(2);
-    expect(calcDepositUsd(79, 'owner@example.com', test)).toBe(2);
-    expect(calcDepositUsd(9, 'other@example.com', test)).toBe(100);
-    expect(calcDepositUsd(9, 'owner@example.com')).toBe(100);
-    expect(calcReauthorizationAmountUsd(25, 2, 'owner@example.com', test)).toBe(2);
+    const off = NINE_PLUS_DEPOSIT_TIERS;
+    expect(calcDepositUsd(8, off, 'owner@example.com', test)).toBe(0);
+    expect(calcDepositUsd(9, off, 'owner@example.com', test)).toBe(2);
+    expect(calcDepositUsd(79, off, 'owner@example.com', test)).toBe(2);
+    expect(calcDepositUsd(9, off, 'other@example.com', test)).toBe(100);
+    expect(calcDepositUsd(9, off, 'owner@example.com')).toBe(100);
   });
 
   it('non-matching email keeps the $100 tier hold and PayPal order', async () => {

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
-import { branches, mailTemplates, outboxJobs, reservationPayments, reservations, telegramChannels } from '../../infra/db/schema/index.js';
+import { activityLogs, bookingPolicy, branches, mailTemplates, outboxJobs, reservationPayments, reservations, telegramChannels } from '../../infra/db/schema/index.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
 import { seedMailTemplates } from '../../infra/db/seed-mail-templates.js';
 import { createPaymentOutboxHandler } from '../payments/outbox-handler.js';
@@ -12,7 +12,7 @@ import { expirePendingPaymentsJob, holdSavedCardsJob } from '../payments/jobs.js
 import { sendLegacyDepositRemindersJob } from '../notifications/visit-reminder.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
-import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness } from '../../test-support/harness.js';
+import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness, NINE_PLUS_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 let h: Harness;
 let cookie: string;
@@ -22,6 +22,8 @@ let cfg: NotificationRuntimeConfig;
 
 beforeAll(async () => {
   h = await startHarness(); // 2026-12-24 09:00 KST
+  // These cases pin the 9+ tiers (8 = no deposit): no 5-8 tier.
+  await h.db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS });
   cookie = await sessionCookie(h, await createAdmin(h, 'ADMIN', [], 'owner@wangbijib.test', true));
   jongno = (await h.db.select().from(branches).where(eq(branches.slug, 'jongno')))[0]!.id;
   central = (await h.db.select().from(branches).where(eq(branches.slug, 'myeongdong-central')))[0]!.id;
@@ -55,6 +57,11 @@ const depositMails = async (reservationId: string) =>
   (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_REQUESTED');
 const paxMails = async (reservationId: string) =>
   (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'PAX_INCREASE_REQUESTED');
+const mailsOf = async (reservationId: string, code: string) =>
+  (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === code);
+const amountMails = (reservationId: string) => mailsOf(reservationId, 'DEPOSIT_AMOUNT_CHANGED');
+const modifiedMails = (reservationId: string) => mailsOf(reservationId, 'BOOKING_MODIFIED');
+const htmlOf = (job: { payloadJson: unknown }) => (job.payloadJson as { html: string }).html;
 const openRequest = async (reservationId: string) =>
   (await h.db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, reservationId))).filter(
     (p) => p.paymentKind === 'INCREMENTAL' && p.status === 'CREATED',
@@ -181,14 +188,20 @@ describe('staff-made 9+ reservation deposit request', () => {
     h.clock.set(NOW);
   });
 
-  it('staff pax edit while pending: amount follows the party (19 -> 20), deadline and mail unchanged; down to 8 drops the request', async () => {
+  it('staff pax edit while pending: 19 -> 20 asks for $200 by the same deadline (size and amount wait); back to 12 drops the request; down to 8 drops the deposit', async () => {
     const r = await create('2027-01-29', 19);
     expect(r.depositAmountUsd).toBe(100);
     const up = (await call('PATCH', `/${r.id}`, { version: r.version, pax: 20, allowOverbooking: false })).json().data;
-    expect(up).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 200, depositDueAt: r.depositDueAt });
+    expect(up).toMatchObject({
+      pax: 19, depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 100, depositDueAt: r.depositDueAt,
+      pendingPaxChange: { pax: 20, depositAmountUsd: 200, expiresAt: r.depositDueAt },
+    });
     const back = (await call('PATCH', `/${r.id}`, { version: up.version, pax: 12, allowOverbooking: false })).json().data;
-    expect(back).toMatchObject({ depositAmountUsd: 100, depositDueAt: r.depositDueAt });
-    expect(await depositMails(r.id)).toHaveLength(1);
+    expect(back).toMatchObject({ pax: 12, depositAmountUsd: 100, depositDueAt: r.depositDueAt, pendingPaxChange: null });
+    expect(await openRequest(r.id)).toHaveLength(0);
+    expect(await depositMails(r.id)).toHaveLength(1); // the first request only: the raise mails DEPOSIT_AMOUNT_CHANGED instead
+    expect(await amountMails(r.id)).toHaveLength(1); // lowering sends no deposit mail
+    expect(await modifiedMails(r.id)).toHaveLength(1); // the decrease only
     const down = (await call('PATCH', `/${r.id}`, { version: back.version, pax: 8, allowOverbooking: false })).json().data;
     expect(down).toMatchObject({ depositStatus: 'NA', depositAmountUsd: 0, depositDueAt: null });
     h.clock.set(kst('2026-12-24T11:00:00'));
@@ -329,5 +342,201 @@ describe('staff party increase waits for the deposit', () => {
     expect(up).toMatchObject({ pax: 21, depositStatus: 'CARD_SAVED', depositAmountUsd: 200, pendingPaxChange: null });
     const [saved] = (await h.db.select().from(reservationPayments).where(eq(reservationPayments.reservationId, r.id)));
     expect(saved!.authorizedAmount).toBe('200.00');
+    // One deposit-change mail (no pay button, no deadline) in place of the change mail.
+    const mails = await amountMails(r.id);
+    expect(mails).toHaveLength(1);
+    const html = htmlOf(mails[0]!);
+    expect(html).toContain('The restaurant has changed your party size to <strong>21</strong> guests, and the deposit for your reservation is now <strong>$200 USD</strong>.');
+    expect(html).toContain('The new deposit will be held on your saved card on <strong>Jan 15, 2027');
+    expect(html).not.toContain('Pay Deposit');
+    expect(html).not.toContain('cancelled automatically');
+    expect(await modifiedMails(r.id)).toHaveLength(0);
+  });
+
+  it('staff 9 -> 20 on an unpaid request (DEPOSIT_PENDING): 20 and $200 wait for payment by the original deadline; one deposit-change mail; only $200 is payable; paying applies 20 and notifies', async () => {
+    const r = await create('2027-01-12', 9, '20:00'); // within the PayPal window
+    const up = await call('PATCH', `/${r.id}`, { version: r.version, pax: 20, allowOverbooking: false });
+    expect(up.statusCode, up.body).toBe(200);
+    const due = kst('2026-12-24T10:00:00');
+    expect(up.json().data).toMatchObject({
+      pax: 9, depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 100, depositDueAt: due,
+      pendingPaxChange: { pax: 20, depositAmountUsd: 200, expiresAt: due },
+    });
+    const [req] = await openRequest(r.id);
+    expect(req).toMatchObject({ authorizedAmount: '200.00', pendingExpiresAt: new Date(due), rawPayload: { requestedBy: 'STAFF' } });
+    // The unsent $100 request is closed; no DEPOSIT_REQUESTED re-send, no BOOKING_MODIFIED, no party-increase mail.
+    expect(await depositMails(r.id)).toEqual([expect.objectContaining({ status: 'DONE', lastError: 'Cancelled: deposit amount changed' })]);
+    expect(await modifiedMails(r.id)).toHaveLength(0);
+    expect(await paxMails(r.id)).toHaveLength(0);
+    const mails = await amountMails(r.id);
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.requestKey).toMatch(new RegExp(`^deposit-amount-changed:${r.id}:`));
+    const html = htmlOf(mails[0]!);
+    expect(html).toContain(
+      'The restaurant has asked to change your party size to <strong>20</strong> guests. The deposit for the new party size is <strong>$200 USD</strong>, and the change is confirmed once it is paid.',
+    );
+    expect(html).toContain(
+      'by</strong> <strong>Dec 24, 2026, 10:00 AM (Korea time)</strong>. If it is not paid by then, your reservation will be cancelled automatically, free of charge.',
+    );
+    expect(html).toContain('Pay Deposit');
+    expect(html).toContain('What changed');
+
+    // Manage page: the request is shown; the old $100 payment is refused while it is open.
+    const token = await manageToken(r.id);
+    const page = (await h.app.inject({ method: 'GET', url: `/api/v1/public/manage/${token}` })).json().data;
+    expect(page).toMatchObject({ pax: 9, depositAmountUsd: 100, depositRetryDeadline: due, staffPaxRequest: { pax: 20, newDepositAmountUsd: 200, expiresAt: due } });
+    const v = up.json().data.version;
+    for (const payload of [{ version: v }, { version: v, pax: 9 }, { version: v, pax: 15 }]) {
+      const old = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload });
+      expect([old.statusCode, old.json().error.code]).toEqual([409, 'STAFF_PAX_REQUEST_OPEN']);
+    }
+
+    h.clock.set(kst('2026-12-24T09:50:00'));
+    const pay = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: v, pax: 20 } });
+    expect(pay.statusCode, pay.body).toBe(200);
+    expect(pay.json().data).toMatchObject({ requiresAdditionalDeposit: true, reauthorizationReason: 'DEPOSIT_RETRY', newDepositAmountUsd: 200, paymentExpiresAt: due });
+    const [order] = await openRequest(r.id);
+    expect(order!.rawPayload).toMatchObject({ requestedBy: 'STAFF' });
+    const done = await h.app.inject({
+      method: 'POST', url: `/api/v1/public/manage/${token}/payment/authorize-additional`, headers: { 'idempotency-key': randomUUID() }, payload: { orderId: order!.orderId },
+    });
+    expect(done.statusCode, done.body).toBe(200);
+    const paid = await row(r.id);
+    expect(paid).toMatchObject({ pax: 20, depositAmount: '200.00', depositDueAt: null });
+    expect(['AUTHORIZED', 'CARD_SAVED']).toContain(paid.depositStatus);
+    // The usual post-payment notifications: change mail, Telegram 예약 변경, activity log.
+    expect(await modifiedMails(r.id)).toHaveLength(1);
+    expect((await jobs(r.id)).some((j) => j.jobType === 'TELEGRAM_SEND' && (j.payloadJson as { text: string }).text.includes('예약 변경'))).toBe(true);
+    const logs = await h.db.select().from(activityLogs).where(eq(activityLogs.targetId, r.id));
+    expect(logs.some((l) => l.actorType === 'GUEST' && 'pax' in l.changesJson)).toBe(true);
+    // Paid: the deadline no longer cancels it.
+    h.clock.set(kst('2026-12-24T10:01:00'));
+    await expirePendingPaymentsJob(h.db, h.clock, h.eventBus);
+    await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
+    expect((await row(r.id)).status).toBe('CONFIRMED');
+    h.clock.set(NOW);
+
+    const today = await create('2026-12-24', 9, '18:00');
+    h.clock.set(kst('2026-12-24T16:30:00'));
+    const late = await call('PATCH', `/${today.id}`, { version: today.version, pax: 20, allowOverbooking: false });
+    expect(late.statusCode, late.body).toBe(422);
+    expect(late.json().error.code).toBe('DEPOSIT_REQUEST_TOO_LATE');
+    // Fewer guests never ask for more: allowed in the last 2 hours, no new mail.
+    const fewer = await call('PATCH', `/${today.id}`, { version: today.version, pax: 8, allowOverbooking: false });
+    expect(fewer.statusCode, fewer.body).toBe(200);
+    expect(await depositMails(today.id)).toHaveLength(1);
+    h.clock.set(NOW);
+  });
+
+  it('staff 9 -> 20 on a refused hold (AUTH_FAILED): $200 request by the same deadline, one deposit-change mail, old checkout dead; decrease mails no deposit mail', async () => {
+    const r = await create('2027-01-13', 9, '19:00'); // within the PayPal window
+    await h.db.update(reservations).set({ depositStatus: 'AUTH_FAILED', depositDueAt: null }).where(eq(reservations.id, r.id));
+    const authFailedMails = async () =>
+      (await jobs(r.id)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_AUTH_FAILED');
+    // An unsent refused-hold mail with the old amount (queued for later).
+    await h.db.insert(outboxJobs).values({
+      jobType: 'EMAIL_SEND', reservationId: r.id, requestKey: `old-auth-failed:${r.id}`, nextAttemptAt: new Date('2027-01-01T00:00:00Z'),
+      payloadJson: { to: 'x@example.com', subject: 's', html: '$100', systemTemplateCode: 'DEPOSIT_AUTH_FAILED' },
+    });
+    // The guest opened the payment screen at $100 before staff changed the party.
+    const token = await manageToken(r.id);
+    const open = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: r.version, pax: 9 } });
+    expect(open.statusCode, open.body).toBe(200);
+    expect(open.json().data).toMatchObject({ requiresAdditionalDeposit: true, reauthorizationReason: 'DEPOSIT_RETRY', newDepositAmountUsd: 100 });
+    const [checkout] = await openRequest(r.id);
+
+    const up = await call('PATCH', `/${r.id}`, { version: r.version, pax: 20, allowOverbooking: false });
+    expect(up.statusCode, up.body).toBe(200);
+    // AUTH_FAILED deadline: 00:00 KST two days before the 2027-01-13 visit (shown as 11:59 PM the day before).
+    const due = kst('2027-01-11T00:00:00');
+    expect(up.json().data).toMatchObject({ pax: 9, depositStatus: 'AUTH_FAILED', depositAmountUsd: 100, depositDueAt: null, pendingPaxChange: { pax: 20, depositAmountUsd: 200, expiresAt: due } });
+    const mails = await authFailedMails();
+    expect(mails.find((m) => m.requestKey === `old-auth-failed:${r.id}`)).toMatchObject({ status: 'DONE', lastError: 'Cancelled: deposit amount changed' });
+    expect(mails).toHaveLength(1); // no refused-hold re-send
+    const fresh = await amountMails(r.id);
+    expect(fresh).toHaveLength(1);
+    expect(htmlOf(fresh[0]!)).toContain('<strong>$200 USD</strong>');
+    expect(htmlOf(fresh[0]!)).toContain('<strong>Jan 10, 2027, 11:59 PM (Korea time)</strong>');
+    expect(await modifiedMails(r.id)).toHaveLength(0);
+    expect(await depositMails(r.id)).toHaveLength(1); // only the create-time request; no DEPOSIT_REQUESTED for AUTH_FAILED
+
+    // The old $100 checkout is expired (only the $200 request is open): completing it fails, nothing is authorized.
+    expect(await openRequest(r.id)).toEqual([expect.objectContaining({ authorizedAmount: '200.00', rawPayload: { requestedBy: 'STAFF' } })]);
+    const late = await h.app.inject({
+      method: 'POST', url: `/api/v1/public/manage/${token}/payment/authorize-additional`,
+      headers: { 'idempotency-key': randomUUID() }, payload: { orderId: checkout!.orderId },
+    });
+    expect([late.statusCode, late.json().error.code]).toEqual([409, 'VERSION_CONFLICT']);
+    // The old amount is refused; paying the request prices $200 with the request's deadline.
+    const old = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: up.json().data.version, pax: 9 } });
+    expect([old.statusCode, old.json().error.code]).toEqual([409, 'STAFF_PAX_REQUEST_OPEN']);
+    const again = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: up.json().data.version, pax: 20 } });
+    expect(again.json().data).toMatchObject({ newDepositAmountUsd: 200, paymentExpiresAt: due });
+
+    const down = await call('PATCH', `/${r.id}`, { version: up.json().data.version, pax: 8, allowOverbooking: false });
+    expect(down.statusCode, down.body).toBe(200);
+    expect(down.json().data).toMatchObject({ pax: 8, depositStatus: 'NA', depositAmountUsd: 0, pendingPaxChange: null });
+    expect(await amountMails(r.id)).toHaveLength(1);
+    expect(await modifiedMails(r.id)).toHaveLength(1); // the decrease gets the ordinary change mail
+    expect(await openRequest(r.id)).toHaveLength(0); // the $200 checkout opened above is expired by the decrease too
+  });
+
+  it('unpaid request on an unpaid deposit: at the original deadline the whole reservation is cancelled and the request expires; no email: staff told', async () => {
+    const r = await create('2027-01-19', 10);
+    await h.db.update(reservations).set({ guestEmail: '' }).where(eq(reservations.id, r.id));
+    const up = await call('PATCH', `/${r.id}`, { version: r.version, pax: 20, allowOverbooking: false });
+    expect(up.json().data).toMatchObject({ pax: 10, pendingPaxChange: { pax: 20, depositAmountUsd: 200 } });
+    expect(await amountMails(r.id)).toHaveLength(0);
+    expect((await staffAlerts(r.id)).some((a) => (a.payloadJson as { text: string }).text.includes('인원 10→20명 변경 요청(예약금 $200.00)'))).toBe(true);
+    h.clock.set(kst('2026-12-24T10:00:00'));
+    await expirePendingPaymentsJob(h.db, h.clock, h.eventBus);
+    await holdSavedCardsJob(h.db, h.clock, h.payment, cfg);
+    expect(await row(r.id)).toMatchObject({ status: 'CANCELLED', pax: 10, cancelReason: 'DEPOSIT_UNPAID' });
+    expect(await openRequest(r.id)).toHaveLength(0);
+    h.clock.set(NOW);
+  });
+
+  it('guest lowers an unpaid 20 ($200 owed) to 10 then 8: applied at once, owed $100 then cleared, no checkout or mail', async () => {
+    const r = await create('2027-01-22', 20);
+    const token = await manageToken(r.id);
+    expect((await h.app.inject({ method: 'GET', url: `/api/v1/public/manage/${token}` })).json().data).toMatchObject({ depositAmountUsd: 200 });
+    const down = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: r.version, pax: 10 } });
+    expect(down.statusCode, down.body).toBe(200);
+    expect(down.json().data).toMatchObject({ requiresAdditionalDeposit: false, pax: 10, depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 100 });
+    expect(await openRequest(r.id)).toHaveLength(0);
+    const gone = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: down.json().data.version, pax: 8 } });
+    expect(gone.json().data).toMatchObject({ requiresAdditionalDeposit: false, pax: 8, depositStatus: 'NA', depositAmountUsd: 0 });
+    expect(await depositMails(r.id)).toHaveLength(1);
+  });
+
+  it('lowering an unpaid owed amount before the outbox sends: the old-amount request mail is closed, no new mail (staff and guest)', async () => {
+    const amountChanged = { status: 'DONE', lastError: 'Cancelled: deposit amount changed' };
+    const staff = await create('2027-01-25', 20);
+    const [staffMail] = await depositMails(staff.id);
+    expect(staffMail).toMatchObject({ status: 'PENDING' });
+    expect((staffMail!.payloadJson as { html: string }).html).toContain('$200');
+    const staffDown = await call('PATCH', `/${staff.id}`, { version: staff.version, pax: 10, allowOverbooking: false });
+    expect(staffDown.json().data).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 100 });
+    expect(await depositMails(staff.id)).toEqual([expect.objectContaining({ id: staffMail!.id, ...amountChanged })]);
+
+    const guest = await create('2027-01-26', 20);
+    const token = await manageToken(guest.id);
+    const guestDown = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${token}`, payload: { version: guest.version, pax: 10 } });
+    expect(guestDown.json().data).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 100 });
+    expect(await depositMails(guest.id)).toEqual([expect.objectContaining(amountChanged)]);
+  });
+
+  it('paying a staff pax request charges the mailed amount even if the tiers changed since', async () => {
+    const r = await create('2027-01-14', 8, '19:00'); // within the PayPal window
+    const up = (await call('PATCH', `/${r.id}`, { version: r.version, pax: 12, allowOverbooking: false })).json().data;
+    expect(up.pendingPaxChange).toMatchObject({ pax: 12, depositAmountUsd: 100 });
+    await h.db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS.map((t) => (t.minPax === 9 ? { ...t, amountUsd: 150 } : t)) });
+    try {
+      const pay = await h.app.inject({ method: 'PATCH', url: `/api/v1/public/manage/${await manageToken(r.id)}`, payload: { version: up.version, pax: 12 } });
+      expect(pay.statusCode, pay.body).toBe(200);
+      expect(pay.json().data).toMatchObject({ requiresAdditionalDeposit: true, newDepositAmountUsd: 100 });
+    } finally {
+      await h.db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS });
+    }
   });
 });

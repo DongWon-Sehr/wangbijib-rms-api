@@ -308,7 +308,7 @@ export async function syncPublicHolidaysJob(
   return { synced: results.reduce((s, r) => s + r.syncedCount, 0) };
 }
 
-// purge-abandoned-holds: EXPIRED holds (9+ pax checkout never completed) older than ABANDONED_HOLD_RETENTION_DAYS.
+// purge-abandoned-holds: EXPIRED holds (deposit checkout never completed) older than ABANDONED_HOLD_RETENTION_DAYS.
 // Never purged: rows whose payment ever got an authorization or left CREATED/EXPIRED (money moved or was held),
 // and rows linked by a branch transfer. activity_logs (text target ids, audit trail) and webhook_events are kept.
 export async function purgeAbandonedHoldsJob(
