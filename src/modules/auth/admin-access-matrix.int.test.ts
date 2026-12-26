@@ -209,7 +209,6 @@ const ROUTES: Record<string, RouteSpec> = {
   'PATCH /api/v1/admin/users/{id}': { min: 'ADMIN', doc: '사용자·권한·승인', params: rid, payload: () => ({ role: 'VIEWER' }) },
   'GET /api/v1/admin/activity-logs': { min: 'ADMIN', doc: '감사 로그' },
   'GET /api/v1/admin/analytics/overview': { min: 'MANAGER', doc: '예약 통계', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
-  'GET /api/v1/admin/analytics/card-payments': { min: 'MANAGER', doc: '해외 카드 결제 통계 (임시 외부 페이지)' },
   'POST /api/v1/admin/branches': {
     min: 'ADMIN',
     doc: '지점 관리 (생성)',
@@ -263,8 +262,6 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
 
   beforeAll(async () => {
     h = await startHarness({ env: { BOOTSTRAP_ADMIN_EMAIL: SUPER_ADMIN_EMAIL } });
-    // card-payments probes an external page; keep the suite off the network.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('ok'));
     const [a] = await h.db.select().from(branches).where(eq(branches.slug, 'myeongdong-central'));
     const [b] = await h.db.select().from(branches).where(eq(branches.slug, 'jongno'));
     ctx = { branchA: a!.id, branchB: b!.id };

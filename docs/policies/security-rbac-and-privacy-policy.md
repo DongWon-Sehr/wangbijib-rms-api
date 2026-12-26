@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**문서버전:** Draft 0.54
-**최근작성일:** 2026.12.26 16:56:18
+**문서버전:** Draft 0.55
+**최근작성일:** 2026.12.26 19:02:13
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -114,7 +114,7 @@
 | **공용 메일 서명** | `GET /admin/mail-signature` 조회, `PUT /admin/mail-signature` 수정 (v1.4.0) | **전용** | 조회만 | 조회만 | 자동 메일에도 들어가므로 자동 메일 템플릿과 같은 `ADMIN` 전용 수정. 저장 시 템플릿과 같은 허용 목록 정리, 감사 로그 `MAIL_SIGNATURE_UPDATE` |
 | **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정·자동 발송 켜기/끄기(`isActive`) | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 13종 고정(생성·삭제 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
 | **예약 통계** | `GET /admin/analytics/overview` | 전 지점 | 할당 지점 | **불가** | 최대 조회 366일. 2026.12.24 부터 `VIEWER` 불가(콘솔 통계 메뉴도 숨김) |
-| **해외 카드 결제 통계 (임시 외부 페이지)** | `GET /admin/analytics/card-payments` | 조회 | 조회 | **불가** | 외부 페이지 주소·삽입 가능 여부만 반환(지점 범위 없음 — 외부 페이지가 보여 주는 내용은 이 시스템 권한과 무관) |
+| ~~해외 카드 결제 통계 (임시 외부 페이지)~~ | ~~`GET /admin/analytics/card-payments`~~ | - | - | - | **2026.12.26 삭제, 추후 네이티브 기능으로 재추가 예정** |
 | **사용자·권한·승인** | `/admin/users/*` (가입 승인·거절·역할·지점·비활성화) | **전용** | **불가** | **불가** | `user_branch_permissions(user_id, branch_id)` `DELETE` 회수 + 마지막 `ADMIN` 보호. `POST /admin/users`는 이메일·이름·역할·지점을 지정해 `APPROVED` 계정을 직접 생성한다(감사 로그 `USER_CREATE`, 1.2절) |
 | **슈퍼 관리자 부여·회수** | `PATCH /admin/users/:id`의 `isSuperAdmin`, 슈퍼 관리자 계정의 수정·비활성화 | **슈퍼 관리자 전용** | **불가** | **불가** | 그 외 `ADMIN`은 `403 FORBIDDEN_SUPER_ADMIN_ONLY`, `role = ADMIN`만 부여 가능, 마지막 슈퍼 관리자 보호(1.3절), 감사 로그 `USER_UPDATE` `isSuperAdmin {before, after}` |
 | **감사 로그** | `GET /admin/activity-logs` | **전용** | **불가** | **불가** | - |

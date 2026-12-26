@@ -2,13 +2,14 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**문서버전:** Draft 0.64  
-**최근작성일:** 2026.12.26 16:56:18
+**문서버전:** Draft 0.65  
+**최근작성일:** 2026.12.26 19:02:13
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
 - v1.13.0 (2026.12.26): 예약금 구간표 콘솔 설정 — 인원별 예약금 구간표 전체를 `booking_policy.deposit_tiers`(jsonb, 기본 5~8 $50·9~19 $100·20~29 $200 … 70~79 $700)에 두고 `ADMIN` 이상이 콘솔 `운영설정` 구간 표에서 편집(마이그레이션 0037 이 넣은 소인원 구간 두 열을 0038 이 `deposit_tiers` 로 대체·삭제). `GET /public/booking-policy` 가 `depositTiers`(오름차순)를 내려주고 `PATCH /admin/booking-policy`(ADMIN) 가 `depositTiers` 로 표 전체 교체 — 0~20행, 정수, `1 <= minPax <= maxPax <= 79`, 금액 1~10000, 오름차순·겹침 없음(빈 인원 허용), 위반 `400 VALIDATION_ERROR`(`details.reason = "DEPOSIT_TIERS_INVALID"`), 감사 로그에 표 전·후. 들어가는 구간이 없는 인원은 예약금 없음. 온라인 예약·가용성 `depositAmountUsd`·관리 화면 인원 변경·콘솔 등록/수정(결제 대기·1시간 기한·2시간 전 거부)이 현재 구간표를 따름. 인원 변경 규칙: 변경 시점의 현재 구간표 기준, 늘려서 금액이 커질 때만 추가 결제(고객 즉시·직원은 결제 요청 1시간), 줄이면 추가 결제 없이 낸 예약금 유지(미납 청구는 낮추거나 없앰), 인원이 그대로인 변경·구간표 변경은 기존 예약에 소급 없음, 방문 2시간 전에는 예약금이 늘어나는 증가만 거부. 레거시 이관은 기존 9인 기준 유지. 예약금 계산 함수 1개로 통합 — dev 반영, 운영 배포 전
+- v1.12.1 (2026.12.26): 통계 `해외 카드 결제` 임시 외부 페이지 API(`GET /admin/analytics/card-payments`) 삭제 — 콘솔 메뉴와 함께 제거, 추후 네이티브 기능으로 재추가 예정. 다른 API 변경 없음
 - v1.12.0 (2026.12.24): 직원 증원 결제 후 반영 — 콘솔에서 인원을 예약금 구간이 오르도록 늘리면(8인 이하 → 9인 이상, 11인 → 21인 등) 인원은 그대로 두고 고객에게 `PAX_INCREASE_REQUESTED` 결제 요청 메일(새 자동 메일)을 보냄. 고객이 1시간 안에 관리 화면(`staffPaxRequest`)에서 결제하면 새 인원 반영, 미결제면 원래 인원 유지(자동 취소 없음). 목록·상세에 `pendingPaxChange`. 카드 저장 예약은 가승인 예정 금액을 바로 올림
 - v1.11.1 (2026.12.24): 텔레그램 예약 메시지·웹앱 푸시 알림 제목의 지점 표기에서 왕비집 시청무교점을 `시청점` 으로 줄임
 - v1.11.0 (2026.12.24): 테스트 모드를 슈퍼 관리자뿐 아니라 모든 `ADMIN` 이 사용 — 실제 `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`, 일반 `ADMIN` 은 `SUPER_ADMIN` 테스트 역할을 고를 수 없음(`403 FORBIDDEN_SUPER_ADMIN_ONLY`), 테스트 중에도 슈퍼 관리자 전용 기능은 막힘. `me` 의 `realIsSuperAdmin` 이 실제 값을 내려 줌
