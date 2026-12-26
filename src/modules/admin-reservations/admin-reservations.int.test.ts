@@ -10,6 +10,7 @@ import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { createDb, type Db } from '../../infra/db/client.js';
 import { runMigrations } from '../../infra/db/migrate.js';
 import {
+  bookingPolicy,
   activityLogs,
   adminUsers,
   branches,
@@ -23,6 +24,7 @@ import {
 import { createAdminSession } from '../auth/session.js';
 import { seedDatabase } from '../branches/seed.js';
 import { addDaysYmd, formatKstDate } from '../slots/policy.js';
+import { NINE_PLUS_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 describe('Admin reservation management APIs (PostgreSQL integration)', () => {
   let container: Awaited<ReturnType<PostgreSqlContainer['start']>>;
@@ -44,6 +46,8 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     database = createDb(container.getConnectionUri());
     db = database.db;
     await runMigrations(db);
+    // These cases pin the 9+ tiers (8 = no deposit): no 5-8 tier.
+    await db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS });
     await seedDatabase(db, null);
 
     // 2026-12-24 09:00 KST
@@ -161,8 +165,8 @@ describe('Admin reservation management APIs (PostgreSQL integration)', () => {
     const created = res1.json().data;
     expect(created.status).toBe('CONFIRMED');
     expect(created.pax).toBe(85);
-    // 9+ owes the deposit tiers even when staff create it (payment-and-deposit-policy.md 3.6).
-    expect(created).toMatchObject({ depositStatus: 'DEPOSIT_PENDING', depositAmountUsd: 800 });
+    // Tiers end at 79 (console table): an over-limit staff party is in no tier, so no deposit (it was $800 by the old formula).
+    expect(created).toMatchObject({ depositStatus: 'NA', depositAmountUsd: 0 });
 
     // Replay returns same reservation
     const res2 = await app.inject({

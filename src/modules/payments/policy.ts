@@ -1,4 +1,3 @@
-import { DEPOSIT_MIN_PAX } from '../../config/constants.js';
 import { addDaysYmd, formatKstDate, kstDateTimeToUtc } from '../slots/policy.js';
 
 // Real-card test override (PAYMENT_TEST_EMAILS / PAYMENT_TEST_DEPOSIT_USD, payment-and-deposit-policy.md 2.1.1).
@@ -7,14 +6,19 @@ export interface PaymentTestDeposit {
   usd: number;
 }
 
-// Deposit tiers (payment-and-deposit-policy.md 2.1):
-// 1-8 -> $0, 9-19 -> $100, 20-79 -> $100 + ceil((pax - 19) / 10) * $100
-// guestEmail must already be normalized (normalizeGuestEmail).
-export function calcDepositUsd(pax: number, guestEmail?: string, test?: PaymentTestDeposit): number {
-  if (pax < DEPOSIT_MIN_PAX) return 0;
-  if (guestEmail && test?.emails.has(guestEmail)) return test.usd;
-  if (pax <= 19) return 100;
-  return 100 + Math.ceil((pax - 19) / 10) * 100;
+// Deposit tiers, read from booking_policy.deposit_tiers once per request/transaction (getBookingPolicy):
+// sorted by minPax, no overlap, gaps allowed; pax inside no tier pays nothing (payment-and-deposit-policy.md 2.1).
+export interface DepositTier {
+  minPax: number;
+  maxPax: number;
+  amountUsd: number;
+}
+
+// guestEmail must already be normalized (normalizeGuestEmail). The test override applies only where a tier charges.
+export function calcDepositUsd(pax: number, tiers: readonly DepositTier[], guestEmail?: string, test?: PaymentTestDeposit): number {
+  const amount = tiers.find((t) => pax >= t.minPax && pax <= t.maxPax)?.amountUsd ?? 0;
+  if (amount > 0 && guestEmail && test?.emails.has(guestEmail)) return test.usd;
+  return amount;
 }
 
 // KST calendar day difference: reservedDateKst - todayKst
@@ -32,16 +36,6 @@ export function calcCancelPenaltyRate(reservedDateKst: string, todayKst: string)
   return 100;
 }
 
-// Re-authorization replacement amount: never reduces existing deposit (policy 3.4)
-export function calcReauthorizationAmountUsd(
-  newPax: number,
-  currentAuthorizedUsd: number,
-  guestEmail?: string,
-  test?: PaymentTestDeposit,
-): number {
-  return Math.max(calcDepositUsd(newPax, guestEmail, test), currentAuthorizedUsd);
-}
-
 // A Stripe card hold lasts days (Visa: 4 days 18 hours), PayPal's 29 days. A Stripe booking made earlier than this
 // saves the card and the hold is placed from here: it then outlives the D+2 00:00 KST auto-void with hours to spare
 // (payment-and-deposit-policy.md 3.6).
@@ -55,7 +49,7 @@ export function depositRetryDeadline(reservedDateKst: string): Date {
   return kstDateTimeToUtc(addDaysYmd(reservedDateKst, -2), '00:00:00');
 }
 
-// A staff-requested deposit (DEPOSIT_PENDING: console create of 9+, or a party grown to 9+) is paid within 1 hour of
+// A staff-requested deposit (DEPOSIT_PENDING: console create of a deposit-sized party, or a party grown into a higher tier) is paid within 1 hour of
 // the request or the reservation is auto-cancelled; no reminder (payment-and-deposit-policy.md 3.6, owner 2026.12.18).
 export const DEPOSIT_REQUEST_TTL_MS = 3_600_000;
 // Such a request is refused when the visit starts in less than this.

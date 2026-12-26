@@ -99,7 +99,7 @@ export const paymentRoutes: FastifyPluginAsyncZod<PaymentRoutesOptions> = async 
     {
       schema: {
         tags: ['Public Payments'],
-        summary: 'Authorize the deposit (PayPal order or Stripe intent) and confirm a 9+ guest reservation',
+        summary: 'Authorize the deposit (PayPal order or Stripe intent) and confirm a guest reservation that needs a deposit',
         params: z.object({ code: z.string().min(4).max(32) }),
         body: z.object({ orderId: z.string().min(3).max(128) }),
         response: {

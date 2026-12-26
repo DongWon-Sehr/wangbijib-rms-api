@@ -140,6 +140,21 @@ export const bookingPolicy = pgTable(
     modifyCutoffMinutes: integer().notNull().default(30),
     cancelCutoffMinutes: integer().notNull().default(1),
     maxAdvanceDays: integer().notNull().default(21),
+    // Deposit tiers edited in the console, sorted by minPax without overlap; pax in no tier pays nothing
+    // (payment-and-deposit-policy.md 2.1). The API validates the shape (admin-ops/booking-policy.ts).
+    depositTiers: jsonb()
+      .$type<Array<{ minPax: number; maxPax: number; amountUsd: number }>>()
+      .notNull()
+      .default([
+        { minPax: 5, maxPax: 8, amountUsd: 50 },
+        { minPax: 9, maxPax: 19, amountUsd: 100 },
+        { minPax: 20, maxPax: 29, amountUsd: 200 },
+        { minPax: 30, maxPax: 39, amountUsd: 300 },
+        { minPax: 40, maxPax: 49, amountUsd: 400 },
+        { minPax: 50, maxPax: 59, amountUsd: 500 },
+        { minPax: 60, maxPax: 69, amountUsd: 600 },
+        { minPax: 70, maxPax: 79, amountUsd: 700 },
+      ]),
     updatedAt: updatedAt(),
   },
   (t) => [

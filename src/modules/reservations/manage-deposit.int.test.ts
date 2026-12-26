@@ -29,6 +29,7 @@ import { AppEventBus } from '../../infra/events/event-bus.js';
 import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
 import { createAdminSession } from '../auth/session.js';
+import { NINE_PLUS_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
 const COOKIE_NAME = 'wbj_admin_session';
@@ -54,6 +55,8 @@ describe('Public manage deposit re-authorization (PATCH Case B + authorize-addit
     database = createDb(uri);
     db = database.db;
     await runMigrations(db);
+    // These cases pin the 9+ tiers (8 = no deposit): no 5-8 tier.
+    await db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS });
 
     const [b] = await db
       .insert(branches)

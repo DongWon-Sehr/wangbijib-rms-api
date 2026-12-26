@@ -17,7 +17,7 @@ export const createPublicReservationBodySchema = z.object({
   policyAgreed: z.boolean(),
   policyVersion: z.string().trim().min(1).max(32),
   turnstileToken: z.string().trim().min(1),
-  // 9+ pax: which enabled provider takes the deposit (GET /public/payment-providers). Default: the first enabled one.
+  // Deposit-sized party: which enabled provider takes the deposit (GET /public/payment-providers). Default: the first enabled one.
   paymentProvider: z.enum(['paypal', 'stripe']).optional(),
   // pendingToken from an earlier PENDING_PAYMENT response: resubmitting Step 3 reuses that hold (reservation-api.md 4.3.1).
   resumePendingToken: z.string().trim().min(1).max(200).nullable().optional(),

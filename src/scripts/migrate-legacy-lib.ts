@@ -76,6 +76,16 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const STATUS: Record<string, 'CONFIRMED' | 'CANCELLED'> = { confirm: 'CONFIRMED', pending: 'CONFIRMED', cancel: 'CANCELLED' };
 // confirm = taken via Squarespace, not yet refunded; refund = refunded. A confirm with a visit today+ (KST) is still held
 // (CAPTURED, refunded by staff via legacy-refunded); a past visit's confirm is treated as released (data-model.md 8.2).
+// The pre-v1.13.0 rule (9-19 $100, then +$100 per 10 up to 79): legacy pending deposits keep it, whatever the console tiers say.
+const LEGACY_DEPOSIT_TIERS = [
+  { minPax: 9, maxPax: 19, amountUsd: 100 },
+  { minPax: 20, maxPax: 29, amountUsd: 200 },
+  { minPax: 30, maxPax: 39, amountUsd: 300 },
+  { minPax: 40, maxPax: 49, amountUsd: 400 },
+  { minPax: 50, maxPax: 59, amountUsd: 500 },
+  { minPax: 60, maxPax: 69, amountUsd: 600 },
+  { minPax: 70, maxPax: 79, amountUsd: 700 },
+];
 const DEPOSIT: Record<string, 'NA' | 'VOIDED'> = { '': 'NA', 'n/a': 'NA', pending: 'NA', confirm: 'VOIDED', refund: 'VOIDED' };
 // First line of every legacy reservation's private_notes (비공개 메모), so staff can tell imported rows apart.
 export { LEGACY_PRIVATE_NOTE_MARKER } from '../config/constants.js';
@@ -729,7 +739,8 @@ async function markLegacyDepositsPending(
         ),
       );
     for (const { reservation: r, branch } of rows) {
-      const amount = calcDepositUsd(r.pax);
+      // Legacy bookings were made under the old 9+ rule, not the console-edited tiers.
+      const amount = calcDepositUsd(r.pax, LEGACY_DEPOSIT_TIERS);
       if (amount === 0) continue; // 8 or fewer: no deposit needed, NA as before
       const base = { id: r.id, reservationCode: r.reservationCode, branch: slugById.get(r.branchId) ?? r.branchId, visitDate: r.reservedDate };
       const manual: LegacyManualReason | null =

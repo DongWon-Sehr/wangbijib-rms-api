@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, min, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, min, or, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../../infra/db/client.js';
 import {
@@ -70,6 +70,52 @@ export function providerErrorText(err: unknown): string {
 function computeBackoffMs(attempts: number): number {
   // 1m, 2m, 4m, 8m, 16m, 32m, capped at 60m
   return Math.min(60, 2 ** Math.max(0, attempts - 1)) * 60_000;
+}
+
+// Mail HTML is rendered at enqueue: when the owed deposit changes, unsent payment-request mails (deposit request, legacy import,
+// refused-hold notice, deposit-change notice) still show the old amount, so they are closed (DONE + reason, never sent). payment-and-deposit-policy.md 3.4.0
+export async function cancelUnsentDepositMails(
+  tx: Pick<Db, 'update'>,
+  reservationId: string,
+  reason: 'Cancelled: deposit amount changed' | 'Cancelled: deposit no longer required',
+  now: Date,
+): Promise<number> {
+  const closed = await tx
+    .update(outboxJobs)
+    .set({ status: 'DONE', lastError: reason, updatedAt: now })
+    .where(
+      and(
+        eq(outboxJobs.reservationId, reservationId),
+        eq(outboxJobs.status, 'PENDING'),
+        or(
+          like(outboxJobs.requestKey, `deposit-request:${reservationId}%`),
+          eq(outboxJobs.requestKey, `legacy-deposit-pending:${reservationId}`),
+          sql`${outboxJobs.payloadJson}->>'systemTemplateCode' in ('DEPOSIT_AUTH_FAILED', 'DEPOSIT_AMOUNT_CHANGED')`,
+        ),
+      ),
+    )
+    .returning({ id: outboxJobs.id });
+  return closed.length;
+}
+
+// A staff party-increase request ended (replaced by a new size, expired, moved away): its unsent mail (PAX_INCREASE_REQUESTED, or
+// DEPOSIT_AMOUNT_CHANGED for an owed deposit) still asks for the old size and amount, so it is closed like the above (3.4.0).
+export async function cancelUnsentStaffRequestMails(tx: Pick<Db, 'update'>, reservationId: string, now: Date): Promise<number> {
+  const closed = await tx
+    .update(outboxJobs)
+    .set({ status: 'DONE', lastError: 'Cancelled: staff request ended', updatedAt: now })
+    .where(
+      and(
+        eq(outboxJobs.reservationId, reservationId),
+        eq(outboxJobs.status, 'PENDING'),
+        or(
+          like(outboxJobs.requestKey, `deposit-amount-changed:${reservationId}:%`),
+          like(outboxJobs.requestKey, `pax-increase-request:${reservationId}:%`),
+        ),
+      ),
+    )
+    .returning({ id: outboxJobs.id });
+  return closed.length;
 }
 
 export async function enqueueOutboxJob(

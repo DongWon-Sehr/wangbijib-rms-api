@@ -22,7 +22,7 @@ import { ExternalProviderError } from '../../ports/email.port.js';
 import { AuthorizationNotHeldError, type PaymentProviderPort } from '../../ports/payment.port.js';
 import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import { assertSlotBookable } from '../reservations/policy.js';
-import { savedCardHoldAt } from './policy.js';
+import { savedCardHoldAt, STAFF_PAX_REQUEST } from './policy.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../config/constants.js';
 import { loadSingleSlotBookabilityData } from '../reservations/repo.js';
 import { writeActivityLog } from '../audit/activity-log.js';
@@ -355,6 +355,26 @@ export async function authorizePublicReservation(
 }
 
 // 4.7 POST /public/manage/:token/paypal/authorize-additional
+
+// A guest checkout for staff's party-size request that failed does not end the request: it is reopened (no order) until its
+// own deadline, so the mail link and manage page can pay it again (payment-and-deposit-policy.md 3.4.1). Only staff, a paid
+// checkout or the deadline end it. Call after the failed row left CREATED (one open INCREMENTAL row per reservation).
+async function reopenStaffPaxRequest(tx: Pick<Db, 'insert'>, failed: typeof reservationPayments.$inferSelect, now: Date): Promise<void> {
+  if ((failed.rawPayload as { requestedBy?: unknown } | null)?.requestedBy !== STAFF_PAX_REQUEST) return;
+  if (!failed.pendingExpiresAt || failed.pendingExpiresAt <= now) return;
+  await tx.insert(reservationPayments).values({
+    reservationId: failed.reservationId,
+    paymentKind: 'INCREMENTAL',
+    authorizedAmount: failed.authorizedAmount,
+    currency: failed.currency,
+    status: 'CREATED',
+    pendingChangesJson: failed.pendingChangesJson,
+    baseVersion: failed.baseVersion,
+    pendingExpiresAt: failed.pendingExpiresAt,
+    rawPayload: { requestedBy: STAFF_PAX_REQUEST },
+  });
+}
+
 export async function authorizeAdditionalPublicReservation(
   deps: PaymentServiceDeps,
   input: { token: string; orderId: string },
@@ -438,10 +458,13 @@ export async function authorizeAdditionalPublicReservation(
     if (!(err instanceof ExternalProviderError && err.permanent)) throw err;
     if (err instanceof AuthorizationNotHeldError) await alertAuthorizationNotHeld(deps, r, err);
     // policy 3.4: only the replacement order fails; the existing reservation and hold are untouched.
-    await deps.db
-      .update(reservationPayments)
-      .set({ status: 'FAILED', updatedAt: now })
-      .where(eq(reservationPayments.id, incPay.id));
+    await deps.db.transaction(async (tx) => {
+      await tx
+        .update(reservationPayments)
+        .set({ status: 'FAILED', updatedAt: now })
+        .where(eq(reservationPayments.id, incPay.id));
+      await reopenStaffPaxRequest(tx, incPay, now);
+    });
     throw new DomainError(422, 'PAYMENT_AUTHORIZATION_FAILED', 'PayPal authorization failed.');
   }
 
@@ -457,6 +480,7 @@ export async function authorizeAdditionalPublicReservation(
           updatedAt: now,
         })
         .where(eq(reservationPayments.id, incPay.id));
+      await reopenStaffPaxRequest(tx, incPay, now);
       await enqueueOutboxJob(tx, {
         jobType: 'PAYMENT_VOID',
         reservationId: r.id,
@@ -535,6 +559,8 @@ export async function authorizeAdditionalPublicReservation(
           ...(changes.notes !== undefined ? { notes: changes.notes } : {}),
           depositStatus: settled,
           depositAmount: expectedAmount.toFixed(2),
+          // Paid: an unpaid deposit's deadline (DEPOSIT_PENDING) no longer applies.
+          depositDueAt: null,
           version: r.version + 1,
           updatedAt: now,
         })

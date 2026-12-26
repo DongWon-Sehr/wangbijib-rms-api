@@ -266,6 +266,47 @@ export async function enqueueReservationEventNotifications(
   }
 }
 
+// An owed deposit was lowered while its payment-request mail was still unsent (closed by cancelUnsentDepositMails): the guest was
+// never asked, so the original request (by deposit status) goes out with the new amount. Not when a request already reached
+// them: a decrease sends no new deposit mail (payment-and-deposit-policy.md 3.4.0). Call with the closed-mail count.
+export async function resendUnsentDepositRequest(
+  db: Pick<Db, 'select' | 'insert'>,
+  cfg: NotificationRuntimeConfig,
+  reservationId: string,
+  closedMails: number,
+  now: Date,
+): Promise<void> {
+  if (closedMails === 0) return;
+  const [sent] = await db
+    .select({ id: outboxJobs.id })
+    .from(outboxJobs)
+    .where(
+      and(
+        eq(outboxJobs.reservationId, reservationId),
+        sql`${outboxJobs.payloadJson}->>'systemTemplateCode' in ('DEPOSIT_REQUESTED', 'DEPOSIT_AUTH_FAILED', 'DEPOSIT_AMOUNT_CHANGED')`,
+        sql`${outboxJobs.status} <> 'PENDING'`,
+        sql`coalesce(${outboxJobs.lastError}, '') not like 'Cancelled:%'`,
+      ),
+    )
+    .limit(1);
+  if (sent) return;
+  const [row] = await db
+    .select({ reservation: reservations, branch: branches })
+    .from(reservations)
+    .innerJoin(branches, eq(branches.id, reservations.branchId))
+    .where(eq(reservations.id, reservationId))
+    .limit(1);
+  if (!row) return;
+  const failed = row.reservation.depositStatus === 'AUTH_FAILED';
+  await enqueueReservationEventNotifications(db, cfg, {
+    ...row,
+    emailTemplate: failed ? 'DEPOSIT_AUTH_FAILED' : 'DEPOSIT_REQUESTED',
+    // `deposit-request:<id>%` so a later decrease closes this one too (cancelUnsentDepositMails).
+    emailRequestKey: failed ? `deposit-auth-failed-resend:${reservationId}:${now.getTime()}` : `deposit-request:${reservationId}:resend:${now.getTime()}`,
+    sendTelegram: false,
+  });
+}
+
 // The card company refused the capture (payment policy 4.6.0): branch + 통합 예약알림 message, no guest mail.
 // Call inside the transaction that marks CAPTURE_DECLINED; the caller triggers the outbox after commit.
 export async function enqueueCaptureDeclinedNotifications(

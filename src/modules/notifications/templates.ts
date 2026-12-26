@@ -18,6 +18,7 @@ export const SYSTEM_EMAIL_TEMPLATE_CODES = [
   'DEPOSIT_HOLD_PLACED',
   'DEPOSIT_REQUESTED',
   'PAX_INCREASE_REQUESTED',
+  'DEPOSIT_AMOUNT_CHANGED',
 ] as const;
 export type SystemEmailTemplateCode = (typeof SYSTEM_EMAIL_TEMPLATE_CODES)[number];
 
@@ -414,12 +415,17 @@ export const SYSTEM_MAIL_TEMPLATES: Record<SystemEmailTemplateCode, SystemMailTe
   },
   DEPOSIT_REQUESTED: {
     name: '예약금 결제 요청',
-    description: '예약금을 아직 결제하지 않은 9인 이상 예약(결제 대기)에 발송합니다 — 직원이 콘솔에서 9인 이상으로 만들거나 8인 이하에서 9인 이상으로 수정했을 때, 결제 대기 예약을 지점 이동했을 때, 이전 홈페이지 예약을 가져올 때 1회 발송합니다. 직원 요청의 결제 기한은 요청 후 1시간(리마인더 없음), 이관 예약은 방문 3일 전 23:59이며 이관 예약만 기한 전날 10:00 KST부터 리마인더로 1회 더 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 그 예약의 결제 기한 일시(KST)로 채워집니다.',
+    description: '예약금을 아직 결제하지 않은 예약금 대상 예약(결제 대기)에 발송합니다 — 직원이 콘솔에서 예약금 대상 인원으로 만들거나 예약금이 없던 인원에서 예약금 대상 인원으로 수정했을 때, 결제 대기 예약을 지점 이동했을 때, 이전 홈페이지 예약을 가져올 때 1회 발송합니다. 직원 요청의 결제 기한은 요청 후 1시간(리마인더 없음), 이관 예약은 방문 3일 전 23:59이며 이관 예약만 기한 전날 10:00 KST부터 리마인더로 1회 더 발송합니다. 기한까지 예약 관리 화면에서 결제하지 않으면 자동 취소된다고 안내합니다. [[deposit_notice]]는 그 예약의 결제 기한 일시(KST)로 채워집니다.',
     variables: [...BASE_VARS, 'deposit_notice'],
   },
   PAX_INCREASE_REQUESTED: {
     name: '인원 변경 예약금 결제 요청',
-    description: '직원이 콘솔에서 인원을 예약금 구간이 오르도록 늘렸을 때(8인 이하 → 9인 이상, 11인 → 21인 등) 발송합니다. 늘린 인원은 고객이 1시간 안에 예약 관리 화면에서 새 인원 기준 예약금을 결제해야 반영되고, 결제하지 않으면 예약은 원래 인원 그대로 유지된다고 안내합니다(자동 취소 없음). [[pax]]·[[deposit_amount]]는 요청한 새 인원·예약금, [[change_summary]]는 인원 이전 값 → 새 값, [[deposit_notice]]는 결제 기한 일시(KST)로 채워집니다.',
+    description: '직원이 콘솔에서 인원을 예약금 구간이 오르도록 늘렸을 때(예약금 없음 → 예약금 대상 인원, 8인 → 9인, 11인 → 21인 등) 발송합니다. 늘린 인원은 고객이 1시간 안에 예약 관리 화면에서 새 인원 기준 예약금을 결제해야 반영되고, 결제하지 않으면 예약은 원래 인원 그대로 유지된다고 안내합니다(자동 취소 없음). [[pax]]·[[deposit_amount]]는 요청한 새 인원·예약금, [[change_summary]]는 인원 이전 값 → 새 값, [[deposit_notice]]는 결제 기한 일시(KST)로 채워집니다.',
+    variables: [...BASE_VARS, 'change_summary', 'deposit_notice'],
+  },
+  DEPOSIT_AMOUNT_CHANGED: {
+    name: '예약금 변경 안내',
+    description: '직원이 콘솔에서 인원을 늘려 아직 가승인되지 않은 예약금(결제 대기·가승인 실패·카드 저장)이 올랐을 때 이 편집의 예약 변경 메일 대신 발송합니다. 결제 대기·가승인 실패: 늘린 인원은 바로 반영되지 않고, 원래 결제 기한까지 예약 관리 화면에서 새 인원 기준 예약금을 결제해야 반영되며, 기한까지 결제하지 않으면 예약이 무료로 자동 취소된다고 안내합니다. 카드 저장: 늘린 인원은 바로 반영되고 방문 3일 전 저장된 카드로 새 금액이 가승인된다고 안내합니다(결제할 것이 없어 [[manage_url]]이 비어 결제 버튼이 숨겨집니다). 인원을 줄이거나 고객이 직접 바꾼 경우에는 보내지 않습니다. [[pax]]·[[deposit_amount]]는 새(요청한) 인원·예약금, [[change_summary]]는 바뀐 항목의 이전 값 → 새 값, [[deposit_notice]]는 위 두 경우의 안내 문단(결제 대기·가승인 실패는 결제 기한 일시(KST) 포함)입니다.',
     variables: [...BASE_VARS, 'change_summary', 'deposit_notice'],
   },
 };
@@ -434,6 +440,25 @@ function systemContext(code: SystemEmailTemplateCode, ctx: TemplateContext): { c
     return {
       ctx,
       depositNotice: `<strong>Deposit:</strong> Nothing is held on your card today. A temporary hold of ${formatUsd(deposit)} will be placed on your saved card on <strong>${when} (Korea time)</strong>, 3 days before your visit. It is released after a normal visit and only charged if the cancellation policy applies.<br><br>If the hold cannot be placed, we will email you. You then have until 11:59 PM Korea time that day to enter your card details again; otherwise the reservation is cancelled automatically, free of charge.`,
+    };
+  }
+  if (code === 'DEPOSIT_AMOUNT_CHANGED') {
+    const when = (at: Date) =>
+      new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(at);
+    // A saved card: the new size applied at once and there is nothing to pay now (no deadline, pay button [[manage_url]] hidden).
+    if (ctx.depositStatus === 'CARD_SAVED') {
+      const at = ctx.depositHoldAt ? ` on <strong>${when(ctx.depositHoldAt)} (Korea time)</strong>,` : '';
+      return {
+        ctx: { ...ctx, manageUrl: '' },
+        depositNotice: `The restaurant has changed your party size to <strong>${ctx.pax}</strong> guests, and the deposit for your reservation is now <strong>${formatUsd(deposit)}</strong>.<br><br><strong>Nothing to pay now.</strong> The new deposit will be held on your saved card${at} 3 days before your visit. It is released after a normal visit and only charged if the cancellation policy applies.`,
+      };
+    }
+    // Unpaid (DEPOSIT_PENDING / AUTH_FAILED): staff asked for a bigger party; it applies once paid by the original deadline,
+    // and unpaid the reservation is cancelled (payment-and-deposit-policy.md 3.4.1). [[pax]]/[[deposit_amount]] are the requested ones.
+    const due = ctx.depositDueAt ? `<strong>${when(deadlineForDisplay(ctx.depositDueAt))} (Korea time)</strong>` : 'the payment deadline';
+    return {
+      ctx,
+      depositNotice: `The restaurant has asked to change your party size to <strong>${ctx.pax}</strong> guests. The deposit for the new party size is <strong>${formatUsd(deposit)}</strong>, and the change is confirmed once it is paid.<br><br><strong>Please pay the deposit from the button below by</strong> ${due}. If it is not paid by then, your reservation will be cancelled automatically, free of charge. The deposit is a temporary hold on your card: it is released after your visit and only charged if the cancellation policy applies.`,
     };
   }
   if (code === 'DEPOSIT_REQUESTED' || code === 'PAX_INCREASE_REQUESTED') {
@@ -623,7 +648,7 @@ export function formatReservationTelegramText(input: TelegramReservationMessageI
     changed.push(label);
     return `<s>${escapeHtml(before || '(없음)')}</s>${sep}${escapeHtml(now || '(없음)')}`;
   };
-  // Deposit only exists for 9+ group bookings; 'NA' means no deposit, so its line is omitted (unless it just changed).
+  // Deposit only exists for deposit-sized parties (small-group tier or 9+); 'NA' means no deposit, so its line is omitted (unless it just changed).
   const depositText = (status: string, usd?: number) => (status === 'NA' ? '' : depositStatusKo(status, usd, input.capturedAmountUsd));
   const lines = [
     `${emoji} [${escapeHtml(shortBranch)}] ${escapeHtml(input.title)}`,

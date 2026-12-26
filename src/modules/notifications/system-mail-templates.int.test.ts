@@ -79,10 +79,10 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
     (await app.inject({ method: 'GET', url: '/api/v1/admin/system-mail-templates', headers: { cookie: cookies.MANAGER } })).json()
       .data as Array<{ code: string; id: string; subject: string; bodyHtml: string; variables: string[] }>;
 
-  it('migrate seeds the 14 automatic mails; the seed script adds the staff template once, never resurrecting it', async () => {
+  it('migrate seeds the 15 automatic mails; the seed script adds the staff template once, never resurrecting it', async () => {
     const items = await list();
     expect(items.map((t) => t.code)).toContain('VISIT_REMINDER');
-    expect(items).toHaveLength(14);
+    expect(items).toHaveLength(15);
     expect(items.find((t) => t.code === 'BOOKING_CANCELLED')!.variables).toContain('cancel_reason');
     expect(items.find((t) => t.code === 'BOOKING_CANCELLED')!.variables).not.toContain('deposit_notice');
     const staff = () => db.select().from(mailTemplates).where(isNull(mailTemplates.systemCode));
@@ -102,7 +102,7 @@ describe('System mail templates + day-before reminder (PostgreSQL integration)',
       headers: { cookie: cookies.ADMIN, origin: CONSOLE_ORIGIN },
     });
     expect(delSystem.statusCode).toBe(404);
-    expect(await list()).toHaveLength(14);
+    expect(await list()).toHaveLength(15);
 
     // A deleted staff template stays deleted across deploys (migrate seeds automatic mails only).
     await db.delete(mailTemplates).where(eq(mailTemplates.id, custom!.id));
