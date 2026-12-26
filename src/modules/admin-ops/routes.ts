@@ -86,6 +86,13 @@ const bookingPolicySchema = z.object({
   modifyCutoffMinutes: z.number().int().min(0).max(43_200),
   cancelCutoffMinutes: z.number().int().min(0).max(43_200),
   maxAdvanceDays: z.number().int().min(1).max(30),
+  // Full table, ascending by minPax without overlap (gaps = no deposit). Ranges and order are checked by
+  // updateBookingPolicy so a bad table answers details.reason DEPOSIT_TIERS_INVALID.
+  depositTiers: z
+    .array(z.object({ minPax: z.number(), maxPax: z.number(), amountUsd: z.number() }))
+    .describe(
+      'Deposit tiers, sorted by minPax. PATCH replaces the whole table: 0-20 rows of integers, 1 <= minPax <= maxPax <= 79, amountUsd 1-10000, ascending without overlap (gaps = no deposit); otherwise 400 VALIDATION_ERROR with details.reason DEPOSIT_TIERS_INVALID (and details.row, 0-based, when one row is at fault).',
+    ),
 });
 const branchPatchSchema = z.object({
   nameI18n: z
@@ -194,7 +201,7 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
     {
       schema: {
         tags: ['public'],
-        summary: 'Booking rules shared by every branch (cutoffs and booking window)',
+        summary: 'Booking rules shared by every branch (cutoffs, booking window and deposit tiers)',
         response: { 200: z.object({ data: bookingPolicySchema }) },
       },
     },

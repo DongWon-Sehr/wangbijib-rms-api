@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { calcDepositUsd } from '../../config/constants.js';
 import {
   issueBookingSessionToken,
   verifyBookingSessionToken,
 } from '../../infra/http/booking-session.js';
 import { ConflictError, ValidationError } from '../../infra/http/errors.js';
+import { calcDepositUsd } from '../payments/policy.js';
 import { evaluateAvailability, type AvailabilityPolicyInput } from './policy.js';
+
+// Migration 0038 default: 5-8 $50, 9-19 $100, then +$100 per 10 up to 79.
+const DEFAULT_TIERS = [
+  { minPax: 5, maxPax: 8, amountUsd: 50 },
+  { minPax: 9, maxPax: 19, amountUsd: 100 },
+  { minPax: 20, maxPax: 29, amountUsd: 200 },
+  { minPax: 30, maxPax: 39, amountUsd: 300 },
+  { minPax: 40, maxPax: 49, amountUsd: 400 },
+  { minPax: 50, maxPax: 59, amountUsd: 500 },
+  { minPax: 60, maxPax: 69, amountUsd: 600 },
+  { minPax: 70, maxPax: 79, amountUsd: 700 },
+];
 
 const SECRET = 'test-secret-key-at-least-32-characters-long';
 
@@ -32,6 +44,7 @@ function baseInput(overrides: Partial<AvailabilityPolicyInput> = {}): Availabili
       maxPax: 20,
       bookingCutoffHours: 6,
       maxAdvanceDays: 21,
+      depositTiers: DEFAULT_TIERS,
     },
     operatingHours: baseHours(),
     holiday: null,
@@ -59,15 +72,24 @@ function baseInput(overrides: Partial<AvailabilityPolicyInput> = {}): Availabili
 }
 
 describe('calcDepositUsd', () => {
-  it('follows the tiered USD deposit formula', () => {
-    expect(calcDepositUsd(1)).toBe(0);
-    expect(calcDepositUsd(8)).toBe(0);
-    expect(calcDepositUsd(9)).toBe(100);
-    expect(calcDepositUsd(19)).toBe(100);
-    expect(calcDepositUsd(20)).toBe(200);
-    expect(calcDepositUsd(29)).toBe(200);
-    expect(calcDepositUsd(30)).toBe(300);
-    expect(calcDepositUsd(79)).toBe(700);
+  it('charges the tier that contains pax, boundaries included', () => {
+    const cases: Array<[number, number]> = [[1, 0], [4, 0], [5, 50], [8, 50], [9, 100], [19, 100], [20, 200], [29, 200], [30, 300], [79, 700], [80, 0]];
+    for (const [pax, usd] of cases) expect(calcDepositUsd(pax, DEFAULT_TIERS), `pax ${pax}`).toBe(usd);
+  });
+
+  it('charges nothing in a gap or with no tiers', () => {
+    const gappy = [{ minPax: 3, maxPax: 4, amountUsd: 30 }, { minPax: 10, maxPax: 12, amountUsd: 120 }];
+    expect([2, 3, 4, 5, 9, 10, 12, 13].map((p) => calcDepositUsd(p, gappy))).toEqual([0, 30, 30, 0, 0, 120, 120, 0]);
+    expect(calcDepositUsd(79, [])).toBe(0);
+  });
+
+  it('applies the test-email override only where a tier charges', () => {
+    const test = { emails: new Set(['owner@example.com']), usd: 2 };
+    expect(calcDepositUsd(4, DEFAULT_TIERS, 'owner@example.com', test)).toBe(0);
+    expect(calcDepositUsd(5, DEFAULT_TIERS, 'owner@example.com', test)).toBe(2);
+    expect(calcDepositUsd(40, DEFAULT_TIERS, 'owner@example.com', test)).toBe(2);
+    expect(calcDepositUsd(9, [], 'owner@example.com', test)).toBe(0);
+    expect(calcDepositUsd(5, DEFAULT_TIERS, 'other@example.com', test)).toBe(50);
   });
 });
 
@@ -146,6 +168,7 @@ describe('evaluateAvailability', () => {
             maxPax: 20,
             bookingCutoffHours: 6,
             maxAdvanceDays: 21,
+            depositTiers: DEFAULT_TIERS,
           },
         }),
       ),

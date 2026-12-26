@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { isVisitDone, PAYMENT_TTL_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
@@ -18,17 +18,18 @@ import type { PaymentProviderPort } from '../../ports/payment.port.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { defaultDepositAction, enqueueDepositAction } from '../payments/deposit-actions.js';
 import { checkout, listEnabledProviders, PAYPAL_MAX_ADVANCE_DAYS, pickCheckoutProvider } from '../payments/providers.js';
-import { enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
+import { cancelUnsentDepositMails, enqueueOutboxJob, processOutboxBatch, triggerOutboxImmediate } from '../notifications/outbox.js';
 import {
   enqueueReservationEventNotifications,
   loadSystemTemplate,
+  resendUnsentDepositRequest,
   type NotificationRuntimeConfig,
 } from '../notifications/service.js';
+import { autoCancelsWhenUnpaid } from '../payments/jobs.js';
 import { brandLogoUrl, formatDateEn, formatTime12, renderSystemEmail } from '../notifications/templates.js';
 import {
   calcCancelPenaltyRate,
   calcDepositUsd,
-  calcReauthorizationAmountUsd,
   DEPOSIT_REQUEST_MIN_LEAD_MS,
   diffCalendarDays,
   type PaymentTestDeposit,
@@ -93,7 +94,8 @@ const canPayOwedDeposit = (r: { depositStatus: string; depositDueAt: Date | null
 const reservationSummary = (r: { reservationCode: string; guestName: string; pax: number }) =>
   `${r.reservationCode} / ${r.guestName} (${r.pax})`;
 
-function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservationDetail {
+// cancelsIfUnpaid: autoCancelsWhenUnpaid (an open staff request on an owed deposit tells the guest it auto-cancels only then).
+function buildManageDetail(loaded: LoadedReservation, now: Date, cancelsIfUnpaid: boolean): ManageReservationDetail {
   const { reservation: r, branch: b, transferredToBranchNameI18n, payments } = loaded;
   const modifyCutoffAt = new Date(r.reservedAt.getTime() - b.modifyCutoffMinutes * 60_000);
   const cancelCutoffAt = new Date(r.reservedAt.getTime() - b.cancelCutoffMinutes * 60_000);
@@ -132,6 +134,7 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     status: r.status,
     depositStatus: r.depositStatus,
     totalAuthorizedAmountUsd,
+    depositAmountUsd: Number(r.depositAmount),
     depositExpiresAt: active?.expiresAt ? active.expiresAt.toISOString() : null,
     depositHoldAt: savedCard ? savedCardHoldAt(r.reservedDate).toISOString() : null,
     depositRetryDeadline:
@@ -139,7 +142,7 @@ function buildManageDetail(loaded: LoadedReservation, now: Date): ManageReservat
     depositHoldAmountUsd: savedCard ? Number(savedCard.authorizedAmount) : null,
     staffPaxRequest: (() => {
       const req = openPaxIncrease(loaded.openIncrements, r, now, true);
-      return req && { pax: req.pax, newDepositAmountUsd: req.depositAmountUsd, expiresAt: req.expiresAt };
+      return req && { pax: req.pax, newDepositAmountUsd: req.depositAmountUsd, expiresAt: req.expiresAt, cancelsIfUnpaid };
     })(),
     payments: payments.map((p) => ({
       id: p.id,
@@ -192,7 +195,7 @@ export async function getManageReservation(
     throw invalidManageTokenError();
   }
 
-  return buildManageDetail(loaded, deps.clock.now());
+  return buildManageDetail(loaded, deps.clock.now(), await autoCancelsWhenUnpaid(deps.db, loaded.reservation.id));
 }
 
 export async function patchManageReservation(
@@ -262,12 +265,29 @@ export async function patchManageReservation(
     // A saved card needs no new checkout: its hold is placed later for whatever the deposit is then.
     const savedCard = savedCardPayment(loaded.payments);
     const currentAuthorizedUsd = active ? Number(active.authorizedAmount) : savedCard ? Number(savedCard.authorizedAmount) : 0;
-    const nextDepositUsd = calcReauthorizationAmountUsd(nextPax, currentAuthorizedUsd, r.guestEmail, deps.paymentTestDeposit);
-    // A change that makes the deposit bigger (8 -> 9+, or a tier up like 19 -> 20) needs a payment, so it is refused
-    // from 2 hours before the visit, as in the console (payment-and-deposit-policy.md 3.6, owner 2026.12.18).
+    // Pax-change deposit rule (payment-and-deposit-policy.md 3.4.0): current tiers, compared by amount (tiers may have gaps
+    // or dip). Not retroactive: an unchanged party keeps its stored deposit even if the tiers changed since.
+    // Paying the size staff asked for charges the amount that was mailed (stored on the request), not a recalculation (3.4.1).
+    const staffAsk = openPaxIncrease(loaded.openIncrements, r, now, true);
+    const tierDepositUsd =
+      nextPax === r.pax
+        ? Number(r.depositAmount)
+        : staffAsk?.pax === nextPax
+          ? staffAsk.depositAmountUsd
+          : calcDepositUsd(nextPax, b.depositTiers, r.guestEmail, deps.paymentTestDeposit);
     const heldOrOwedUsd = active || savedCard ? currentAuthorizedUsd : Number(r.depositAmount);
+    // More guests: never below what is held or owed. Fewer: a held deposit stays; an unpaid one drops to the new tier (or away).
+    const nextDepositUsd =
+      nextPax > r.pax
+        ? Math.max(tierDepositUsd, heldOrOwedUsd)
+        : nextPax < r.pax && !active && !savedCard
+          ? Math.min(tierDepositUsd, heldOrOwedUsd)
+          : heldOrOwedUsd;
+    // A change that makes the deposit bigger (no deposit -> deposit, or a higher tier amount) needs a payment, so it is refused
+    // from 2 hours before the visit, as in the console (payment-and-deposit-policy.md 3.6, owner 2026.12.18).
     if (
-      calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > heldOrOwedUsd &&
+      nextPax > r.pax && // a smaller party never asks for a deposit
+      tierDepositUsd > heldOrOwedUsd &&
       kstDateTimeToUtc(nextDate, nextSlotSec).getTime() - now.getTime() < DEPOSIT_REQUEST_MIN_LEAD_MS
     ) {
       throw new DomainError(422, 'DEPOSIT_REQUEST_TOO_LATE', 'Changes that need an additional deposit must be made at least 2 hours before the visit. Please contact the restaurant.');
@@ -278,16 +298,24 @@ export async function patchManageReservation(
         'Date changes are not available within 2 days of a visit with a deposit hold. Please contact the restaurant.',
       );
     }
-    const paxReauth = !savedCard && nextPax > r.pax && calcDepositUsd(nextPax, r.guestEmail, deps.paymentTestDeposit) > currentAuthorizedUsd;
+    const paxReauth = !savedCard && nextPax > r.pax && tierDepositUsd > currentAuthorizedUsd;
     // The hold must outlive the no-show window: the (newDate + 2d) auto-void (04:00 KST margin) runs before expiry.
     const dateReauth =
       dateChanged &&
       active?.expiresAt != null &&
       kstDateTimeToUtc(addDaysYmd(nextDate, 2), '04:00') > active.expiresAt;
-    // The hold on the saved card was refused: any request from the manage page opens a new checkout (policy 3.6).
-    const retryDeposit = canPayOwedDeposit(r, now) && !active && nextDepositUsd > 0;
-    // Down to a party that needs no deposit (8 or fewer): nothing is owed any more, so no auto-cancel either.
+    // The hold on the saved card was refused: any request from the manage page opens a new checkout (policy 3.6),
+    // except a smaller party, which applies at once with the owed amount lowered (3.4.0: a decrease never asks for payment).
+    const retryDeposit = canPayOwedDeposit(r, now) && !active && nextDepositUsd > 0 && nextPax >= r.pax;
+    // Down to a party that needs no deposit (below the deposit threshold): nothing is owed any more, so no auto-cancel either.
     const depositDropped = awaitsDeposit(r.depositStatus) && !active && nextDepositUsd === 0;
+    // Staff asked for a bigger party on an unpaid deposit: only that size and amount can be paid until its deadline (3.4.1).
+    if (retryDeposit && staffAsk && nextPax < staffAsk.pax) {
+      throw new ConflictError(
+        'STAFF_PAX_REQUEST_OPEN',
+        `The restaurant has asked to change your party size to ${staffAsk.pax} guests. Please pay the deposit for ${staffAsk.pax} guests.`,
+      );
+    }
     const reauthorizationReason: ReauthorizationReason | null = retryDeposit
       ? 'DEPOSIT_RETRY'
       : paxReauth && dateReauth
@@ -319,7 +347,8 @@ export async function patchManageReservation(
       );
     }
 
-    if (slotChanged || nextPax !== r.pax) {
+    // The size staff asked for may be above the public cap (staff can overbook): paying it is not a public booking.
+    if (slotChanged || (nextPax !== r.pax && staffAsk?.pax !== nextPax)) {
       assertAvailabilityPreconditions({
         now,
         branchSlug: b.slug,
@@ -394,6 +423,8 @@ export async function patchManageReservation(
         guestEmail: emailChanged ? normalizedNewEmail : r.guestEmail,
         ...(savedCard ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
         ...(depositDropped ? { depositStatus: 'NA' as const, depositAmount: '0.00' } : {}),
+        // Still owed after a smaller party: the guest now owes the new tier amount.
+        ...(awaitsDeposit(r.depositStatus) && !active && nextDepositUsd > 0 ? { depositAmount: nextDepositUsd.toFixed(2) } : {}),
         manageTokenVersion: nextTokenVersion,
         version: r.version + 1,
         updatedAt: now,
@@ -408,6 +439,18 @@ export async function patchManageReservation(
       );
     }
 
+    // A smaller party lowered (or dropped) the owed deposit: an unsent payment-request mail with the old amount is dropped, no new mail.
+    // Still owed and that mail never went out: the original request is sent with the new amount instead.
+    if (awaitsDeposit(r.depositStatus) && !active && nextDepositUsd < Number(r.depositAmount)) {
+      const closed = await cancelUnsentDepositMails(
+        tx,
+        r.id,
+        nextDepositUsd === 0 ? 'Cancelled: deposit no longer required' : 'Cancelled: deposit amount changed',
+        now,
+      );
+      if (deps.notifications && nextDepositUsd > 0) await resendUnsentDepositRequest(tx, deps.notifications, r.id, closed, now);
+    }
+
     if (savedCard && nextDepositUsd !== Number(savedCard.authorizedAmount)) {
       await tx
         .update(reservationPayments)
@@ -416,8 +459,9 @@ export async function patchManageReservation(
     }
 
     if (emailChanged || nonEmailChanged) {
-      // policy 3.4: any version change invalidates a pending replacement order.
-      await expirePendingReplacementOrders(tx, r.id, now);
+      // policy 3.4: any version change invalidates the guest's own pending replacement order. A staff request stays open: it ends
+      // only on staff's replace, the guest's payment or its deadline (3.4.1), so a notes or email edit leaves it payable.
+      await expirePendingReplacementOrders(tx, r.id, now, true);
 
       const changes: Record<string, { before: unknown; after: unknown }> = {};
       if (dateChanged) changes.reservedDate = { before: r.reservedDate, after: nextDate };
@@ -458,6 +502,7 @@ export async function patchManageReservation(
         payments: loaded.payments.map((p) => (p.id === savedCard?.id ? { ...p, authorizedAmount: nextDepositUsd.toFixed(2) } : p)),
       },
       now,
+      await autoCancelsWhenUnpaid(tx, r.id),
     );
     const newManageToken = emailChanged
       ? issueManageToken(deps.manageTokenSecret, updated.id, updated.manageTokenVersion)
@@ -494,7 +539,7 @@ export async function patchManageReservation(
   return outcome.response;
 }
 
-async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservationId: string, now: Date) {
+async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservationId: string, now: Date, keepStaffRequest = false) {
   await tx
     .update(reservationPayments)
     .set({ status: 'EXPIRED', updatedAt: now })
@@ -503,6 +548,7 @@ async function expirePendingReplacementOrders(tx: Pick<Db, 'update'>, reservatio
         eq(reservationPayments.reservationId, reservationId),
         eq(reservationPayments.paymentKind, 'INCREMENTAL'),
         eq(reservationPayments.status, 'CREATED'),
+        keepStaffRequest ? sql`coalesce(${reservationPayments.rawPayload}->>'requestedBy', '') <> ${STAFF_PAX_REQUEST}` : undefined,
       ),
     );
 }

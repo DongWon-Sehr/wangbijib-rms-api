@@ -51,7 +51,7 @@ export const DEPOSIT_STATUSES = [
   'TRANSFERRED',
   'CARD_SAVED',
   'AUTH_FAILED',
-  // 9+ deposit owed and requested by mail (staff-made, or imported from the old site unpaid): paid on the manage page
+  // Deposit owed and requested by mail (staff-made, or imported from the old site unpaid): paid on the manage page
   // like AUTH_FAILED (payment-and-deposit-policy.md 3.6, data-model.md 8.2).
   'DEPOSIT_PENDING',
 ] as const;

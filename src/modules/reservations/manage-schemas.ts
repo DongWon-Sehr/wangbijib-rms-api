@@ -69,13 +69,16 @@ export const manageReservationDetailSchema = z.object({
     'DEPOSIT_PENDING',
   ]),
   totalAuthorizedAmountUsd: z.number(),
+  // The reservation's stored deposit (reservations.deposit_amount): the amount owed while AUTH_FAILED / DEPOSIT_PENDING, 0 when none.
+  depositAmountUsd: z.number(),
   depositExpiresAt: z.iso.datetime().nullable(),
   // CARD_SAVED only: when the saved card will be held, and for how much.
   depositHoldAt: z.iso.datetime().nullable(),
   // AUTH_FAILED / DEPOSIT_PENDING only: the reservation is cancelled unless the deposit is paid again before this time.
   depositRetryDeadline: z.iso.datetime().nullable(),
-  /** Staff raised the party size: it applies once the guest pays newDepositAmountUsd by expiresAt (PATCH with this pax). */
-  staffPaxRequest: z.object({ pax: z.number().int(), newDepositAmountUsd: z.number(), expiresAt: z.iso.datetime() }).nullable(),
+  /** Staff raised the party size: it applies once the guest pays newDepositAmountUsd by expiresAt (PATCH with this pax).
+   * cancelsIfUnpaid: still unpaid at expiresAt, the whole reservation is auto-cancelled (an owed deposit the deadline cancels). */
+  staffPaxRequest: z.object({ pax: z.number().int(), newDepositAmountUsd: z.number(), expiresAt: z.iso.datetime(), cancelsIfUnpaid: z.boolean() }).nullable(),
   depositHoldAmountUsd: z.number().nullable(),
   payments: z.array(managePaymentItemSchema),
   cancellationPreview: cancellationPreviewSchema.nullable(),

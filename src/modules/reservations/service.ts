@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
-import { DEPOSIT_MIN_PAX, PAYMENT_TTL_MS } from '../../config/constants.js';
+import { PAYMENT_TTL_MS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import { reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import {
@@ -130,8 +130,9 @@ export async function createPublicReservation(
           branch,
         });
 
-        const requiresDeposit = body.pax >= DEPOSIT_MIN_PAX;
-        const depositUsd = requiresDeposit ? calcDepositUsd(body.pax, guestEmail, deps.paymentTestDeposit) : 0;
+        // branch carries the shared booking_policy row, deposit tiers included; a pax in no tier (or a gap) pays nothing.
+        const depositUsd = calcDepositUsd(body.pax, branch.depositTiers, guestEmail, deps.paymentTestDeposit);
+        const requiresDeposit = depositUsd > 0;
 
         await acquireAdvisoryLocks(tx, [
           slotLockKey(branch.id, body.reservedDate, slotTimeSec),
@@ -139,7 +140,7 @@ export async function createPublicReservation(
           customerPhoneLockKey(guestPhone),
         ]);
 
-        // Live hold named by resumePendingToken (reservation-api.md 4.3.1). Same branch and still 9+ pax:
+        // Live hold named by resumePendingToken (reservation-api.md 4.3.1). Same branch and still deposit-sized:
         // update it in place, keeping its code and original TTL. Otherwise release it and create a new row.
         const [held] = resumeId
           ? await tx
@@ -255,7 +256,7 @@ export async function createPublicReservation(
             .onConflictDoNothing({ target: reservations.reservationCode })
             .returning();
           if (row) {
-            // 9+ deposit bookings are logged on PayPal authorization (payments/service.ts), when they become CONFIRMED.
+            // Deposit bookings are logged on PayPal authorization (payments/service.ts), when they become CONFIRMED.
             if (!requiresDeposit) {
               await writeActivityLog(tx, {
                 actorType: 'GUEST',

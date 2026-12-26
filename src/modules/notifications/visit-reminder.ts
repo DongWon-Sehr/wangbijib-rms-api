@@ -92,6 +92,8 @@ export async function sendLegacyDepositRemindersJob(db: Db, cfg: NotificationRun
         sql`${reservations.depositDueAt} <= ${new Date(now.getTime() + 3 * 86_400_000).toISOString()}::timestamptz`,
         isNull(reservations.anonymizedAt),
         ne(reservations.guestEmail, ''),
+        // A staff party-size request is open: its own mail asked for the new amount, the old one can no longer be paid.
+        sql`NOT EXISTS (SELECT 1 FROM reservation_payments rp WHERE rp.reservation_id = ${reservations.id} AND rp.payment_kind = 'INCREMENTAL' AND rp.status = 'CREATED' AND rp.raw_payload->>'requestedBy' = 'STAFF')`,
         sql`NOT EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-reminder:' || ${reservations.id} || ':' || ${reservations.reservedDate})`,
         sql`NOT EXISTS (SELECT 1 FROM outbox_jobs oj WHERE oj.request_key = 'legacy-deposit-pending:' || ${reservations.id} AND oj.created_at > ${new Date(now.getTime() - 86_400_000).toISOString()}::timestamptz)`,
       ),

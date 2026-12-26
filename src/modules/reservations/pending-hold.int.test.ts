@@ -27,6 +27,7 @@ import { issueBookingSessionToken } from '../../infra/http/booking-session.js';
 import { issuePendingToken, verifyPendingToken } from '../../infra/http/pending-token.js';
 import { expirePendingPaymentsJob } from '../payments/jobs.js';
 import { purgeAbandonedHoldsJob } from '../system/jobs.js';
+import { NINE_PLUS_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 const START = new Date('2026-12-05T01:00:00Z');
 
@@ -48,6 +49,8 @@ describe('Pending hold lifecycle: resume, release, purge (PostgreSQL integration
     database = createDb(uri);
     db = database.db;
     await runMigrations(db);
+    // These cases pin the 9+ tiers (8 = no deposit): no 5-8 tier.
+    await db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS });
     const [b] = await db
       .insert(branches)
       .values({ slug: 'myeongdong-central', nameI18n: { en: 'Myeongdong', ko: '명동' }, address: 'Seoul', maxPax: 40 })

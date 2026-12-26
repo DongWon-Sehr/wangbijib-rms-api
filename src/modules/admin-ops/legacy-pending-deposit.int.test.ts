@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
-import { activityLogs, outboxJobs, reservationPayments, reservations } from '../../infra/db/schema/index.js';
+import { bookingPolicy, activityLogs, outboxJobs, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
 import { LEGACY_PRIVATE_NOTE_MARKER } from '../../scripts/migrate-legacy-lib.js';
 import { createPaymentOutboxHandler } from '../payments/outbox-handler.js';
@@ -12,7 +12,7 @@ import { holdSavedCardsJob } from '../payments/jobs.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { sendLegacyDepositRemindersJob } from '../notifications/visit-reminder.js';
 import { addDaysYmd, formatKstDate } from '../slots/policy.js';
-import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness } from '../../test-support/harness.js';
+import { CONSOLE_ORIGIN, createAdmin, sessionCookie, startHarness, type Harness, NINE_PLUS_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 const BRANCH = 'f70acea1-b633-485e-9c88-182686743861';
 const id = (n: number) => `ffffffff-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
@@ -29,6 +29,8 @@ let cfg: NotificationRuntimeConfig;
 
 beforeAll(async () => {
   h = await startHarness();
+  // These cases pin the 9+ tiers (8 = no deposit): no 5-8 tier.
+  await h.db.update(bookingPolicy).set({ depositTiers: NINE_PLUS_DEPOSIT_TIERS });
   h.clock.set(new Date().toISOString());
   superCookie = await sessionCookie(h, await createAdmin(h, 'ADMIN', [], 'owner@wangbijib.test', true));
   const outbox = {
@@ -198,6 +200,13 @@ describe('legacy pending deposits', () => {
     at(day(26), '10:00');
     expect(await sendLegacyDepositRemindersJob(h.db, cfg)).toEqual({ sent: 0 });
     await h.db.update(outboxJobs).set({ createdAt: new Date(`${day(1)}T08:00:00+09:00`) }).where(eq(outboxJobs.id, first!.id));
+    // Staff asked for a bigger party (its own mail named the new amount): no reminder with the old amount while it is open.
+    const [ask] = await h.db
+      .insert(reservationPayments)
+      .values({ reservationId: id(1), paymentKind: 'INCREMENTAL', authorizedAmount: '200.00', status: 'CREATED', pendingExpiresAt: new Date(`${day(28)}T00:00:00+09:00`), rawPayload: { requestedBy: 'STAFF' } })
+      .returning({ id: reservationPayments.id });
+    expect(await sendLegacyDepositRemindersJob(h.db, cfg)).toEqual({ sent: 0 });
+    await h.db.update(reservationPayments).set({ status: 'EXPIRED' }).where(eq(reservationPayments.id, ask!.id));
     expect(await sendLegacyDepositRemindersJob(h.db, cfg)).toEqual({ sent: 1 });
     expect(await sendLegacyDepositRemindersJob(h.db, cfg)).toEqual({ sent: 0 });
     at(day(27), '12:00'); // a missed reminder still goes on the last day

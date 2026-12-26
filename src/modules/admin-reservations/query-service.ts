@@ -36,6 +36,14 @@ import {
 import { loadEffectiveSlots } from '../slots/effective.js';
 import { formatKstDate, toHHMM } from '../slots/policy.js';
 import { openPaxIncrease } from '../payments/policy.js';
+import { autoCancelsWhenUnpaid } from '../payments/jobs.js';
+
+type PendingPaxChange = (NonNullable<ReturnType<typeof openPaxIncrease>> & { cancelsIfUnpaid: boolean }) | null;
+
+// The console says "auto-cancelled" only when the deadline really cancels the reservation (autoCancelsWhenUnpaid).
+async function withCancelFlag(db: Pick<Db, 'select'>, reservationId: string, pending: ReturnType<typeof openPaxIncrease>): Promise<PendingPaxChange> {
+  return pending && { ...pending, cancelsIfUnpaid: await autoCancelsWhenUnpaid(db, reservationId) };
+}
 
 const TELEGRAM_FILTER_STATUSES = ['PENDING', 'SENT', 'PARTIAL_FAILED', 'FAILED', 'SKIPPED'] as const;
 
@@ -184,7 +192,7 @@ export function formatAdminSummary(
     emailBounceStatus?: DerivedEmailBounceStatus;
     telegramStatus?: DerivedTelegramStatus;
     telegramLastSentAt?: string | null;
-    pendingPaxChange?: ReturnType<typeof openPaxIncrease>;
+    pendingPaxChange?: PendingPaxChange;
   },
 ) {
   // Safety net: an unpaid hold never leaves an admin endpoint (also narrows status for the response schema).
@@ -434,8 +442,12 @@ export async function listAdminReservations(
     }
   }
 
+  // One lookup per open request only (few rows), not per listed reservation.
+  const pendingPax = await Promise.all(
+    rows.map((r) => withCancelFlag(db, r.reservation.id, openPaxIncrease(paxRequests.filter((p) => p.reservationId === r.reservation.id), r.reservation, null))),
+  );
   return {
-    data: rows.map((r) => {
+    data: rows.map((r, i) => {
       const eStatus = deriveEmailBounceStatus(
         r.reservation.guestEmail,
         emailLogsByRes.get(r.reservation.id) ?? [],
@@ -455,7 +467,7 @@ export async function listAdminReservations(
             emailBounceStatus: eStatus,
             telegramStatus: tg.status,
             telegramLastSentAt: tg.lastSentAt,
-            pendingPaxChange: openPaxIncrease(paxRequests.filter((p) => p.reservationId === r.reservation.id), r.reservation, null),
+            pendingPaxChange: pendingPax[i] ?? null,
           },
         ),
         depositExpiresAt: r.depositExpiresAt ? new Date(r.depositExpiresAt).toISOString() : null,
@@ -629,7 +641,7 @@ export async function getAdminReservationDetail(
   const eStatus = deriveEmailBounceStatus(row.reservation.guestEmail, eLogs);
   const tg = deriveTelegramStatus(tLogs, tgJobAt.get(row.reservation.id) ?? null, new Date());
   const activePayment = pLogs.find((p) => p.status === 'AUTHORIZED');
-  const pendingPaxChange = openPaxIncrease(pLogs, row.reservation, null);
+  const pendingPaxChange = await withCancelFlag(db, row.reservation.id, openPaxIncrease(pLogs, row.reservation, null));
 
   const base = formatAdminSummary(
     row.reservation,

@@ -22,6 +22,7 @@ import { createAdminSession } from '../auth/session.js';
 import type { NotificationRuntimeConfig } from '../notifications/service.js';
 import { issueManageToken } from '../../infra/http/manage-token.js';
 import { holdSavedCardsJob } from './jobs.js';
+import { DEFAULT_DEPOSIT_TIERS } from '../../test-support/harness.js';
 
 const CONSOLE_ORIGIN = 'http://localhost:5173';
 const COOKIE_NAME = 'wbj_admin_session';
@@ -422,16 +423,44 @@ describe('payment providers: console switch with connection check, guest choice,
       app.inject({ method: 'PATCH', url: '/api/v1/admin/booking-policy', headers: { cookie, origin: CONSOLE_ORIGIN }, payload });
     const readPolicy = async () => (await app.inject({ method: 'GET', url: '/api/v1/public/booking-policy' })).json().data;
     const policyLogs = () => db.select().from(activityLogs).where(eq(activityLogs.action, 'BOOKING_POLICY_UPDATE'));
-    expect(await readPolicy()).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 21 });
+    const tier = { depositTiers: DEFAULT_DEPOSIT_TIERS }; // migration 0038 default
+    expect(await readPolicy()).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 21, ...tier });
     expect((await patchPolicy({ maxAdvanceDays: 14 }, managerCookie)).statusCode).toBe(403);
+    expect((await patchPolicy({ depositTiers: [] }, managerCookie)).statusCode).toBe(403);
+    // Deposit tiers: full replacement, 0..20 rows, integers, 1 <= min <= max <= 79, $1..$10000, ascending without overlap.
+    const row = (minPax: number, maxPax: number, amountUsd = 50) => ({ minPax, maxPax, amountUsd });
+    const bads = [
+      [row(0, 8)], [row(5, 80)], [row(9, 5)], [row(5, 8, 0)], [row(5, 8, 10_001)], [row(5.5, 8)], [row(5, 8, 50.5)],
+      [row(9, 19), row(5, 8)], // unsorted
+      [row(5, 9), row(9, 19)], // overlap at 9
+      Array.from({ length: 21 }, (_, i) => row(i + 1, i + 1)),
+    ];
+    for (const depositTiers of bads) {
+      const res = await patchPolicy({ depositTiers });
+      expect(res.statusCode, JSON.stringify(depositTiers)).toBe(400);
+      expect(res.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'DEPOSIT_TIERS_INVALID' } });
+    }
+    expect((await patchPolicy({ depositTiers: [{ minPax: 5, maxPax: 8 }] })).statusCode).toBe(400); // missing amount (schema)
+    expect(await readPolicy()).toMatchObject(tier);
+    // Gaps are fine (3-4 and 10-12 owe nothing else); 20 rows is the cap.
+    const gappy = [row(3, 4, 30), row(10, 12, 120)];
+    const tierPatch = await patchPolicy({ depositTiers: gappy });
+    expect(tierPatch.statusCode, tierPatch.body).toBe(200);
+    expect(tierPatch.json().data).toMatchObject({ depositTiers: gappy });
+    const [tierLog] = await policyLogs();
+    expect(tierLog).toMatchObject({ changesJson: { depositTiers: { before: DEFAULT_DEPOSIT_TIERS, after: gappy } } });
+    expect(await readPolicy()).toMatchObject({ depositTiers: gappy });
+    expect((await patchPolicy({ depositTiers: Array.from({ length: 20 }, (_, i) => row(i + 1, i + 1)) })).statusCode).toBe(200);
+    expect((await patchPolicy({ depositTiers: [] })).json().data).toMatchObject({ depositTiers: [] });
+    expect((await patchPolicy(tier)).statusCode).toBe(200);
 
     expect((await setEnabled('stripe', true)).statusCode).toBe(200);
     expect((await patchPolicy({ maxAdvanceDays: 31 })).statusCode).toBe(400);
     // Stripe re-holds the card, so the full 30 days is fine while it is the provider.
     const ok30 = await patchPolicy({ maxAdvanceDays: 30 });
     expect(ok30.statusCode, ok30.body).toBe(200);
-    expect(ok30.json().data).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 30 });
-    const [log] = await policyLogs();
+    expect(ok30.json().data).toEqual({ bookingCutoffHours: 1, modifyCutoffMinutes: 30, cancelCutoffMinutes: 1, maxAdvanceDays: 30, ...tier });
+    const log = (await policyLogs()).find((l) => (l.changesJson as Record<string, unknown>).maxAdvanceDays);
     expect(log).toMatchObject({ targetType: 'BOOKING_POLICY', changesJson: { maxAdvanceDays: { before: 21, after: 30 } } });
     // The public branch list still carries the shared values; an old client's per-branch field is ignored.
     const listed = (await app.inject({ method: 'GET', url: '/api/v1/public/branches' })).json().data[0];

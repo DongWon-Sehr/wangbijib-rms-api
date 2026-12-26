@@ -20,6 +20,18 @@ import { createAdminSession } from '../modules/auth/session.js';
 import type { ClockPort } from '../ports/clock.port.js';
 
 export const CONSOLE_ORIGIN = fixtureEnvSource.CONSOLE_ORIGIN!;
+// Migration 0038 default tiers, and the same without 5-8 $50 (the pre-v1.13.0 9+ rule many tests are written against).
+export const DEFAULT_DEPOSIT_TIERS = [
+  { minPax: 5, maxPax: 8, amountUsd: 50 },
+  { minPax: 9, maxPax: 19, amountUsd: 100 },
+  { minPax: 20, maxPax: 29, amountUsd: 200 },
+  { minPax: 30, maxPax: 39, amountUsd: 300 },
+  { minPax: 40, maxPax: 49, amountUsd: 400 },
+  { minPax: 50, maxPax: 59, amountUsd: 500 },
+  { minPax: 60, maxPax: 69, amountUsd: 600 },
+  { minPax: 70, maxPax: 79, amountUsd: 700 },
+];
+export const NINE_PLUS_DEPOSIT_TIERS = DEFAULT_DEPOSIT_TIERS.slice(1);
 export const COOKIE_NAME = fixtureEnvSource.SESSION_COOKIE_NAME!;
 
 export interface Harness {
