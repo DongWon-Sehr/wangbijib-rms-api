@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**문서버전:** Draft 0.107
-**최근작성일:** 2026.12.26 19:20:29
+**문서버전:** Draft 0.108
+**최근작성일:** 2026.12.29 11:50:40
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1073,6 +1073,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
       "telegramStatus": "SENT",
       "telegramLastSentAt": "2026-12-23T09:00:00.000Z",
       "transferRequestedAt": null,
+      "transferRequestedBranchNameKo": null,
       "version": 1,
       "notes": "Window seat if possible",
       "internalNotes": null,
@@ -1096,6 +1097,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - `telegramLastSentAt`: `telegram_logs` 기준 해당 예약의 마지막 텔레그램 발송 시각(`MAX(sent_at)`, 미발송 시 `null`).
 - `pendingPaxChange` (api 1.12.0): 고객 결제를 기다리는 증원 — `{ pax, depositAmountUsd, expiresAt }` 또는 `null`. 직원이 현재 구간 금액이 잡힌 금액보다 커지도록 인원을 늘렸을 때(`pax` 는 결제 전까지 원래 값, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.4.1절)와 고객이 관리 화면에서 증원 결제 중일 때 채워진다. 결제되면 `pax` 반영, 기한이 지나면 `null`(예약은 그대로). 결제 대기·가승인 실패 예약은 인원 증가로 미납액이 오를 때도 채워지고(`expiresAt` = 원래 결제 기한, `pax`·`depositAmountUsd` 는 결제 전까지 그대로), 미결제면 예약 전체가 자동 취소된다(2026.12.26).
 - `transferRequestedAt` (api 1.7.0): 지점 변경 문의 중 표시 — 직원이 `requiresAltBranch` 템플릿 메일(예: `지점 변경 문의`)을 보낸 시각(`reservations.transfer_requested_at`). 예약 상태는 `CONFIRMED` 그대로이며(슬롯·리마인더·예약금 잡·고객 관리 페이지 영향 없음), `CONFIRMED` 가 아니면 항상 `null`. 6.12절 발송 시 설정, 취소·노쇼·지점 이동 시 자동 해제, 고객이 지점을 유지하면 6.6.2절로 해제. 상세·캘린더(`week`·`day` 예약 칩)에도 같은 필드가 있다.
+- `transferRequestedBranchNameKo` (api 1.14.0): 지점 변경 문의 메일로 안내한 지점의 한글 이름(없으면 영문). 저장하지 않고 조회 시 `email_logs` 에서 `sent_at` 이 `transfer_requested_at` 과 같은 행의 `alt_branch_id` 로 찾는다. `transferRequestedAt` 이 `null` 이거나 그 메일에 지점 기록이 없으면(api 1.8.0 이전 발송분 등) `null` — 이전 문의의 지점을 대신 보여 주지 않는다. 안내한 지점의 권한이 없는 직원에게도 이름은 보인다. `transferRequestedAt` 이 있는 모든 응답(목록·중복 그룹·상세·캘린더 `week`·`day`)에 함께 있다.
 - **파생 상태 (DB 요약 컬럼 없음):** `telegramStatus`·`telegramLastSentAt`·`emailBounceStatus`는 `reservations`에 저장하지 않고 조회 시점에 로그에서 계산한다([data-model.md](../architecture/data-model.md) 4장 파생 상태 계산 규칙).
   - `telegramStatus`: 해당 예약의 최신 이벤트 발송 묶음(`telegram_logs`) 기준 전체 `SENT` → `SENT`, 일부 `FAILED` → `PARTIAL_FAILED`, 전체 `FAILED` → `FAILED`. 로그가 없으면 해당 예약의 `TELEGRAM_SEND` outbox 작업으로 판정한다 — 작업이 없으면(지점·본사 채널 미설정 등 발송 대상 없음, 텔레그램을 보내지 않는 이벤트) `SKIPPED`, 작업이 있으면 가장 이른 작업 생성 후 1분 이내 `PENDING`, 1분이 지나도 로그가 없으면 `FAILED`(발송 지연·장애로 간주). 최신 로그가 모두 `SKIPPED`이면(비운영 `TELEGRAM_CHAT_ID_TEST` 미설정, 수동 재발송 시 지점 채널 미설정) `SKIPPED`이며 실패로 세지 않는다.
   - `emailBounceStatus`: 현재 `guestEmail`로 보낸 최신 `email_logs` 행이 `BOUNCED`이면 `BOUNCED`, 이전(다른) 주소에만 바운스가 있고 현재 주소에는 없으면 `CORRECTED`, 그 외 `NONE`.
@@ -1148,6 +1150,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
     "telegramStatus": "SENT",
     "telegramLastSentAt": "2026-12-23T09:00:00.000Z",
     "transferRequestedAt": null,
+    "transferRequestedBranchNameKo": null,
     "version": 2,
     "createdAt": "2026-11-30T06:04:15.000Z",
     "updatedAt": "2026-11-30T06:05:10.000Z",

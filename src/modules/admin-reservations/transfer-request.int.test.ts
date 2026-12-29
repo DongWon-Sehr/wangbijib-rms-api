@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FixedClockAdapter } from '../../adapters/fakes/clock.fake.js';
 import { FakeOAuthAdapter } from '../../adapters/oauth/oauth.adapter.js';
@@ -13,6 +13,7 @@ import {
   activityLogs,
   adminUsers,
   branches,
+  emailLogs,
   mailTemplates,
   reservations,
   userBranchPermissions,
@@ -30,6 +31,7 @@ describe('Branch-change request marker (PostgreSQL integration)', () => {
   let viewerCookie: string;
   let jongnoId: string;
   let centralId: string;
+  let centralNameKo: string;
   let altTplId: string;
   let plainTplId: string;
   const env = loadEnv(fixtureEnvSource);
@@ -48,6 +50,7 @@ describe('Branch-change request marker (PostgreSQL integration)', () => {
     const [central] = await db.select().from(branches).where(eq(branches.slug, 'myeongdong-central')).limit(1);
     jongnoId = jongno!.id;
     centralId = central!.id;
+    centralNameKo = central!.nameI18n.ko!;
 
     const [alt] = await db
       .insert(mailTemplates)
@@ -143,6 +146,47 @@ describe('Branch-change request marker (PostgreSQL integration)', () => {
     const logs = await db.select().from(activityLogs).where(eq(activityLogs.action, 'RESERVATION_TRANSFER_REQUEST_CLEAR'));
     expect(logs.map((l) => l.targetId)).toEqual([r.id]);
     expect(await listFlagged()).toEqual([]);
+  });
+
+  it('names the offered branch in list, detail, duplicate groups and calendar, also for staff without access to it', async () => {
+    const r = await create();
+    const twin = await create(); // same phone as r: a duplicate group
+    await db.update(reservations).set({ guestPhone: '+14155559999' }).where(inArray(reservations.id, [r.id, twin.id]));
+    const { reservedDate } = await detail(r.id);
+    const names = async () => {
+      const get = async (path: string) => {
+        const res = await app.inject({ method: 'GET', url: `/api/v1/admin/${path}`, headers: headers(viewerCookie) });
+        expect(res.statusCode, res.body).toBe(200);
+        return res.json().data;
+      };
+      type Row = { id: string; transferRequestedBranchNameKo: string | null };
+      const pick = (rows: Row[]) => rows.find((x) => x.id === r.id)!.transferRequestedBranchNameKo;
+      const day = await get(`calendar?view=day&dateFrom=${reservedDate}&dateTo=${reservedDate}`);
+      const groups = (await get('reservations/duplicate-groups')) as Array<{ reservations: Row[] }>;
+      return {
+        list: pick(await get('reservations?pageSize=200')),
+        detail: (await get(`reservations/${r.id}`)).transferRequestedBranchNameKo,
+        duplicates: pick(groups.flatMap((g) => g.reservations)),
+        calendar: pick(day.days[0].slots.flatMap((s: { reservations: Row[] }) => s.reservations)),
+      };
+    };
+    const all = (v: string | null) => ({ list: v, detail: v, duplicates: v, calendar: v });
+
+    expect(await names()).toEqual(all(null));
+    expect((await send(r.id, altTplId)).statusCode).toBe(200);
+    expect(await names()).toEqual(all(centralNameKo));
+
+    const cleared = await app.inject({ method: 'DELETE', url: `/api/v1/admin/reservations/${r.id}/transfer-request`, headers: headers() });
+    expect(cleared.json().data.transferRequestedBranchNameKo).toBeNull();
+    expect(await names()).toEqual(all(null));
+
+    // A later inquiry whose mail has no recorded branch must not show the branch of the cleared one.
+    const later = new Date('2030-06-02T00:00:00.000Z');
+    await db.insert(emailLogs).values({ reservationId: r.id, templateId: altTplId, recipientEmail: 'g@example.com', subject: 'Move?', status: 'SENT', sentAt: later });
+    await db.update(reservations).set({ transferRequestedAt: later }).where(eq(reservations.id, r.id));
+    expect((await detail(r.id)).transferRequestedAt).toBe(later.toISOString());
+    expect(await names()).toEqual(all(null));
+    await db.update(reservations).set({ transferRequestedAt: null }).where(eq(reservations.id, r.id));
   });
 
   it('clears the marker on cancel and on branch transfer (the new reservation starts without it)', async () => {
