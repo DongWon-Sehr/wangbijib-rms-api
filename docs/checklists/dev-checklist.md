@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**문서버전:** Draft 0.142
-**최근작성일:** 2026.12.26 17:07:55
+**문서버전:** Draft 0.144
+**최근작성일:** 2026.12.29 12:30:44
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -262,6 +262,7 @@
 - [x] 통계 `해외 카드 결제` 임시 페이지 주소 교체 (api 1.7.1, `CARD_PAYMENT_REPORT_URL`, 예전 배포는 Apps Script 오류 페이지)
 - [x] 지점 변경 문의 메일의 대체 지점 기록 (api 1.8.0, 2026.12.23 오너 결정): `email_logs.alt_branch_id`(`0036_email_log_alt_branch`), 예약 상세 `emailLogs[].altBranchId`, 감사 로그 `alt=`, 이전 발송분 1회 백필 `node dist/scripts/backfill-email-alt-branch.js --apply`(Brevo 본문, dev·prod 실행은 배포 후) (`transfer-request.int.test.ts`, `transactional-outbox.int.test.ts`, `backfill-email-alt-branch.unit.test.ts`)
 - [x] 통계 국가별 취소율·유효 예약율 (api 1.9.0, 2026.12.24 오너 요청): `GET /admin/analytics/overview` `byCountry[]` 에 `cancelledCount`·`cancelRate`(취소 / 이 나라 예약), `visitedCount`·`visitedRate`(방문 완료 = 도래한 `CONFIRMED` / 이 나라 예약), 분모 0이면 `null` (`admin-ops-users-analytics.int.test.ts`) — 콘솔 국가별 표 `취소율`·`유효 예약율` 열
+- [x] 지점 변경 문의 중 표시에 안내한 지점 이름 (api 1.14.0, 2026.12.29 오너 요청): 목록·상세·중복 그룹·캘린더 응답 `transferRequestedBranchNameKo`(문의 메일의 `email_logs.alt_branch_id`, 마이그레이션 없음) (`transfer-request.int.test.ts`) — 콘솔 1.17.0 배지
 
 ## 6. 데이터 이관 · 운영 배포 · 전환
 
@@ -430,3 +431,11 @@
 - **돈 처리:** `deposit/void`·`refund`·`retry` `Idempotency-Key` 필수 유지, 상태 변경 `depositAction`은 낙관적 잠금(`version`)과 같은 트랜잭션의 Outbox로 기록(api #48 트랜잭셔널 아웃박스).
 - **프론트:** 새 `dangerouslySetInnerHTML`·`innerHTML`(PayPal 버튼 컨테이너 비우기 제외) 없음, 활동 로그 상세 diff·긴 오류는 React 텍스트 렌더링, 외부 링크 `target="_blank"`는 모두 `rel="noopener noreferrer"`, booking 헤더·푸터 공식 사이트 링크는 빌드 상수(`VITE_OFFICIAL_SITE_URL`)·고정 URL, 글꼴은 `@fontsource` 자체 호스팅(CSP 변경 없음), `?lang`은 `en`/`ko`만 허용, console `BroadcastChannel`은 동일 출처 로그아웃·SSE 중계만.
 - **시크릿:** Live E2E 설정(`playwright.live.config.ts`, `tests/e2e-live/`)은 `localhost` 기본값과 환경변수만 쓰고 토큰·비밀번호·실데이터 없음(Turnstile은 로컬 우회 토큰 패턴), 신규 diff 시크릿 패턴 검색 결과 없음.
+
+## 후속 검토 메모 (2026.12.26 예약금 기준표 릴리스, API 1.13.0)
+
+> 아래 항목은 바로 착수할 작업이 아니다. 필요 여부를 먼저 검토한 뒤 진행한다.
+
+- [ ] [검토필요] 직원 인원 증가 요청이 열린 상태에서 예약이 취소되면, 그 요청의 아직 안 나간 고객 메일(`PAX_INCREASE_REQUESTED`·`DEPOSIT_AMOUNT_CHANGED`)이 그대로 발송될 수 있다. 취소 시 `cancelUnsentStaffRequestMails`로 닫을지 검토.
+- [ ] [검토필요] 고객 본인 변경이 새 결제를 여는 경우(예: 새 가승인이 필요한 날짜 변경) `createReauthorizationOrder`가 열린 직원 인원 요청을 만료시킨다. "직원 요청은 직원 취소·교체, 결제 성공, 기한 만료로만 끝난다"는 규칙과 맞지 않는다.
+- [ ] [검토필요] 직원 인원 요청 결제와 날짜·시간 변경을 함께 하면 공개 최대 인원 제한(지점 `maxPax`·`MAX_PUBLIC_PAX` 79)이 그대로 적용돼, 직원이 초과 인원으로 잡은 요청이 이 경우에만 거절될 수 있다.
