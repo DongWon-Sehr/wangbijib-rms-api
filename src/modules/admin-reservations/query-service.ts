@@ -183,6 +183,20 @@ function transferRequestedIso(row: Pick<typeof reservations.$inferSelect, 'statu
   return row.status === 'CONFIRMED' && row.transferRequestedAt ? row.transferRequestedAt.toISOString() : null;
 }
 
+/** Korean name of the branch offered in the mail that set each open marker (both store the same send time), by reservation id. */
+async function loadTransferBranchNames(db: Db, rows: Array<typeof reservations.$inferSelect>) {
+  const ids = rows.filter((r) => transferRequestedIso(r)).map((r) => r.id);
+  if (!ids.length) return new Map<string, string>();
+  const offers = await db
+    .select({ reservationId: reservations.id, nameI18n: branches.nameI18n })
+    .from(reservations)
+    .innerJoin(emailLogs, and(eq(emailLogs.reservationId, reservations.id), eq(emailLogs.sentAt, reservations.transferRequestedAt)))
+    .innerJoin(branches, eq(branches.id, emailLogs.altBranchId))
+    .where(inArray(reservations.id, ids))
+    .orderBy(asc(emailLogs.createdAt)); // the newest mail wins in the Map
+  return new Map(offers.map((o) => [o.reservationId, o.nameI18n.ko ?? o.nameI18n.en]));
+}
+
 export function formatAdminSummary(
   row: typeof reservations.$inferSelect,
   branchNameKo: string,
@@ -193,6 +207,7 @@ export function formatAdminSummary(
     telegramStatus?: DerivedTelegramStatus;
     telegramLastSentAt?: string | null;
     pendingPaxChange?: PendingPaxChange;
+    transferRequestedBranchNameKo?: string | undefined;
   },
 ) {
   // Safety net: an unpaid hold never leaves an admin endpoint (also narrows status for the response schema).
@@ -223,6 +238,7 @@ export function formatAdminSummary(
     telegramStatus: derived?.telegramStatus ?? ('SKIPPED' as const),
     telegramLastSentAt: derived?.telegramLastSentAt ?? (null as string | null),
     transferRequestedAt: transferRequestedIso(row),
+    transferRequestedBranchNameKo: derived?.transferRequestedBranchNameKo ?? null,
     pendingPaxChange: derived?.pendingPaxChange ?? null,
     version: row.version,
     notes: row.notes,
@@ -399,6 +415,7 @@ export async function listAdminReservations(
   const emailLogsByRes = new Map<string, Array<typeof emailLogs.$inferSelect>>();
   const tgLogsByRes = new Map<string, Array<typeof telegramLogs.$inferSelect>>();
   let tgJobAt = new Map<string, Date>();
+  let transferBranchNames = new Map<string, string>();
   let paxRequests: Array<typeof reservationPayments.$inferSelect> = [];
   if (rows.length) {
     const rowIds = rows.map((r) => r.reservation.id);
@@ -412,7 +429,7 @@ export async function listAdminReservations(
           eq(reservationPayments.status, 'CREATED'),
         ),
       );
-    const [reads, eLogs, tLogs, jobAt] = await Promise.all([
+    const [reads, eLogs, tLogs, jobAt, offeredNames] = await Promise.all([
       db
         .select({ reservationId: reservationReads.reservationId })
         .from(reservationReads)
@@ -425,8 +442,10 @@ export async function listAdminReservations(
       db.select().from(emailLogs).where(inArray(emailLogs.reservationId, rowIds)),
       db.select().from(telegramLogs).where(inArray(telegramLogs.reservationId, rowIds)),
       loadFirstTelegramJobAt(db, rowIds),
+      loadTransferBranchNames(db, rows.map((r) => r.reservation)),
     ]);
     tgJobAt = jobAt;
+    transferBranchNames = offeredNames;
     for (const r of reads) readSet.add(r.reservationId);
     for (const e of eLogs) {
       if (!e.reservationId) continue;
@@ -468,6 +487,7 @@ export async function listAdminReservations(
             telegramStatus: tg.status,
             telegramLastSentAt: tg.lastSentAt,
             pendingPaxChange: pendingPax[i] ?? null,
+            transferRequestedBranchNameKo: transferBranchNames.get(r.reservation.id),
           },
         ),
         depositExpiresAt: r.depositExpiresAt ? new Date(r.depositExpiresAt).toISOString() : null,
@@ -527,6 +547,7 @@ export async function listDuplicateGroups(
   const groups = new Map<number, number[]>();
   rows.forEach((_, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), i]));
 
+  const transferBranchNames = await loadTransferBranchNames(db, rows.map((r) => r.reservation));
   const data = [];
   for (const members of groups.values()) {
     const rs = members.map((i) => rows[i]!);
@@ -537,7 +558,9 @@ export async function listDuplicateGroups(
       matchedEmails: [...new Set(rs.map((r) => r.reservation.guestEmail).filter((e) => shared.includes(`e:${e.toLowerCase()}`)))],
       matchedPhones: shared.filter((k) => k.startsWith('p:')).map((k) => k.slice(2)),
       reservations: rs.map((r) =>
-        formatAdminSummary(r.reservation, r.branchNameI18n.ko ?? r.branchNameI18n.en, false, true),
+        formatAdminSummary(r.reservation, r.branchNameI18n.ko ?? r.branchNameI18n.en, false, true, {
+          transferRequestedBranchNameKo: transferBranchNames.get(r.reservation.id),
+        }),
       ),
     });
   }
@@ -608,7 +631,7 @@ export async function getAdminReservationDetail(
     }
   }
 
-  const [eLogs, tLogs, pLogs, depositJobs, tgJobAt] = await Promise.all([
+  const [eLogs, tLogs, pLogs, depositJobs, tgJobAt, transferBranchNames] = await Promise.all([
     db
       .select()
       .from(emailLogs)
@@ -636,6 +659,7 @@ export async function getAdminReservationDetail(
       // Latest activity first: a re-run DEAD job moves to the top, so depositJobs[0] is the current money job.
       .orderBy(desc(outboxJobs.updatedAt)),
     loadFirstTelegramJobAt(db, [row.reservation.id]),
+    loadTransferBranchNames(db, [row.reservation]),
   ]);
 
   const eStatus = deriveEmailBounceStatus(row.reservation.guestEmail, eLogs);
@@ -653,6 +677,7 @@ export async function getAdminReservationDetail(
       telegramStatus: tg.status,
       telegramLastSentAt: tg.lastSentAt,
       pendingPaxChange,
+      transferRequestedBranchNameKo: transferBranchNames.get(row.reservation.id),
     },
   );
 
@@ -967,6 +992,8 @@ export async function getAdminCalendar(
     for (const r of reads) readSet.add(r.reservationId);
   }
 
+  const transferBranchNames = await loadTransferBranchNames(db, resRows.map((r) => r.reservation));
+
   const defaultCapMap = new Map<string, number>();
   for (const d of defaultRows) {
     const key = toHHMM(d.slotTime);
@@ -1034,6 +1061,7 @@ export async function getAdminCalendar(
       displayStatus: isStaffVisibleStatus(r.status) ? toDisplayStatus(r.status, r.reservedAt, query.now) : r.status,
       depositStatus: r.depositStatus,
       transferRequestedAt: transferRequestedIso(r),
+      transferRequestedBranchNameKo: transferBranchNames.get(r.id) ?? null,
       isRead: readSet.has(r.id),
     });
   }

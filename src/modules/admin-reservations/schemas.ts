@@ -96,6 +96,8 @@ export const adminReservationSummarySchema = z.object({
   telegramLastSentAt: z.string().nullable(),
   /** When staff mailed a branch-change request (requiresAltBranch template); null when none is open. */
   transferRequestedAt: z.string().nullable(),
+  /** Korean name of the branch offered in that mail; null when none is open or the branch was not recorded. */
+  transferRequestedBranchNameKo: z.string().nullable(),
   /** Party increase waiting for the guest's deposit (staff request or the guest's own checkout); pax applies on payment. */
   // cancelsIfUnpaid: the deadline cancels the whole reservation (unpaid owed deposit the auto-cancel job handles); false: it just ends.
   pendingPaxChange: z.object({ pax: z.number().int(), depositAmountUsd: z.number(), expiresAt: z.string(), cancelsIfUnpaid: z.boolean() }).nullable(),
