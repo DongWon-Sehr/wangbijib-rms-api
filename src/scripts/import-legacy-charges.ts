@@ -412,7 +412,9 @@ export async function importLegacyCharges(db: Db, provider: { charges: ProviderC
     let candidates: Array<{ reservationCode: string; reason: string }> = [];
     // BRANCH is also the default, so only the audit log tells whether a person chose it on the settlement screen.
     const untouched = !row || !savedByStaff.has(row.id);
-    if (untouched && entry?.feeBearer && entry.feeBearer !== (row?.feeBearer ?? 'BRANCH')) mapping.feeBearer = entry.feeBearer;
+    // Owner's decision 2026.12.31: HQ bore the fees of the PayPal and Eximbay deposits; the branch bears those of Squarespace (Stripe).
+    const feeBearer = entry?.feeBearer ?? (c.source === 'stripe' ? 'BRANCH' : 'HQ');
+    if (untouched && feeBearer !== (row?.feeBearer ?? 'BRANCH')) mapping.feeBearer = feeBearer;
     if (row?.matchMethod === 'manual') return { mapping, candidates };
     if (untouched && entry?.manualRefund && row?.manualRefundAmount == null) {
       mapping.manualRefundAmount = entry.manualRefund.amount.toFixed(2);

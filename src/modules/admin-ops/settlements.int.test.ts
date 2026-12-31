@@ -364,16 +364,20 @@ describe('settlements and legacy charges (PostgreSQL integration)', () => {
     });
   });
 
-  it('import feeBearer: from either file, also on a charge loaded before, never over a choice made on the screen', async () => {
+  it('import feeBearer: HQ for PayPal and Eximbay, the branch for Stripe, else from either file, also on a charge loaded before, never over a choice made on the screen', async () => {
     const entry = { externalId: 'EX1', chargedAt: '2026-01-19', refundedAt: null, currency: 'USD', gross: 100, refundedAmount: 0, fee: 4.95, feeReturned: 0, branchPaid: true };
     const load = (feeBearer?: 'BRANCH' | 'HQ', confirm = {}) => {
       const file = mapEximbayCharges(eximbaySchema.parse([{ ...entry, feeBearer }]));
       return importLegacyCharges(h.db, { charges: file.charges, sentBack: [] }, mergeConfirm(file.confirm, confirm), true);
     };
     const row = async () => (await h.db.select().from(legacyReservationPayments))[0]!;
-    await load(undefined, { EX1: { branch: 'jongno' } });
+    await importLegacyCharges(h.db, { charges: ['stripe', 'paypal'].map((source) => ({ ...mapEximbayCharges(eximbaySchema.parse([{ ...entry, externalId: source }])).charges[0]!, source: source as 'stripe' | 'paypal' })), sentBack: [] }, {}, true);
+    expect((await h.db.select().from(legacyReservationPayments)).map((r) => [r.source, r.feeBearer]).sort()).toEqual([['paypal', 'HQ'], ['stripe', 'BRANCH']]);
+    await h.db.delete(legacyReservationPayments);
+
+    await load('BRANCH', { EX1: { branch: 'jongno' } });
     expect(await row()).toMatchObject({ feeBearer: 'BRANCH', matchMethod: 'manual' });
-    expect(await load(undefined, { EX1: { feeBearer: 'HQ' } })).toMatchObject({ updated: 1 });
+    expect(await load()).toMatchObject({ updated: 1 }); // loaded before the default was set
     expect(await row()).toMatchObject({ feeBearer: 'HQ', matchMethod: 'manual' });
     expect(await load('HQ')).toMatchObject({ updated: 0, unchanged: 1 });
 
