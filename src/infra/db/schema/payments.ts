@@ -3,6 +3,7 @@ import {
   boolean,
   char,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -14,6 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { branches } from './branches.js';
 import { inList } from './columns.js';
 import { reservations } from './reservations.js';
 
@@ -117,5 +119,56 @@ export const reservationPayments = pgTable(
     check('chk_reservation_payments_payment_kind', inList(t.paymentKind, PAYMENT_KINDS)),
     check('chk_reservation_payments_status', inList(t.status, PAYMENT_STATUSES)),
     check('chk_reservation_payments_capture_reason', sql`${t.captureReason} IS NULL OR ${inList(t.captureReason, CAPTURE_REASONS)}`),
+  ],
+);
+
+export const LEGACY_CHARGE_SOURCES = ['stripe', 'paypal', 'eximbay'] as const;
+export type LegacyChargeSource = (typeof LEGACY_CHARGE_SOURCES)[number];
+
+export const CHARGE_MATCH_METHODS = ['email', 'name', 'memo_name', 'manual'] as const;
+export type ChargeMatchMethod = (typeof CHARGE_MATCH_METHODS)[number];
+
+export const FEE_BEARERS = ['BRANCH', 'HQ'] as const;
+export type FeeBearer = (typeof FEE_BEARERS)[number];
+
+// Real legacy deposit payments, one row per provider transaction (data-model.md 3.2, payment-and-deposit-policy.md 7.1).
+// Filled by scripts/import-legacy-charges.ts; the mapping, manual refund, fee bearer and note belong to staff.
+export const legacyReservationPayments = pgTable(
+  'legacy_reservation_payments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    source: text('source').$type<LegacyChargeSource>().notNull(),
+    externalId: text('external_id').notNull().unique(),
+    reservationId: uuid('reservation_id').references(() => reservations.id, { onDelete: 'restrict' }),
+    branchId: uuid('branch_id').references(() => branches.id, { onDelete: 'restrict' }),
+    chargedAt: timestamp('charged_at', { withTimezone: true }).notNull(),
+    refundedAt: timestamp('refunded_at', { withTimezone: true }),
+    currency: char('currency', { length: 3 }).notNull(),
+    gross: numeric('gross', { precision: 12, scale: 2 }).notNull(),
+    refundedAmount: numeric('refunded_amount', { precision: 12, scale: 2 }).notNull().default('0'),
+    fee: numeric('fee', { precision: 12, scale: 2 }),
+    feeReturned: numeric('fee_returned', { precision: 12, scale: 2 }).notNull().default('0'),
+    // 'manual' = a person decided (also for a charge they unlinked): the importer never links it again.
+    matchMethod: text('match_method').$type<ChargeMatchMethod>(),
+    customerName: text('customer_name'),
+    customerEmail: text('customer_email'),
+    visitDate: date('visit_date'),
+    pax: smallint('pax'),
+    manualRefundAmount: numeric('manual_refund_amount', { precision: 12, scale: 2 }),
+    manualRefundedAt: timestamp('manual_refunded_at', { withTimezone: true }),
+    feeBearer: text('fee_bearer').$type<FeeBearer>().notNull().default('BRANCH'),
+    // HQ already paid the branch the full charge (mostly deposits deducted from the meal bill): only the fee is still owed.
+    branchPaid: boolean('branch_paid').notNull().default(false),
+    // Will be refunded to the guest later: settled as if it already were. No effect once fully refunded.
+    refundPending: boolean('refund_pending').notNull().default(false),
+    excluded: boolean('excluded').notNull().default(false),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('chk_legacy_reservation_payments_source', inList(t.source, LEGACY_CHARGE_SOURCES)),
+    check('chk_legacy_reservation_payments_match_method', sql`${t.matchMethod} IS NULL OR ${inList(t.matchMethod, CHARGE_MATCH_METHODS)}`),
+    check('chk_legacy_reservation_payments_fee_bearer', inList(t.feeBearer, FEE_BEARERS)),
   ],
 );

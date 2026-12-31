@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**문서버전:** Draft 0.55
-**최근작성일:** 2026.12.26 19:02:13
+**문서버전:** Draft 0.56
+**최근작성일:** 2026.12.31 20:15:21
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -85,7 +85,7 @@
 | **예약 수동 생성** | `POST /admin/reservations` (전화·현장·80인+ 대형 단체 예약 입력) | 전 지점 | 할당 지점 | **불가** (`403`) | 즉시 `CONFIRMED`, 예약금 대상 인원(기본 5인 이상, 2026.12.26)이면 결제 대기 `DEPOSIT_PENDING` + 예약금 결제 안내 메일(v1.3.0, [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절), `policy_version = NULL`, 정원·`maxPax` 초과는 `allowOverbooking` + `reason` 필수(최대 100인) |
 | **예약 수정 / 상태** | 일시·인원·연락처·상태(`NO_SHOW`/`CANCELLED`) 변경, 지점 변경 문의 해제(`DELETE /admin/reservations/:id/transfer-request`, 감사 로그 `RESERVATION_TRANSFER_REQUEST_CLEAR`) | 전 지점 | 할당 지점 | **불가** (`403`) | 취소·노쇼 예약금 처리는 `PATCH /admin/reservations/:id/status`의 `depositAction`으로만 수행(`NO_SHOW`는 항상 `CAPTURE_100`); `AUTHORIZED` 0~2일 전 취소 시 `VOID` / `CAPTURE_50` / `CAPTURE_100` 예외 선택(`reason` 필수)은 `MANAGER` 이상 허용; `NO_SHOW` 마킹은 방문 시각 +10분 ~ 방문일 D+1(KST) 사이만 허용; `NO_SHOW` → `CONFIRMED` 노쇼 복구와 `CANCELLED` → `CONFIRMED` 취소 복구(지점 이동 취소 제외, 슬롯 재검증)는 `ADMIN` 전용·`reason` 필수 |
 | **예약 지점 이동** | `POST /admin/reservations/:id/transfer` (원래 예약 취소 + 대상 지점 새 예약 생성) | 전 지점 | **원래 지점과 대상 지점 모두 할당된 경우만** | **불가** (`403`) | 한쪽 지점만 권한이면 `403 FORBIDDEN_BRANCH`. `reason`(5자 이상)·`Idempotency-Key` 필수, 가승인은 새 예약으로 이전(`Void` 없음), 감사 로그 `RESERVATION_TRANSFER`. `PATCH /admin/reservations/:id`로는 지점 변경 불가 |
-| **예약 삭제** | `DELETE /admin/reservations/:id` (테스트 예약 등 영구 삭제, 통계에서도 빠짐) | 전 지점 | **불가** (`403`) | **불가** (`403`) | 가승인·저장 카드·받은 예약금이 남았거나 결제 진행 중이면 `409 CONFLICT`(먼저 취소·환불), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 증빙 ID·금액 포함), 기존 감사 로그는 PII 마스킹 후 보관 ([reservation-api.md](../api/reservation-api.md) 6.13절) |
+| **예약 삭제** | `DELETE /admin/reservations/:id` (테스트 예약 등 영구 삭제, 통계에서도 빠짐) | 전 지점 | **불가** (`403`) | **불가** (`403`) | 가승인·저장 카드·받은 예약금이 남았거나 결제 진행 중이거나 지점과 정산할 금액이 남았으면 `409 CONFLICT`(먼저 취소·환불·정산 확정), 고객 메일·텔레그램 없음, 감사 로그 `RESERVATION_DELETE`(고객 PII 없음, 결제 증빙 ID·금액 포함), 기존 감사 로그는 PII 마스킹 후 보관 ([reservation-api.md](../api/reservation-api.md) 6.13절) |
 | **개인 읽음 처리** | `POST /admin/reservations/:id/read`, `POST /admin/reservations/read-all`(본인이 볼 수 있는 안 읽은 예약 전체) | 허용 | 허용 | **허용 (본인 시점 한정)** | `reservation_reads(user_id, reservation_id, read_at)` 개인별 독립 저장 |
 | **예약 알림 피드** | `GET /admin/notifications/activity`, 헤더 알림 숨김·전체 비우기(`DELETE /admin/notifications/{items,activity}/:id`, `POST .../{items,activity}/clear`) | 전 지점 | 할당 지점 | **허용 (본인 시점 한정)** | 할당 지점 예약 활동만 노출, 읽음 표시는 본인 `reservation_reads` 기준(v0.18.0), 숨김·비우기는 본인 `notification_dismissals`·`*_cleared_at`만 기록(원본 로그·사용자·예약 미삭제, 다른 관리자 화면 불변) |
 | **`notes` (고객 요청)** | 고객 요청 원문 열람 / 수정 | **열람만 (수정 불가)** | **열람만 (수정 불가)** | **열람만 (수정 불가)** | 고객 원문 보존 원칙 |
@@ -114,6 +114,9 @@
 | **공용 메일 서명** | `GET /admin/mail-signature` 조회, `PUT /admin/mail-signature` 수정 (v1.4.0) | **전용** | 조회만 | 조회만 | 자동 메일에도 들어가므로 자동 메일 템플릿과 같은 `ADMIN` 전용 수정. 저장 시 템플릿과 같은 허용 목록 정리, 감사 로그 `MAIL_SIGNATURE_UPDATE` |
 | **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정·자동 발송 켜기/끄기(`isActive`) | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 13종 고정(생성·삭제 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
 | **예약 통계** | `GET /admin/analytics/overview` | 전 지점 | 할당 지점 | **불가** | 최대 조회 366일. 2026.12.24 부터 `VIEWER` 불가(콘솔 통계 메뉴도 숨김) |
+| **지점별 정산 (api 1.15.0)** | `GET /admin/settlements` ([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1절) | 전 지점 + `지점 미지정` | 할당 지점 | **불가** | 조회 전용, 최대 3,660일. 결제사(`source`)는 `ADMIN` 에게만. 고객 이름·이메일·직원 메모도 `ADMIN` 에게만 |
+| **레거시 결제 연결 (api 1.15.0)** | `PATCH /admin/settlements/charges/:chargeId` — 예약 연결·직접 입력(지점 필수)·정산 제외·따로 환불한 금액·수수료 부담 주체·지점 선지급·환불 예정·Eximbay 수수료 | 전 지점 | **불가** | **불가** | PG 호출 없음, 감사 로그 `SETTLEMENT_CHARGE_MAPPED`. 저장한 고객 이름·이메일은 처리 후 1년 규칙으로 마스킹([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1.2절) |
+| **월 정산 확정·정산서 (api 1.15.0)** | `GET /admin/settlements/months`·`/statements`, `POST /admin/settlements/confirm`·`/statements/pay`·`/unpay`·`/cancel` ([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.2절) | 전 지점, 확정·완료·취소 | 할당 지점 현황·정산서 조회만(미연결 건수·완료 메모 제외) | **불가** | 정산서에 고객 이름·이메일·직원 메모 없음. 감사 로그 `SETTLEMENT_CONFIRMED`·`SETTLEMENT_PAID`·`SETTLEMENT_UNPAID`·`SETTLEMENT_CANCELLED` |
 | ~~해외 카드 결제 통계 (임시 외부 페이지)~~ | ~~`GET /admin/analytics/card-payments`~~ | - | - | - | **2026.12.26 삭제, 추후 네이티브 기능으로 재추가 예정** |
 | **사용자·권한·승인** | `/admin/users/*` (가입 승인·거절·역할·지점·비활성화) | **전용** | **불가** | **불가** | `user_branch_permissions(user_id, branch_id)` `DELETE` 회수 + 마지막 `ADMIN` 보호. `POST /admin/users`는 이메일·이름·역할·지점을 지정해 `APPROVED` 계정을 직접 생성한다(감사 로그 `USER_CREATE`, 1.2절) |
 | **슈퍼 관리자 부여·회수** | `PATCH /admin/users/:id`의 `isSuperAdmin`, 슈퍼 관리자 계정의 수정·비활성화 | **슈퍼 관리자 전용** | **불가** | **불가** | 그 외 `ADMIN`은 `403 FORBIDDEN_SUPER_ADMIN_ONLY`, `role = ADMIN`만 부여 가능, 마지막 슈퍼 관리자 보호(1.3절), 감사 로그 `USER_UPDATE` `isSuperAdmin {before, after}` |
@@ -202,6 +205,7 @@
   - `email_logs`: 대상 예약에 연결된 로그의 `recipient_email = 'masked@deleted.local'`, `subject` 내 고객명 마스킹.
   - **`activity_logs` `changes_json` PII 마스킹:** 대상 예약(`target_type = 'RESERVATION'`, `target_id = reservation.id`)의 `target_summary` 내 고객명을 마스킹하고, 변경 필드 diff만 보관하는 **`changes_json`** JSONB 내부에 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes`, `guestName`, `guestEmail`, `guestPhone`)가 포함된 경우에만 해당 값을 `"[MASKED]"`로 재귀 치환한다. (전체 스냅샷 대신 변경 diff만 저장하므로 PII 마스킹 범위와 저장량이 크게 축소된다.)
   - **`activity_logs` 고객 수행자 정보:** 고객이 직접 한 작업(`actor_type = 'GUEST'`, 대상이 그 예약 또는 그 예약의 결제 건) 행의 `actor_email = 'masked@deleted.local'`, `actor_name = 'MASKED'`, `ip = NULL` (2026.12.14 추가).
+  - `legacy_reservation_payments` (api 1.15.0): 처리된 건(예약 연결·직접 입력·정산 제외)만 방문일(연결된 예약의 방문일 → 직접 입력한 방문일 → 결제일 순)에서 1년이 지나면 `customer_name = 'MASKED'`, `customer_email = 'masked@deleted.local'`. `미연결` 건은 처리할 때까지 남긴다.
 
 ### 4.2.1 미결제 만료 예약 30일 삭제 (`purge-abandoned-holds`)
 
@@ -219,10 +223,10 @@
 ### 4.4 감사 로그(`activity_logs`) 표준 규약
 
 - **표준 `target_type` Enum:**
-  `RESERVATION` | `PAYMENT` | `BRANCH` | `SLOT_DEFAULT` | `SLOT_OVERRIDE` | `MAIL_TEMPLATE` | `ADMIN_USER` | `TELEGRAM` | `HOLIDAY` | `SYSTEM_BATCH`
+  `RESERVATION` | `PAYMENT` | `BRANCH` | `SLOT_DEFAULT` | `SLOT_OVERRIDE` | `MAIL_TEMPLATE` | `ADMIN_USER` | `TELEGRAM` | `HOLIDAY` | `SYSTEM_BATCH` | `SETTLEMENT_CHARGE` | `SETTLEMENT_STATEMENT`
 - **표준 `action` Enum** (다른 문서는 이 목록의 이름만 사용한다):
   - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE` (`purge-abandoned-holds` 배치가 30일 지난 미결제 임시 점유를 삭제한 실행 1회당 1건, `actor_type = SYSTEM`, 건수만), `RESERVATION_TRANSFER` (지점 이동 — 원래·새 예약 양쪽에 기록, `changes_json`에 지점·일시·인원 전후 값과 연결 예약 ID), `RESERVATION_DELETE` (`ADMIN` 예약 삭제, `changes_json` = 예약번호·지점·일시·인원·상태·예약금 상태·결제 증빙, 고객 PII 없음)
-  - 결제: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_LEGACY_PAID`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`
+  - 결제: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_LEGACY_PAID`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`, `SETTLEMENT_CHARGE_MAPPED`, `SETTLEMENT_CONFIRMED`, `SETTLEMENT_PAID`, `SETTLEMENT_UNPAID`, `SETTLEMENT_CANCELLED` (레거시 결제 연결 변경, `target_type = 'SETTLEMENT_CHARGE'`, `changes_json` = 연결 상태·지점·예약·수수료 부담·따로 환불한 금액·지점 선지급·환불 예정·수수료의 이전·이후 값, 고객 이름·이메일·메모 내용 없음)
   - 알림/메일: `EMAIL_BOUNCE` (Brevo 반송 Webhook, `actor_type = WEBHOOK`, `details` = 반송 사유; 전달 완료 이벤트는 `email_logs`에만), `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND` (고객 관리 링크 재발송 — 메일이 실제 대기열에 들어간 경우만, `actor_type = GUEST`, `target_type = 'RESERVATION'`), `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
   - 운영/슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_REORDER` (예약 사이트 지점 노출 순서 저장, `target_id` 없음, `changes_json` = `branchOrder` 의 이전·이후 지점 `slug` 순서), `BRANCH_OPERATING_HOURS_UPDATE`, `BOOKING_POLICY_UPDATE` (전 지점 공통 예약 정책, `target_type = 'BOOKING_POLICY'`, `target_id` 없음, `changes_json` = 바뀐 필드만 `{ 필드: { before, after } }`, 바뀐 것이 없으면 기록 안 함), `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
   - 계정/보안/배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`

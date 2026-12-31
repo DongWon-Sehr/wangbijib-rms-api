@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../../infra/db/client.js';
+import { FEE_BEARERS, LEGACY_CHARGE_SOURCES, SETTLEMENT_ITEM_KINDS, SETTLEMENT_STATUSES } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
 import type { ClockPort } from '../../ports/clock.port.js';
 import { ValidationError } from '../../infra/http/errors.js';
@@ -12,6 +13,8 @@ import { getMailSignature } from '../notifications/signature.js';
 import { importLegacyReservationsCsv } from './legacy-import.js';
 import { getSiteSettings, setAllLocationsMap } from './site-settings.js';
 import { getBookingPolicy, updateBookingPolicy } from './booking-policy.js';
+import { changeStatements, confirmSettlements, getSettlementMonths, getSettlementOverview, getStatements } from './settlement-statements.js';
+import { mapSettlementCharge } from './settlements.js';
 
 // Editor HTML (inline styles, pasted mail markup) runs long; 100k chars stays far below the body limit.
 const TEMPLATE_BODY_MAX = 100_000;
@@ -71,6 +74,202 @@ const roleSchema = z.enum(['ADMIN', 'MANAGER', 'VIEWER']);
 const approvalStatusSchema = z.enum(['PENDING', 'APPROVED', 'REJECTED', 'DISABLED']);
 // reservation-api.md: `branchIds` CSV with single `branchId` alias.
 const branchFilterSchema = { branchIds: z.string().optional(), branchId: uuidSchema.optional() };
+// 8.5.1 settlement: money is in the row's own currency, null = not known (never 0).
+const manualRefundSchema = z.object({ amount: z.number(), refundedAt: ymdSchema });
+const settlementRowSchema = z.object({
+  kind: z.enum(['LEGACY', 'NEW']),
+  source: z.enum(LEGACY_CHARGE_SOURCES).nullable().describe('ADMIN only, otherwise null'),
+  branchId: uuidSchema.nullable(),
+  reservationId: uuidSchema.nullable(),
+  reservationCode: z.string().nullable(),
+  reservedDate: ymdSchema.nullable(),
+  settlementDate: ymdSchema.describe('What from/to filter on: visit date, or the KST payment date while no visit date is known'),
+  chargedAt: z.string(),
+  refundedAt: z.string().nullable(),
+  captureReason: z.string().nullable(),
+  currency: z.string(),
+  captured: z.number(),
+  refunded: z.number(),
+  fee: z.number().nullable(),
+  feeReturned: z.number(),
+  feeBearer: z.enum(FEE_BEARERS),
+  branchPaid: z.boolean().describe('HQ already paid the branch the full charge: only the fee is still owed. Always false for NEW'),
+  refundPending: z.boolean().describe('Refund to the guest still to come: settled as if already refunded. False once fully refunded, always false for NEW'),
+  finalFee: z.number().nullable().describe('The fee counted in the totals, whoever bears it: `fee` less the part returned or, for a pending refund, still to be returned. null = unknown, 0 when excluded'),
+  payToBranch: z.number().nullable().describe('What HQ still pays the branch; null while a fee the branch bears is unknown'),
+  dueFromBranch: z.number().nullable().describe('What the branch pays HQ; null while a fee the branch bears is unknown'),
+  chargeId: uuidSchema.nullable().describe('LEGACY only'),
+  mapping: z.enum(['LINKED', 'MANUAL', 'UNMAPPED', 'EXCLUDED']).nullable().describe('LEGACY only'),
+  customerName: z.string().nullable().describe('LEGACY, ADMIN only'),
+  customerEmail: z.string().nullable().describe('LEGACY, ADMIN only'),
+  pax: z.number().int().nullable().describe('LEGACY typed-in party size, ADMIN only'),
+  note: z.string().nullable().describe('LEGACY, ADMIN only'),
+  manualRefund: manualRefundSchema.nullable().describe('LEGACY refund made outside the provider (already in `refunded`), ADMIN only'),
+});
+// 8.5.2 monthly statements. KRW values are whole won.
+const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'YYYY-MM');
+const ratesSchema = z.record(z.string(), z.number());
+const settlementAmountsSchema = z.array(z.object({ currency: z.string(), payToBranch: z.number(), dueFromBranch: z.number() }));
+const statementHeadSchema = z.object({
+  id: uuidSchema,
+  branchId: uuidSchema,
+  branchNameKo: z.string(),
+  month: monthSchema,
+  status: z.enum(SETTLEMENT_STATUSES),
+  rates: ratesSchema.describe('KRW for one unit of each currency'),
+  rateDate: ymdSchema,
+  amounts: settlementAmountsSchema,
+  payToBranchKrw: z.number().int(),
+  dueFromBranchKrw: z.number().int(),
+  confirmedAt: z.string(),
+  confirmedByName: z.string().nullable(),
+  paidOn: ymdSchema.nullable(),
+  paidNote: z.string().nullable().describe('ADMIN only, otherwise null'),
+});
+const statementSchema = statementHeadSchema.extend({
+  items: z.array(
+    z.object({
+      kind: z.enum(SETTLEMENT_ITEM_KINDS),
+      originMonth: monthSchema,
+      reservationCode: z.string().nullable(),
+      visitDate: ymdSchema.nullable(),
+      chargedAt: z.string(),
+      refundedAt: z.string().nullable(),
+      currency: z.string(),
+      captured: z.number(),
+      refunded: z.number(),
+      fee: z.number().nullable().describe('Final fee (after the returned part); null = unknown, only when HQ bears it'),
+      feeBearer: z.enum(FEE_BEARERS),
+      branchPaid: z.boolean(),
+      payToBranch: z.number(),
+      dueFromBranch: z.number(),
+      rate: z.number(),
+      payToBranchKrw: z.number().int(),
+      dueFromBranchKrw: z.number().int(),
+    }),
+  ),
+});
+const confirmBodySchema = z.object({
+  dryRun: z.boolean().default(false),
+  branchIds: z.array(uuidSchema).min(1).optional().describe('Omitted = every branch. Months already confirmed for a branch are skipped'),
+  months: z
+    .array(
+      z.object({
+        month: monthSchema,
+        rateDate: ymdSchema.nullable().optional().describe('Required unless dryRun'),
+        rates: z
+          .record(z.string().regex(/^[A-Z]{3}$/), z.number().positive().max(1_000_000).multipleOf(0.0001))
+          .optional()
+          .describe('KRW for one unit (also for JPY), at most 4 decimals'),
+      }),
+    )
+    .min(1)
+    .max(120)
+    .optional()
+    .describe('Required unless dryRun; omitted = every ended month still open that has an amount'),
+  expected: z
+    .array(z.object({ month: monthSchema, branchId: uuidSchema, payToBranchKrw: z.number().int(), dueFromBranchKrw: z.number().int() }))
+    .optional()
+    .describe('The previewed items. Anything missing, extra or different now is a 409 SETTLEMENT_CHANGED. Ignored with dryRun'),
+});
+const confirmResultSchema = z.object({
+  months: z.array(
+    z.object({
+      month: monthSchema,
+      currencies: z.array(z.string()).describe('Currencies that need a rate'),
+      rateDate: ymdSchema.nullable(),
+      rates: ratesSchema,
+      unmappedCount: z.number().int(),
+    }),
+  ),
+  items: z.array(
+    z.object({
+      month: monthSchema,
+      branchId: uuidSchema,
+      branchNameKo: z.string(),
+      status: z.enum(['READY', 'BLOCKED', 'CONFIRMED']),
+      amounts: settlementAmountsSchema,
+      payToBranchKrw: z.number().int().nullable(),
+      dueFromBranchKrw: z.number().int().nullable(),
+      count: z.number().int(),
+      adjustmentCount: z.number().int(),
+      blockers: z.array(z.object({ reason: z.enum(['FEE_UNKNOWN', 'REFUND_PENDING']), reservationCode: z.string().nullable(), chargeId: uuidSchema.nullable() })),
+    }),
+  ),
+});
+const settlementMonthsSchema = z.object({
+  unmappedTotal: z.number().int().nullable().describe('ADMIN only, otherwise null'),
+  months: z
+    .array(
+      z.object({
+        month: monthSchema,
+        unmapped: z.number().int().nullable().describe('Charges without a branch, by settlement date; ADMIN only, otherwise null'),
+        unconfirmed: z.number().int().describe('Branches a confirm preview of this month lists, blocked ones too; 0 until the month has ended'),
+        confirmed: z.number().int().describe('Branches with a CONFIRMED statement'),
+        paid: z.number().int().describe('Branches with a PAID statement'),
+        ended: z.boolean(),
+      }),
+    )
+    .describe('First month with a payment or statement to the current KST month, no gaps; later months only while they have charges without a branch'),
+});
+const reasonBodySchema = z.object({ reason: z.string().trim().min(1).max(500) });
+const settlementsSchema = z.object({
+  period: z.object({ from: ymdSchema, to: ymdSchema }),
+  branches: z.array(
+    z.object({
+      branchId: uuidSchema.nullable(),
+      branchNameKo: z.string(),
+      totals: z.array(
+        z.object({
+          currency: z.string(),
+          count: z.number().int(),
+          captured: z.number(),
+          refunded: z.number(),
+          fee: z.number().describe('Final fee borne by the branch (fee - feeReturned; the expected one while refundPending)'),
+          hqFee: z.number().describe('Final fee borne by HQ, known fees only'),
+          payToBranch: z.number(),
+          dueFromBranch: z.number().describe('Never offset against payToBranch'),
+          feeUnknownCount: z.number().int(),
+        }),
+      ),
+    }),
+  ),
+  rows: z.array(settlementRowSchema),
+  statements: z.array(statementHeadSchema.extend({ changedCount: z.number().int().describe('Charges whose amount changed since; adjusted in the next statement') })),
+  pendingAdjustments: z
+    .array(z.object({ month: monthSchema, branchId: uuidSchema, count: z.number().int() }))
+    .describe('Earlier-month adjustments a confirmation of `month` would include, blocked ones too. `month` is the last ended month when from/to contains all of it, else the one whole ended month from/to is; otherwise empty'),
+  unmapped: z
+    .object({ total: z.number().int(), inPeriod: z.number().int().describe('Those with a settlement date inside from/to, whatever the branch filter'), years: z.array(z.object({ year: z.number().int(), count: z.number().int() })) })
+    .nullable()
+    .describe('Every charge without a branch, whatever the period; ADMIN only'),
+});
+const noteSchema = z.string().trim().max(1000).nullable().optional();
+// Valid in every state; a field left out keeps its stored value.
+const chargeCommonSchema = {
+  manualRefund: z
+    .object({ amount: z.number().positive().max(9_999_999_999).multipleOf(0.01), refundedAt: ymdSchema })
+    .nullable()
+    .optional(),
+  feeBearer: z.enum(FEE_BEARERS).optional(),
+  branchPaid: z.boolean().optional(),
+  refundPending: z.boolean().optional().describe('true needs money left to refund and branchPaid false'),
+  fee: z.number().min(0).multipleOf(0.01).nullable().optional().describe('Eximbay charges only, at most the charged amount; null = unknown'),
+};
+const chargeMappingSchema = z.discriminatedUnion('mapping', [
+  z.object({ mapping: z.literal('LINKED'), reservationId: uuidSchema, note: noteSchema, ...chargeCommonSchema }),
+  z.object({
+    mapping: z.literal('MANUAL'),
+    branchId: uuidSchema,
+    customerName: z.string().trim().max(200).nullable().optional(),
+    visitDate: ymdSchema.nullable().optional(),
+    pax: z.number().int().min(1).max(100).nullable().optional(),
+    note: noteSchema,
+    ...chargeCommonSchema,
+  }),
+  z.object({ mapping: z.literal('EXCLUDED'), note: z.string().trim().min(1).max(1000), ...chargeCommonSchema }),
+  z.object({ mapping: z.literal('UNMAPPED'), ...chargeCommonSchema }),
+]);
 const userIdParams = z.object({ id: uuidSchema });
 // Branch links are rendered as href/iframe src on the booking site: https only.
 const httpsUrlSchema = z.url({ protocol: /^https$/ }).max(500);
@@ -1045,5 +1244,122 @@ export const adminOpsRoutes: FastifyPluginAsyncZod<AdminOpsRoutesOptions> = asyn
         return { data };
       },
     );
+
+    // 8.5.1 Settlement by branch
+    app.get(
+      '/api/v1/admin/settlements',
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: 'Deposit settlement by branch: legacy and new charges by visit date (KST, max 3660 days)',
+          querystring: z.object({ ...branchFilterSchema, from: ymdSchema, to: ymdSchema }),
+          response: { 200: z.object({ data: settlementsSchema }) },
+        },
+      },
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+        return { data: await getSettlementOverview(opts.db!, principal, req.query, opts.clock) };
+      },
+    );
+    app.patch(
+      '/api/v1/admin/settlements/charges/:chargeId',
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: 'Map a legacy charge to a reservation or branch, or exclude it (ADMIN)',
+          params: z.object({ chargeId: uuidSchema }),
+          body: chargeMappingSchema,
+          response: { 200: z.object({ data: settlementRowSchema }) },
+        },
+      },
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+        return { data: await mapSettlementCharge(opts.db!, principal, req.params.chargeId, req.body, opts.clock) };
+      },
+    );
+
+    // 8.5.2 Monthly confirmation, statements and payment
+    app.get(
+      '/api/v1/admin/settlements/months',
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: 'Settlement state of every month, for the month board',
+          response: { 200: z.object({ data: settlementMonthsSchema }) },
+        },
+      },
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+        return { data: await getSettlementMonths(opts.db!, principal, opts.clock) };
+      },
+    );
+    app.post(
+      '/api/v1/admin/settlements/confirm',
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: 'Confirm ended months per branch, all or nothing; dryRun previews (ADMIN)',
+          body: confirmBodySchema,
+          response: { 200: z.object({ data: confirmResultSchema }) },
+        },
+      },
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+        return { data: await confirmSettlements(opts.db!, principal, req.body, opts.clock) };
+      },
+    );
+    app.get(
+      '/api/v1/admin/settlements/statements',
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: 'Confirmed and paid statements with their frozen lines',
+          querystring: z.object({ ...branchFilterSchema, from: monthSchema, to: monthSchema }),
+          response: { 200: z.object({ data: z.array(statementSchema) }) },
+        },
+      },
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'MANAGER');
+        return { data: await getStatements(opts.db!, principal, req.query) };
+      },
+    );
+    const statementIdsSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(200) });
+    app.post(
+      '/api/v1/admin/settlements/statements/pay',
+      {
+        schema: {
+          tags: ['Admin Operations'],
+          summary: 'Mark confirmed statements as paid, all or none (ADMIN)',
+          body: statementIdsSchema.extend({ paidOn: ymdSchema, note: z.string().trim().max(500).nullable().optional() }),
+          response: { 200: z.object({ data: z.array(statementSchema) }) },
+        },
+      },
+      async (req) => {
+        const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+        const { ids, ...action } = req.body;
+        return { data: await changeStatements(opts.db!, principal, ids, { type: 'pay', ...action }, opts.clock) };
+      },
+    );
+    for (const [type, summary] of [
+      ['unpay', 'Undo the paid mark, all or none (ADMIN)'],
+      ['cancel', 'Cancel confirmed statements, all or none (ADMIN)'],
+    ] as const) {
+      app.post(
+        `/api/v1/admin/settlements/statements/${type}`,
+        {
+          schema: {
+            tags: ['Admin Operations'],
+            summary,
+            body: statementIdsSchema.extend(reasonBodySchema.shape),
+            response: { 200: z.object({ data: z.array(statementSchema) }) },
+          },
+        },
+        async (req) => {
+          const principal = await authenticateAdminRequest(req, authCfg(), 'ADMIN');
+          const { ids, ...action } = req.body;
+          return { data: await changeStatements(opts.db!, principal, ids, { type, ...action }, opts.clock) };
+        },
+      );
+    }
   }
 };

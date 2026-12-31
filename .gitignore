@@ -4,6 +4,7 @@
 !.env.example
 seed/*.local.*
 seed/legacy/
+seed/local/
 graphify-out/
 node_modules/
 dist/

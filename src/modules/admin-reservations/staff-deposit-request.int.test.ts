@@ -1,7 +1,7 @@
 // Staff-made 9+ reservations owe the deposit (payment-and-deposit-policy.md 3.6): DEPOSIT_PENDING + the deposit payment
 // request mail on create, staff alert when it cannot be mailed, kept on branch transfer.
 import { randomUUID } from 'node:crypto';
-import { eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fixtureEnvSource } from '../../config/fixture-env.js';
 import { activityLogs, bookingPolicy, branches, mailTemplates, outboxJobs, reservationPayments, reservations, telegramChannels } from '../../infra/db/schema/index.js';
@@ -53,7 +53,7 @@ const manageToken = async (id: string) => {
   const [r] = await h.db.select().from(reservations).where(eq(reservations.id, id));
   return issueManageToken(fixtureEnvSource.MANAGE_TOKEN_SECRET!, r!.id, r!.manageTokenVersion);
 };
-const jobs = (reservationId: string) => h.db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, reservationId));
+const jobs = (reservationId: string) => h.db.select().from(outboxJobs).where(eq(outboxJobs.reservationId, reservationId)).orderBy(asc(outboxJobs.createdAt));
 const depositMails = async (reservationId: string) =>
   (await jobs(reservationId)).filter((j) => (j.payloadJson as { systemTemplateCode?: string }).systemTemplateCode === 'DEPOSIT_REQUESTED');
 const paxMails = async (reservationId: string) =>

@@ -209,6 +209,19 @@ const ROUTES: Record<string, RouteSpec> = {
   'PATCH /api/v1/admin/users/{id}': { min: 'ADMIN', doc: '사용자·권한·승인', params: rid, payload: () => ({ role: 'VIEWER' }) },
   'GET /api/v1/admin/activity-logs': { min: 'ADMIN', doc: '감사 로그' },
   'GET /api/v1/admin/analytics/overview': { min: 'MANAGER', doc: '예약 통계', query: () => 'dateFrom=2026-12-01&dateTo=2026-12-31' },
+  'GET /api/v1/admin/settlements': { min: 'MANAGER', doc: '지점별 정산', query: () => 'from=2026-12-01&to=2026-12-31' },
+  'GET /api/v1/admin/settlements/months': { min: 'MANAGER', doc: '정산 월별 현황' },
+  'POST /api/v1/admin/settlements/confirm': { min: 'ADMIN', doc: '정산 확정', payload: () => ({ dryRun: true }) },
+  'GET /api/v1/admin/settlements/statements': { min: 'MANAGER', doc: '정산서', query: () => 'from=2026-11&to=2026-12' },
+  'POST /api/v1/admin/settlements/statements/pay': { min: 'ADMIN', doc: '정산 완료', payload: () => ({ ids: [randomUUID()], paidOn: '2026-12-01' }) },
+  'POST /api/v1/admin/settlements/statements/unpay': { min: 'ADMIN', doc: '완료 취소', payload: () => ({ ids: [randomUUID()], reason: 'x' }) },
+  'POST /api/v1/admin/settlements/statements/cancel': { min: 'ADMIN', doc: '확정 취소', payload: () => ({ ids: [randomUUID()], reason: 'x' }) },
+  'PATCH /api/v1/admin/settlements/charges/{chargeId}': {
+    min: 'ADMIN',
+    doc: '레거시 결제 연결',
+    params: () => ({ chargeId: randomUUID() }),
+    payload: () => ({ mapping: 'UNMAPPED' }),
+  },
   'POST /api/v1/admin/branches': {
     min: 'ADMIN',
     doc: '지점 관리 (생성)',
@@ -498,6 +511,8 @@ describe('Admin CSRF + RBAC matrix (PostgreSQL integration)', () => {
         ['GET', `/api/v1/admin/slots/effective?branchId=${B}&dateFrom=2026-12-01&dateTo=2026-12-07`],
         ['GET', `/api/v1/admin/emails/bounced?branchId=${B}`],
         ['GET', `/api/v1/admin/analytics/overview?dateFrom=2026-12-01&dateTo=2026-12-31&branchIds=${B}`],
+        ['GET', `/api/v1/admin/settlements?from=2026-12-01&to=2026-12-31&branchIds=${B}`],
+        ['GET', `/api/v1/admin/settlements/statements?from=2026-11&to=2026-12&branchIds=${B}`],
         ['PUT', `/api/v1/admin/branches/${B}/operating-hours`, { hours }],
         [
           'POST',
