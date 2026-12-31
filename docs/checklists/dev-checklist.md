@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**문서버전:** Draft 0.146
-**최근작성일:** 2026.12.31 21:31:43
+**문서버전:** Draft 0.147
+**최근작성일:** 2026.12.31 21:45:37
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -446,7 +446,7 @@
 - [x] 마이그레이션 `0040_legacy_payments_eximbay` — `branch_paid` 추가, `source` 에 `eximbay` 허용
 - [x] Eximbay 파일 적재(`import-legacy-charges --eximbay <json>`) — 테스트: 재실행 안전, 사람이 고친 수수료·선지급·수수료 부담·연결 유지
 - [x] 마이그레이션 `0041_legacy_payments_refund_pending`, `환불 예정` 계산·본점 부담 수수료 합계(`hqFee`) — 테스트: `7.70` → `4.70`, 부분 환불, 환불 뒤 실제 값 전환
-- [ ] 운영에 Eximbay 34건 적재
+- [x] 운영·dev 에 레거시 결제 158건(Stripe 91·PayPal 33·Eximbay 34) 적재(2026.12.31, dev 는 고객 이름·이메일 제외)
 - [x] `anonymize-old-pii` 에 `legacy_reservation_payments` 추가 — 처리된 건만 1년 뒤 마스킹
 - [x] 신규 수수료 허점 4가지 수정(7.1.4절): 통계 `NULL` 처리, Stripe 수수료 나중 채우기, Stripe 통화 확인, Stripe 대시보드 환불 반영
 - [ ] Stripe 대시보드 웹훅에 `charge.refunded` 추가(사용자, dev·prod) — [setup-checklist.md](setup-checklist.md)
