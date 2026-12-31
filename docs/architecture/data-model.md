@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**문서버전:** Draft 0.77
-**최근작성일:** 2026.12.26 18:22:47
+**문서버전:** Draft 0.78
+**최근작성일:** 2026.12.31 18:25:48
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -313,6 +313,77 @@ erDiagram
 > - `Void` / `Partial Capture(50%)` / `Full Capture(100%)` / `Refund`는 단일 대상 결제 건에 대한 `outbox_jobs` 작업 1건을 상태 변경과 같은 트랜잭션에 기록한 뒤 실행하며, 실패 시 결제 건은 `AUTHORIZED`(환불 시 `CAPTURED`) 상태로 남겨 `process-outbox` 잡이 자동 재시도한다(3.5절 `outbox_jobs`).
 > - 모든 `Capture` 금액은 **사용 중인 결제사(PayPal·Stripe)로 매입** 되며, PayPal `Capture` 응답(및 `PAYMENT.CAPTURE.COMPLETED` Webhook)의 `seller_receivable_breakdown`에서 추출한 `provider_fee`와 `net_amount`를 저장해 본사→지점 정산(수수료 지점 부담, 순수령액 기준)의 원장 근거로 사용한다.
 > - 승인 완료(`CAPTURED`) 건의 사후 수동 환불(`100%` 전액 또는 `50%` 부분 환불) 시 실제 환불액을 `refunded_amount`에 기록하고 상태를 `REFUNDED` 또는 `PARTIALLY_REFUNDED`로 전환하며, `/analytics` 순승인액 집계에서 `COALESCE(refunded_amount, 0)`를 차감해 전액·부분 환불을 모두 정확히 반영한다.
+
+---
+
+#### `legacy_reservation_payments` (레거시 예약금 실제 결제 내역, api 1.15.0)
+
+마이그레이션 `0039_legacy_reservation_payments`, `0040_legacy_payments_eximbay`(`branch_paid` 추가, `source` 에 `eximbay` 허용), `0041_legacy_payments_refund_pending`(`refund_pending` 추가). 레거시 예약금의 실제 결제·환불·수수료를 결제 1건당 1행으로 저장한다. 한 예약에 결제가 여러 건이거나 예약을 못 찾은 결제가 있고, 기존 `legacy_squarespace` 결제 건은 환불 기록 동작에 쓰이므로 `reservation_payments` 에 합치지 않는다. 근거와 적재 규칙은 [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 7.1절.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 식별자 |
+| `source` | `TEXT` | `NOT NULL CHECK (source IN ('stripe','paypal','eximbay'))` | 결제 경로 (`stripe` = Squarespace 등, `eximbay` = 카페24 자사몰, 파일로 적재) |
+| `external_id` | `TEXT` | `NOT NULL UNIQUE` | 결제사 거래 ID (Stripe 결제 ID, PayPal 거래 ID, Eximbay 는 파일의 ID) — 재실행 중복 방지 |
+| `reservation_id` | `UUID` | `NULL FK → reservations(id) ON DELETE RESTRICT` | 연결된 예약, 못 찾으면 `NULL`. 예약을 삭제하면 앱이 먼저 비우고 방문일·인원을 이 행에 옮긴다 |
+| `branch_id` | `UUID` | `NULL FK → branches(id) ON DELETE RESTRICT` | 정산 지점. 연결된 예약의 지점 또는 사람이 정한 지점, 모르면 `NULL`(`지점 미지정`) |
+| `charged_at` | `TIMESTAMPTZ` | `NOT NULL` | 실제 결제 시각 |
+| `refunded_at` | `TIMESTAMPTZ` | `NULL` | 마지막 환불 시각 |
+| `currency` | `CHAR(3)` | `NOT NULL` | 결제 통화 (`USD`·`KRW`·`JPY`), 환산하지 않음 |
+| `gross` | `NUMERIC(12,2)` | `NOT NULL` | 결제액 |
+| `refunded_amount` | `NUMERIC(12,2)` | `NOT NULL DEFAULT 0` | 환불액 합계 |
+| `fee` | `NUMERIC(12,2)` | `NULL` | 결제 때 나간 수수료(Squarespace 수수료 포함), 모르면 `NULL`(`미확인`). `eximbay` 만 정산 화면에서 고칠 수 있음 |
+| `fee_returned` | `NUMERIC(12,2)` | `NOT NULL DEFAULT 0` | 환불 때 돌아온 수수료 |
+| `match_method` | `TEXT` | `NULL CHECK (match_method IN ('email','name','memo_name','manual'))` | 예약·지점을 정한 방법, 아직 아무도 정하지 않았으면 `NULL`. 사람이 연결을 푼 건은 예약·지점이 비어 있어도 `manual` 로 남겨 재적재가 다시 연결하지 않는다. 날짜 추정은 사람이 확인한 뒤 `manual` |
+| `customer_name` / `customer_email` | `TEXT` | `NULL` | 고객 이름·이메일. 적재 때 결제자 정보로 채우고 `ADMIN` 이 고칠 수 있음. 마스킹 규칙은 [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 7.1.2절 |
+| `visit_date` / `pax` | `DATE` / `SMALLINT` | `NULL` | 예약이 등록되지 않은 건의 방문일·인원 (직접 입력) |
+| `manual_refund_amount` / `manual_refunded_at` | `NUMERIC(12,2)` / `TIMESTAMPTZ` | `NULL` | 결제사 환불이 아니라 송금 등으로 돌려준 금액·시각 (직접 입력). 재적재가 덮어쓰지 않도록 `refunded_amount` 와 분리 |
+| `fee_bearer` | `TEXT` | `NOT NULL DEFAULT 'BRANCH' CHECK (fee_bearer IN ('BRANCH','HQ'))` | 수수료 부담 주체 — 지점(기본)·본점 |
+| `branch_paid` | `BOOLEAN` | `NOT NULL DEFAULT false` | 본점이 수수료를 떼기 전 결제액을 지점에 이미 준 건. 남은 정산은 수수료뿐 |
+| `refund_pending` | `BOOLEAN` | `NOT NULL DEFAULT false` | 나중에 고객에게 환불할 건. 정산에서 이미 환불한 것으로 계산하고, 전액 환불되면 영향이 없다. 적재 스크립트는 바꾸지 않음 |
+| `excluded` | `BOOLEAN` | `NOT NULL DEFAULT false` | 예약금이 아니거나 테스트라 정산에서 뺀 건 |
+| `note` | `TEXT` | `NULL` | 직원 확인 메모 |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 생성·수정 시각 |
+
+---
+
+#### `settlement_statements` (월 정산, api 1.15.0)
+
+마이그레이션 `0042_settlement_statements`. 지점 1곳의 한 달(방문월) 정산을 확정할 때 1행을 만든다. 취소한 행도 지우지 않는다. 규칙은 [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 7.2절.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 식별자 |
+| `branch_id` | `UUID` | `NOT NULL FK → branches(id) ON DELETE RESTRICT` | 지점 |
+| `month` | `CHAR(7)` | `NOT NULL CHECK (YYYY-MM)` | 방문월 |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'CONFIRMED' CHECK (status IN ('CONFIRMED','PAID','CANCELLED'))` | 상태 |
+| `rates` / `rate_date` | `JSONB` / `DATE` | `NOT NULL` | 통화별 환율(1단위당 원화)과 기준일 |
+| `pay_to_branch_krw` / `due_from_branch_krw` | `BIGINT` | `NOT NULL` | 본점이 줄 금액 / 지점이 낼 금액, 건별 원화의 합 |
+| `confirmed_by` / `confirmed_at` | `UUID` / `TIMESTAMPTZ` | `NULL FK → admin_users(id) ON DELETE SET NULL` / `NOT NULL` | 확정한 사람·시각 |
+| `paid_on` / `paid_note` / `paid_by` | `DATE` / `TEXT` / `UUID` | `NULL`, `paid_by` 는 `confirmed_by` 와 같은 FK | 완료한 날·메모·사람. 완료를 취소하면 비운다(이력은 감사 로그) |
+| `cancel_reason` / `cancelled_by` / `cancelled_at` | `TEXT` / `UUID` / `TIMESTAMPTZ` | `NULL`, `cancelled_by` 는 `confirmed_by` 와 같은 FK | 확정 취소 사유·사람·시각 |
+
+- **부분 유니크 인덱스** `uq_settlement_statements_live (branch_id, month) WHERE status <> 'CANCELLED'`: 지점·달마다 취소되지 않은 정산은 1행뿐이다.
+
+#### `settlement_statement_items` (월 정산 건별 내역, api 1.15.0)
+
+확정할 때 결제 1건의 금액을 복사한 행. 이후 결제가 바뀌거나 지워져도 그대로다. 고객 이름·이메일·메모는 저장하지 않는다.
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| `id` | `UUID` | `PK DEFAULT gen_random_uuid()` | 식별자 |
+| `statement_id` | `UUID` | `NOT NULL FK → settlement_statements(id) ON DELETE CASCADE` | 정산 (인덱스) |
+| `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('CHARGE','ADJUSTMENT'))` | 이번 달 결제 / 이전 달 조정 |
+| `legacy_payment_id` / `payment_id` | `UUID` | `NULL FK → legacy_reservation_payments(id)` / `reservation_payments(id)`, 둘 다 `ON DELETE SET NULL` | 원래 결제. 이후 조정을 계산할 때만 쓴다 |
+| `origin_month` | `CHAR(7)` | `NOT NULL` | 결제가 속한 달 (조정이면 조정 대상 달) |
+| `reservation_code` / `visit_date` | `TEXT` / `DATE` | `NULL` | 확정 당시 예약번호·방문일 |
+| `charged_at` / `refunded_at` | `TIMESTAMPTZ` | `NOT NULL` / `NULL` | 결제·환불 시각 |
+| `currency` | `CHAR(3)` | `NOT NULL` | 통화 |
+| `captured` / `refunded` / `fee` | `NUMERIC(12,2)` | `NOT NULL` / `NOT NULL` / `NULL` | 결제액·환불액·최종 수수료(모르면 `NULL`, 본점 부담 건만) |
+| `fee_bearer` / `branch_paid` | `TEXT` / `BOOLEAN` | `NOT NULL`, `CHECK (fee_bearer IN ('BRANCH','HQ'))` | 수수료 부담 주체·지점 선지급 |
+| `pay_to_branch` / `due_from_branch` | `NUMERIC(12,2)` | `NOT NULL` | 줄 금액 / 낼 금액. 조정이면 차액 |
+| `rate` | `NUMERIC(12,4)` | `NOT NULL` | 적용 환율 |
+| `pay_to_branch_krw` / `due_from_branch_krw` | `BIGINT` | `NOT NULL` | 원 단위로 반올림한 금액 |
 
 ---
 
@@ -848,7 +919,7 @@ WHERE branch_id = $1
   - 8인 이하 `pending`, 취소(`cancel`) 예약의 `pending` 은 종전대로 `NA`. 메일 발송이 필요해 콘솔 업로드에서만 적용되고 CLI(`migrate-legacy.ts`)는 `NA` 로 적재한다(이후 콘솔 재업로드로 보정). 감사 로그 `LEGACY_RESERVATION_IMPORT` 에 `legacyDepositPending`·`legacyDepositManual` 건수와 ID.
 - **PG·배치·알림 제외:** 이관 결제 건은 PG 식별자(`order_id`·`authorization_id`·`capture_id`·`refund_id`)가 없고 `AUTHORIZED`·`CARD_SAVED`·`AUTH_FAILED`·`CREATED` 가 되지 않으므로 자동 해제·저장 카드 가승인·결제 대기 만료 배치와 PayPal·Stripe 웹훅 대상이 아니다. PG 환불(`deposit/refund`)은 `409 LEGACY_REFUND_MANUAL` 로 거부하고, `legacy-refunded` 는 PG 호출·고객 메일·텔레그램 없이 기록만 한다(환불 안내 메일은 직원이 `send-template` 으로 직접 발송).
 
-> 통계(`/analytics`) 예약금 승인·정산 집계(`captured_amount`·`net_amount` 기준)는 `provider = 'legacy_squarespace'` 건을 명시적으로 제외한다([reservation-api.md](../api/reservation-api.md) 8.5절). 이관 `CAPTURED` 건은 PG 를 거치지 않은 돈이므로 집계에 넣지 않는다.
+> 통계(`/analytics`) 예약금 승인·정산 집계(`captured_amount`·`net_amount` 기준)는 `provider = 'legacy_squarespace'` 건을 명시적으로 제외한다([reservation-api.md](../api/reservation-api.md) 8.5절). 이관 결제 건은 실제 결제일·수수료가 없는 기록이라 통계 집계에 넣지 않는다. 레거시의 실제 결제·수수료는 `legacy_reservation_payments`(3.2절)에 따로 두고 정산 조회(API 8.5.1절)에만 포함한다.
 
 ### 8.3 멱등성 및 정제·검증 원칙
 
