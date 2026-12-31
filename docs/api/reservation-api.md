@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**문서버전:** Draft 0.110
-**최근작성일:** 2026.12.31 21:11:30
+**문서버전:** Draft 0.111
+**최근작성일:** 2026.12.31 23:55:49
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -315,7 +315,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
   "guestPhone": "+14155550199",
   "notes": "Window seat if possible",
   "policyAgreed": true,
-  "policyVersion": "2026-12-v3",
+  "policyVersion": "2026-12-v4",
   "turnstileToken": "0.xxx...",
   "resumePendingToken": null
 }
@@ -1561,7 +1561,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - **거부 (`409 CONFLICT`, `details.reason`·`details.paymentStatus`):** 한 트랜잭션에서 예약·결제 행을 잠근 뒤 `reservation_payments` 중 하나라도 `AUTHORIZED`·`CARD_SAVED`·`VOID_PENDING`(가승인·저장 카드 남음 → `DEPOSIT_HELD`), `CAPTURED`·`PARTIALLY_REFUNDED`(받은 돈이 남음 → `DEPOSIT_CAPTURED`, 레거시 `legacy_squarespace` `CAPTURED` 는 `LEGACY_REFUND_REQUIRED`), `pending_expires_at` 이 지나지 않은 `CREATED`(고객 결제 진행 중 → `CHECKOUT_IN_PROGRESS`) 면 삭제하지 않는다. 직원이 먼저 예약 취소(가승인 해제)·환불·레거시 환불 완료 처리를 해야 한다. 결제 건의 해제·승인·환불 outbox 작업이 `PENDING`·`RUNNING` 이면 `409 DEPOSIT_JOB_IN_PROGRESS`. 매입했던 신규 결제에 지점과 정산할 금액이 남아 있으면 `SETTLEMENT_PENDING`(api 1.15.0): 수수료를 모르거나, 지금 정산액이 확정·완료된 정산(8.5.2절)에 들어간 금액과 다른 건이다. 확정 뒤 환불하거나 지점을 옮겼으면 `이전 달 조정` 까지 확정해야 삭제할 수 있다. 정산액이 `0` 이면 막지 않는다. `PARTIALLY_REFUNDED` 는 남은 금액을 환불할 API 가 없으므로 실제 매출 기록으로 남는다(삭제 불가).
 - **삭제 가능:** 결제 건이 없거나(`NA`·`DEPOSIT_PENDING`) 모두 `VOIDED`·`REFUNDED`(정산할 금액이 없을 때)·`EXPIRED`·`FAILED`·`CAPTURE_DECLINED`·기한 지난 `CREATED` 인 예약.
 - **함께 삭제 (한 트랜잭션):** `reservation_payments`(`ON DELETE RESTRICT` 라 명시 삭제), `outbox_jobs`(FK 없음, 대기 중 메일·텔레그램도 보내지 않음), `email_logs`(`SET NULL` 대신 삭제 — 수신 주소 고아 방지), `telegram_logs`·`reservation_reads`(CASCADE). 지점 이동으로 연결된 상대 예약은 남기고 그 연결 컬럼(`transferred_from/to_reservation_id`)만 `NULL`. 연결된 레거시 결제(`legacy_reservation_payments`)는 지우지 않고 지점·방문일·인원을 옮겨 `직접 입력` 상태로 남긴다(정산 금액 유지, 8.5.1절). `webhook_events`·`idempotency_keys` 는 그대로.
-- **감사 로그:** 이 예약·결제 건을 대상으로 한 기존 `activity_logs` 는 보관하되 1년 비식별화와 같은 방식으로 고객 PII 를 마스킹한다(대상 요약의 이름, `changes_json` 고객 키, 고객 수행 행의 이메일·이름·IP). 새 행 `RESERVATION_DELETE`(`target_type = 'RESERVATION'`, `target_id` = 예약 ID, `target_summary` = `예약번호 / 날짜 시간 (인원)`, `changes_json` = 예약번호·지점 ID·날짜·시간·인원·상태·예약금 상태·`payments[]`(결제사·종류·상태·통화·금액·주문/가승인/승인/환불 ID·생성 시각 — 결제 증빙, 보안 정책 4.3절)) — 고객 이름·이메일·전화는 남기지 않는다.
+- **감사 로그:** 이 예약·결제 건을 대상으로 한 기존 `activity_logs` 는 보관하되 3년 비식별화와 같은 방식으로 고객 PII 를 마스킹한다(대상 요약의 이름, `changes_json` 고객 키, 고객 수행 행의 이메일·이름·IP). 새 행 `RESERVATION_DELETE`(`target_type = 'RESERVATION'`, `target_id` = 예약 ID, `target_summary` = `예약번호 / 날짜 시간 (인원)`, `changes_json` = 예약번호·지점 ID·날짜·시간·인원·상태·예약금 상태·`payments[]`(결제사·종류·상태·통화·금액·주문/가승인/승인/환불 ID·생성 시각 — 결제 증빙, 보안 정책 4.3절)) — 고객 이름·이메일·전화는 남기지 않는다.
 - **알림:** 고객 메일·텔레그램 없음(조용히 삭제). SSE `RESERVATION_CHANGED`(`branchId` 만, `reservationId`·`changeType` 없음)로 열린 콘솔이 목록·캘린더를 다시 불러온다. 활동 피드에는 나오지 않는다.
 - **Response `204 No Content`.** 오류: `404 NOT_FOUND`, `403 FORBIDDEN`, `409 CONFLICT`(위 `reason`), `409 DEPOSIT_JOB_IN_PROGRESS`.
 
@@ -2131,7 +2131,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 - `LINKED` 는 직원 노출 상태(`CONFIRMED`·`NO_SHOW`·`CANCELLED`) 예약만 된다. 그 밖은 `404`.
 - 연결을 풀면(`UNMAPPED`) 다시 적재해도 자동으로 연결하지 않는다.
 - 없는 결제·예약·지점은 `404`. 응답은 갱신된 `rows[]` 1건.
-- 연결할 예약은 기존 `GET /admin/reservations` 검색을 쓴다. 방문 1년이 지나 이름이 마스킹된 예약은 이름으로 찾을 수 없어 예약번호나 방문일로 찾는다.
+- 연결할 예약은 기존 `GET /admin/reservations` 검색을 쓴다. 방문 3년이 지나 이름이 마스킹된 예약은 이름으로 찾을 수 없어 예약번호나 방문일로 찾는다.
 - 감사 로그 `SETTLEMENT_CHARGE_MAPPED`(결제 ID·이전/이후 상태·지점·수수료 부담·선지급·환불 예정·수수료, 고객 이름·이메일 제외).
 
 ### 8.5.2 정산 확정·정산서·완료 (`/api/v1/admin/settlements`, api 1.15.0)
@@ -2366,7 +2366,7 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 ### 11.1 보안 원칙
 
 - **CORS:** 운영 `https://booking.wangbijib-restaurant.com`·`https://admin.wangbijib-restaurant.com`(개발 `dev-booking.`·`dev-admin.`) Origin만 명시적으로 허용하며, 커스텀 요청 헤더 `Idempotency-Key`, `X-Booking-Session`, `X-Manage-Token`(관리 페이지 availability 조회)을 허용 헤더에 포함한다. 허용 Origin 응답에는 `Access-Control-Expose-Headers: Date`를 붙여 Booking이 서버 `Date` 헤더로 PayPal 10분 결제 카운트다운의 클라이언트 시계 오차를 보정할 수 있게 한다. SSE(`GET /admin/events`) 응답도 같은 CORS 헤더(`Access-Control-Allow-Origin`·`Access-Control-Allow-Credentials`)를 포함한다.
-- **비회원 관리 토큰:** `HMAC-SHA256(MANAGE_TOKEN_SECRET, id:manage_token_version)` 기반 무상태 토큰으로 DB에 저장하지 않는다. 링크 재발송(이메일 기준 목록 발송)과 예약 조회(예약번호 + 이메일 또는 전화번호)는 같은 토큰을 다시 전달하고, 관리자 이메일 교정·고객 이메일 수정·1년 PII 마스킹 시에만 버전을 올려 기존 링크를 무효화하며, 예약번호 단독 또는 이메일·전화번호 단독으로 토큰을 얻거나 조회·변경·취소할 수 없다.
+- **비회원 관리 토큰:** `HMAC-SHA256(MANAGE_TOKEN_SECRET, id:manage_token_version)` 기반 무상태 토큰으로 DB에 저장하지 않는다. 링크 재발송(이메일 기준 목록 발송)과 예약 조회(예약번호 + 이메일 또는 전화번호)는 같은 토큰을 다시 전달하고, 관리자 이메일 교정·고객 이메일 수정·3년 PII 마스킹 시에만 버전을 올려 기존 링크를 무효화하며, 예약번호 단독 또는 이메일·전화번호 단독으로 토큰을 얻거나 조회·변경·취소할 수 없다.
 - **동시성 제어:** 예약 생성·변경 시 PostgreSQL 트랜잭션과 슬롯 단위 Advisory Lock(`pg_advisory_xact_lock`)으로 오버부킹을 원천 차단하고(고객 예약 생성은 고객 이메일·전화번호 Advisory Lock을 함께 잡아 고객당 활성 예약 1건 제한을 보장), 관리자 동시 수정은 `version` 낙관적 락으로 보호한다.
 - **감사 추적:** 관리자 변경 요청(예약 수정, 상태/예약금 변경, 슬롯/지점/사용자 설정, 메일·텔레그램 발송)은 `activity_logs`에 수행자(`actor_id`)와 변경 diff(`changesJson`)를 함께 기록한다.
 - **개인정보 보호:** 공개 API 에러 메시지나 예약 조회(`404 RESERVATION_LOOKUP_FAILED`)·중복 예약 제한(`409 ACTIVE_RESERVATION_EXISTS`) 응답에서 타인의 이메일·예약 존재 여부나 기존 예약 상세를 추론할 수 없도록 응답을 일관화한다. 예외: 관리 링크 재발송(4.9절)은 v0.12.0 부터 대상 예약이 없으면 `404` 를 반환한다(고객 안내 우선, 사용자 결정 2026.12.15 — Turnstile·Rate Limit 으로 대량 확인을 늦춤).

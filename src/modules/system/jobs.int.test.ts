@@ -129,7 +129,7 @@ describe('system batch jobs (PostgreSQL)', () => {
     expect(p8).toBeTruthy();
   });
 
-  it('anonymize-old-pii masks reservations older than 1 year (KST) plus linked email/audit/payment PII', async () => {
+  it('anonymize-old-pii masks reservations older than 3 years (KST) plus linked email/audit/payment PII', async () => {
     const mk = (code: string, reservedDate: string) =>
       db
         .insert(reservations)
@@ -148,8 +148,8 @@ describe('system batch jobs (PostgreSQL)', () => {
         })
         .returning()
         .then((r) => r[0]!);
-    const old = await mk('WBJ-OLD001', '2025-12-04');
-    const edge = await mk('WBJ-EDGE01', '2025-12-05'); // exactly 365 days → kept
+    const old = await mk('WBJ-OLD001', '2023-12-05');
+    const edge = await mk('WBJ-EDGE01', '2023-12-06'); // exactly 3 * 365 days → kept
     await db.insert(emailLogs).values({ reservationId: old.id, recipientEmail: old.guestEmail, subject: `Hi Name WBJ-OLD001`, status: 'SENT' });
     await writeActivityLog(db, {
       actorType: 'GUEST',
