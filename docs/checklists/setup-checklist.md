@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 세팅 · 오픈 준비 체크리스트  
-**문서버전:** Draft 0.48
-**최근작성일:** 2026.12.24 14:02:33
+**문서버전:** Draft 0.49
+**최근작성일:** 2026.12.31 17:12:39
 **상위 문서:** [README.md](../../README.md)
 
 > 공개 저장소 문서이므로 API 키·비밀번호·chat ID·내부 IP·키 파일 경로 등 민감 정보는 기록하지 않는다. 실제 값은 로컬 `.env` / 서버 `<배포 경로>/.env`에만 보관한다.
@@ -14,6 +14,7 @@
 
 - [x] **메일 로고 주소 (2026.12.14)** — api 서버 `.env` 의 `API_BASE_URL`(필수, `/api/v1` 포함 — dev `https://dev-api.…/api/v1`, prod `https://api.…/api/v1`, 콘솔·예약 사이트의 `VITE_API_BASE_URL` 과 같은 값). dev·prod 설정 완료.
 - [x] **Stripe 연동 (선택, 2026.12.14 추가)** — Stripe 로도 예약금을 받으려면: ① api 서버 `.env` 에 `STRIPE_SECRET_KEY`(`sk_…`)·`STRIPE_WEBHOOK_SECRET`(`whsec_…`) 설정 후 재시작 ② Stripe 대시보드에서 웹훅 엔드포인트 `https://<api 도메인>/api/v1/webhooks/stripe` 등록(이벤트 `payment_intent.amount_capturable_updated`, `payment_intent.canceled`, `setup_intent.succeeded` (Stripe 제한 키를 쓰면 `Customers`·`SetupIntents`·`PaymentIntents` Write, `Payment Methods` Read 권한 필요)) ③ booking 저장소 GitHub 변수 `VITE_STRIPE_PUBLISHABLE_KEY`(`pk_…`) 설정 후 재배포 ④ 콘솔 `운영설정 > 결제 연동 관리` 에서 `연동 확인 후 켜기` ⑤ 테스트 모드 키로 가승인·해제·승인·환불·웹훅을 먼저 검증 — *(2026.12.15 기준: ①~④ 운영 완료 — 웹훅은 prod·dev 엔드포인트에 이벤트 등록, 운영 예약 사이트에 라이브 공개 키 반영 확인, 2026.12.14 운영에서 켜고 실카드로 카드 저장·날짜 변경·자동 가승인·가승인 완료 메일·즉시 가승인·고객 취소 50% 부분 승인 확인. ⑤ 테스트 모드 선검증 기록은 없음. 환불·3-D Secure 카드·노쇼 전액 승인은 운영 실카드로 확인(사용자 확인 2026.12.17). 현재 운영 결제사는 Stripe, PayPal 꺼 둠 — [dev-checklist.md](dev-checklist.md) 5절)*
+  - [ ] **웹훅 이벤트 `charge.refunded` 추가 (api 1.15.0, 사용자)** — Stripe 대시보드의 prod·dev 웹훅 엔드포인트에 추가한다. 추가하지 않으면 Stripe 대시보드에서 직접 한 환불이 시스템에 반영되지 않는다. 배포한 뒤에 추가한다(그 전 버전은 결제자 이름·이메일이 든 이벤트를 그대로 저장한다). Stripe 제한 키를 쓰면 `Charges`·`Balance` Read 권한도 필요하다.
 - [x] **PayPal Business 계정 확인 및 앱 생성** *(2026.12.02 완료)*
   - 기존 실운영 비즈니스 계정 확인 (KYC 제한 없음, 기존 연동 앱 유지)
   - `웹사이트 기본 설정` → `PayPal 계정 선택사항(PayPal account optional)`: **켬(On)** 확인

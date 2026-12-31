@@ -12324,6 +12324,2937 @@
           }
         }
       }
+    },
+    "/api/v1/admin/settlements": {
+      "get": {
+        "summary": "Deposit settlement by branch: legacy and new charges by visit date (KST, max 3660 days)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "branchIds",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "branchId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "in": "query",
+            "name": "from",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "in": "query",
+            "name": "to",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "period": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                            },
+                            "to": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "branches": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "branchId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "branchNameKo": {
+                                "type": "string"
+                              },
+                              "totals": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "currency": {
+                                      "type": "string"
+                                    },
+                                    "count": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "captured": {
+                                      "type": "number"
+                                    },
+                                    "refunded": {
+                                      "type": "number"
+                                    },
+                                    "fee": {
+                                      "type": "number",
+                                      "description": "Final fee borne by the branch (fee - feeReturned; the expected one while refundPending)"
+                                    },
+                                    "hqFee": {
+                                      "type": "number",
+                                      "description": "Final fee borne by HQ, known fees only"
+                                    },
+                                    "payToBranch": {
+                                      "type": "number"
+                                    },
+                                    "dueFromBranch": {
+                                      "type": "number",
+                                      "description": "Never offset against payToBranch"
+                                    },
+                                    "feeUnknownCount": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "currency",
+                                    "count",
+                                    "captured",
+                                    "refunded",
+                                    "fee",
+                                    "hqFee",
+                                    "payToBranch",
+                                    "dueFromBranch",
+                                    "feeUnknownCount"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "branchId",
+                              "branchNameKo",
+                              "totals"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "LEGACY",
+                                  "NEW"
+                                ]
+                              },
+                              "source": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "stripe",
+                                      "paypal",
+                                      "eximbay"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "ADMIN only, otherwise null"
+                              },
+                              "branchId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "reservationId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "reservationCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "reservedDate": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "settlementDate": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "What from/to filter on: visit date, or the KST payment date while no visit date is known"
+                              },
+                              "chargedAt": {
+                                "type": "string"
+                              },
+                              "refundedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "captureReason": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "captured": {
+                                "type": "number"
+                              },
+                              "refunded": {
+                                "type": "number"
+                              },
+                              "fee": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "feeReturned": {
+                                "type": "number"
+                              },
+                              "feeBearer": {
+                                "type": "string",
+                                "enum": [
+                                  "BRANCH",
+                                  "HQ"
+                                ]
+                              },
+                              "branchPaid": {
+                                "type": "boolean",
+                                "description": "HQ already paid the branch the full charge: only the fee is still owed. Always false for NEW"
+                              },
+                              "refundPending": {
+                                "type": "boolean",
+                                "description": "Refund to the guest still to come: settled as if already refunded. False once fully refunded, always false for NEW"
+                              },
+                              "finalFee": {
+                                "description": "The fee counted in the totals, whoever bears it: `fee` less the part returned or, for a pending refund, still to be returned. null = unknown, 0 when excluded",
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "payToBranch": {
+                                "description": "What HQ still pays the branch; null while a fee the branch bears is unknown",
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "dueFromBranch": {
+                                "description": "What the branch pays HQ; null while a fee the branch bears is unknown",
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "chargeId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "LEGACY only"
+                              },
+                              "mapping": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "LINKED",
+                                      "MANUAL",
+                                      "UNMAPPED",
+                                      "EXCLUDED"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "LEGACY only"
+                              },
+                              "customerName": {
+                                "description": "LEGACY, ADMIN only",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "customerEmail": {
+                                "description": "LEGACY, ADMIN only",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "pax": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "LEGACY typed-in party size, ADMIN only"
+                              },
+                              "note": {
+                                "description": "LEGACY, ADMIN only",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "manualRefund": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "amount": {
+                                        "type": "number"
+                                      },
+                                      "refundedAt": {
+                                        "type": "string",
+                                        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "amount",
+                                      "refundedAt"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "LEGACY refund made outside the provider (already in `refunded`), ADMIN only"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "source",
+                              "branchId",
+                              "reservationId",
+                              "reservationCode",
+                              "reservedDate",
+                              "settlementDate",
+                              "chargedAt",
+                              "refundedAt",
+                              "captureReason",
+                              "currency",
+                              "captured",
+                              "refunded",
+                              "fee",
+                              "feeReturned",
+                              "feeBearer",
+                              "branchPaid",
+                              "refundPending",
+                              "finalFee",
+                              "payToBranch",
+                              "dueFromBranch",
+                              "chargeId",
+                              "mapping",
+                              "customerName",
+                              "customerEmail",
+                              "pax",
+                              "note",
+                              "manualRefund"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "statements": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "branchId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "branchNameKo": {
+                                "type": "string"
+                              },
+                              "month": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "CONFIRMED",
+                                  "PAID",
+                                  "CANCELLED"
+                                ]
+                              },
+                              "rates": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {
+                                  "type": "number"
+                                },
+                                "description": "KRW for one unit of each currency"
+                              },
+                              "rateDate": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              },
+                              "amounts": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "currency": {
+                                      "type": "string"
+                                    },
+                                    "payToBranch": {
+                                      "type": "number"
+                                    },
+                                    "dueFromBranch": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "currency",
+                                    "payToBranch",
+                                    "dueFromBranch"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "payToBranchKrw": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "dueFromBranchKrw": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "confirmedAt": {
+                                "type": "string"
+                              },
+                              "confirmedByName": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "paidOn": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "paidNote": {
+                                "description": "ADMIN only, otherwise null",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "changedCount": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Charges whose amount changed since; adjusted in the next statement"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "branchId",
+                              "branchNameKo",
+                              "month",
+                              "status",
+                              "rates",
+                              "rateDate",
+                              "amounts",
+                              "payToBranchKrw",
+                              "dueFromBranchKrw",
+                              "confirmedAt",
+                              "confirmedByName",
+                              "paidOn",
+                              "paidNote",
+                              "changedCount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "pendingAdjustments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "month": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                              },
+                              "branchId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "month",
+                              "branchId",
+                              "count"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Earlier-month adjustments a confirmation of `month` would include, blocked ones too. `month` is the last ended month when from/to contains all of it, else the one whole ended month from/to is; otherwise empty"
+                        },
+                        "unmapped": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "inPeriod": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991,
+                                  "description": "Those with a settlement date inside from/to, whatever the branch filter"
+                                },
+                                "years": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "year": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "count": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "year",
+                                      "count"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "inPeriod",
+                                "years"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Every charge without a branch, whatever the period; ADMIN only"
+                        }
+                      },
+                      "required": [
+                        "period",
+                        "branches",
+                        "rows",
+                        "statements",
+                        "pendingAdjustments",
+                        "unmapped"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settlements/charges/{chargeId}": {
+      "patch": {
+        "summary": "Map a legacy charge to a reservation or branch, or exclude it (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mapping": {
+                        "type": "string",
+                        "enum": [
+                          "LINKED"
+                        ]
+                      },
+                      "reservationId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "note": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "manualRefund": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9999999999,
+                                "multipleOf": 0.01
+                              },
+                              "refundedAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              }
+                            },
+                            "required": [
+                              "amount",
+                              "refundedAt"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "feeBearer": {
+                        "type": "string",
+                        "enum": [
+                          "BRANCH",
+                          "HQ"
+                        ]
+                      },
+                      "branchPaid": {
+                        "type": "boolean"
+                      },
+                      "refundPending": {
+                        "description": "true needs money left to refund and branchPaid false",
+                        "type": "boolean"
+                      },
+                      "fee": {
+                        "description": "Eximbay charges only, at most the charged amount; null = unknown",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "multipleOf": 0.01
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mapping",
+                      "reservationId"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mapping": {
+                        "type": "string",
+                        "enum": [
+                          "MANUAL"
+                        ]
+                      },
+                      "branchId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "customerName": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "visitDate": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "pax": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "note": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "manualRefund": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9999999999,
+                                "multipleOf": 0.01
+                              },
+                              "refundedAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              }
+                            },
+                            "required": [
+                              "amount",
+                              "refundedAt"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "feeBearer": {
+                        "type": "string",
+                        "enum": [
+                          "BRANCH",
+                          "HQ"
+                        ]
+                      },
+                      "branchPaid": {
+                        "type": "boolean"
+                      },
+                      "refundPending": {
+                        "description": "true needs money left to refund and branchPaid false",
+                        "type": "boolean"
+                      },
+                      "fee": {
+                        "description": "Eximbay charges only, at most the charged amount; null = unknown",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "multipleOf": 0.01
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mapping",
+                      "branchId"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mapping": {
+                        "type": "string",
+                        "enum": [
+                          "EXCLUDED"
+                        ]
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "manualRefund": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9999999999,
+                                "multipleOf": 0.01
+                              },
+                              "refundedAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              }
+                            },
+                            "required": [
+                              "amount",
+                              "refundedAt"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "feeBearer": {
+                        "type": "string",
+                        "enum": [
+                          "BRANCH",
+                          "HQ"
+                        ]
+                      },
+                      "branchPaid": {
+                        "type": "boolean"
+                      },
+                      "refundPending": {
+                        "description": "true needs money left to refund and branchPaid false",
+                        "type": "boolean"
+                      },
+                      "fee": {
+                        "description": "Eximbay charges only, at most the charged amount; null = unknown",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "multipleOf": 0.01
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mapping",
+                      "note"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mapping": {
+                        "type": "string",
+                        "enum": [
+                          "UNMAPPED"
+                        ]
+                      },
+                      "manualRefund": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "amount": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9999999999,
+                                "multipleOf": 0.01
+                              },
+                              "refundedAt": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              }
+                            },
+                            "required": [
+                              "amount",
+                              "refundedAt"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "feeBearer": {
+                        "type": "string",
+                        "enum": [
+                          "BRANCH",
+                          "HQ"
+                        ]
+                      },
+                      "branchPaid": {
+                        "type": "boolean"
+                      },
+                      "refundPending": {
+                        "description": "true needs money left to refund and branchPaid false",
+                        "type": "boolean"
+                      },
+                      "fee": {
+                        "description": "Eximbay charges only, at most the charged amount; null = unknown",
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "multipleOf": 0.01
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mapping"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "chargeId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "LEGACY",
+                            "NEW"
+                          ]
+                        },
+                        "source": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "stripe",
+                                "paypal",
+                                "eximbay"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "ADMIN only, otherwise null"
+                        },
+                        "branchId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reservationId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reservationCode": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "reservedDate": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "settlementDate": {
+                          "type": "string",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "description": "What from/to filter on: visit date, or the KST payment date while no visit date is known"
+                        },
+                        "chargedAt": {
+                          "type": "string"
+                        },
+                        "refundedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "captureReason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "captured": {
+                          "type": "number"
+                        },
+                        "refunded": {
+                          "type": "number"
+                        },
+                        "fee": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "feeReturned": {
+                          "type": "number"
+                        },
+                        "feeBearer": {
+                          "type": "string",
+                          "enum": [
+                            "BRANCH",
+                            "HQ"
+                          ]
+                        },
+                        "branchPaid": {
+                          "type": "boolean",
+                          "description": "HQ already paid the branch the full charge: only the fee is still owed. Always false for NEW"
+                        },
+                        "refundPending": {
+                          "type": "boolean",
+                          "description": "Refund to the guest still to come: settled as if already refunded. False once fully refunded, always false for NEW"
+                        },
+                        "finalFee": {
+                          "description": "The fee counted in the totals, whoever bears it: `fee` less the part returned or, for a pending refund, still to be returned. null = unknown, 0 when excluded",
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "payToBranch": {
+                          "description": "What HQ still pays the branch; null while a fee the branch bears is unknown",
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "dueFromBranch": {
+                          "description": "What the branch pays HQ; null while a fee the branch bears is unknown",
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "chargeId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "LEGACY only"
+                        },
+                        "mapping": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "LINKED",
+                                "MANUAL",
+                                "UNMAPPED",
+                                "EXCLUDED"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "LEGACY only"
+                        },
+                        "customerName": {
+                          "description": "LEGACY, ADMIN only",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "customerEmail": {
+                          "description": "LEGACY, ADMIN only",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pax": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "LEGACY typed-in party size, ADMIN only"
+                        },
+                        "note": {
+                          "description": "LEGACY, ADMIN only",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "manualRefund": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "amount": {
+                                  "type": "number"
+                                },
+                                "refundedAt": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                }
+                              },
+                              "required": [
+                                "amount",
+                                "refundedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "LEGACY refund made outside the provider (already in `refunded`), ADMIN only"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "source",
+                        "branchId",
+                        "reservationId",
+                        "reservationCode",
+                        "reservedDate",
+                        "settlementDate",
+                        "chargedAt",
+                        "refundedAt",
+                        "captureReason",
+                        "currency",
+                        "captured",
+                        "refunded",
+                        "fee",
+                        "feeReturned",
+                        "feeBearer",
+                        "branchPaid",
+                        "refundPending",
+                        "finalFee",
+                        "payToBranch",
+                        "dueFromBranch",
+                        "chargeId",
+                        "mapping",
+                        "customerName",
+                        "customerEmail",
+                        "pax",
+                        "note",
+                        "manualRefund"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settlements/months": {
+      "get": {
+        "summary": "Settlement state of every month, for the month board",
+        "tags": [
+          "Admin Operations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "unmappedTotal": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "ADMIN only, otherwise null"
+                        },
+                        "months": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "month": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                              },
+                              "unmapped": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Charges without a branch, by settlement date; ADMIN only, otherwise null"
+                              },
+                              "unconfirmed": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Branches a confirm preview of this month lists, blocked ones too; 0 until the month has ended"
+                              },
+                              "confirmed": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Branches with a CONFIRMED statement"
+                              },
+                              "paid": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Branches with a PAID statement"
+                              },
+                              "ended": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "month",
+                              "unmapped",
+                              "unconfirmed",
+                              "confirmed",
+                              "paid",
+                              "ended"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "First month with a payment or statement to the current KST month, no gaps; later months only while they have charges without a branch"
+                        }
+                      },
+                      "required": [
+                        "unmappedTotal",
+                        "months"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settlements/confirm": {
+      "post": {
+        "summary": "Confirm ended months per branch, all or nothing; dryRun previews (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "branchIds": {
+                    "description": "Omitted = every branch. Months already confirmed for a branch are skipped",
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "months": {
+                    "description": "Required unless dryRun; omitted = every ended month still open that has an amount",
+                    "minItems": 1,
+                    "maxItems": 120,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "month": {
+                          "type": "string",
+                          "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                        },
+                        "rateDate": {
+                          "description": "Required unless dryRun",
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "rates": {
+                          "description": "KRW for one unit (also for JPY), at most 4 decimals",
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string",
+                            "pattern": "^[A-Z]{3}$"
+                          },
+                          "additionalProperties": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1000000,
+                            "multipleOf": 0.0001
+                          }
+                        }
+                      },
+                      "required": [
+                        "month"
+                      ]
+                    }
+                  },
+                  "expected": {
+                    "description": "The previewed items. Anything missing, extra or different now is a 409 SETTLEMENT_CHANGED. Ignored with dryRun",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "month": {
+                          "type": "string",
+                          "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                        },
+                        "branchId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "payToBranchKrw": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "dueFromBranchKrw": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "month",
+                        "branchId",
+                        "payToBranchKrw",
+                        "dueFromBranchKrw"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "months": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "month": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                              },
+                              "currencies": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Currencies that need a rate"
+                              },
+                              "rateDate": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "rates": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {
+                                  "type": "number"
+                                }
+                              },
+                              "unmappedCount": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "month",
+                              "currencies",
+                              "rateDate",
+                              "rates",
+                              "unmappedCount"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "month": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                              },
+                              "branchId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "branchNameKo": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "READY",
+                                  "BLOCKED",
+                                  "CONFIRMED"
+                                ]
+                              },
+                              "amounts": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "currency": {
+                                      "type": "string"
+                                    },
+                                    "payToBranch": {
+                                      "type": "number"
+                                    },
+                                    "dueFromBranch": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "currency",
+                                    "payToBranch",
+                                    "dueFromBranch"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "payToBranchKrw": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "dueFromBranchKrw": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "adjustmentCount": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "blockers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "reason": {
+                                      "type": "string",
+                                      "enum": [
+                                        "FEE_UNKNOWN",
+                                        "REFUND_PENDING"
+                                      ]
+                                    },
+                                    "reservationCode": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "chargeId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "reason",
+                                    "reservationCode",
+                                    "chargeId"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "month",
+                              "branchId",
+                              "branchNameKo",
+                              "status",
+                              "amounts",
+                              "payToBranchKrw",
+                              "dueFromBranchKrw",
+                              "count",
+                              "adjustmentCount",
+                              "blockers"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "months",
+                        "items"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settlements/statements": {
+      "get": {
+        "summary": "Confirmed and paid statements with their frozen lines",
+        "tags": [
+          "Admin Operations"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "branchIds",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "branchId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+            },
+            "in": "query",
+            "name": "from",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+            },
+            "in": "query",
+            "name": "to",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchNameKo": {
+                            "type": "string"
+                          },
+                          "month": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "CONFIRMED",
+                              "PAID",
+                              "CANCELLED"
+                            ]
+                          },
+                          "rates": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "number"
+                            },
+                            "description": "KRW for one unit of each currency"
+                          },
+                          "rateDate": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                          },
+                          "amounts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "currency",
+                                "payToBranch",
+                                "dueFromBranch"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "payToBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "dueFromBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "confirmedAt": {
+                            "type": "string"
+                          },
+                          "confirmedByName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "paidOn": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "paidNote": {
+                            "description": "ADMIN only, otherwise null",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "CHARGE",
+                                    "ADJUSTMENT"
+                                  ]
+                                },
+                                "originMonth": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                                },
+                                "reservationCode": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "visitDate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "chargedAt": {
+                                  "type": "string"
+                                },
+                                "refundedAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "captured": {
+                                  "type": "number"
+                                },
+                                "refunded": {
+                                  "type": "number"
+                                },
+                                "fee": {
+                                  "description": "Final fee (after the returned part); null = unknown, only when HQ bears it",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "feeBearer": {
+                                  "type": "string",
+                                  "enum": [
+                                    "BRANCH",
+                                    "HQ"
+                                  ]
+                                },
+                                "branchPaid": {
+                                  "type": "boolean"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                },
+                                "rate": {
+                                  "type": "number"
+                                },
+                                "payToBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "dueFromBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "originMonth",
+                                "reservationCode",
+                                "visitDate",
+                                "chargedAt",
+                                "refundedAt",
+                                "currency",
+                                "captured",
+                                "refunded",
+                                "fee",
+                                "feeBearer",
+                                "branchPaid",
+                                "payToBranch",
+                                "dueFromBranch",
+                                "rate",
+                                "payToBranchKrw",
+                                "dueFromBranchKrw"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "branchId",
+                          "branchNameKo",
+                          "month",
+                          "status",
+                          "rates",
+                          "rateDate",
+                          "amounts",
+                          "payToBranchKrw",
+                          "dueFromBranchKrw",
+                          "confirmedAt",
+                          "confirmedByName",
+                          "paidOn",
+                          "paidNote",
+                          "items"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settlements/statements/pay": {
+      "post": {
+        "summary": "Mark confirmed statements as paid, all or none (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "paidOn": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "ids",
+                  "paidOn"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchNameKo": {
+                            "type": "string"
+                          },
+                          "month": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "CONFIRMED",
+                              "PAID",
+                              "CANCELLED"
+                            ]
+                          },
+                          "rates": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "number"
+                            },
+                            "description": "KRW for one unit of each currency"
+                          },
+                          "rateDate": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                          },
+                          "amounts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "currency",
+                                "payToBranch",
+                                "dueFromBranch"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "payToBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "dueFromBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "confirmedAt": {
+                            "type": "string"
+                          },
+                          "confirmedByName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "paidOn": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "paidNote": {
+                            "description": "ADMIN only, otherwise null",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "CHARGE",
+                                    "ADJUSTMENT"
+                                  ]
+                                },
+                                "originMonth": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                                },
+                                "reservationCode": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "visitDate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "chargedAt": {
+                                  "type": "string"
+                                },
+                                "refundedAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "captured": {
+                                  "type": "number"
+                                },
+                                "refunded": {
+                                  "type": "number"
+                                },
+                                "fee": {
+                                  "description": "Final fee (after the returned part); null = unknown, only when HQ bears it",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "feeBearer": {
+                                  "type": "string",
+                                  "enum": [
+                                    "BRANCH",
+                                    "HQ"
+                                  ]
+                                },
+                                "branchPaid": {
+                                  "type": "boolean"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                },
+                                "rate": {
+                                  "type": "number"
+                                },
+                                "payToBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "dueFromBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "originMonth",
+                                "reservationCode",
+                                "visitDate",
+                                "chargedAt",
+                                "refundedAt",
+                                "currency",
+                                "captured",
+                                "refunded",
+                                "fee",
+                                "feeBearer",
+                                "branchPaid",
+                                "payToBranch",
+                                "dueFromBranch",
+                                "rate",
+                                "payToBranchKrw",
+                                "dueFromBranchKrw"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "branchId",
+                          "branchNameKo",
+                          "month",
+                          "status",
+                          "rates",
+                          "rateDate",
+                          "amounts",
+                          "payToBranchKrw",
+                          "dueFromBranchKrw",
+                          "confirmedAt",
+                          "confirmedByName",
+                          "paidOn",
+                          "paidNote",
+                          "items"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settlements/statements/unpay": {
+      "post": {
+        "summary": "Undo the paid mark, all or none (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "ids",
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchNameKo": {
+                            "type": "string"
+                          },
+                          "month": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "CONFIRMED",
+                              "PAID",
+                              "CANCELLED"
+                            ]
+                          },
+                          "rates": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "number"
+                            },
+                            "description": "KRW for one unit of each currency"
+                          },
+                          "rateDate": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                          },
+                          "amounts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "currency",
+                                "payToBranch",
+                                "dueFromBranch"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "payToBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "dueFromBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "confirmedAt": {
+                            "type": "string"
+                          },
+                          "confirmedByName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "paidOn": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "paidNote": {
+                            "description": "ADMIN only, otherwise null",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "CHARGE",
+                                    "ADJUSTMENT"
+                                  ]
+                                },
+                                "originMonth": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                                },
+                                "reservationCode": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "visitDate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "chargedAt": {
+                                  "type": "string"
+                                },
+                                "refundedAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "captured": {
+                                  "type": "number"
+                                },
+                                "refunded": {
+                                  "type": "number"
+                                },
+                                "fee": {
+                                  "description": "Final fee (after the returned part); null = unknown, only when HQ bears it",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "feeBearer": {
+                                  "type": "string",
+                                  "enum": [
+                                    "BRANCH",
+                                    "HQ"
+                                  ]
+                                },
+                                "branchPaid": {
+                                  "type": "boolean"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                },
+                                "rate": {
+                                  "type": "number"
+                                },
+                                "payToBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "dueFromBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "originMonth",
+                                "reservationCode",
+                                "visitDate",
+                                "chargedAt",
+                                "refundedAt",
+                                "currency",
+                                "captured",
+                                "refunded",
+                                "fee",
+                                "feeBearer",
+                                "branchPaid",
+                                "payToBranch",
+                                "dueFromBranch",
+                                "rate",
+                                "payToBranchKrw",
+                                "dueFromBranchKrw"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "branchId",
+                          "branchNameKo",
+                          "month",
+                          "status",
+                          "rates",
+                          "rateDate",
+                          "amounts",
+                          "payToBranchKrw",
+                          "dueFromBranchKrw",
+                          "confirmedAt",
+                          "confirmedByName",
+                          "paidOn",
+                          "paidNote",
+                          "items"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settlements/statements/cancel": {
+      "post": {
+        "summary": "Cancel confirmed statements, all or none (ADMIN)",
+        "tags": [
+          "Admin Operations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "ids",
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "branchNameKo": {
+                            "type": "string"
+                          },
+                          "month": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "CONFIRMED",
+                              "PAID",
+                              "CANCELLED"
+                            ]
+                          },
+                          "rates": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "number"
+                            },
+                            "description": "KRW for one unit of each currency"
+                          },
+                          "rateDate": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                          },
+                          "amounts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "currency",
+                                "payToBranch",
+                                "dueFromBranch"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "payToBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "dueFromBranchKrw": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "confirmedAt": {
+                            "type": "string"
+                          },
+                          "confirmedByName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "paidOn": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "paidNote": {
+                            "description": "ADMIN only, otherwise null",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "CHARGE",
+                                    "ADJUSTMENT"
+                                  ]
+                                },
+                                "originMonth": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+                                },
+                                "reservationCode": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "visitDate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "chargedAt": {
+                                  "type": "string"
+                                },
+                                "refundedAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "captured": {
+                                  "type": "number"
+                                },
+                                "refunded": {
+                                  "type": "number"
+                                },
+                                "fee": {
+                                  "description": "Final fee (after the returned part); null = unknown, only when HQ bears it",
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "feeBearer": {
+                                  "type": "string",
+                                  "enum": [
+                                    "BRANCH",
+                                    "HQ"
+                                  ]
+                                },
+                                "branchPaid": {
+                                  "type": "boolean"
+                                },
+                                "payToBranch": {
+                                  "type": "number"
+                                },
+                                "dueFromBranch": {
+                                  "type": "number"
+                                },
+                                "rate": {
+                                  "type": "number"
+                                },
+                                "payToBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "dueFromBranchKrw": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "originMonth",
+                                "reservationCode",
+                                "visitDate",
+                                "chargedAt",
+                                "refundedAt",
+                                "currency",
+                                "captured",
+                                "refunded",
+                                "fee",
+                                "feeBearer",
+                                "branchPaid",
+                                "payToBranch",
+                                "dueFromBranch",
+                                "rate",
+                                "payToBranchKrw",
+                                "dueFromBranchKrw"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "branchId",
+                          "branchNameKo",
+                          "month",
+                          "status",
+                          "rates",
+                          "rateDate",
+                          "amounts",
+                          "payToBranchKrw",
+                          "dueFromBranchKrw",
+                          "confirmedAt",
+                          "confirmedByName",
+                          "paidOn",
+                          "paidNote",
+                          "items"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -8,6 +8,7 @@ import {
   adminUsers,
   emailLogs,
   idempotencyKeys,
+  legacyReservationPayments,
   outboxJobs,
   reservationPayments,
   reservations,
@@ -200,11 +201,17 @@ export async function maskReservationActivityLogs(
 
 // Hard-deletes reservations and their rows: outbox_jobs has no FK; email_logs would be SET NULL and keep orphan PII;
 // reservation_payments is ON DELETE RESTRICT; telegram_logs and reservation_reads cascade. Callers check money first.
+// A linked legacy charge is real money and stays: it becomes a branch-only (직접 입력) row with the visit date and pax.
 export async function deleteReservationRows(tx: Tx, ids: string[]): Promise<void> {
   if (!ids.length) return;
   await tx.delete(outboxJobs).where(inArray(outboxJobs.reservationId, ids));
   await tx.delete(emailLogs).where(inArray(emailLogs.reservationId, ids));
   await tx.delete(reservationPayments).where(inArray(reservationPayments.reservationId, ids));
+  await tx
+    .update(legacyReservationPayments)
+    .set({ reservationId: null, matchMethod: 'manual', visitDate: sql`${reservations.reservedDate}`, pax: sql`${reservations.pax}`, updatedAt: new Date() })
+    .from(reservations)
+    .where(and(inArray(legacyReservationPayments.reservationId, ids), eq(legacyReservationPayments.reservationId, reservations.id)));
   await tx.delete(reservations).where(inArray(reservations.id, ids));
 }
 
@@ -263,13 +270,30 @@ export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 5
     total += ids.length;
     if (due.length < batchSize) break;
   }
-  if (total) {
+  // Legacy charges a person or the importer has settled (linked, branch set, excluded); an unmapped one keeps its payer until then.
+  const c = legacyReservationPayments;
+  const charges = await db
+    .update(c)
+    .set({
+      customerName: sql`CASE WHEN ${c.customerName} IS NULL THEN NULL ELSE ${MASKED} END`,
+      customerEmail: sql`CASE WHEN ${c.customerEmail} IS NULL THEN NULL ELSE ${MASKED_EMAIL} END`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        sql`(${c.reservationId} IS NOT NULL OR ${c.branchId} IS NOT NULL OR ${c.excluded})`,
+        sql`(${c.customerName} <> ${MASKED} OR ${c.customerEmail} <> ${MASKED_EMAIL})`,
+        sql`COALESCE((SELECT r.reserved_date FROM reservations r WHERE r.id = ${c.reservationId}), ${c.visitDate}, (${c.chargedAt} AT TIME ZONE 'Asia/Seoul')::date) < ${cutoff}::date`,
+      ),
+    )
+    .returning({ id: c.id });
+  if (total || charges.length) {
     await writeActivityLog(db, {
       actorType: 'SYSTEM',
       action: 'PII_ANONYMIZE',
       targetType: 'SYSTEM_BATCH',
       targetId: 'anonymize-old-pii',
-      details: `reservations=${total} cutoff<${cutoff}`,
+      details: `reservations=${total} legacyCharges=${charges.length} cutoff<${cutoff}`,
     });
   }
   return { anonymized: total };

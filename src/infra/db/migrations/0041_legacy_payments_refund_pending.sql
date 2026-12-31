@@ -1,0 +1,1 @@
+ALTER TABLE "legacy_reservation_payments" ADD COLUMN "refund_pending" boolean DEFAULT false NOT NULL;

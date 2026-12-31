@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, lte, ne, notInArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lte, ne, notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../../infra/db/client.js';
 import { branches, reservationPayments, reservations } from '../../infra/db/schema/index.js';
 import type { AppEventBus } from '../../infra/events/event-bus.js';
@@ -158,6 +158,39 @@ export async function autoVoidVisitedDepositsJob(
     await processOutboxBatch(outboxDeps, 20);
   }
   return enqueued;
+}
+
+// Stripe may answer a capture before its fee is known, and sends no later event we use: look the charge up until it is.
+// A fee settled in another currency stays NULL (shown as unknown). PayPal's arrives by webhook (handleCaptureCompletedWebhook).
+export async function fillMissingStripeFeesJob(db: Db, clock: ClockPort, payment: PaymentProviderPort): Promise<number> {
+  const rows = await db
+    .select({ id: reservationPayments.id, captureId: reservationPayments.captureId })
+    .from(reservationPayments)
+    .where(
+      and(
+        eq(reservationPayments.provider, 'stripe'),
+        inArray(reservationPayments.status, ['CAPTURED', 'PARTIALLY_REFUNDED', 'REFUNDED']),
+        isNotNull(reservationPayments.captureId),
+        isNull(reservationPayments.providerFee),
+      ),
+    );
+  let filled = 0;
+  let outage: unknown;
+  for (const r of rows) {
+    try {
+      const { providerFeeUsd: fee, netAmountUsd: net } = await payment.getCapture({ captureId: r.captureId! });
+      if (fee == null || net == null) continue;
+      await db
+        .update(reservationPayments)
+        .set({ providerFee: fee.toFixed(2), netAmount: net.toFixed(2), updatedAt: clock.now() })
+        .where(and(eq(reservationPayments.id, r.id), isNull(reservationPayments.providerFee)));
+      filled += 1;
+    } catch (err) {
+      outage ??= err;
+    }
+  }
+  if (outage) throw outage;
+  return filled;
 }
 
 // Stripe cards saved at booking (CARD_SAVED): places the hold once the visit is 3 days away, and drops the saved

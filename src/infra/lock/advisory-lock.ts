@@ -17,6 +17,9 @@ export async function acquireAdvisoryLocks(tx: DbOrTx, keys: string[]): Promise<
 export const slotLockKey = (branchId: string, reservedDate: string, slotTime: string) =>
   `${branchId}:${reservedDate}:${slotTime}`;
 
+/** Every change to settlement statements, so two admins cannot settle the same charge twice. */
+export const SETTLEMENT_LOCK_KEY = 'settlement-statements';
+
 export const customerEmailLockKey = (normalizedEmail: string) => `cust-email:${normalizedEmail}`;
 
 export const customerPhoneLockKey = (e164Phone: string) => `cust-phone:${e164Phone}`;

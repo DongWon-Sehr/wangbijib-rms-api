@@ -91,7 +91,7 @@ describe('StripePaymentAdapter (mocked fetch)', () => {
     await stripe.voidAuthorization({ authorizationId: 'pi_1', requestId: 'v1' });
     expect(calls[0]).toMatchObject({ url: 'https://api.stripe.com/v1/payment_intents/pi_1/cancel', method: 'POST' });
 
-    responses.push([200, { id: 'pi_1', status: 'succeeded', amount: 10000, amount_received: 5000, currency: 'usd', latest_charge: { id: 'ch_1', balance_transaction: { fee: 175, net: 4825 } } }]);
+    responses.push([200, { id: 'pi_1', status: 'succeeded', amount: 10000, amount_received: 5000, currency: 'usd', latest_charge: { id: 'ch_1', balance_transaction: { fee: 175, net: 4825, currency: 'usd' } } }]);
     const cap = await stripe.captureAuthorization({ authorizationId: 'pi_1', amountUsd: 50, finalCapture: true, requestId: 'c1' });
     expect(cap).toMatchObject({ captureId: 'ch_1', capturedAmountUsd: 50, providerFeeUsd: 1.75, netAmountUsd: 48.25, declined: false });
     expect(calls[1]!.body.get('amount_to_capture')).toBe('5000');
@@ -134,6 +134,42 @@ describe('StripePaymentAdapter (mocked fetch)', () => {
     expect(await cap({ status: 'succeeded', amount_refunded: 100 })).toBe('PARTIALLY_REFUNDED');
     expect(await cap({ status: 'succeeded', refunded: true, amount_refunded: 200 })).toBe('REFUNDED');
     expect(await cap({ status: 'failed' })).toBe('DECLINED');
+  });
+
+  it('a balance transaction not in USD is never reported as a USD fee, on capture or lookup', async () => {
+    const latest_charge = { id: 'ch_1', status: 'succeeded', balance_transaction: { fee: 6300, net: 137000, currency: 'krw' } };
+    responses.push([200, { id: 'pi_1', status: 'succeeded', amount: 10000, amount_received: 10000, currency: 'usd', latest_charge }], [200, latest_charge]);
+    expect(await stripe.captureAuthorization({ authorizationId: 'pi_1', amountUsd: 100, finalCapture: true, requestId: 'c' })).toMatchObject({ capturedAmountUsd: 100, providerFeeUsd: null, netAmountUsd: null });
+    expect(await stripe.getCapture({ captureId: 'ch_1' })).toMatchObject({ status: 'COMPLETED', providerFeeUsd: null, netAmountUsd: null });
+  });
+
+  it('getCapture: fee, net and the refunded total; the released rest of a partial capture is not a refund', async () => {
+    const bt = { amount: 5000, fee: 250, net: 4750, currency: 'usd' };
+    responses.push([200, { status: 'succeeded', amount_captured: 5000, amount_refunded: 2000, balance_transaction: bt }]);
+    expect(await stripe.getCapture({ captureId: 'ch_1' })).toEqual({ status: 'PARTIALLY_REFUNDED', refundedAmountUsd: 20, providerFeeUsd: 2.5, netAmountUsd: 47.5 });
+    expect(calls[0]!.url).toBe('https://api.stripe.com/v1/charges/ch_1?expand%5B%5D=balance_transaction');
+    // Before API version 2025-03-31.basil: $100 held, $50 captured.
+    responses.push([200, { status: 'succeeded', amount_captured: 5000, amount_refunded: 5000, balance_transaction: { ...bt, amount: 10000 } }]);
+    expect(await stripe.getCapture({ captureId: 'ch_1' })).toMatchObject({ status: 'COMPLETED', refundedAmountUsd: 0 });
+  });
+
+  it('getCapture of a partial capture without a usable balance transaction: never guesses a refund', async () => {
+    // $100 held, $50 captured.
+    const get = (over: object) => {
+      responses.push([200, { status: 'succeeded', amount: 10000, amount_captured: 5000, amount_refunded: 0, balance_transaction: null, ...over }]);
+      return stripe.getCapture({ captureId: 'ch_1' });
+    };
+    // Old versions report the released $50 like this, new ones a full refund with `refunded: true`.
+    await expect(get({ amount_refunded: 5000 })).rejects.toMatchObject({ permanent: false });
+    await expect(get({ amount_refunded: 5000, balance_transaction: 'txn_1' })).rejects.toThrow('not known yet');
+    await expect(get({ amount_refunded: 7000, balance_transaction: { amount: 70000, fee: 1, net: 1, currency: 'krw' } })).rejects.toThrow('not known yet');
+    expect(await get({})).toMatchObject({ status: 'COMPLETED', refundedAmountUsd: 0 });
+    // Less than the released rest: only new versions, a real refund.
+    expect(await get({ amount_refunded: 2000 })).toMatchObject({ status: 'PARTIALLY_REFUNDED', refundedAmountUsd: 20 });
+    expect(await get({ amount_refunded: 5000, refunded: true })).toMatchObject({ status: 'REFUNDED', refundedAmountUsd: 50 });
+    expect(await get({ amount_refunded: 10000, refunded: true })).toMatchObject({ status: 'REFUNDED', refundedAmountUsd: 50 });
+    // A full capture is never ambiguous.
+    expect(await get({ amount_captured: 10000, amount_refunded: 4000 })).toMatchObject({ status: 'PARTIALLY_REFUNDED', refundedAmountUsd: 40 });
   });
 });
 

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**문서버전:** Draft 0.108
-**최근작성일:** 2026.12.29 11:50:40
+**문서버전:** Draft 0.109
+**최근작성일:** 2026.12.31 20:32:43
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -1341,7 +1341,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   1. 원래 예약 → `status = "CANCELLED"`, `cancelReason = "BRANCH_TRANSFER"` (위약금 없음, PayPal 호출 없음)
   2. 대상 지점에 새 예약 생성 — 새 `reservationCode`, `CONFIRMED`, `createdByAdminId` = 행위자, 고객 정보·`notes`·`internalNotes`·`privateNotes`·약관 동의 필드 복사, `manage_token_version = 1`(새 관리 링크)
   3. `transferredFrom` / `transferredTo` 양방향 연결
-  4. 활성 `AUTHORIZED` 결제 건이 있으면 그 결제 행을 새 예약으로 재연결(가승인 유지) — 새 예약 `depositStatus = "AUTHORIZED"`, 원래 예약 `depositStatus = "TRANSFERRED"`. 과거 `VOIDED`/`EXPIRED` 결제 이력은 원래 예약에 남는다. 결제 대기(`DEPOSIT_PENDING`)·가승인 실패(`AUTH_FAILED`, 거절된 결제 행도 이동하고 재시도 중단 건이 아니면 `DEPOSIT_AUTH_FAILED` 메일 재발송) 예약은 상태·예약금 금액·결제 기한(`depositDueAt`)을 새 예약으로 이어받고, 새 관리 링크로 `DEPOSIT_REQUESTED` 결제 안내 메일을 다시 보낸다(이메일이 없거나 이관 예약의 기한이 이미 지났으면 지점·본사 `⚠️ 예약금 미결제` 텔레그램, v1.3.0).
+  4. 활성 `AUTHORIZED` 결제 건이 있으면 그 결제 행을 새 예약으로 재연결(가승인 유지) — 새 예약 `depositStatus = "AUTHORIZED"`, 원래 예약 `depositStatus = "TRANSFERRED"`. 과거 `VOIDED`/`EXPIRED` 결제 이력은 원래 예약에 남는다. 결제 대기(`DEPOSIT_PENDING`)·가승인 실패(`AUTH_FAILED`, 거절된 결제 행도 이동하고 재시도 중단 건이 아니면 `DEPOSIT_AUTH_FAILED` 메일 재발송) 예약은 상태·예약금 금액·결제 기한(`depositDueAt`)을 새 예약으로 이어받고, 새 관리 링크로 `DEPOSIT_REQUESTED` 결제 안내 메일을 다시 보낸다(이메일이 없거나 이관 예약의 기한이 이미 지났으면 지점·본사 `⚠️ 예약금 미결제` 텔레그램, v1.3.0). 연결된 레거시 결제(`legacy_reservation_payments`)도 새 예약과 대상 지점으로 옮긴다(api 1.15.0).
 - **고객당 활성 예약 1건 제한:** 적용하지 않는다(관리자 경로, 원래 예약이 같은 트랜잭션에서 취소됨).
 - **부수 효과:** 감사 로그 `RESERVATION_TRANSFER`(두 예약 모두), SSE `RESERVATION_CHANGED` 2건(`CANCELLED`/`CREATED`), 텔레그램(원래 지점 `예약 취소`, 대상 지점 `신규 예약`, 본사 예약 채널 `지점 이동` 1건), 예약 알림 피드·웹 푸시는 지점 채널과 같게 원래 예약 `취소`·새 예약 `신규`(api 1.6.3), 고객 메일 `BOOKING_TRANSFERRED` 1통(새 예약번호 + 새 관리 링크; `BOOKING_CANCELLED`/`BOOKING_CONFIRMED`는 별도 발송하지 않음).
 
@@ -1558,9 +1558,9 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 테스트 예약처럼 남길 이유가 없는 예약을 영구 삭제해 목록·캘린더·통계(`GET /admin/analytics` 는 매번 `reservations`·`reservation_payments` 를 직접 집계하므로 캐시 없음)에서 뺀다. 되돌릴 수 없다.
 - **권한:** **`ADMIN`** (슈퍼 관리자 포함, 전 지점). `MANAGER`·`VIEWER` 는 `403 FORBIDDEN`. 상태 변경 요청이라 콘솔 `Origin` 검사(CSRF) 대상. `Idempotency-Key` 불필요(두 번째 요청은 `404`).
 - **대상:** 직원 노출 상태(`CONFIRMED`·`NO_SHOW`·`CANCELLED`)만. `PENDING_PAYMENT`·`EXPIRED`·없는 ID 는 `404 NOT_FOUND`(결제 진행 중인 임시 점유는 삭제할 수 없음, 미결제 만료 건은 `purge-abandoned-holds` 가 정리).
-- **거부 (`409 CONFLICT`, `details.reason`·`details.paymentStatus`):** 한 트랜잭션에서 예약·결제 행을 잠근 뒤 `reservation_payments` 중 하나라도 `AUTHORIZED`·`CARD_SAVED`·`VOID_PENDING`(가승인·저장 카드 남음 → `DEPOSIT_HELD`), `CAPTURED`·`PARTIALLY_REFUNDED`(받은 돈이 남음 → `DEPOSIT_CAPTURED`, 레거시 `legacy_squarespace` `CAPTURED` 는 `LEGACY_REFUND_REQUIRED`), `pending_expires_at` 이 지나지 않은 `CREATED`(고객 결제 진행 중 → `CHECKOUT_IN_PROGRESS`) 면 삭제하지 않는다. 직원이 먼저 예약 취소(가승인 해제)·환불·레거시 환불 완료 처리를 해야 한다. 결제 건의 해제·승인·환불 outbox 작업이 `PENDING`·`RUNNING` 이면 `409 DEPOSIT_JOB_IN_PROGRESS`. `PARTIALLY_REFUNDED` 는 남은 금액을 환불할 API 가 없으므로 실제 매출 기록으로 남는다(삭제 불가).
-- **삭제 가능:** 결제 건이 없거나(`NA`·`DEPOSIT_PENDING`) 모두 `VOIDED`·`REFUNDED`·`EXPIRED`·`FAILED`·`CAPTURE_DECLINED`·기한 지난 `CREATED` 인 예약.
-- **함께 삭제 (한 트랜잭션):** `reservation_payments`(`ON DELETE RESTRICT` 라 명시 삭제), `outbox_jobs`(FK 없음, 대기 중 메일·텔레그램도 보내지 않음), `email_logs`(`SET NULL` 대신 삭제 — 수신 주소 고아 방지), `telegram_logs`·`reservation_reads`(CASCADE). 지점 이동으로 연결된 상대 예약은 남기고 그 연결 컬럼(`transferred_from/to_reservation_id`)만 `NULL`. `webhook_events`·`idempotency_keys` 는 그대로.
+- **거부 (`409 CONFLICT`, `details.reason`·`details.paymentStatus`):** 한 트랜잭션에서 예약·결제 행을 잠근 뒤 `reservation_payments` 중 하나라도 `AUTHORIZED`·`CARD_SAVED`·`VOID_PENDING`(가승인·저장 카드 남음 → `DEPOSIT_HELD`), `CAPTURED`·`PARTIALLY_REFUNDED`(받은 돈이 남음 → `DEPOSIT_CAPTURED`, 레거시 `legacy_squarespace` `CAPTURED` 는 `LEGACY_REFUND_REQUIRED`), `pending_expires_at` 이 지나지 않은 `CREATED`(고객 결제 진행 중 → `CHECKOUT_IN_PROGRESS`) 면 삭제하지 않는다. 직원이 먼저 예약 취소(가승인 해제)·환불·레거시 환불 완료 처리를 해야 한다. 결제 건의 해제·승인·환불 outbox 작업이 `PENDING`·`RUNNING` 이면 `409 DEPOSIT_JOB_IN_PROGRESS`. 매입했던 신규 결제에 지점과 정산할 금액이 남아 있으면 `SETTLEMENT_PENDING`(api 1.15.0): 수수료를 모르거나, 지금 정산액이 확정·완료된 정산(8.5.2절)에 들어간 금액과 다른 건이다. 확정 뒤 환불하거나 지점을 옮겼으면 `이전 달 조정` 까지 확정해야 삭제할 수 있다. 정산액이 `0` 이면 막지 않는다. `PARTIALLY_REFUNDED` 는 남은 금액을 환불할 API 가 없으므로 실제 매출 기록으로 남는다(삭제 불가).
+- **삭제 가능:** 결제 건이 없거나(`NA`·`DEPOSIT_PENDING`) 모두 `VOIDED`·`REFUNDED`(정산할 금액이 없을 때)·`EXPIRED`·`FAILED`·`CAPTURE_DECLINED`·기한 지난 `CREATED` 인 예약.
+- **함께 삭제 (한 트랜잭션):** `reservation_payments`(`ON DELETE RESTRICT` 라 명시 삭제), `outbox_jobs`(FK 없음, 대기 중 메일·텔레그램도 보내지 않음), `email_logs`(`SET NULL` 대신 삭제 — 수신 주소 고아 방지), `telegram_logs`·`reservation_reads`(CASCADE). 지점 이동으로 연결된 상대 예약은 남기고 그 연결 컬럼(`transferred_from/to_reservation_id`)만 `NULL`. 연결된 레거시 결제(`legacy_reservation_payments`)는 지우지 않고 지점·방문일·인원을 옮겨 `직접 입력` 상태로 남긴다(정산 금액 유지, 8.5.1절). `webhook_events`·`idempotency_keys` 는 그대로.
 - **감사 로그:** 이 예약·결제 건을 대상으로 한 기존 `activity_logs` 는 보관하되 1년 비식별화와 같은 방식으로 고객 PII 를 마스킹한다(대상 요약의 이름, `changes_json` 고객 키, 고객 수행 행의 이메일·이름·IP). 새 행 `RESERVATION_DELETE`(`target_type = 'RESERVATION'`, `target_id` = 예약 ID, `target_summary` = `예약번호 / 날짜 시간 (인원)`, `changes_json` = 예약번호·지점 ID·날짜·시간·인원·상태·예약금 상태·`payments[]`(결제사·종류·상태·통화·금액·주문/가승인/승인/환불 ID·생성 시각 — 결제 증빙, 보안 정책 4.3절)) — 고객 이름·이메일·전화는 남기지 않는다.
 - **알림:** 고객 메일·텔레그램 없음(조용히 삭제). SSE `RESERVATION_CHANGED`(`branchId` 만, `reservationId`·`changeType` 없음)로 열린 콘솔이 목록·캘린더를 다시 불러온다. 활동 피드에는 나오지 않는다.
 - **Response `204 No Content`.** 오류: `404 NOT_FOUND`, `403 FORBIDDEN`, `409 CONFLICT`(위 `reason`), `409 DEPOSIT_JOB_IN_PROGRESS`.
@@ -1916,11 +1916,11 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 | `GET` | `/admin/activity-logs` | `ADMIN` | 작업 이력 필터 조회 (`?actorType=&actorId=&targetType=&targetId=&action=&status=&search=&dateFrom=&dateTo=&page=&pageSize=`) |
 
 **표준 `targetType` Enum:**
-`RESERVATION` | `PAYMENT` | `BRANCH` | `SLOT_DEFAULT` | `SLOT_OVERRIDE` | `HOLIDAY` | `MAIL_TEMPLATE` | `ADMIN_USER` | `EMAIL` | `TELEGRAM` | `SYSTEM_BATCH`
+`RESERVATION` | `PAYMENT` | `BRANCH` | `SLOT_DEFAULT` | `SLOT_OVERRIDE` | `HOLIDAY` | `MAIL_TEMPLATE` | `ADMIN_USER` | `EMAIL` | `TELEGRAM` | `SYSTEM_BATCH` | `SETTLEMENT_CHARGE` | `SETTLEMENT_STATEMENT`
 
 **표준 `action` Enum** (정본: [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 4.4절):
 - 예약: `RESERVATION_CREATE`, `RESERVATION_UPDATE`, `RESERVATION_STATUS_CHANGE`, `RESERVATION_CANCEL`, `RESERVATION_EXPIRE`, `RESERVATION_PURGE`, `RESERVATION_TRANSFER`, `RESERVATION_DELETE`
-- 결제·예약금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_LEGACY_PAID`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`
+- 결제·예약금: `PAYMENT_AUTHORIZE`, `PAYMENT_VOID`, `PAYMENT_AUTO_VOID`, `PAYMENT_CAPTURE`, `PAYMENT_CAPTURE_DECLINED`, `PAYMENT_REFUND`, `PAYMENT_LEGACY_REFUND`, `PAYMENT_LEGACY_PAID`, `PAYMENT_EXPIRE`, `PAYMENT_LATE_AUTH_VOIDED`, `PAYMENT_RETRY`(과거 기록만 — 재시도 API 삭제), `PAYMENT_RECONCILE`, `SETTLEMENT_CHARGE_MAPPED`, `SETTLEMENT_CONFIRMED`, `SETTLEMENT_PAID`, `SETTLEMENT_UNPAID`, `SETTLEMENT_CANCELLED`
 - 알림·이메일·템플릿: `EMAIL_BOUNCE`, `EMAIL_CORRECT_RESEND`, `EMAIL_SEND_TEMPLATE`, `MANAGE_LINK_RESEND`, `TELEGRAM_RESEND`(v0.10.1 삭제된 텔레그램 수동 재발송의 과거 기록), `TELEGRAM_CHANNEL_UPDATE`, `MAIL_TEMPLATE_CREATE`, `MAIL_TEMPLATE_UPDATE`, `MAIL_TEMPLATE_DELETE`, `SYSTEM_MAIL_TEMPLATE_UPDATE`
 - 지점·슬롯: `BRANCH_CREATE`, `BRANCH_UPDATE`, `BRANCH_REORDER`, `BRANCH_OPERATING_HOURS_UPDATE`, `BOOKING_POLICY_UPDATE`(전 지점 공통 예약 정책, `target_type = 'BOOKING_POLICY'`), `SLOT_DEFAULT_UPSERT`, `SLOT_OVERRIDE_UPSERT`, `HOLIDAY_UPSERT`, `HOLIDAY_DELETE`, `HOLIDAY_SYNC`
 - 계정·보안·배치: `USER_SIGNUP_PENDING`, `USER_CREATE`, `USER_APPROVE`, `USER_REJECT`, `USER_REOPEN`, `USER_UPDATE`, `USER_DISABLE`, `AUTH_LOGIN`, `AUTH_LOGOUT`, `PII_ANONYMIZE`
@@ -1979,8 +1979,8 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   - `noShowRate` (노쇼율): `NO_SHOW ÷ (과거 도래한 CONFIRMED + NO_SHOW)` (방문 시각 `reserved_at <= NOW()`가 경과한 예약 기준)
   - `cancelRate` (취소율): `CANCELLED ÷ (CONFIRMED + NO_SHOW + CANCELLED)` (`EXPIRED` 제외, 지점 이동 원래 예약 `cancel_reason = 'BRANCH_TRANSFER'`는 분자·분모 모두 제외 — 이동된 새 예약은 정상 집계)
   - `depositCapturedUsd` (순 예약금 승인액, Net Captured USD): 기간 내 `NO_SHOW` 및 위약금 구간 취소(D-2 50% / D-1·당일 100%)로 승인된 예약금(`captured_amount`) 합계에서 사후 환불 완료 금액(`COALESCE(refunded_amount, 0)`)을 차감한 순 승인액 (`SUM(captured_amount - COALESCE(refunded_amount, 0))` — 100% 전액 환불 `REFUNDED` 및 50% 부분 환불 `PARTIALLY_REFUNDED` 모두 정확 반영, `CAPTURE_DECLINED` 건 제외)
-  - `depositNetSettlementUsd` (수수료 차감 기준 지점 순정산액, Net Settlement USD): 기간 내 승인 건별 순정산액(`net_amount - (COALESCE(refunded_amount, 0) - COALESCE(refunded_fee, 0))`, `net_amount = captured_amount - provider_fee`)의 합계. 100% 전액 환불 `REFUNDED` 건도 **포함** 하며 `-(provider_fee - refunded_fee)`(PayPal이 돌려주지 않은 지점 부담 수수료)로 반영된다. `CAPTURE_DECLINED` 건 제외
-  - **레거시 이관 결제 제외:** 예약금 금액 지표(`depositCapturedUsd`·`depositNetSettlementUsd`)는 `provider = 'legacy_squarespace'` 결제 건을 집계에서 제외한다. 이관 결제 건은 모두 `VOIDED`(승인액·수수료 `NULL`)로 적재되므로 `CAPTURED` 기준 집계에도 자연히 포함되지 않는다(`data-model.md` 8.2절). 이관 예약 자체는 예약 건수·노쇼율·취소율·국가별 집계에 포함된다.
+  - `depositNetSettlementUsd` (수수료 차감 기준 지점 순정산액, Net Settlement USD): 기간 내 승인 건별 순정산액(`net_amount - (COALESCE(refunded_amount, 0) - COALESCE(refunded_fee, 0))`, `net_amount = captured_amount - provider_fee`)의 합계. 100% 전액 환불 `REFUNDED` 건도 **포함** 하며 `-(provider_fee - refunded_fee)`(PayPal이 돌려주지 않은 지점 부담 수수료)로 반영된다. 수수료를 아직 모르는 건(`net_amount` 가 `NULL`)은 이 합계에서 빠지고 `depositCapturedUsd` 에는 들어간다(api 1.15.0). `CAPTURE_DECLINED` 건 제외
+  - **레거시 이관 결제 제외:** 예약금 금액 지표(`depositCapturedUsd`·`depositNetSettlementUsd`)는 `provider = 'legacy_squarespace'` 결제 건을 집계에서 제외한다. 이관 결제 건은 `VOIDED`(승인액 `NULL`) 또는 `CAPTURED`·`REFUNDED`(승인액 있음, 수수료 `NULL`)이므로 상태가 아니라 `provider` 조건으로 제외한다(`data-model.md` 8.2절). 레거시 수수료는 8.5.1절 정산 조회에서 본다. 이관 예약 자체는 예약 건수·노쇼율·취소율·국가별 집계에 포함된다.
   - `byCountry`: 예약 생성·수정·마이그레이션 시 `guest_phone`을 `libphonenumber-js`로 파싱(`+1` 등 공통 국가번호는 지역번호 기준 구분)해 저장한 `guest_country_code`(ISO 3166-1 alpha-2) 기준 집계. 국가 식별 불가·비정상 번호는 기본 국가 추정 없이 `UNKNOWN`(이상 데이터)으로 분류. 행마다 `reservations`·`pax`·`share`(이 나라 예약 / 전체 예약)와 함께 `cancelledCount`·`cancelRate`(취소 / 이 나라 예약, `summary.cancelRate` 와 같은 정의), `visitedCount`·`visitedRate`(유효 예약율: 방문 완료 = 시각이 지난 `CONFIRMED` / 이 나라 예약)를 준다. 앞으로 올 `CONFIRMED` 는 두 비율 어느 쪽에도 들어가지 않는다. 분모가 0이면 `null`
 
 **`GET /admin/analytics/overview` Response (`200 OK`)**
@@ -2032,6 +2032,160 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
   }
 }
 ```
+
+### 8.5.1 지점별 정산 (`/api/v1/admin/settlements`, api 1.15.0)
+
+레거시와 신규 단체 예약금의 매입·환불·수수료를 지점별로 조회한다. 근거와 계산 규칙은 [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 7.1절. 결정 사항은 같은 문서 7.1.5절.
+
+| Method | Path | 최소 권한 | 설명 |
+|---|---|---|---|
+| `GET` | `/admin/settlements` | `MANAGER` | `?from=YYYY-MM-DD&to=YYYY-MM-DD&branchIds=` — 지점별 합계와 건별 내역, 조회 전용 |
+| `PATCH` | `/admin/settlements/charges/:chargeId` | `ADMIN` | 레거시 결제 1건의 연결·지점·제외·따로 환불한 금액·수수료 부담·지점 선지급·환불 예정·Eximbay 수수료 저장 |
+
+- **기간:** 정산 기준일 `rows[].settlementDate`(`YYYY-MM-DD`) 기준. 연결된 예약의 방문일(`reserved_date`, 신규 결제도 같음) → 직접 입력한 `visit_date` → `charged_at` 의 KST 날짜 순으로 정한다. 노쇼·늦은 취소도 원래 방문일로 잡는다. 최대 3,660일, 넘으면 `400 VALIDATION_ERROR`.
+- **대상:** 레거시는 `legacy_reservation_payments`, 신규는 `reservation_payments` 중 `provider <> 'legacy_squarespace'` 이고 `captured_at` 이 있는 건(`REFUNDED`·`PARTIALLY_REFUNDED` 포함). 매입하지 않은 가승인 해제 건은 나오지 않는다.
+- **정산액:** 건별로 본점과 지점 중 누가 얼마를 내야 하는지 나눠 준다.
+  - 지점 부담 수수료 = `fee - feeReturned`. `feeBearer = HQ` 면 `0`(수수료를 몰라도 계산).
+  - 차액 = (`branchPaid` 면 `-refunded`, 아니면 `captured - refunded`) - 지점 부담 수수료. `refunded` 는 `manualRefund` 를 포함한다.
+  - `payToBranch`(본점이 지점에 줄 금액) = 차액이 양수일 때 그 값, `dueFromBranch`(지점이 본점에 낼 금액) = 차액이 음수일 때 그 절댓값. 나머지 한쪽은 `0`.
+  - 지점이 부담할 수수료를 모르면(`fee = null`) 둘 다 `null` 이다.
+- **수수료 부담:** 레거시 `rows[].feeBearer` 는 `BRANCH`(기본)·`HQ`, 신규는 항상 `BRANCH`.
+- **지점 선지급:** 레거시 `rows[].branchPaid` 가 `true` 면 본점이 수수료를 떼기 전 결제액을 지점에 이미 준 건이라 수수료만 남는다. 본점이 고객에게 환불했으면 환불액도 지점이 본점에 낼 금액이다(예: `$100` 환불, 수수료 전액 반환 → `dueFromBranch = 100`). 신규는 항상 `false`.
+- **환불 예정:** 레거시 `rows[].refundPending` 이 `true` 면 아직 고객에게 환불하지 않은 금액을 이미 환불한 것으로 보고 계산한다. `payToBranch = 0`, `dueFromBranch` = 남을 수수료(본점 부담이면 `0`).
+  - 남을 수수료 = `fee - feeReturned - 환불할 금액의 3%`(0 미만이면 `0`). 3% 는 Squarespace 가 환불할 때 돌려주는 몫이라 `stripe` 만 빼고, 다른 결제사는 더 돌아오지 않는 것으로 본다. 예: `$100`, 수수료 `7.70` → `4.70`.
+  - `captured`·`refunded`·`fee`·`feeReturned` 는 실제 값 그대로다. 전액 환불되면 `false` 로 내려가고 실제 값으로 계산한다. 신규는 항상 `false`.
+- **합계:** `totals` 는 통화마다 1건이고 레거시와 신규를 합친다. 다른 통화끼리 더하지 않는다. `payToBranch` 와 `dueFromBranch` 는 따로 더하고 서로 상계하지 않는다. `fee` 는 지점 부담 수수료(`fee - feeReturned`, 환불 예정 건은 남을 수수료) 합계다(`rows[].fee` 는 결제 때 나간 수수료 전체). `hqFee` 는 본점이 부담한 건의 같은 수수료 합계이고 수수료를 아는 건만 더한다. 지점 부담 수수료를 모르는 건은 `fee`·`payToBranch`·`dueFromBranch` 에서 빠지고 `feeUnknownCount` 로 세며, 매입액·환불액에는 포함한다.
+- **지점:** 권한 밖 지점은 `403 FORBIDDEN_BRANCH`. `branchId = null`(`지점 미지정`)은 `ADMIN` 이 `branchIds` 없이 조회할 때만 준다. 지점 이동 원래 예약에 연결된 레거시 결제도 빼지 않는다.
+- **결제사:** `rows[].source`(`stripe`·`paypal`·`eximbay`)는 `ADMIN` 에게만 주고 그 밖은 `null`(예약 상세 `payments[].provider` 와 같은 규칙).
+- **연결 상태:** 레거시 `rows[]` 는 `chargeId` 와 `mapping`(`LINKED` 예약 연결 · `MANUAL` 직접 입력 · `UNMAPPED` 미연결 · `EXCLUDED` 정산 제외)을 준다. 신규는 둘 다 `null`. `EXCLUDED` 는 `ADMIN` 의 `rows` 에만 나오고 합계에서 빠지며 `finalFee`·`payToBranch`·`dueFromBranch` 는 `0` 이다. `customerName`·`customerEmail` 은 `ADMIN` 에게만 주고 그 밖은 `null`.
+- **편집용 값:** 레거시 `rows[]` 의 `pax`·`note`·`manualRefund`(`{ amount, refundedAt }` 또는 `null`)는 콘솔 편집 창을 채우는 값으로 `ADMIN` 에게만 주고 그 밖은 `null`. `reservedDate` 는 연결된 예약의 방문일, 없으면 직접 입력한 방문일이다. `refunded` 는 `manualRefund` 를 포함하고 `refundedAt` 은 둘 중 늦은 시각이다.
+- **최종 수수료:** `rows[].finalFee` 는 합계에 들어가는 수수료다. 돌려받은 수수료를 뺀 값이고, `환불 예정` 이면 돌려받을 금액까지 뺀 예상값이다. 본점 부담 건도 값을 주고(합계는 `hqFee`), 모르면 `null`.
+- **지점 목록:** `branches` 는 조회 범위의 지점을 결제가 없어도 모두 준다(`totals: []`, 노출 순서). `지점 미지정` 은 합계가 있을 때만 맨 뒤에 붙는다.
+- **정렬:** `rows` 는 정산 기준일 최신순, 같은 날이면 결제 시각 최신순. *(건수가 적어 페이지 나눔 없음)*
+
+**`GET /admin/settlements` Response (`200 OK`)** — 금액은 형식 예시, `rows` 는 1건만 표시
+
+```json
+{
+  "data": {
+    "period": { "from": "2026-12-01", "to": "2026-12-31" },
+    "branches": [
+      {
+        "branchId": "11111111-1111-4111-8111-111111111105",
+        "branchNameKo": "왕비집 종로점",
+        "totals": [
+          { "currency": "USD", "count": 3, "captured": 400, "refunded": 200, "fee": 13.8, "hqFee": 0, "payToBranch": 190.9, "dueFromBranch": 4.7, "feeUnknownCount": 1 }
+        ]
+      }
+    ],
+    "rows": [
+      {
+        "kind": "NEW",
+        "source": "stripe",
+        "branchId": "11111111-1111-4111-8111-111111111105",
+        "reservationId": "22222222-2222-4222-8222-222222222222",
+        "reservationCode": "WBJ-XXXXXX",
+        "reservedDate": "2026-12-25",
+        "settlementDate": "2026-12-25",
+        "chargedAt": "2026-12-25T12:00:00.000Z",
+        "refundedAt": null,
+        "captureReason": "NO_SHOW",
+        "currency": "USD",
+        "captured": 200,
+        "refunded": 0,
+        "fee": 9.1,
+        "feeReturned": 0,
+        "feeBearer": "BRANCH",
+        "branchPaid": false,
+        "refundPending": false,
+        "finalFee": 9.1,
+        "payToBranch": 190.9,
+        "dueFromBranch": 0,
+        "chargeId": null,
+        "mapping": null,
+        "customerName": null,
+        "customerEmail": null,
+        "pax": null,
+        "note": null,
+        "manualRefund": null
+      }
+    ]
+  }
+}
+```
+
+**`PATCH /admin/settlements/charges/:chargeId` (`ADMIN`)** — 레거시 결제 1건을 예약이나 지점에 연결한다.
+
+| `mapping` | 필수 | 선택 | 결과 |
+|---|---|---|---|
+| `LINKED` | `reservationId` | `note` | 예약 연결, 지점 = 예약의 지점 |
+| `MANUAL` | `branchId` | `customerName`·`visitDate`·`pax`·`note` | 예약 없이 지점만 지정 |
+| `EXCLUDED` | `note` | — | 정산 합계에서 제외 |
+| `UNMAPPED` | — | — | 연결 해제 |
+
+- 모든 경우에 `manualRefund: { "amount": 100, "refundedAt": "2025-10-31" }` 또는 `null`(삭제)을 함께 보낼 수 있다. 보내지 않으면 그대로 둔다. 전체 환불액이 결제액을 넘으면 `400 VALIDATION_ERROR`.
+- 모든 경우에 `feeBearer`(`BRANCH`·`HQ`)와 `branchPaid`(`true`·`false`)를 함께 보낼 수 있다. 보내지 않으면 그대로 둔다.
+- 모든 경우에 `refundPending`(`true`·`false`)을 함께 보낼 수 있다. 환불할 금액이 남아 있지 않은데 `true` 로 보내거나, `branchPaid` 와 둘 다 `true` 가 되면 `400 VALIDATION_ERROR`. 보내지 않으면 그대로 둔다.
+- 모든 경우에 `fee`(숫자 또는 모르면 `null`)를 함께 보낼 수 있다. API 로 수수료를 조회할 수 없는 `eximbay` 결제만 되고 그 밖은 `400 VALIDATION_ERROR`. 돌려받은 수수료(`feeReturned`) 이상, 결제액 이하여야 한다. 보내지 않으면 그대로 둔다.
+- 선택 항목도 보내지 않으면 그대로 두고 `null` 이면 지운다. 다만 방문일·인원은 `MANUAL` 에만 남고 다른 상태로 바꾸면 지워진다.
+- `LINKED` 는 직원 노출 상태(`CONFIRMED`·`NO_SHOW`·`CANCELLED`) 예약만 된다. 그 밖은 `404`.
+- 연결을 풀면(`UNMAPPED`) 다시 적재해도 자동으로 연결하지 않는다.
+- 없는 결제·예약·지점은 `404`. 응답은 갱신된 `rows[]` 1건.
+- 연결할 예약은 기존 `GET /admin/reservations` 검색을 쓴다. 방문 1년이 지나 이름이 마스킹된 예약은 이름으로 찾을 수 없어 예약번호나 방문일로 찾는다.
+- 감사 로그 `SETTLEMENT_CHARGE_MAPPED`(결제 ID·이전/이후 상태·지점·수수료 부담·선지급·환불 예정·수수료, 고객 이름·이메일 제외).
+
+### 8.5.2 정산 확정·정산서·완료 (`/api/v1/admin/settlements`, api 1.15.0)
+
+규칙은 [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 7.2절. 달은 `YYYY-MM`.
+
+| Method | Path | 권한 | 설명 |
+|---|---|---|---|
+| `GET` | `/months` | `MANAGER` | 달마다 미연결·미확정·확정·완료 건수 (월 현황판) |
+| `POST` | `/confirm` | `ADMIN` | 확정. `dryRun: true` 면 저장하지 않고 같은 응답 |
+| `GET` | `/statements?from=YYYY-MM&to=YYYY-MM&branchIds=` | `MANAGER` | 확정·완료된 정산과 건별 내역(정산서 원본) |
+| `POST` | `/statements/pay` | `ADMIN` | 완료 처리 `{ "ids": ["<uuid>"], "paidOn": "2027-01-05", "note": null }` |
+| `POST` | `/statements/unpay` | `ADMIN` | 완료 취소 `{ "ids": ["<uuid>"], "reason": "..." }` |
+| `POST` | `/statements/cancel` | `ADMIN` | 확정 취소 `{ "ids": ["<uuid>"], "reason": "..." }`. `PAID` 이거나, 이후 정산에 조정이 있거나, 들어 있는 결제가 예약 삭제로 지워졌으면 `409` |
+
+**월 현황 `GET /months`** — 기간·지점 필터 없음. `MANAGER` 는 할당 지점만 센다.
+
+```json
+{ "data": { "unmappedTotal": 32, "months": [{ "month": "2026-10", "unmapped": 2, "unconfirmed": 5, "confirmed": 0, "paid": 0, "ended": true }] } }
+```
+
+- `months`: 결제(정산 제외 건은 빼고)나 정산이 있는 첫 달부터 이번 달(KST)까지 빠짐없이. 이후 달은 미연결 결제가 있을 때만 넣어 `unmapped` 의 합이 항상 `unmappedTotal` 과 같다.
+- `unmapped`·`unmappedTotal`: 정산일 기준 미연결 결제 건수(`GET /admin/settlements` 의 `unmapped.total` 과 같은 기준). `ADMIN` 이 아니면 `null`.
+- `unconfirmed`: 그 달 하나만 미리보기했을 때 나오는 지점 수. 확정이 막힌 지점과 조정만 있는 지점도 센다. 끝나지 않은 달은 `0`.
+- `confirmed`·`paid`: 상태가 `CONFIRMED`·`PAID` 인 정산의 지점 수. `ended`: 끝난 달인지.
+
+**확정 요청** — `branchIds` 가 없으면 모든 지점. 이미 확정한 지점·달은 건너뛴다. `months` 가 없으면(미리보기 전용) 끝났고 확정하지 않은 달 중 금액이 있는 모든 달.
+
+```json
+{ "dryRun": false, "branchIds": ["<uuid>"], "months": [{ "month": "2026-11", "rateDate": "2026-11-30", "rates": { "USD": 1450.5 } }],
+  "expected": [{ "month": "2026-11", "branchId": "<uuid>", "payToBranchKrw": 0, "dueFromBranchKrw": 27268 }] }
+```
+
+- `expected`(선택): 미리보기에서 본 `items` 의 금액. 실제 확정 때 다시 계산한 결과와 비교해 빠지거나 더 있거나 금액이 다르면 `409 SETTLEMENT_CHANGED`(`items` = 다시 계산한 결과)이고 저장하지 않는다. `dryRun` 에서는 무시한다.
+
+**응답** — `items[].status` 는 `READY`·`BLOCKED`·`CONFIRMED`(이번에 확정됨). 원화 값은 환율이 없으면 `null`.
+
+```json
+{ "data": {
+  "months": [{ "month": "2026-11", "currencies": ["USD"], "rateDate": "2026-11-30", "rates": { "USD": 1450.5 }, "unmappedCount": 0 }],
+  "items": [{ "month": "2026-11", "branchId": "<uuid>", "branchNameKo": "왕비집 명동2호점", "status": "READY",
+    "amounts": [{ "currency": "USD", "payToBranch": 0, "dueFromBranch": 18.8 }],
+    "payToBranchKrw": 0, "dueFromBranchKrw": 27268, "count": 4, "adjustmentCount": 0,
+    "blockers": [{ "reason": "FEE_UNKNOWN", "reservationCode": "WBJ-XXXXXX", "chargeId": null }] }]
+} }
+```
+
+- `reason`: `FEE_UNKNOWN`·`REFUND_PENDING`. 실제 확정에서 막힌 건이 있으면 `409`(`details.items`), 끝나지 않은 달은 `400`, 이미 확정한 지점·달은 건너뛰고 남은 것이 없을 때만 `409`, `rateDate` 나 필요한 통화의 환율이 없으면 `400`. 하나라도 실패하면 아무것도 저장하지 않는다. 금액도 조정도 없는 지점·달은 건너뛴다. 조정만 있는 지점은 마지막으로 끝난 달에만 나온다.
+- `details.reason`: `MONTH_NOT_ENDED`·`RATE_REQUIRED`(`month`·`currency`)·`SETTLEMENT_UNMAPPED`(`months` = `{ month, count }`, 확정하려는 달에 지점 미연결 결제가 있음)·`SETTLEMENT_BLOCKED`·`SETTLEMENT_ALREADY_CONFIRMED`(`items` = `{ branchId, month }`)·`SETTLEMENT_CHANGED`(`items`)·`SETTLEMENT_STATUS`(`status`)·`SETTLEMENT_ADJUSTED_LATER`(`month`)·`SETTLEMENT_PAYMENT_DELETED`(확정 취소: 다시 확정하면 지워진 결제의 금액이 빠지므로 거부).
+- `months[].currencies` 는 환율을 입력해야 하는 통화만이다(`KRW` 와, 이전 확정 환율을 쓰는 조정은 제외). 환율은 1단위당 원화(`JPY` 도 1엔), 소수 4자리까지. 미리보기에서 환율을 보내지 않으면 같은 달을 확정한 다른 지점의 환율을 채워 준다. 실제 확정에는 항상 보내야 한다.
+- `/pay`·`/unpay`·`/cancel` 는 정산서 1~200건(`ids`)을 한 트랜잭션으로 처리하며 하나라도 실패하면 아무것도 바꾸지 않는다(취소는 최근 달부터). 응답은 바뀐 정산서 목록(`{ "data": [ … ] }`, 아래 형태)이다. `/cancel` 의 `status` 는 `CANCELLED` 이고, 취소한 정산은 목록에 나오지 않는다. 상태가 맞지 않으면 `409`, 없는 ID 는 `404`.
+- **정산서 응답** `data[]`: `{ id, branchId, branchNameKo, month, status, rates, rateDate, amounts[], payToBranchKrw, dueFromBranchKrw, confirmedAt, confirmedByName, paidOn, paidNote, items[] }`. `items[]`: `{ kind: "CHARGE"|"ADJUSTMENT", originMonth, reservationCode, visitDate, chargedAt, refundedAt, currency, captured, refunded, fee, feeBearer, branchPaid, payToBranch, dueFromBranch, rate, payToBranchKrw, dueFromBranchKrw }`. `fee` 는 돌려받은 수수료를 뺀 최종 수수료이고, 본점 부담 건에서 모르면 `null`. `paidNote` 는 `ADMIN` 에게만 주고 그 밖은 `null`(아래 `statements[]` 도 같음). 고객 이름·이메일·결제사는 없다.
+- **`GET /admin/settlements` 추가 필드:** `statements[]`(기간 안의 확정·완료 정산, 위와 같되 `items` 대신 `changedCount` — 확정 후 금액이 달라져 다음 정산에 조정될 건수), `pendingAdjustments[]`(`{ month, branchId, count }` — 지금 `month` 를 확정하면 들어갈 `이전 달 조정` 건수. `month` 는 기간이 마지막으로 끝난 달 전체를 포함하면 그 달, 아니면 기간이 끝난 달 하나 전체일 때 그 달. 확정을 막는 건 포함, 조회 범위의 지점 중 아직 확정하지 않은 곳만, 그 밖은 빈 배열), `unmapped`(`ADMIN` 만, 그 밖은 `null`): `{ "total": 32, "inPeriod": 5, "years": [{ "year": 2025, "count": 14 }] }` — `total`·`years` 는 선택한 기간과 상관없는 전체 미연결 건수(정산일 기준 연도), `inPeriod` 는 그중 정산일이 `from`~`to` 안인 건수. 모두 지점 필터와 상관없다.
+- 감사 로그 `SETTLEMENT_CONFIRMED`·`SETTLEMENT_PAID`·`SETTLEMENT_UNPAID`·`SETTLEMENT_CANCELLED`.
 
 ### 8.6 레거시 예약 CSV 업로드 (`/api/v1/admin/migration/reservations`)
 
@@ -2131,7 +2285,8 @@ Webhook 엔드포인트는 외부 서비스의 비동기 재전송을 고려해 
 | `payment_intent.amount_capturable_updated` | 카드 가승인이 잡힘: TTL 이 지났거나 죽은 예약이면 즉시 해제 대기열(PayPal `AUTHORIZATION.CREATED` 지연 승인 처리와 동일), 아니면 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정(PayPal `ORDER.APPROVED` 와 동일) |
 | `setup_intent.succeeded` | 카드 저장이 끝남(방문 3일 전 가승인 방식): 브라우저가 확정 호출을 못 한 결제 대기 예약을 확정(`deposit_status = 'CARD_SAVED'`) |
 | `payment_intent.canceled` | `cancellation_reason` 이 `automatic`(Stripe API 버전 2025-03-31.basil 이전) 또는 `expired`(그 이후) 이면 가승인 만료(`AUTHORIZATION.EXPIRED` 와 동일, `[예약] 예약금 - Stripe 가승인 만료` 알림), 그 외는 해제(`AUTHORIZATION.VOIDED` 와 동일) |
-| 그 외 | 저장만 하고 `IGNORED` — 승인·환불은 API 호출 결과로 바로 기록하므로 Stripe 대시보드에서 직접 한 승인·환불은 반영되지 않는다(구현 예정) |
+| `charge.refunded` | Stripe 대시보드에서 직접 한 환불 반영(api 1.15.0). 이벤트 금액을 쓰지 않고 결제를 다시 조회해 현재 누적 환불액으로 `refunded_amount`·상태를 맞춘다(PayPal `CAPTURE.REFUNDED` 와 같은 상태 변경). 누적 환불액이 0이거나(예전 API 버전의 부분 매입 잔액 해제) 우리 결제 건이 아니면(Squarespace 주문) 무시한다. 부분 매입인데 정산 거래(`balance_transaction`)를 아직 조회할 수 없어 해제된 잔액과 환불을 구분할 수 없으면 기록하지 않고 오류를 돌려줘 Stripe 가 다시 보내게 한다. 결제자 이름·이메일이 들어 있어 `webhook_events` 에는 결제 ID 만 저장한다. Stripe 대시보드에서 이 이벤트를 구독해야 한다([setup-checklist.md](../checklists/setup-checklist.md)) |
+| 그 외 | 저장만 하고 `IGNORED` — 승인은 API 호출 결과로 바로 기록하므로 Stripe 대시보드에서 직접 한 승인은 반영되지 않는다 |
 
 ### 9.2 `POST /api/v1/webhooks/brevo`
 **Brevo** 의 `delivered`, `hard_bounce`, `soft_bounce`, `blocked` 이벤트를 수신해 **`email_logs`만 갱신** 한다(`reservations`는 갱신하지 않음). 예약의 `emailBounceStatus`는 `email_logs`에서 조회 시 계산되므로(6.4절) 바운스는 관리자 콘솔 바운스 목록 및 상단 알림(Bell)에 즉시 반영되고, 이벤트 도착 순서가 뒤바뀌어도 수신 주소·시각 기준으로 자연스럽게 정합성이 유지된다.

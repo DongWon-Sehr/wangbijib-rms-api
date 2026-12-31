@@ -1,0 +1,3 @@
+ALTER TABLE "legacy_reservation_payments" DROP CONSTRAINT "chk_legacy_reservation_payments_source";--> statement-breakpoint
+ALTER TABLE "legacy_reservation_payments" ADD COLUMN "branch_paid" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "legacy_reservation_payments" ADD CONSTRAINT "chk_legacy_reservation_payments_source" CHECK ("legacy_reservation_payments"."source" IN ('stripe', 'paypal', 'eximbay'));

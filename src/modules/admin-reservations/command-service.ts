@@ -8,6 +8,7 @@ import {
   publicHolidays,
   reservationPayments,
   isStaffVisibleStatus,
+  legacyReservationPayments,
   reservations,
   slotDefaults,
   slotOverrides,
@@ -19,9 +20,10 @@ import {
   NotFoundError,
   ValidationError,
 } from '../../infra/http/errors.js';
-import { acquireAdvisoryLocks, slotLockKey } from '../../infra/lock/advisory-lock.js';
+import { acquireAdvisoryLocks, SETTLEMENT_LOCK_KEY, slotLockKey } from '../../infra/lock/advisory-lock.js';
 import { assertNoOtherActiveReservation, customerLockKeys } from '../reservations/repo.js';
 import type { ClockPort } from '../../ports/clock.port.js';
+import { findUnsettledPayment } from '../admin-ops/settlement-statements.js';
 import { writeActivityLog } from '../audit/activity-log.js';
 import { assertBranchAccess } from '../auth/guard.js';
 import type { AdminPrincipal } from '../auth/session.js';
@@ -1254,6 +1256,11 @@ export async function transferAdminReservation(
         .set({ reservationId: created.id, updatedAt: now })
         .where(eq(reservationPayments.id, activePayment.id));
     }
+    // Settlement follows the visit: legacy charges go to the new reservation and branch.
+    await tx
+      .update(legacyReservationPayments)
+      .set({ reservationId: created.id, branchId: targetBranch.id, updatedAt: now })
+      .where(eq(legacyReservationPayments.reservationId, existing.id));
     await tx
       .update(reservationPayments)
       .set({ status: 'EXPIRED', pendingExpiresAt: null, updatedAt: now })
@@ -1382,6 +1389,8 @@ export async function deleteAdminReservation(
 ): Promise<{ branchId: string }> {
   const now = clock.now();
   return db.transaction(async (tx) => {
+    // Before the row locks: a confirmation holds this one while it references the payment rows.
+    await acquireAdvisoryLocks(tx, [SETTLEMENT_LOCK_KEY]);
     const [existing] = await tx.select().from(reservations).where(eq(reservations.id, reservationId)).limit(1).for('update');
     if (!existing || !isStaffVisibleStatus(existing.status)) throw new NotFoundError('Reservation not found.');
     assertBranchAccess(principal, existing.branchId);
@@ -1404,6 +1413,13 @@ export async function deleteAdminReservation(
       }
     }
     for (const p of pays) await assertNoDepositJobInProgress(tx, p.id);
+    const unsettled = await findUnsettledPayment(tx, pays.filter((p) => p.capturedAmount != null).map((p) => p.id));
+    if (unsettled) {
+      throw new ConflictError('CONFLICT', 'Reservation cannot be deleted before its payment is settled with the branch.', {
+        reason: 'SETTLEMENT_PENDING',
+        paymentStatus: pays.find((p) => p.id === unsettled)!.status,
+      });
+    }
 
     await maskReservationActivityLogs(tx, [existing], pays.map((p) => p.id));
     // A branch transfer links two rows: keep the other one, drop its pointer.

@@ -47,6 +47,11 @@ export class PayPalPaymentAdapter implements PaymentProviderPort {
     return data.access_token;
   }
 
+  /** Read-only access for scripts (import-legacy-charges.ts). */
+  get<T>(path: string): Promise<T> {
+    return this.call<T>('GET', path);
+  }
+
   /** Console connection check: the credentials must get a fresh token. */
   async checkConnection(): Promise<void> {
     this.cachedToken = null;
@@ -301,6 +306,8 @@ export class FakePaymentAdapter implements PaymentProviderPort {
   // PayPal-side state for reconcile lookups; tests may preset it to simulate split-brain.
   public authStatus = new Map<string, string>();
   public captureStatus = new Map<string, string>();
+  // Stripe-only money fields of getCapture, by capture id.
+  public captureMoney = new Map<string, { refundedAmountUsd?: number; providerFeeUsd?: number | null; netAmountUsd?: number | null }>();
   public webhookValid = true;
   private seq = 0;
   // Per-instance prefix: provider IDs are UNIQUE in reservation_payments, so a restarted local API must not reuse FAKE-ORDER-1.
@@ -432,9 +439,9 @@ export class FakePaymentAdapter implements PaymentProviderPort {
     return { status: this.authStatus.get(input.authorizationId) ?? 'CREATED' };
   }
 
-  async getCapture(input: { captureId: string }): Promise<{ status: string }> {
+  async getCapture(input: { captureId: string }): ReturnType<PaymentProviderPort['getCapture']> {
     this.throwIfFailNext();
-    return { status: this.captureStatus.get(input.captureId) ?? 'COMPLETED' };
+    return { status: this.captureStatus.get(input.captureId) ?? 'COMPLETED', ...this.captureMoney.get(input.captureId) };
   }
 
   async verifyWebhookSignature(): Promise<boolean> {
