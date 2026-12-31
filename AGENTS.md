@@ -21,6 +21,7 @@
 ## PR 머지 방식
 - PR 은 squash 하지 않는다. 커밋을 의미 있는 단위로 나눠 두고 머지 커밋(`gh pr merge --merge`)으로 머지해 커밋 이력을 그대로 남긴다.
 - `dev` → `main` 릴리스 PR 도 머지 커밋으로 머지한다(squash·rebase 를 쓰면 `dev` 와 `main` 의 커밋이 서로 달라진다).
+- 운영 배포 순서: 바뀐 저장소(api·console·booking)를 모두 `dev` 까지 병렬로 올리고(의존성이 있을 때만 순차), 모두 `dev` 배포에 성공한 뒤에 `main` 으로 올린다. `main` PR 의 필수 검사 `release-gate` 가 이를 확인한다. 한 저장소만 급히 배포할 때는 PR 에 `단독 배포` 라벨을 붙인다.
 
 ## GitHub CLI (`gh`)
 - 이 프로젝트에서 `gh`를 사용할 때는 항상 `DongWon-Sehr` 계정을 사용한다.

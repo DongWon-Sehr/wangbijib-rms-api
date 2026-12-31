@@ -1,0 +1,38 @@
+name: Release gate
+
+# Production goes out only when all three repositories are on dev: no open PR into dev and the last dev deploy succeeded.
+# It waits for them instead of failing at once. Label the PR `단독 배포` to release this repository alone.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: release-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release-gate:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - if: ${{ !contains(github.event.pull_request.labels.*.name, '단독 배포') }}
+        env:
+          GH_TOKEN: ${{ github.token }} # the repositories are public, so this token can read all three
+        run: |
+          for _ in $(seq 60); do
+            waiting=
+            for repo in DongWon-Sehr/wangbijib-rms-{api,console,booking}; do
+              prs=$(gh api "repos/$repo/pulls?base=dev&state=open&per_page=100" -q '[.[] | select(.user.login != "dependabot[bot]") | "#\(.number)"] | join(" ")')
+              deploy=$(gh api "repos/$repo/actions/workflows/deploy.yml/runs?branch=dev&per_page=1" -q '.workflow_runs[0] | .conclusion // .status')
+              [ -z "$prs" ] || waiting+="$repo: open PR into dev $prs"$'\n'
+              [ "$deploy" = success ] || waiting+="$repo: last dev deploy is $deploy"$'\n'
+            done
+            [ -n "$waiting" ] || { echo "All repositories are on dev."; exit 0; }
+            printf '%s\n' "$waiting"
+            sleep 30
+          done
+          echo "::error::Not every repository is on dev yet. Finish them and re-run, or label the PR '단독 배포'."
+          exit 1
