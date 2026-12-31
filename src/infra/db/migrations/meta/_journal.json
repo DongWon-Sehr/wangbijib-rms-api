@@ -274,6 +274,34 @@
       "when": 1798271233267,
       "tag": "0038_deposit_tiers",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798704755924,
+      "tag": "0039_legacy_reservation_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798706446922,
+      "tag": "0040_legacy_payments_eximbay",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798707161938,
+      "tag": "0041_legacy_payments_refund_pending",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798708864657,
+      "tag": "0042_settlement_statements",
+      "breakpoints": true
     }
   ]
 }
