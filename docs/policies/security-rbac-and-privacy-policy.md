@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**문서버전:** Draft 0.56
-**최근작성일:** 2026.12.31 20:15:21
+**문서버전:** Draft 0.57
+**최근작성일:** 2026.12.31 23:55:49
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -115,7 +115,7 @@
 | **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정·자동 발송 켜기/끄기(`isActive`) | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 13종 고정(생성·삭제 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
 | **예약 통계** | `GET /admin/analytics/overview` | 전 지점 | 할당 지점 | **불가** | 최대 조회 366일. 2026.12.24 부터 `VIEWER` 불가(콘솔 통계 메뉴도 숨김) |
 | **지점별 정산 (api 1.15.0)** | `GET /admin/settlements` ([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1절) | 전 지점 + `지점 미지정` | 할당 지점 | **불가** | 조회 전용, 최대 3,660일. 결제사(`source`)는 `ADMIN` 에게만. 고객 이름·이메일·직원 메모도 `ADMIN` 에게만 |
-| **레거시 결제 연결 (api 1.15.0)** | `PATCH /admin/settlements/charges/:chargeId` — 예약 연결·직접 입력(지점 필수)·정산 제외·따로 환불한 금액·수수료 부담 주체·지점 선지급·환불 예정·Eximbay 수수료 | 전 지점 | **불가** | **불가** | PG 호출 없음, 감사 로그 `SETTLEMENT_CHARGE_MAPPED`. 저장한 고객 이름·이메일은 처리 후 1년 규칙으로 마스킹([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1.2절) |
+| **레거시 결제 연결 (api 1.15.0)** | `PATCH /admin/settlements/charges/:chargeId` — 예약 연결·직접 입력(지점 필수)·정산 제외·따로 환불한 금액·수수료 부담 주체·지점 선지급·환불 예정·Eximbay 수수료 | 전 지점 | **불가** | **불가** | PG 호출 없음, 감사 로그 `SETTLEMENT_CHARGE_MAPPED`. 저장한 고객 이름·이메일은 처리 후 3년 규칙으로 마스킹([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1.2절) |
 | **월 정산 확정·정산서 (api 1.15.0)** | `GET /admin/settlements/months`·`/statements`, `POST /admin/settlements/confirm`·`/statements/pay`·`/unpay`·`/cancel` ([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.2절) | 전 지점, 확정·완료·취소 | 할당 지점 현황·정산서 조회만(미연결 건수·완료 메모 제외) | **불가** | 정산서에 고객 이름·이메일·직원 메모 없음. 감사 로그 `SETTLEMENT_CONFIRMED`·`SETTLEMENT_PAID`·`SETTLEMENT_UNPAID`·`SETTLEMENT_CANCELLED` |
 | ~~해외 카드 결제 통계 (임시 외부 페이지)~~ | ~~`GET /admin/analytics/card-payments`~~ | - | - | - | **2026.12.26 삭제, 추후 네이티브 기능으로 재추가 예정** |
 | **사용자·권한·승인** | `/admin/users/*` (가입 승인·거절·역할·지점·비활성화) | **전용** | **불가** | **불가** | `user_branch_permissions(user_id, branch_id)` `DELETE` 회수 + 마지막 `ADMIN` 보호. `POST /admin/users`는 이메일·이름·역할·지점을 지정해 `APPROVED` 계정을 직접 생성한다(감사 로그 `USER_CREATE`, 1.2절) |
@@ -152,7 +152,7 @@
    - 아래 이벤트에서만 `manage_token_version`을 1 올려 기존 관리 링크를 즉시 무효화한다.
      1. 관리자의 이메일 오타 교정 및 재발송 (`POST /admin/reservations/:id/email/correct-and-resend`) — 오타 주소 수신자의 기존 링크 차단
      2. 고객의 이메일 직접 교정 (`PATCH /public/manage/:token`의 `guestEmail`) — 이전 주소로 발송된 기존 링크 차단
-     3. 1년 경과 PII 마스킹 배치
+     3. 3년 경과 PII 마스킹 배치
    - 무효화된 구 토큰으로 접근 시 `404 INVALID_MANAGE_TOKEN`을 반환한다.
 3. **예약 조회 (`POST /public/manage/lookup`) — 2요소 확인:**
    - 요청: `reservationCode` + `guestEmail` 또는 `guestPhone`(E.164) 중 **정확히 1개** + `turnstileToken`. 이메일은 소문자·trim, 전화번호는 E.164 숫자로 정규화해 비교한다.
@@ -191,34 +191,34 @@
 ### 4.1 수집 최소화 및 동의 증빙
 
 - **수집 항목 최소화:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone` 3종과 선택 입력 `notes`만 수집한다. 신용카드 번호·CVC 등 민감 결제정보는 PayPal JS SDK(Stripe 는 Stripe.js)가 직접 처리하며 당사 서버·DB를 통과하거나 저장되지 않는다. 결제사가 알려 주는 카드 브랜드와 끝 4자리(`reservation_payments.card_brand`·`card_last4`)만 보관하고, Stripe 에 저장한 카드는 더 쓸 일이 없어지면 Stripe 에서 삭제한다([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 3.6절).
-- **약관 및 개인정보 수집·이용 동의 증빙:** 예약 생성(`POST /public/reservations`) 시 이용약관·예약금 정책·개인정보처리방침 동의를 필수로 검증하고, DB `reservations` 테이블에 **`policy_version`** (API 필드 `policyVersion`, 형식 예: `"2026-12-v3"`)과 **`policy_agreed_at`** (`TIMESTAMPTZ`)을 영구 증빙으로 저장한다. 관리자 수동 생성 예약(`POST /admin/reservations`)은 고객 온라인 동의 절차가 없으므로 두 컬럼을 `NULL`로 둔다.
+- **약관 및 개인정보 수집·이용 동의 증빙:** 예약 생성(`POST /public/reservations`) 시 이용약관·예약금 정책·개인정보처리방침 동의를 필수로 검증하고, DB `reservations` 테이블에 **`policy_version`** (API 필드 `policyVersion`, 형식 예: `"2026-12-v4"`)과 **`policy_agreed_at`** (`TIMESTAMPTZ`)을 영구 증빙으로 저장한다. 관리자 수동 생성 예약(`POST /admin/reservations`)은 고객 온라인 동의 절차가 없으므로 두 컬럼을 `NULL`로 둔다.
 
-### 4.2 1년 자동 비식별화 배치 정책
+### 4.2 3년 자동 비식별화 배치 정책
 
 개인정보보호법(PIPA) 및 GDPR 보관 제한 원칙에 따라 비식별화 배치(`anonymize-old-pii`, 서버 기동 시 + 1시간 간격)를 실행한다.
 
-- **대상 조건:** **`reserved_date < (KST 오늘 - 365일) AND anonymized_at IS NULL`**
-  - 예약 **상태와 무관** 하게(`CONFIRMED`, `NO_SHOW`, `CANCELLED`, `EXPIRED` 전체 및 과거 이관 이력 포함) 방문일로부터 1년이 경과한 모든 종료 예약을 대상으로 한다.
+- **대상 조건:** **`reserved_date < (KST 오늘 - 1,095일) AND anonymized_at IS NULL`**
+  - 예약 **상태와 무관** 하게(`CONFIRMED`, `NO_SHOW`, `CANCELLED`, `EXPIRED` 전체 및 과거 이관 이력 포함) 방문일로부터 3년이 경과한 모든 종료 예약을 대상으로 한다.
 - **마스킹 처리 항목:**
   - `reservations`: `guest_name = 'MASKED'`, `guest_email = 'masked@deleted.local'`, `guest_phone = ''`, `notes = NULL`, `manage_token_version = manage_token_version + 1`, **`anonymized_at = NOW()`** 기록.
   - *(유지 항목)* 기간별 경영 통계를 위해 비식별 속성인 `branch_id`, `reserved_date`, `slot_time`, `pax`, `guest_country_code`, `status`, `deposit_status`, `deposit_amount`는 유지한다.
   - `email_logs`: 대상 예약에 연결된 로그의 `recipient_email = 'masked@deleted.local'`, `subject` 내 고객명 마스킹.
   - **`activity_logs` `changes_json` PII 마스킹:** 대상 예약(`target_type = 'RESERVATION'`, `target_id = reservation.id`)의 `target_summary` 내 고객명을 마스킹하고, 변경 필드 diff만 보관하는 **`changes_json`** JSONB 내부에 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes`, `guestName`, `guestEmail`, `guestPhone`)가 포함된 경우에만 해당 값을 `"[MASKED]"`로 재귀 치환한다. (전체 스냅샷 대신 변경 diff만 저장하므로 PII 마스킹 범위와 저장량이 크게 축소된다.)
   - **`activity_logs` 고객 수행자 정보:** 고객이 직접 한 작업(`actor_type = 'GUEST'`, 대상이 그 예약 또는 그 예약의 결제 건) 행의 `actor_email = 'masked@deleted.local'`, `actor_name = 'MASKED'`, `ip = NULL` (2026.12.14 추가).
-  - `legacy_reservation_payments` (api 1.15.0): 처리된 건(예약 연결·직접 입력·정산 제외)만 방문일(연결된 예약의 방문일 → 직접 입력한 방문일 → 결제일 순)에서 1년이 지나면 `customer_name = 'MASKED'`, `customer_email = 'masked@deleted.local'`. `미연결` 건은 처리할 때까지 남긴다.
+  - `legacy_reservation_payments` (api 1.15.0): 처리된 건(예약 연결·직접 입력·정산 제외)만 방문일(연결된 예약의 방문일 → 직접 입력한 방문일 → 결제일 순)에서 3년이 지나면 `customer_name = 'MASKED'`, `customer_email = 'masked@deleted.local'`. `미연결` 건은 처리할 때까지 남긴다.
 
 ### 4.2.1 미결제 만료 예약 30일 삭제 (`purge-abandoned-holds`)
 
-- 예약금 대상 인원 결제 단계에서 이탈·TTL 만료로 끝나 **한 번도 확정되지 않은** 예약(`status = 'EXPIRED'`)은 운영상 쓸모가 없으므로 1년 비식별화를 기다리지 않고 만료 30일(`ABANDONED_HOLD_RETENTION_DAYS`) 후 행 자체를 삭제한다(보관 최소화).
+- 예약금 대상 인원 결제 단계에서 이탈·TTL 만료로 끝나 **한 번도 확정되지 않은** 예약(`status = 'EXPIRED'`)은 운영상 쓸모가 없으므로 3년 비식별화를 기다리지 않고 만료 30일(`ABANDONED_HOLD_RETENTION_DAYS`) 후 행 자체를 삭제한다(보관 최소화).
 - **삭제 제외:** 결제 행에 `authorization_id`가 있거나 상태가 `CREATED`/`EXPIRED` 외인 예약(실제 가승인·승인·Void·환불 이력 — 4.3절 결제 증빙), 지점 이동으로 연결된 예약.
-- 함께 삭제: 미결제 `reservation_payments`, `outbox_jobs`, `email_logs`(고아 PII 방지), `telegram_logs`·`reservation_reads`(CASCADE). `activity_logs`는 감사 추적으로 보관하며(대상 요약은 예약번호뿐), 1년 비식별화 대상에서도 빠지므로 PII를 남기지 않는다.
+- 함께 삭제: 미결제 `reservation_payments`, `outbox_jobs`, `email_logs`(고아 PII 방지), `telegram_logs`·`reservation_reads`(CASCADE). `activity_logs`는 감사 추적으로 보관하며(대상 요약은 예약번호뿐), 3년 비식별화 대상에서도 빠지므로 PII를 남기지 않는다.
 - 실행마다 Pino 구조화 로그(`job: 'purge-abandoned-holds'`, `purged` 건수)를 남긴다. 정본: [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) 2.4절.
 
 ### 4.3 결제 증빙 5년 분리 보관
 
 - 전자상거래 등에서의 소비자보호에 관한 법률 및 국세기본법 증빙 보관 요건에 따라 결제 이력(`reservation_payments`)은 **5년간 보관** 한다.
 - **`ON DELETE RESTRICT` 강제:** `reservation_payments.reservation_id` 외래키는 `ON DELETE RESTRICT`로 설정하여 결제 증빙이 연결된 예약의 물리 삭제(Hard Delete)를 DB 레벨에서 원천 차단한다. 예외는 4.2.1절 배치가 자금 이력 없는 미결제 주문 행(`CREATED`/`EXPIRED`, `authorization_id` 없음)을 명시 삭제하는 경우와, `ADMIN` 예약 삭제(`DELETE /admin/reservations/:id`)가 잡힌 돈도 받은 돈도 없는 결제 행(`VOIDED`·`REFUNDED`·`EXPIRED` 등)을 삭제하는 경우다. 후자는 삭제 전에 거래 식별자·금액·통화·상태·생성 시각을 감사 로그 `RESERVATION_DELETE` 의 `changes_json.payments` 에 옮겨 보관한다(감사 로그는 삭제하지 않음).
-- 1년 경과 비식별화 시에도 거래 식별자(`order_id`, `authorization_id`, `capture_id`), `authorized_amount`, `captured_amount`, `refunded_amount`, `currency`, `status`, 마스킹 카드(`card_brand`, `card_last4`), 결제 시각 컬럼은 5년간 보존하며, `raw_payload` JSONB에 포함된 불필요한 고객 PII(이메일·성명·청구주소 등)만 1년 시점에 마스킹(또는 초기 저장 시 최소 필드만 발췌)한다.
+- 3년 경과 비식별화 시에도 거래 식별자(`order_id`, `authorization_id`, `capture_id`), `authorized_amount`, `captured_amount`, `refunded_amount`, `currency`, `status`, 마스킹 카드(`card_brand`, `card_last4`), 결제 시각 컬럼은 5년간 보존하며, `raw_payload` JSONB에 포함된 불필요한 고객 PII(이메일·성명·청구주소 등)만 3년 시점에 마스킹(또는 초기 저장 시 최소 필드만 발췌)한다.
 
 ### 4.4 감사 로그(`activity_logs`) 표준 규약
 
@@ -234,7 +234,7 @@
 - **기록 범위:** 데이터를 추가·수정·삭제하는 모든 작업(관리자·고객·배치·Webhook)을 기록한다. 조회(`GET`)와 DB를 바꾸지 않는 요청(레거시 이관 `preview`, 관리 링크 조회, 예약 세션 발급)은 기록하지 않으며, 개인별 UI 상태(예약 읽음, 예약 알림 확인 시각)와 만료 세션·멱등 키 정리 같은 내부 정리 작업도 제외한다. 실패해 롤백된 작업은 원칙적으로 남지 않지만, 레거시 이관 `apply` 실패는 `status = 'FAILURE'`로 별도 기록한다. 관리 링크 재발송은 메일을 실제로 보낸 경우에만 `MANAGE_LINK_RESEND`로 기록한다(미등록 이메일·쿨다운 중 요청은 기록 없음).
 - **고객 작업 (`actor_type = GUEST`):** 고객 온라인 예약 생성(`RESERVATION_CREATE`, 예약금 대상은 결제사 가승인 확정 시), 고객 변경·이메일 수정·재가승인 확정(`RESERVATION_UPDATE`), 고객 취소(`RESERVATION_CANCEL`), 관리 링크 재발송(`MANAGE_LINK_RESEND`)은 `actor_email`·`actor_name`에 예약자 정보를 담아 기록한다.
 - **레거시 이관 로그:** 이관된 `activity_logs`는 원래의 `action`/`target_type` 이름을 그대로 유지한다. 신규 서비스 오픈일 이전 행은 레거시 기록이며 위 표준 목록에 없는 이름을 사용할 수 있다.
-- **변경 Diff 전용 저장 (`changes_json JSONB`):** 감사 로그는 전체 레코드 스냅샷 대신 **실제로 변경된 필드의 diff만 단일 `changes_json` 컬럼에 기록** 한다. 불필요한 PII 중복 저장을 제거하고 1년 비식별화 마스킹 범위를 최소화한다.
+- **변경 Diff 전용 저장 (`changes_json JSONB`):** 감사 로그는 전체 레코드 스냅샷 대신 **실제로 변경된 필드의 diff만 단일 `changes_json` 컬럼에 기록** 한다. 불필요한 PII 중복 저장을 제거하고 3년 비식별화 마스킹 범위를 최소화한다.
 - **기록 시점 제외 민감 키 목록:** `changes_json` 생성 유틸리티는 아래 키를 DB 기록 시점에 자동 제외한다(치환 없이 키 자체를 삭제).
   - `manageToken`, `manage_token`, `token_hash`, `tokenHash`, `raw_payload`, `rawPayload`, `turnstileToken`, `turnstile_token`, `authorization`, `cookie`, `access_token`, `accessToken`, `refresh_token`, `refreshToken`, `state`, `password`, `secret`
 

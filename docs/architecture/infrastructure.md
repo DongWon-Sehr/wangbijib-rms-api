@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 인프라 상세설계  
-**문서버전:** Draft 0.74
-**최근작성일:** 2026.12.31 21:45:24
+**문서버전:** Draft 0.75
+**최근작성일:** 2026.12.31 23:55:49
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [데이터 모델 상세설계](./data-model.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [알림·템플릿 정책](../policies/notification-and-template-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -252,7 +252,7 @@ VM별 Compose 파일을 분리한다(`compose.prod.yml` — `prod` VM, `compose.
 | **10분 결제 TTL 만료 정리** | 매 1분 | ① 신규 예약: `reservations`의 `status = 'PENDING_PAYMENT' AND pending_expires_at <= NOW()` → `status = 'EXPIRED'`, `deposit_status = 'EXPIRED'`, `pending_expires_at = NULL`<br>② 증원 재가승인(교체) 주문: `reservation_payments`의 `payment_kind = 'INCREMENTAL' AND status = 'CREATED' AND pending_expires_at <= NOW()` → `status = 'EXPIRED'` (기존 확정 예약·기존 가승인 유지) |
 | **만료 세션·멱등성 키 정리 (`cleanup-expired-sessions`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | 만료/철회 후 30일 경과한 `admin_sessions` 및 만료된 `idempotency_keys` 삭제 |
 | **가입 대기 정리·거절 계정 삭제 (`purge-rejected-users`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `PENDING` 7일 경과 계정 시스템알림 `[어드민] 가입 신청 - 7일째 승인대기` 1회(`USER_PENDING_REMINDER`), 30일 경과 `PENDING` 자동 `REJECTED`(`SYSTEM`, `USER_REJECT`), `rejected_at` 90일 경과 `REJECTED` 계정은 `activity_logs` 수행자 이메일·이름 및 해당 계정이 대상인 행(`target_type = 'ADMIN_USER'`)의 `target_summary` 마스킹 후 `admin_users` 물리 삭제(`PII_ANONYMIZE`) |
-| **1년 경과 PII 마스킹 (`anonymize-old-pii`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `reserved_date < today_kst - 1년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 + 처리된 `legacy_reservation_payments` 의 고객 이름·이메일 |
+| **3년 경과 PII 마스킹 (`anonymize-old-pii`)** | 기동 직후 1회 + 1시간 간격 (멱등 쿼리) | `reserved_date < today_kst - 3년 AND anonymized_at IS NULL` 예약(이관 과거 데이터 포함) + `email_logs`·`activity_logs`(`changes_json`) JSONB PII 비식별화 + 처리된 `legacy_reservation_payments` 의 고객 이름·이메일 |
 | **미결제 만료 예약 정리 (`purge-abandoned-holds`)** | 기동 직후 1회 + 1시간 간격 | `status = 'EXPIRED'`이고 30일(`ABANDONED_HOLD_RETENTION_DAYS`)이 지난 예약 중 가승인 이력이 없고 지점 이동 연결이 없는 건을 500건 단위로 삭제(`outbox_jobs`·`email_logs`·`reservation_payments` 포함), 삭제가 있으면 `activity_logs`(`RESERVATION_PURGE`) 1건 기록 |
 | **방문일 +2일 예약금 자동 릴리즈 (`auto-void-visited-deposits`)** | 매시간(방문일 +2일 `00:00 KST` 이후 대상) | `status = 'CONFIRMED' AND deposit_status = 'AUTHORIZED' AND reserved_date <= today_kst - 2일` 예약의 단일 활성 `AUTHORIZED` 결제 건을 정상 방문으로 판단해 `PAYMENT_VOID` outbox 작업 등록(수수료 `$0`) + `activity_logs`(`actor_type = 'SYSTEM'`, `action = 'PAYMENT_AUTO_VOID'`) 기록. 실패 건은 `process-outbox`가 재시도 |
 | **외부 호출 대기열 처리 (`process-outbox`)** | 매 1분 (+ 요청 커밋 직후 즉시 1회) | `outbox_jobs`의 PayPal `Void`/`Capture`/`Refund`, Brevo 메일, 텔레그램 발송을 실행하고 실패 건은 지수 백오프 재시도(최대 8회), 한도 초과 시 `DEAD` + DEV 채널 `[배치] 알림 발송 작업 - 최종 실패`. 재시작으로 중단된 PayPal 작업은 재호출 전 상태 조회로 DB를 수렴 |

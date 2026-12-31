@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
-import { ABANDONED_HOLD_RETENTION_DAYS } from '../../config/constants.js';
+import { ABANDONED_HOLD_RETENTION_DAYS, PII_RETENTION_DAYS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -215,10 +215,10 @@ export async function deleteReservationRows(tx: Tx, ids: string[]): Promise<void
   await tx.delete(reservations).where(inArray(reservations.id, ids));
 }
 
-// anonymize-old-pii (security-rbac-and-privacy-policy.md 4.2): visits older than 1 year (KST).
+// anonymize-old-pii (security-rbac-and-privacy-policy.md 4.2): visits older than PII_RETENTION_DAYS (KST).
 export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 500) {
   const now = clock.now();
-  const cutoff = addDaysYmd(formatKstDate(now), -365);
+  const cutoff = addDaysYmd(formatKstDate(now), -PII_RETENTION_DAYS);
   let total = 0;
   for (;;) {
     const due = await db
