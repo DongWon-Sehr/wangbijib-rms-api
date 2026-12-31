@@ -102,7 +102,13 @@ export interface PaymentProviderPort {
   // capture COMPLETED | DECLINED | PARTIALLY_REFUNDED | REFUNDED | PENDING.
   getAuthorization(input: { authorizationId: string }): Promise<{ status: string }>;
 
-  getCapture(input: { captureId: string }): Promise<{ status: string }>;
+  // Stripe also reports the money: its webhook and fee lookup have no other source. Fee and net are null until known in USD.
+  getCapture(input: { captureId: string }): Promise<{
+    status: string;
+    refundedAmountUsd?: number;
+    providerFeeUsd?: number | null;
+    netAmountUsd?: number | null;
+  }>;
 
   verifyWebhookSignature(input: {
     headers: Record<string, string | string[] | undefined>;

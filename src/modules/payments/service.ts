@@ -1231,7 +1231,7 @@ async function handleCaptureDeniedWebhook(
   return true;
 }
 
-// PAYMENT.CAPTURE.REFUNDED: resource is the refund; its "up" link points at the capture.
+// PAYMENT.CAPTURE.REFUNDED: resource is the refund; its "up" link points at the capture. A Stripe step has only the link.
 async function handleCaptureRefundedWebhook(
   deps: PaymentServiceDeps,
   resource: WebhookResource,
@@ -1247,11 +1247,16 @@ async function handleCaptureRefundedWebhook(
     .limit(1);
   if (!payment || !payment.capturedAmount) return false;
 
-  const refundId = String(resource.id);
+  const refundId = resource.id ? String(resource.id) : null;
   const payable = resource.seller_payable_breakdown as
     | { total_refunded_amount?: unknown; paypal_fee?: unknown }
     | undefined;
-  const total = moneyValue(payable?.total_refunded_amount);
+  // Stripe: ask for the current total. The event may be old, or (older API versions) only the released rest of a partial capture.
+  const total =
+    payment.provider === 'stripe'
+      ? ((await deps.payment.getCapture({ captureId })).refundedAmountUsd ?? 0)
+      : moneyValue(payable?.total_refunded_amount);
+  if (total === 0) return false;
   const thisFee = moneyValue(payable?.paypal_fee);
   const prevFee = payment.refundedFee != null ? Number(payment.refundedFee) : null;
   // Our own refund keeps the fee the outbox recorded; a PayPal-side refund adds its returned fee.
@@ -1269,7 +1274,7 @@ async function handleCaptureRefundedWebhook(
         status,
         refundedAmount: refunded.toFixed(2),
         refundedFee: refundedFee != null ? refundedFee.toFixed(2) : null,
-        ...(payment.refundId ? {} : { refundId }),
+        ...(payment.refundId || !refundId ? {} : { refundId }),
         refundedAt: payment.refundedAt ?? now,
         updatedAt: now,
       })
@@ -1313,7 +1318,7 @@ export async function handlePayPalWebhook(
 }
 
 // POST /webhooks/stripe. Stripe events are replayed as the PayPal-shaped steps below, so both providers share one
-// state machine. Captures and refunds are not replayed: ours are recorded when the API call returns.
+// state machine. Captures are not replayed: ours are recorded when the API call returns.
 export async function handleStripeWebhook(
   deps: PaymentServiceDeps,
   signature: string | undefined,
@@ -1338,8 +1343,12 @@ export async function handleStripeWebhook(
           [['CHECKOUT.ORDER.APPROVED', { id }]]
         : payload.type === 'payment_intent.canceled'
         ? [[isStripeHoldExpired(pi.cancellation_reason as string | null | undefined) ? 'PAYMENT.AUTHORIZATION.EXPIRED' : 'PAYMENT.AUTHORIZATION.VOIDED', { id }]]
+        : payload.type === 'charge.refunded'
+        ? [['PAYMENT.CAPTURE.REFUNDED', { links: [{ rel: 'up', href: id }] }]]
         : [];
-  return processPaymentWebhook(deps, { provider: 'stripe', id: payload.id, type: payload.type, payload: payload as Record<string, unknown>, steps });
+  // A charge carries the payer's name and email, also for Squarespace orders on the same account: only its id is stored.
+  const stored = pi.object === 'charge' || payload.type.startsWith('charge.') ? { ...payload, data: { object: { id } } } : payload;
+  return processPaymentWebhook(deps, { provider: 'stripe', id: payload.id, type: payload.type, payload: stored as Record<string, unknown>, steps });
 }
 
 async function processPaymentWebhook(
@@ -1417,7 +1426,7 @@ async function applyPaymentWebhookSteps(
       processed = await handleCaptureCompletedWebhook(deps, resource, now);
     } else if (eventType === 'PAYMENT.CAPTURE.DENIED') {
       processed = await handleCaptureDeniedWebhook(deps, resource, now);
-    } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' && resource.id) {
+    } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED') {
       processed = await handleCaptureRefundedWebhook(deps, resource, now);
     } else if (eventType === 'PAYMENT.AUTHORIZATION.EXPIRED' && resource.id) {
       const authId = String(resource.id);

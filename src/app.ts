@@ -33,7 +33,7 @@ import {
   syncPublicHolidaysJob,
 } from './modules/system/jobs.js';
 import type { NotificationRuntimeConfig } from './modules/notifications/service.js';
-import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob, holdSavedCardsJob } from './modules/payments/jobs.js';
+import { autoVoidVisitedDepositsJob, expirePendingPaymentsJob, fillMissingStripeFeesJob, holdSavedCardsJob } from './modules/payments/jobs.js';
 import { sendLegacyDepositRemindersJob, sendVisitRemindersJob } from './modules/notifications/visit-reminder.js';
 import { createPaymentOutboxHandler } from './modules/payments/outbox-handler.js';
 import { paymentRoutes } from './modules/payments/routes.js';
@@ -212,6 +212,7 @@ export async function buildApp(deps: AppDeps) {
     hourly('cleanup-expired-sessions', () => cleanupExpiredSessionsJob(db, adapters.clock));
     hourly('purge-rejected-users', () => purgeRejectedUsersJob(db, adapters.clock, adapters.telegram, env.CONSOLE_ORIGIN));
     hourly('anonymize-old-pii', () => anonymizeOldPiiJob(db, adapters.clock));
+    hourly('fill-missing-stripe-fees', () => fillMissingStripeFeesJob(db, adapters.clock, adapters.payment));
     hourly('purge-abandoned-holds', () => purgeAbandonedHoldsJob(db, adapters.clock, app.log));
     hourly('send-visit-reminders', () => sendVisitRemindersJob(db, notificationConfig));
     hourly('send-legacy-deposit-reminders', () => sendLegacyDepositRemindersJob(db, notificationConfig));

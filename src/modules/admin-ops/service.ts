@@ -1294,7 +1294,7 @@ function diffDaysInclusive(dateFrom: string, dateTo: string): number {
   return Math.round(ms / 86_400_000) + 1;
 }
 
-function assertDateRange(dateFrom: string, dateTo: string, maxDays: number): void {
+export function assertDateRange(dateFrom: string, dateTo: string, maxDays: number): void {
   if (!isValidYmd(dateFrom) || !isValidYmd(dateTo)) {
     throw new ValidationError('Invalid date.', { field: 'dateFrom' });
   }
@@ -1531,7 +1531,8 @@ export async function getAdminAnalytics(
       if (p.capturedAmount != null && p.status !== 'CAPTURE_DECLINED') {
         const refunded = Number(p.refundedAmount ?? 0);
         agg.captured += Number(p.capturedAmount) - refunded;
-        agg.net += Number(p.netAmount ?? p.capturedAmount) - (refunded - Number(p.refundedFee ?? 0));
+        // Fee not known yet: left out of the net sum instead of counted as fee-free (payment-and-deposit-policy.md 7.1.4).
+        if (p.netAmount != null) agg.net += Number(p.netAmount) - (refunded - Number(p.refundedFee ?? 0));
       }
       paymentsByRes.set(p.reservationId, agg);
     }

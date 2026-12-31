@@ -843,6 +843,14 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
           refundedAmount: '50',
           status: 'REFUNDED',
         },
+        // Fee not known yet: captured counts, net does not.
+        {
+          reservationId: noShow.id,
+          provider: 'stripe',
+          authorizedAmount: '70',
+          capturedAmount: '70',
+          status: 'CAPTURED',
+        },
         {
           reservationId: cancelled.id,
           provider: 'legacy_squarespace',
@@ -875,7 +883,7 @@ describe('Admin users, analytics, activity logs, branches, effective slots, boun
         bookedTeams: 3,
         noShowRate: 0.5,
         cancelRate: 0.25,
-        depositCapturedUsd: 100,
+        depositCapturedUsd: 170,
         depositNetSettlementUsd: 92, // 96 + (46 - 50)
       });
       expect(d.byBranch).toHaveLength(1);

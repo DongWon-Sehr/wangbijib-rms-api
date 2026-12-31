@@ -13,9 +13,11 @@ type Charge = {
   id: string;
   status?: string;
   refunded?: boolean;
+  amount?: number;
+  amount_captured?: number;
   amount_refunded?: number;
   payment_method_details?: { card?: { capture_before?: number; brand?: string; last4?: string } };
-  balance_transaction?: { fee?: number; net?: number } | string | null;
+  balance_transaction?: { amount?: number; fee?: number; net?: number; currency?: string } | string | null;
 };
 const masked = (card?: { brand?: string; last4?: string }) =>
   card?.brand && card.last4 ? { card: { brand: card.brand.toUpperCase(), last4: card.last4 } } : {};
@@ -33,6 +35,16 @@ type Intent = {
 
 const cents = (usd: number) => Math.round(usd * 100);
 const usd = (c: number) => c / 100;
+
+/** The charge's balance transaction, only when it settled in USD: any other currency must not be stored as dollars. */
+const usdBalance = (charge: Charge) => {
+  const bt = typeof charge.balance_transaction === 'object' ? charge.balance_transaction : null;
+  return bt?.currency === 'usd' ? bt : null;
+};
+const feeAndNet = (charge: Charge) => {
+  const bt = usdBalance(charge);
+  return { providerFeeUsd: bt?.fee != null ? usd(bt.fee) : null, netAmountUsd: bt?.net != null ? usd(bt.net) : null };
+};
 
 /**
  * Stripe card hold on the same port as PayPal. One PaymentIntent (`capture_method=manual`) plays three port roles:
@@ -73,6 +85,11 @@ export class StripePaymentAdapter implements PaymentProviderPort {
       throw new ExternalProviderError(`Stripe ${method} ${path} failed (${res.status}): ${text}`, res.status, permanent);
     }
     return (text ? JSON.parse(text) : {}) as T;
+  }
+
+  /** Read-only access for scripts (import-legacy-charges.ts). */
+  get<T>(path: string, params: Params = {}): Promise<T> {
+    return this.call<T>('GET', path, params);
   }
 
   /** Console connection check: any authenticated read proves the secret key works. */
@@ -244,13 +261,11 @@ export class StripePaymentAdapter implements PaymentProviderPort {
       throw err;
     }
     const charge = typeof data.latest_charge === 'object' ? data.latest_charge : null;
-    const bt = charge && typeof charge.balance_transaction === 'object' ? charge.balance_transaction : null;
     if (!charge) throw new ExternalProviderError('Stripe capture response missing charge', 502, false);
     return {
       captureId: charge.id,
       capturedAmountUsd: usd(data.amount_received ?? cents(input.amountUsd)),
-      providerFeeUsd: bt?.fee != null ? usd(bt.fee) : null,
-      netAmountUsd: bt?.net != null ? usd(bt.net) : null,
+      ...feeAndNet(charge),
       declined: false,
       raw: data,
     };
@@ -281,11 +296,24 @@ export class StripePaymentAdapter implements PaymentProviderPort {
     return { status: 'PENDING' };
   }
 
-  async getCapture(input: { captureId: string }): Promise<{ status: string }> {
-    const ch = await this.call<Charge>('GET', `/v1/charges/${encodeURIComponent(input.captureId)}`);
-    if (ch.refunded) return { status: 'REFUNDED' };
-    if ((ch.amount_refunded ?? 0) > 0) return { status: 'PARTIALLY_REFUNDED' };
-    return { status: ch.status === 'succeeded' ? 'COMPLETED' : ch.status === 'failed' ? 'DECLINED' : 'PENDING' };
+  async getCapture(input: { captureId: string }): ReturnType<PaymentProviderPort['getCapture']> {
+    const ch = await this.call<Charge>('GET', `/v1/charges/${encodeURIComponent(input.captureId)}`, { 'expand[]': 'balance_transaction' });
+    // API versions before 2025-03-31.basil count the released rest of a partial capture as refunded; there the balance
+    // transaction covers the whole hold, so the difference is taken off again.
+    const captured = ch.amount_captured ?? ch.amount ?? 0;
+    const settled = usdBalance(ch)?.amount;
+    const rest = (ch.amount ?? 0) - captured;
+    // Without the balance transaction nothing tells the released rest from a refund at least as large: ask again later.
+    if (settled == null && !ch.refunded && rest > 0 && (ch.amount_refunded ?? 0) >= rest) {
+      throw new ExternalProviderError('Stripe partial capture: refunded amount not known yet', 502, false);
+    }
+    const released = Math.max(0, (settled ?? 0) - (ch.amount_captured ?? Infinity));
+    // `refunded` means all of it came back, whatever amount_refunded includes.
+    const refunded = ch.refunded && ch.amount_captured != null ? captured : (ch.amount_refunded ?? 0) - released;
+    const money = { refundedAmountUsd: usd(refunded), ...feeAndNet(ch) };
+    if (ch.refunded) return { status: 'REFUNDED', ...money };
+    if (refunded > 0) return { status: 'PARTIALLY_REFUNDED', ...money };
+    return { status: ch.status === 'succeeded' ? 'COMPLETED' : ch.status === 'failed' ? 'DECLINED' : 'PENDING', ...money };
   }
 
   // Fails closed: Stripe signs the raw request bytes, which the Stripe webhook route checks with `verifyStripeSignature`.
