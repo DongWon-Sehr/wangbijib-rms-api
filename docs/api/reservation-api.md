@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**문서버전:** Draft 0.109
-**최근작성일:** 2026.12.31 20:32:43
+**문서버전:** Draft 0.110
+**최근작성일:** 2026.12.31 21:11:30
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -2181,7 +2181,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 - `reason`: `FEE_UNKNOWN`·`REFUND_PENDING`. 실제 확정에서 막힌 건이 있으면 `409`(`details.items`), 끝나지 않은 달은 `400`, 이미 확정한 지점·달은 건너뛰고 남은 것이 없을 때만 `409`, `rateDate` 나 필요한 통화의 환율이 없으면 `400`. 하나라도 실패하면 아무것도 저장하지 않는다. 금액도 조정도 없는 지점·달은 건너뛴다. 조정만 있는 지점은 마지막으로 끝난 달에만 나온다.
 - `details.reason`: `MONTH_NOT_ENDED`·`RATE_REQUIRED`(`month`·`currency`)·`SETTLEMENT_UNMAPPED`(`months` = `{ month, count }`, 확정하려는 달에 지점 미연결 결제가 있음)·`SETTLEMENT_BLOCKED`·`SETTLEMENT_ALREADY_CONFIRMED`(`items` = `{ branchId, month }`)·`SETTLEMENT_CHANGED`(`items`)·`SETTLEMENT_STATUS`(`status`)·`SETTLEMENT_ADJUSTED_LATER`(`month`)·`SETTLEMENT_PAYMENT_DELETED`(확정 취소: 다시 확정하면 지워진 결제의 금액이 빠지므로 거부).
-- `months[].currencies` 는 환율을 입력해야 하는 통화만이다(`KRW` 와, 이전 확정 환율을 쓰는 조정은 제외). 환율은 1단위당 원화(`JPY` 도 1엔), 소수 4자리까지. 미리보기에서 환율을 보내지 않으면 같은 달을 확정한 다른 지점의 환율을 채워 준다. 실제 확정에는 항상 보내야 한다.
+- `months[].currencies` 는 환율을 입력해야 하는 통화만이다(`KRW` 와, 이전 확정 환율을 쓰는 조정은 제외). 환율은 1단위당 원화(`JPY` 도 1엔 — 콘솔은 100엔 고시 환율을 받아 100으로 나눠 보낸다), 소수 4자리까지. 미리보기에서 환율을 보내지 않으면 같은 달을 확정한 다른 지점의 환율을 채워 준다. 실제 확정에는 항상 보내야 한다.
 - `/pay`·`/unpay`·`/cancel` 는 정산서 1~200건(`ids`)을 한 트랜잭션으로 처리하며 하나라도 실패하면 아무것도 바꾸지 않는다(취소는 최근 달부터). 응답은 바뀐 정산서 목록(`{ "data": [ … ] }`, 아래 형태)이다. `/cancel` 의 `status` 는 `CANCELLED` 이고, 취소한 정산은 목록에 나오지 않는다. 상태가 맞지 않으면 `409`, 없는 ID 는 `404`.
 - **정산서 응답** `data[]`: `{ id, branchId, branchNameKo, month, status, rates, rateDate, amounts[], payToBranchKrw, dueFromBranchKrw, confirmedAt, confirmedByName, paidOn, paidNote, items[] }`. `items[]`: `{ kind: "CHARGE"|"ADJUSTMENT", originMonth, reservationCode, visitDate, chargedAt, refundedAt, currency, captured, refunded, fee, feeBearer, branchPaid, payToBranch, dueFromBranch, rate, payToBranchKrw, dueFromBranchKrw }`. `fee` 는 돌려받은 수수료를 뺀 최종 수수료이고, 본점 부담 건에서 모르면 `null`. `paidNote` 는 `ADMIN` 에게만 주고 그 밖은 `null`(아래 `statements[]` 도 같음). 고객 이름·이메일·결제사는 없다.
 - **`GET /admin/settlements` 추가 필드:** `statements[]`(기간 안의 확정·완료 정산, 위와 같되 `items` 대신 `changedCount` — 확정 후 금액이 달라져 다음 정산에 조정될 건수), `pendingAdjustments[]`(`{ month, branchId, count }` — 지금 `month` 를 확정하면 들어갈 `이전 달 조정` 건수. `month` 는 기간이 마지막으로 끝난 달 전체를 포함하면 그 달, 아니면 기간이 끝난 달 하나 전체일 때 그 달. 확정을 막는 건 포함, 조회 범위의 지점 중 아직 확정하지 않은 곳만, 그 밖은 빈 배열), `unmapped`(`ADMIN` 만, 그 밖은 `null`): `{ "total": 32, "inPeriod": 5, "years": [{ "year": 2025, "count": 14 }] }` — `total`·`years` 는 선택한 기간과 상관없는 전체 미연결 건수(정산일 기준 연도), `inPeriod` 는 그중 정산일이 `from`~`to` 안인 건수. 모두 지점 필터와 상관없다.
