@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 개발 진행 체크리스트  
-**문서버전:** Draft 0.145
-**최근작성일:** 2026.12.31 18:49:09
+**문서버전:** Draft 0.146
+**최근작성일:** 2026.12.31 21:31:43
 **상위 문서:** [README.md](../../README.md)
 
 > 기능 단위로 "API 먼저 → 그 API를 쓰는 화면" 순서로 진행한다. 이 문서는 전체 단계와 `wangbijib-rms-api` 작업을 관리하며, 화면 작업은 각 레포의 체크리스트에서 관리한다.
@@ -432,17 +432,17 @@
 - **프론트:** 새 `dangerouslySetInnerHTML`·`innerHTML`(PayPal 버튼 컨테이너 비우기 제외) 없음, 활동 로그 상세 diff·긴 오류는 React 텍스트 렌더링, 외부 링크 `target="_blank"`는 모두 `rel="noopener noreferrer"`, booking 헤더·푸터 공식 사이트 링크는 빌드 상수(`VITE_OFFICIAL_SITE_URL`)·고정 URL, 글꼴은 `@fontsource` 자체 호스팅(CSP 변경 없음), `?lang`은 `en`/`ko`만 허용, console `BroadcastChannel`은 동일 출처 로그아웃·SSE 중계만.
 - **시크릿:** Live E2E 설정(`playwright.live.config.ts`, `tests/e2e-live/`)은 `localhost` 기본값과 환경변수만 쓰고 토큰·비밀번호·실데이터 없음(Turnstile은 로컬 우회 토큰 패턴), 신규 diff 시크릿 패턴 검색 결과 없음.
 
-## 지점별 정산 (설계 2026.12.31, API 구현 api 1.15.0)
+## 지점별 정산 (설계 2026.12.31, api 1.15.0 — 운영 배포 2026.12.31, #251·#252)
 
 설계·확인 결과: [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 7.1절.
 
-- [x] 사용자 결정 3가지(7.1.5절, 2026.12.31): 방문일 기준(처음 정한 결제일 기준에서 변경), 레거시 수수료는 지점 부담 기본 + 건별 본점 변경, `MANAGER` 는 할당 지점만
+- [x] 사용자 결정 3가지(7.1.5절, 2026.12.31): 방문일 기준(처음 정한 결제일 기준에서 변경), 레거시 수수료는 Squarespace(Stripe) 지점 부담·PayPal·Eximbay 본점 부담(api 1.15.1) + 건별 변경, `MANAGER` 는 할당 지점만
 - [ ] Squarespace 주문 `#30`·`#53`·`#67` 지점 확인(사용자, Instagram DM) — 구현을 막지 않음, 확인 전까지 `지점 미지정`
 - [x] 마이그레이션 `0039` `legacy_reservation_payments` (data-model 3.2절)
 - [x] `src/scripts/import-legacy-charges.ts` — Stripe·PayPal 조회 전용, dry-run 기본, 재실행 안전, 금액까지 같아야 자동 연결. 테스트: 한 예약에 결제 여러 건, 이메일은 같고 금액이 다른 건(`WBJ-737NZC` 유형), 재실행 시 사람 확인 유지, 송금으로 돌려준 PayPal 건
 - [x] `GET /admin/settlements` (reservation-api 8.5.1절) — 테스트: 본점이 줄 금액과 지점이 낼 금액 분리·상계 없음, 지점 선지급, 본점 부담, 수수료 `NULL` 은 `미확인`, 통화별 합계, 지점 권한·결제사 숨김
 - [x] `PATCH /admin/settlements/charges/:chargeId` (reservation-api 8.5.1절) — 테스트: 상태 4가지, 재적재 후 사람이 정한 값 유지, 환불액 상한, `ADMIN` 외 `403`, 감사 로그에 고객 정보 없음
-- [x] 월 정산 확정·정산서·완료 API, 마이그레이션 `0042_settlement_statements` (reservation-api 8.5.2절, 정책 7.2절) — 테스트: 진행 중인 달 거부(KST), 수수료 `미확인`·`환불 예정` 차단, 미지정 결제는 건수만, 원화 반올림·합계, 중복 확정 `409`(동시 요청 포함), 일괄 확정 전부 취소, 확정 후 환불·늦은 연결·지점 이동·방문일 변경 조정, 완료·완료 취소·확정 취소, 지점 권한, 예약 삭제 후 정산서 유지, 미리보기와 금액이 다르면 거부(`expected`), 이미 확정한 지점·달 건너뛰기, 완료 메모 숨김, `pendingAdjustments`, 조회 중 확정, 지점 이동 때 레거시 결제 이동, 정산 전 예약 삭제 거부(`SETTLEMENT_PENDING`), 결제가 삭제된 정산의 취소 거부, `지점 선지급` 건의 환불
+- [x] 월 정산 확정·정산서·완료 API, 마이그레이션 `0042_settlement_statements` (reservation-api 8.5.2절, 정책 7.2절) — 테스트: 진행 중인 달 거부(KST), 수수료 `미확인`·`환불 예정` 차단, 그 달에 미연결 결제가 있으면 거부(`SETTLEMENT_UNMAPPED`), 원화 반올림·합계, 중복 확정 `409`(동시 요청 포함), 일괄 확정 전부 취소, 확정 후 환불·늦은 연결·지점 이동·방문일 변경 조정, 완료·완료 취소·확정 취소, 지점 권한, 예약 삭제 후 정산서 유지, 미리보기와 금액이 다르면 거부(`expected`), 이미 확정한 지점·달 건너뛰기, 완료 메모 숨김, `pendingAdjustments`, 조회 중 확정, 지점 이동 때 레거시 결제 이동, 정산 전 예약 삭제 거부(`SETTLEMENT_PENDING`), 결제가 삭제된 정산의 취소 거부, `지점 선지급` 건의 환불
 - [x] 마이그레이션 `0040_legacy_payments_eximbay` — `branch_paid` 추가, `source` 에 `eximbay` 허용
 - [x] Eximbay 파일 적재(`import-legacy-charges --eximbay <json>`) — 테스트: 재실행 안전, 사람이 고친 수수료·선지급·수수료 부담·연결 유지
 - [x] 마이그레이션 `0041_legacy_payments_refund_pending`, `환불 예정` 계산·본점 부담 수수료 합계(`hqFee`) — 테스트: `7.70` → `4.70`, 부분 환불, 환불 뒤 실제 값 전환
@@ -450,7 +450,7 @@
 - [x] `anonymize-old-pii` 에 `legacy_reservation_payments` 추가 — 처리된 건만 1년 뒤 마스킹
 - [x] 신규 수수료 허점 4가지 수정(7.1.4절): 통계 `NULL` 처리, Stripe 수수료 나중 채우기, Stripe 통화 확인, Stripe 대시보드 환불 반영
 - [ ] Stripe 대시보드 웹훅에 `charge.refunded` 추가(사용자, dev·prod) — [setup-checklist.md](setup-checklist.md)
-- [ ] 콘솔 통계 `정산` 탭 (wangbijib-rms-console)
+- [x] 콘솔 `정산` 메뉴 (console 1.18.0·1.18.1, 운영 배포 2026.12.31)
 - [ ] 운영 dry-run → 날짜 추정·미연결 건 사람 확인 → 적용. 남은 레거시 미환불 2건 환불 후 재실행 (PayPal 조회 기한 때문에 2028.07 전)
 - [ ] PayPal 을 다시 켜기 전: 매입하지 않은 가승인에 요금이 붙는지 계정 요금표 확인(7.1.1절)
 
