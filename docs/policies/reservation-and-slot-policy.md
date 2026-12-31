@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**문서버전:** Draft 0.36  
-**최근작성일:** 2026.12.26 16:56:18
+**문서버전:** Draft 0.37  
+**최근작성일:** 2026.12.31 23:55:49
 **적용 범위:** 고객 예약 웹(`wangbijib-rms-booking`), 관리자 콘솔(`wangbijib-rms-console`), 백엔드 API 및 배치(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -302,7 +302,7 @@ SELECT pg_advisory_xact_lock(
 
 1. **전환기 병행 운영 원칙:** 컷오버 이전 기존 Elfsight/GAS 경로로 유입된 미래 예약(및 기존 Squarespace 선결제 건)은 **기존 GAS 어드민에서 방문 완료·환불까지 끝까지 관리** 한다.
 2. **과거 이관 데이터 자연 구분 원칙:** 기존 Google Sheets에서 PostgreSQL로 1회 이관한 과거 예약 레코드는 별도의 읽기 전용 플래그나 특수 차단 분기 없이 **방문일(`reserved_date`) 기준으로 자연스럽게 과거 이력으로 구분** 된다.
-3. **열람·통계·비식별화 일괄 적용:** 이관된 과거 예약 레코드는 관리자 콘솔 과거 이력 검색·열람 및 기간 통계 조회에 포함되며, 개인정보보호법 준수를 위한 **1년 경과 자동 비식별화 배치** 는 일반 예약과 동일하게 적용한다.
+3. **열람·통계·비식별화 일괄 적용:** 이관된 과거 예약 레코드는 관리자 콘솔 과거 이력 검색·열람 및 기간 통계 조회에 포함되며, 개인정보보호법 준수를 위한 **3년 경과 자동 비식별화 배치** 는 일반 예약과 동일하게 적용한다.
 4. **이관 예약 예약번호:** 이관 예약도 신규 형식(`WBJ-` + 6자리, 예: `WBJ-A3F9KX`)의 무작위 예약번호를 새로 부여한다(기존 id에서 파생하지 않음). 이관 예약 중 활성 예정 예약은 5.6절 1건 제한 계산에 포함된다.
 5. **레거시 예약 상태 매핑:** 레거시 `pending` → `CONFIRMED`(레거시 `pending`은 결제 대기가 아니라 "카카오톡으로 직원 공유 전" 상태였음), `confirm` → `CONFIRMED`, `cancel` → `CANCELLED`로 이관한다. 레거시 예약금 대기 건을 `EXPIRED`로 바꾸는 규칙은 두지 않는다.
 6. **레거시 예약금 이관:** 레거시 예약금은 모두 방문 시 환불되었으므로 해제(Released)로 이관한다 — 예약금이 있던 예약(레거시 `deposit_status` `confirm`/`refund`)은 `deposit_status = 'VOIDED'`, `n/a`·공란·`pending`(결제 이력 없음)은 `'NA'`. 상세 규칙은 [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7절을 따른다. 레거시 노쇼는 직원 메모(`notes`/`internal_notes`)에만 남아 있으므로 위약금 데이터는 이관하지 않는다.

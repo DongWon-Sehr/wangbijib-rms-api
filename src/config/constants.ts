@@ -10,6 +10,8 @@ export const isVisitDone = (reservedAt: Date, now: Date): boolean =>
   now.getTime() >= reservedAt.getTime() + VISIT_DONE_AFTER_MS;
 // purge-abandoned-holds: EXPIRED never-paid holds are hard-deleted this long after expiry (security-rbac-and-privacy-policy.md 4.2.1).
 export const ABANDONED_HOLD_RETENTION_DAYS = 30;
+// anonymize-old-pii: guest PII is masked this long after the visit (4.2). The booking site's terms state the same period.
+export const PII_RETENTION_DAYS = 3 * 365;
 
 // Day-before visit reminder (VISIT_REMINDER) goes out from this KST time on the day before the visit.
 export const VISIT_REMINDER_KST_TIME = '10:00';

@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**문서버전:** Draft 0.78
-**최근작성일:** 2026.12.31 18:25:48
+**문서버전:** Draft 0.79
+**최근작성일:** 2026.12.31 23:55:49
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -193,18 +193,18 @@ erDiagram
 | `deposit_status` | `TEXT` | `NOT NULL DEFAULT 'NA' CHECK (deposit_status IN ('NA','PENDING','AUTHORIZED','CAPTURED','VOIDED','EXPIRED','PARTIALLY_REFUNDED','REFUNDED','CAPTURE_DECLINED','TRANSFERRED','CARD_SAVED','AUTH_FAILED','DEPOSIT_PENDING'))` | 단체 예약금 상태 (`CARD_SAVED`: Stripe 카드만 저장, 방문 3일 전 가승인 예정 / `AUTH_FAILED`: 저장 카드 가승인 실패 — [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절 / `DEPOSIT_PENDING`: 결제 대기 — 예약금을 내지 않은 예약금 대상 인원 예약(직원 생성·증원, 레거시 이관), v0.16.0 `LEGACY_PENDING`(마이그레이션 `0024_legacy_pending_deposit`)을 v1.3.0 에 이름 변경(`0029_deposit_pending`), 기한 `deposit_due_at` — 8.2절·[payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절) (결제 요약 캐시; 50% 사후 부분 환불 시 `PARTIALLY_REFUNDED`, 100% 전액 환불 시 `REFUNDED`, 위약금 승인이 카드사·PayPal에 거절되어 한 건도 승인되지 못하면 `CAPTURE_DECLINED`, 관리자 지점 이동으로 활성 가승인을 새 예약으로 옮긴 원래 예약은 `TRANSFERRED` — 승인·정산·예약금 통계 제외) |
 | `deposit_amount` | `NUMERIC(10,2)` | `NOT NULL DEFAULT 0 CHECK (deposit_amount >= 0)` | 산출된 총 예약금 금액 요약 캐시 (USD 기준, 단일 활성 가승인 금액과 같음, API에서 `totalAuthorizedAmountUsd` 등으로 노출; 통화 코드는 `reservation_payments.currency`에서 관리; 증원 재가승인(교체) 성공 시 새 전체 예약금액으로 갱신, 인원 축소 시 감액 없이 원액 유지) |
 | `deposit_due_at` | `TIMESTAMPTZ` | `NULL` | 결제 대기(`DEPOSIT_PENDING`) 예약금의 결제 기한(v1.3.0). 이 시각까지 미결제면 자동 취소(이관 예약은 결제 링크 메일을 보낸 행만). 직원 생성·증원은 요청 시각 + 1시간(`depositRequestDeadline`, [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) 3.6절), 이관 예약은 방문 2일 전 00:00 KST, 지점 이동은 그대로 이어받음. 그 밖의 상태에서는 쓰지 않음 |
-| `manage_token_version` | `INTEGER` | `NOT NULL DEFAULT 1` | 비회원 관리 링크 토큰 버전. 토큰은 저장하지 않고 `HMAC(MANAGE_TOKEN_SECRET, id:version)`으로 매번 재계산하며, 관리자 이메일 교정·고객 이메일 수정·1년 PII 마스킹 시 `+1` 하여 기존 링크를 무효화(링크 재발송·예약 조회는 버전 유지) ([security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 3절) |
+| `manage_token_version` | `INTEGER` | `NOT NULL DEFAULT 1` | 비회원 관리 링크 토큰 버전. 토큰은 저장하지 않고 `HMAC(MANAGE_TOKEN_SECRET, id:version)`으로 매번 재계산하며, 관리자 이메일 교정·고객 이메일 수정·3년 PII 마스킹 시 `+1` 하여 기존 링크를 무효화(링크 재발송·예약 조회는 버전 유지) ([security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md) 3절) |
 | `created_by_admin_id` | `UUID` | `NULL FK -> admin_users(id) ON DELETE SET NULL` | 관리자 콘솔에서 직접 생성한 예약(전화·대형 단체 등)의 생성자. 고객 온라인 예약·이관 데이터는 `NULL` |
 | `pending_expires_at` | `TIMESTAMPTZ` | `NULL` | `PENDING_PAYMENT` 상태 슬롯 점유 만료 시각 (생성 후 10분) |
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 낙관적 락(Optimistic Locking) 버전 — 동시 수정/상태 변경 충돌 방지 |
-| `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·예약금 정책 버전 (예: `"2026-12-v3"`; 관리자 생성 예약은 `NULL`) |
+| `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·예약금 정책 버전 (예: `"2026-12-v4"`; 관리자 생성 예약은 `NULL`) |
 | `policy_agreed_at` | `TIMESTAMPTZ` | `NULL` | 고객 정책 동의 시각 |
 | `cancel_reason` | `TEXT` | `NULL` | 예약 취소 사유 (고객 취소 또는 관리자 취소 시 기록). 관리자 지점 이동의 원래 예약은 예약어 `'BRANCH_TRANSFER'`(취소율 분자·분모 제외). 예약금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소한 예약은 `'DEPOSIT_AUTH_FAILED'`, 예약금을 내지 않은 레거시 예약(`DEPOSIT_PENDING`)이 기한까지 결제하지 않아 취소된 예약은 `'DEPOSIT_UNPAID'` |
 | `transferred_from_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 생성된 새 예약에서 원래 예약을 가리킴 (그 외 `NULL`) |
 | `transferred_to_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 취소된 원래 예약에서 새 예약을 가리킴 (그 외 `NULL`) |
 | `cancelled_at` | `TIMESTAMPTZ` | `NULL` | 예약 취소 처리 시각 |
 | `no_show_at` | `TIMESTAMPTZ` | `NULL` | 관리자 노쇼 수동 마킹 시각 |
-| `anonymized_at` | `TIMESTAMPTZ` | `NULL` | 1년 경과 개인정보 마스킹 완료 시각 |
+| `anonymized_at` | `TIMESTAMPTZ` | `NULL` | 3년 경과 개인정보 마스킹 완료 시각 |
 | `reminder_sent_date` | `DATE` | `NULL` | 방문 전날 리마인더(`VISIT_REMINDER`)를 보낸 방문 일자. `send-visit-reminders` 잡이 outbox 적재와 같은 트랜잭션에서 선점하며, `reserved_date` 와 다르면(방문일 변경) 다시 발송 대상. 방문 전날(KST)에 만든 예약(`created_at`)이나 방문 전날 방문일을 바꾼 예약(`activity_logs` `RESERVATION_UPDATE` 의 `reservedDate`)은 발송하지 않음 |
 | `transfer_requested_at` | `TIMESTAMPTZ` | `NULL` | 지점 변경 문의 중 표시(api 1.7.0, 마이그레이션 `0035_transfer_requested_at`). 직원이 `requires_alt_branch = true` 템플릿을 보낸 시각 — 예약 상태는 `CONFIRMED` 유지(새 상태를 두지 않음: `PENDING_PAYMENT` 는 만료 잡이 자동 만료시킴). 취소(관리자·고객·예약금 미결제 자동 취소)·노쇼·지점 이동(원래 예약) 시 `NULL`, 지점 이동 새 예약은 `NULL` 로 생성, 고객이 지점 유지 시 직원이 `DELETE /admin/reservations/:id/transfer-request` 로 `NULL`. API 는 `CONFIRMED` 가 아니면 `null` 로 내려 남은 값이 보이지 않게 한다. 마이그레이션이 방문 예정(`reserved_date >= 오늘 KST`) `CONFIRMED`·미이동 예약에 그 템플릿 발송 기록(`email_logs.status IN ('SENT','DELIVERED')`)의 마지막 `sent_at` 을 채움(`IS NULL` 행만, 재실행 안전) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | 예약 접수·생성 시각 (이관 과거 데이터의 `booking_request_date`도 `created_at`으로 통합 적재) |
@@ -871,7 +871,7 @@ WHERE branch_id = $1
 
 기존 `wangbijib-rms-admin`(`MigrationService.SCHEMA`)의 **10개 운영 시트** 를 PostgreSQL로 1회 이관한다. 원본 설문 응답 시트(Elfsight `Responses`)는 이미 `reservation` 시트로 가공 적재되어 있으므로 이관 대상에서 제외하되, 가공 과정에서 누락된 행은 드라이런 대조 리포트로 확인한다(8.3절).
 
-> **전환기 운영 및 이관 원칙:** 시스템 전환 시점 기준 기존에 접수된 진행 중 예약은 **기존 GAS 어드민에서 끝까지 관리·종료** 한다. PostgreSQL로 이관된 과거 예약 데이터는 별도의 레거시 플래그 없이 `reservations` 테이블에 표준 상태(`CONFIRMED`·`CANCELLED`)로 통합 적재되며, 방문 일자(`reserved_date`) 기준으로 자연스럽게 구분되어 관리자 콘솔 과거 이력·통계 조회 및 1년 PII 마스킹 대상에 포함된다.
+> **전환기 운영 및 이관 원칙:** 시스템 전환 시점 기준 기존에 접수된 진행 중 예약은 **기존 GAS 어드민에서 끝까지 관리·종료** 한다. PostgreSQL로 이관된 과거 예약 데이터는 별도의 레거시 플래그 없이 `reservations` 테이블에 표준 상태(`CONFIRMED`·`CANCELLED`)로 통합 적재되며, 방문 일자(`reserved_date`) 기준으로 자연스럽게 구분되어 관리자 콘솔 과거 이력·통계 조회 및 3년 PII 마스킹 대상에 포함된다.
 
 ### 8.1 시트 → 테이블 매핑 (FK 의존성 적재 순서)
 
@@ -950,14 +950,14 @@ WHERE branch_id = $1
 
 - **최소 수집 원칙:** 예약 운영에 필수적인 `guest_name`, `guest_email`, `guest_phone`만 수집한다. 카드번호·CVC 등 민감 결제정보는 PayPal JS SDK(Stripe 는 Stripe.js)가 직접 처리하며 당사 DB에 저장하지 않는다. 결제사가 알려 주는 카드 브랜드와 끝 4자리(`card_brand`·`card_last4`)만 보관한다.
 - **토큰 보안:** 비회원 예약 관리 링크 토큰은 DB에 저장하지 않고 `HMAC-SHA256(MANAGE_TOKEN_SECRET, reservation_id:manage_token_version)`으로 필요할 때마다 재계산한다. DB에는 무효화용 정수 `manage_token_version`만 둔다.
-- **1년 경과 PII 자동 마스킹 기준 (일일 배치):**
-  - **대상 조건:** `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - INTERVAL '1 year'` AND `anonymized_at IS NULL` *(DB 세션 타임존이 UTC이므로 `CURRENT_DATE`를 쓰면 KST 00:00~09:00 사이에 전날 날짜가 된다. KST 오늘 날짜는 항상 `(NOW() AT TIME ZONE 'Asia/Seoul')::date`로 계산한다.)*
-  - **적용 범위:** 방문 마킹(`VISITED`)을 사용하지 않으므로 상태(`CONFIRMED`, `NO_SHOW`, `CANCELLED`, `EXPIRED`)와 무관하게 방문일로부터 1년이 지난 **모든 예약(이관 과거 데이터 포함)** 을 대상으로 한다.
+- **3년 경과 PII 자동 마스킹 기준 (일일 배치):**
+  - **대상 조건:** `reserved_date < (NOW() AT TIME ZONE 'Asia/Seoul')::date - 1095` AND `anonymized_at IS NULL` *(DB 세션 타임존이 UTC이므로 `CURRENT_DATE`를 쓰면 KST 00:00~09:00 사이에 전날 날짜가 된다. KST 오늘 날짜는 항상 `(NOW() AT TIME ZONE 'Asia/Seoul')::date`로 계산한다.)*
+  - **적용 범위:** 방문 마킹(`VISITED`)을 사용하지 않으므로 상태(`CONFIRMED`, `NO_SHOW`, `CANCELLED`, `EXPIRED`)와 무관하게 방문일로부터 3년이 지난 **모든 예약(이관 과거 데이터 포함)** 을 대상으로 한다.
   - **예약 테이블 처리:** `guest_name = 'MASKED'`, `guest_email = 'masked@deleted.local'`, `guest_phone = ''`, `notes = NULL`, `manage_token_version = manage_token_version + 1`, `anonymized_at = NOW()`로 일괄 갱신한다(`search_text` 생성 컬럼도 자동 갱신; 통계 유지용 `guest_country_code`, `pax`, `branch_id`, `reserved_date`, `status`는 보존).
   - **`activity_logs` / `email_logs` 비식별화:** 같은 배치에서 해당 예약의 `email_logs.recipient_email`을 `masked@deleted.local`로 바꾸고 `subject`에 들어 있는 고객 이름을 `MASKED`로 치환한다. `activity_logs`는 대상이 그 예약인 행(`target_type = 'RESERVATION'`)의 `target_summary` 속 고객 이름을 치환하고, **`changes_json` JSONB 내부의 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes` 및 camelCase 표기)** 를 재귀적으로 `[MASKED]` 처리한다고객이 직접 한 작업(`actor_type = 'GUEST'`, 대상이 그 예약 또는 그 예약의 결제 건)의 `actor_email`·`actor_name`은 `masked@deleted.local`·`MASKED`로, `ip`는 `NULL`로 바꾼다(직원·시스템 행의 수행자 정보는 유지).
 - **결제 증빙 5년 분리 보관:**
   - `reservation_payments`는 `ON DELETE RESTRICT` 외래키로 물리 삭제를 차단하여 전자상거래·세무 증빙 요건(5년)을 준수한다.
-  - 승인(`CAPTURED`)·부분 환불(`PARTIALLY_REFUNDED`)·전액 환불(`REFUNDED`) 이력의 거래 식별자(`order_id`, `authorization_id`, `capture_id`, `refund_id`), 금액 및 정산 필드(`authorized_amount`, `captured_amount`, `refunded_amount`, `provider_fee`, `net_amount`), 처리 시각은 5년간 보존하되, 1년 경과 시 `raw_payload` JSONB 내부의 불필요한 고객 개인정보(이메일·이름·주소 등)만 마스킹한다.
+  - 승인(`CAPTURED`)·부분 환불(`PARTIALLY_REFUNDED`)·전액 환불(`REFUNDED`) 이력의 거래 식별자(`order_id`, `authorization_id`, `capture_id`, `refund_id`), 금액 및 정산 필드(`authorized_amount`, `captured_amount`, `refunded_amount`, `provider_fee`, `net_amount`), 처리 시각은 5년간 보존하되, 3년 경과 시 `raw_payload` JSONB 내부의 불필요한 고객 개인정보(이메일·이름·주소 등)만 마스킹한다.
 
 ---
 
