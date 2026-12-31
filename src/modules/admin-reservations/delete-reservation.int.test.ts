@@ -178,7 +178,7 @@ describe('DELETE /api/v1/admin/reservations/:id (PostgreSQL integration)', () =>
 
     const past = new Date(h.clock.now().getTime() - 60_000);
     for (const pay of [
-      { status: 'REFUNDED' as const, capturedAmount: '40.00', refundedAmount: '40.00' },
+      { status: 'REFUNDED' as const, capturedAmount: '40.00', capturedAt: past, refundedAmount: '40.00', providerFee: '0' },
       { status: 'EXPIRED' as const },
       { status: 'CREATED' as const, paymentKind: 'INCREMENTAL' as const, pendingExpiresAt: past },
     ]) {
