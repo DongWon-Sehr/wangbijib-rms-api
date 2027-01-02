@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** REST API 상세설계  
-**문서버전:** Draft 0.111
-**최근작성일:** 2026.12.31 23:55:49
+**문서버전:** Draft 0.112
+**최근작성일:** 2027.01.02 12:59:21
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [backend-architecture.md](../architecture/backend-architecture.md) · [data-model.md](../architecture/data-model.md) · [reservation-and-slot-policy.md](../policies/reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](../policies/payment-and-deposit-policy.md) · [notification-and-template-policy.md](../policies/notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](../policies/security-rbac-and-privacy-policy.md)
 
@@ -315,7 +315,7 @@ DB 연결 실패 시 `503 Service Unavailable`과 같은 형태의 본문(`"stat
   "guestPhone": "+14155550199",
   "notes": "Window seat if possible",
   "policyAgreed": true,
-  "policyVersion": "2026-12-v4",
+  "policyVersion": "2027-01-v5",
   "turnstileToken": "0.xxx...",
   "resumePendingToken": null
 }
@@ -2140,7 +2140,7 @@ GNB 시스템 알림(Bell)과 별개인 헤더 "예약 알림" 활동 피드다.
 
 | Method | Path | 권한 | 설명 |
 |---|---|---|---|
-| `GET` | `/months` | `MANAGER` | 달마다 미연결·미확정·확정·완료 건수 (월 현황판) |
+| `GET` | `/months` | `MANAGER` | 달마다 예약금 결제(`payments`, 정산 제외 건 빼고 정산 기준일로 집계)·미연결·미확정·확정·완료 건수 (월 현황판) |
 | `POST` | `/confirm` | `ADMIN` | 확정. `dryRun: true` 면 저장하지 않고 같은 응답 |
 | `GET` | `/statements?from=YYYY-MM&to=YYYY-MM&branchIds=` | `MANAGER` | 확정·완료된 정산과 건별 내역(정산서 원본) |
 | `POST` | `/statements/pay` | `ADMIN` | 완료 처리 `{ "ids": ["<uuid>"], "paidOn": "2027-01-05", "note": null }` |

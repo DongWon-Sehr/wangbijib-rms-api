@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
-import { ABANDONED_HOLD_RETENTION_DAYS, PII_RETENTION_DAYS } from '../../config/constants.js';
+import { ABANDONED_HOLD_RETENTION_DAYS, PAYER_RETENTION_DAYS, PII_RETENTION_DAYS } from '../../config/constants.js';
 import type { Db } from '../../infra/db/client.js';
 import {
   activityLogs,
@@ -272,6 +272,7 @@ export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 5
   }
   // Legacy charges a person or the importer has settled (linked, branch set, excluded); an unmapped one keeps its payer until then.
   const c = legacyReservationPayments;
+  const payerCutoff = addDaysYmd(formatKstDate(now), -PAYER_RETENTION_DAYS);
   const charges = await db
     .update(c)
     .set({
@@ -283,7 +284,7 @@ export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 5
       and(
         sql`(${c.reservationId} IS NOT NULL OR ${c.branchId} IS NOT NULL OR ${c.excluded})`,
         sql`(${c.customerName} <> ${MASKED} OR ${c.customerEmail} <> ${MASKED_EMAIL})`,
-        sql`COALESCE((SELECT r.reserved_date FROM reservations r WHERE r.id = ${c.reservationId}), ${c.visitDate}, (${c.chargedAt} AT TIME ZONE 'Asia/Seoul')::date) < ${cutoff}::date`,
+        sql`COALESCE((SELECT r.reserved_date FROM reservations r WHERE r.id = ${c.reservationId}), ${c.visitDate}, (${c.chargedAt} AT TIME ZONE 'Asia/Seoul')::date) < ${payerCutoff}::date`,
       ),
     )
     .returning({ id: c.id });
@@ -293,7 +294,7 @@ export async function anonymizeOldPiiJob(db: Db, clock: ClockPort, batchSize = 5
       action: 'PII_ANONYMIZE',
       targetType: 'SYSTEM_BATCH',
       targetId: 'anonymize-old-pii',
-      details: `reservations=${total} legacyCharges=${charges.length} cutoff<${cutoff}`,
+      details: `reservations=${total} cutoff<${cutoff} legacyCharges=${charges.length} cutoff<${payerCutoff}`,
     });
   }
   return { anonymized: total };

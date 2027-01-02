@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 데이터 모델 상세설계  
-**문서버전:** Draft 0.79
-**최근작성일:** 2026.12.31 23:55:49
+**문서버전:** Draft 0.80
+**최근작성일:** 2027.01.02 12:59:21
 **상위 문서:** [README.md](../../README.md)  
 **관련 문서:** [백엔드 아키텍처 상세설계](./backend-architecture.md) · [인프라 상세설계](./infrastructure.md) · [예약·슬롯 정책](../policies/reservation-and-slot-policy.md) · [결제·예약금 정책](../policies/payment-and-deposit-policy.md) · [보안·RBAC·개인정보 정책](../policies/security-rbac-and-privacy-policy.md)
 
@@ -197,7 +197,7 @@ erDiagram
 | `created_by_admin_id` | `UUID` | `NULL FK -> admin_users(id) ON DELETE SET NULL` | 관리자 콘솔에서 직접 생성한 예약(전화·대형 단체 등)의 생성자. 고객 온라인 예약·이관 데이터는 `NULL` |
 | `pending_expires_at` | `TIMESTAMPTZ` | `NULL` | `PENDING_PAYMENT` 상태 슬롯 점유 만료 시각 (생성 후 10분) |
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1` | 낙관적 락(Optimistic Locking) 버전 — 동시 수정/상태 변경 충돌 방지 |
-| `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·예약금 정책 버전 (예: `"2026-12-v4"`; 관리자 생성 예약은 `NULL`) |
+| `policy_version` | `VARCHAR(32)` | `NULL` | 예약 생성 시 고객이 동의한 예약·예약금 정책 버전 (예: `"2027-01-v5"`; 관리자 생성 예약은 `NULL`) |
 | `policy_agreed_at` | `TIMESTAMPTZ` | `NULL` | 고객 정책 동의 시각 |
 | `cancel_reason` | `TEXT` | `NULL` | 예약 취소 사유 (고객 취소 또는 관리자 취소 시 기록). 관리자 지점 이동의 원래 예약은 예약어 `'BRANCH_TRANSFER'`(취소율 분자·분모 제외). 예약금 가승인 실패 후 기한 내 재결제가 없어 시스템이 취소한 예약은 `'DEPOSIT_AUTH_FAILED'`, 예약금을 내지 않은 레거시 예약(`DEPOSIT_PENDING`)이 기한까지 결제하지 않아 취소된 예약은 `'DEPOSIT_UNPAID'` |
 | `transferred_from_reservation_id` | `UUID` | `NULL FK -> reservations(id)` | 지점 이동으로 생성된 새 예약에서 원래 예약을 가리킴 (그 외 `NULL`) |

@@ -499,6 +499,7 @@ export async function getSettlementMonths(db: Db, principal: AdminPrincipal, clo
         const ended = month <= lastEnded;
         return {
           month,
+          payments: [...own, ...unmapped].filter((m) => m === month).length,
           unmapped: isAdmin ? unmapped.filter((m) => m === month).length : null,
           unconfirmed: ended ? allowed.filter((id) => !ledger.isConfirmed(id, month) && ledger.plan(id, month, {}, lastEnded)).length : 0,
           confirmed: statementCount(month, 'CONFIRMED'),

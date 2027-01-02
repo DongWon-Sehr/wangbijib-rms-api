@@ -2,12 +2,13 @@
 
 **프로젝트명:** `wangbijib-rms-api`  
 **문서 유형:** 릴리즈 노트  
-**문서버전:** Draft 0.70  
-**최근작성일:** 2026.12.31 23:55:49
+**문서버전:** Draft 0.71  
+**최근작성일:** 2027.01.02 12:54:12
 **관련 문서:** [README](../README.md) · [backend-architecture.md](./architecture/backend-architecture.md) · [reservation-api.md](./api/reservation-api.md) · [project-progress.md](./checklists/project-progress.md)
 
 앱 버전은 `package.json` 의 `version` 한 곳에서만 관리한다. 서버가 읽어 `GET /health` 의 `version` 으로 내려 주고, 콘솔이 화면에 표시한다. 콘솔·예약 사이트는 각자 버전을 따로 가진다. PR 1건당 1번 올린다: 기능 추가는 가운데 자리(`0.2.0` → `0.3.0`), 수정은 끝자리(`0.2.0` → `0.2.1`), 문서만 바뀐 PR은 올리지 않는다. 날짜는 `dev` 에 머지된 날(한국 시각)이고, 운영(`main`)에 아직 나가지 않은 버전은 끝에 "dev 반영, 운영 배포 전" 을 붙인다. DB 마이그레이션은 배포 때 자동 적용된다.
 
+- v1.16.0 (2027.01.02): 정산(레거시 결제)의 결제자 이름·이메일 보관 기간을 3년에서 5년(1,825일, `PAYER_RETENTION_DAYS`)으로 변경 — 결제 기록 5년 보관에 맞춤, 예약 개인정보는 3년 그대로. 정산 월 현황판(`GET /admin/settlements/months`)에 달마다 예약금 결제 수 `payments` 추가. 마이그레이션 없음
 - v1.15.2 (2026.12.31): 고객 개인정보 자동 비식별화(`anonymize-old-pii`) 기준을 방문일 1년에서 3년(1,095일, `PII_RETENTION_DAYS`)으로 변경 — 예약과 레거시 결제 모두 적용. 마이그레이션 없음
 - v1.15.1 (2026.12.31): 레거시 결제 적재 스크립트가 PayPal·Eximbay 수수료를 본점 부담으로 넣음(Squarespace(Stripe)와 신규 노쇼·취소 매입은 지점 부담). 확인 파일에 적은 값과 정산 화면에서 사람이 정한 값이 우선. 마이그레이션 없음
 - v1.15.0 (2026.12.31): 지점별 예약금 정산 — `GET /admin/settlements`(`MANAGER` 이상, 방문일 기준(방문일을 모르면 KST 결제일) 최대 3,660일, 레거시·신규를 통화별로 합산, 본점이 지점에 줄 금액 `payToBranch` 와 지점이 본점에 낼 금액 `dueFromBranch` 를 나눠 표시)와 `PATCH /admin/settlements/charges/:chargeId`(`ADMIN`, 레거시 결제의 예약 연결·직접 입력·정산 제외·따로 환불한 금액·수수료 부담 주체·지점 선지급·환불 예정·Eximbay 수수료). 레거시 실제 결제는 새 테이블 `legacy_reservation_payments`(마이그레이션 `0039_legacy_reservation_payments`·`0040_legacy_payments_eximbay`·`0041_legacy_payments_refund_pending`)에 두고 스크립트 `import-legacy-charges` 로 적재(Stripe·PayPal 은 조회 전용, Eximbay 는 파일 `--eximbay`, 기본 dry-run). 신규 결제 수수료 보완: 수수료를 모르는 건은 통계 순정산액에서 제외, Stripe 수수료를 1시간마다 다시 조회해 채움, USD 가 아닌 수수료는 저장하지 않음, Stripe 대시보드 환불 반영(웹훅 `charge.refunded` 구독 필요). 처리된 레거시 결제의 고객 이름·이메일은 1년 뒤 마스킹. 월 정산 확정·정산서·완료: `POST /admin/settlements/confirm`(미리보기 `dryRun`, 달마다 환율 입력, 원화 계산, 지점 미연결 결제가 있는 달은 거부, 전부 성공하거나 전부 취소), `GET /admin/settlements/statements`, 월 현황 `GET /admin/settlements/months`, `POST /statements/pay`·`/unpay`·`/cancel`(여러 건 `ids`, 전부 성공하거나 전부 취소), 확정 뒤 바뀐 금액은 다음 정산의 `이전 달 조정` 으로 반영, `GET /admin/settlements` 에 `statements`·`unmapped` 추가(마이그레이션 `0042_settlement_statements`). 지점 이동 때 연결된 레거시 결제도 새 예약으로 이동. 지점과 정산할 금액이 남은 예약은 삭제 거부(`SETTLEMENT_PENDING`).

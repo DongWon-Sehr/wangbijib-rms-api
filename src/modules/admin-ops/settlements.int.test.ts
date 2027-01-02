@@ -420,14 +420,15 @@ describe('settlements and legacy charges (PostgreSQL integration)', () => {
     expect(await stored(c.id)).toMatchObject({ reservationId: null, branchId: A, matchMethod: 'manual', visitDate: '2026-12-20', pax: 10 });
   });
 
-  it('anonymize-old-pii masks handled charges 3 years after the visit (else payment); unmapped ones wait', async () => {
-    const old = new Date('2023-06-01T00:00:00Z');
+  it('anonymize-old-pii masks handled charges 5 years after the visit (else payment); unmapped ones wait', async () => {
+    const old = new Date('2021-06-01T00:00:00Z');
     const future = await reservation(A);
-    const past = await reservation(A, { reservedDate: '2023-06-10', anonymizedAt: old });
+    const past = await reservation(A, { reservedDate: '2021-06-10', anonymizedAt: old });
     const handled = await charge({ branchId: A, chargedAt: old });
     const nameless = await charge({ reservationId: past.id, branchId: A, chargedAt: old, customerName: null });
     const excluded = await charge({ excluded: true, chargedAt: old });
     const unmapped = await charge({ chargedAt: old });
+    const fourYears = await charge({ branchId: A, chargedAt: new Date('2022-12-15T00:00:00Z') }); // reservations are masked by now
     const laterVisit = await charge({ branchId: A, chargedAt: old, visitDate: '2026-06-01' });
     const linked = await charge({ reservationId: future.id, branchId: A, chargedAt: old });
     await anonymizeOldPiiJob(h.db, h.clock);
@@ -435,7 +436,7 @@ describe('settlements and legacy charges (PostgreSQL integration)', () => {
     expect(await stored(handled.id)).toMatchObject(masked);
     expect(await stored(excluded.id)).toMatchObject(masked);
     expect(await stored(nameless.id)).toMatchObject({ customerName: null, customerEmail: MASKED_EMAIL });
-    for (const c of [unmapped, laterVisit, linked]) expect(await stored(c.id)).toMatchObject({ customerName: 'Secret Payer' });
+    for (const c of [unmapped, fourYears, laterVisit, linked]) expect(await stored(c.id)).toMatchObject({ customerName: 'Secret Payer' });
     const logs = async () => (await h.db.select().from(activityLogs).where(eq(activityLogs.action, 'PII_ANONYMIZE'))).length;
     const before = await logs();
     await anonymizeOldPiiJob(h.db, h.clock);

@@ -203,6 +203,7 @@ const settlementMonthsSchema = z.object({
     .array(
       z.object({
         month: monthSchema,
+        payments: z.number().int().describe('Deposit charges by settlement date, without excluded ones; ADMIN also counts those without a branch'),
         unmapped: z.number().int().nullable().describe('Charges without a branch, by settlement date; ADMIN only, otherwise null'),
         unconfirmed: z.number().int().describe('Branches a confirm preview of this month lists, blocked ones too; 0 until the month has ended'),
         confirmed: z.number().int().describe('Branches with a CONFIRMED statement'),
