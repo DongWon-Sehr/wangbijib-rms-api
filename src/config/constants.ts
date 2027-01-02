@@ -12,6 +12,8 @@ export const isVisitDone = (reservedAt: Date, now: Date): boolean =>
 export const ABANDONED_HOLD_RETENTION_DAYS = 30;
 // anonymize-old-pii: guest PII is masked this long after the visit (4.2). The booking site's terms state the same period.
 export const PII_RETENTION_DAYS = 3 * 365;
+// Payer name and email of a settled legacy payment: kept as long as the payment record (4.3). In the terms as well.
+export const PAYER_RETENTION_DAYS = 5 * 365;
 
 // Day-before visit reminder (VISIT_REMINDER) goes out from this KST time on the day before the visit.
 export const VISIT_REMINDER_KST_TIME = '10:00';

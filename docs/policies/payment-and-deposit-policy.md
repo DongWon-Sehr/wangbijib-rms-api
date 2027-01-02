@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인 정책 (Canonical Policy)  
-**문서버전:** Draft 0.53
-**최근작성일:** 2026.12.31 23:55:49
+**문서버전:** Draft 0.54
+**최근작성일:** 2027.01.02 12:59:21
 **적용 범위:** 단체 예약 결제 흐름(`wangbijib-rms-booking`), 예약금 관리(`wangbijib-rms-console`), PayPal 연동·Webhook·멱등성(`wangbijib-rms-api`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md) · [security-rbac-and-privacy-policy.md](./security-rbac-and-privacy-policy.md)
 
@@ -536,7 +536,7 @@ PayPal `AUTHORIZE` 홀드는 결제 건의 `authorized_at`으로부터 최대 **
   - `환불 예정`: 아직 고객에게 환불하지 않은 건. 환불할 금액이 남아 있어야 하고 `지점 선지급` 과 함께 쓸 수 없다.
   - `지점 선지급`: 본점이 수수료를 떼기 전 결제액을 지점에 이미 준 건. `수수료` 금액은 Eximbay 건만 고칠 수 있다(다른 결제사는 조회한 값).
   - 연결을 풀면 다시 `미연결` 이 되고, 다시 적재해도 자동으로 연결하지 않는다. 모든 변경은 감사 로그에 남기고(고객 이름·이메일 제외), 다시 적재해도 사람이 정한 값은 바뀌지 않는다.
-- **개인정보:** 누구의 결제인지 알아야 연결할 수 있어 고객 이름·이메일을 저장한다(`ADMIN` 에게만 표시). 처리된 건(연결·직접 입력·제외)은 방문일(없으면 결제일)에서 3년이 지나면 기존 `anonymize-old-pii` 작업이 마스킹한다. `미연결` 건은 처리할 때까지 남긴다. 스크립트 출력·로그에는 남기지 않는다.
+- **개인정보:** 누구의 결제인지 알아야 연결할 수 있어 고객 이름·이메일을 저장한다(`ADMIN` 에게만 표시). 처리된 건(연결·직접 입력·제외)은 방문일(없으면 결제일)에서 5년이 지나면 기존 `anonymize-old-pii` 작업이 마스킹한다. `미연결` 건은 처리할 때까지 남긴다. 스크립트 출력·로그에는 남기지 않는다.
 - 남은 레거시 미환불 2건을 환불한 뒤 한 번 더 실행한다.
 - **쓰지 않는 대안:** Squarespace Transactions API([문서](https://developers.squarespace.com/commerce-apis/transactions-overview))는 새 API 키가 필요하고 현재 요금제에서 되는지 불확실하다. 같은 수수료가 Stripe 에서 이미 조회되므로 쓰지 않는다.
 

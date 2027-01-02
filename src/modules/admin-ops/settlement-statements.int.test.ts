@@ -377,7 +377,7 @@ describe('settlement statements (PostgreSQL integration)', () => {
 
   it('month board: every month without gaps, each state, what the preview of that month says; manager sees own branches only', async () => {
     const board = async (user = admin) => (await call('GET', 'settlements/months', undefined, user)).json().data;
-    const none = { unmapped: 0, unconfirmed: 0, confirmed: 0, paid: 0, ended: true };
+    const none = { payments: 0, unmapped: 0, unconfirmed: 0, confirmed: 0, paid: 0, ended: true };
     expect(await board()).toEqual({ unmappedTotal: 0, months: [{ ...none, month: '2026-12', ended: false }] });
 
     const loose = { branchId: null, matchMethod: null };
@@ -400,13 +400,13 @@ describe('settlement statements (PostgreSQL integration)', () => {
     expect(data).toEqual({
       unmappedTotal: 3,
       months: [
-        { ...none, month: '2026-07', confirmed: 1, paid: 1 },
+        { ...none, month: '2026-07', payments: 2, confirmed: 1, paid: 1 },
         { ...none, month: '2026-08' },
-        { ...none, month: '2026-09', unmapped: 1, unconfirmed: 1 },
+        { ...none, month: '2026-09', payments: 3, unmapped: 1, unconfirmed: 1 },
         { ...none, month: '2026-10' },
         { ...none, month: '2026-11', unconfirmed: 1 }, // only the adjustment of July
-        { ...none, month: '2026-12', unmapped: 1, ended: false },
-        { ...none, month: '2027-02', unmapped: 1, ended: false },
+        { ...none, month: '2026-12', payments: 2, unmapped: 1, ended: false },
+        { ...none, month: '2027-02', payments: 1, unmapped: 1, ended: false },
       ],
     });
     expect(data.months.reduce((sum: number, m: { unmapped: number }) => sum + m.unmapped, 0)).toBe(data.unmappedTotal);
@@ -418,7 +418,7 @@ describe('settlement statements (PostgreSQL integration)', () => {
     const mine = await board(manager);
     expect(mine.unmappedTotal).toBeNull();
     expect(mine.months.map((m: { month: string }) => m.month)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
-    expect(mine.months[0]).toEqual({ ...none, month: '2026-07', unmapped: null, paid: 1 });
+    expect(mine.months[0]).toEqual({ ...none, month: '2026-07', payments: 1, unmapped: null, paid: 1 });
     expect(mine.months[4]).toMatchObject({ unmapped: null, unconfirmed: 1 });
   });
 
