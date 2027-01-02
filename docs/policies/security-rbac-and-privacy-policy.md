@@ -2,8 +2,8 @@
 
 **프로젝트명:** `wangbijib-rms`  
 **문서 유형:** 도메인·시스템 정책 (Canonical Policy)  
-**문서버전:** Draft 0.57
-**최근작성일:** 2026.12.31 23:55:49
+**문서버전:** Draft 0.58
+**최근작성일:** 2027.01.02 12:49:36
 **적용 범위:** 관리자 인증·인가, 비회원 관리 토큰, 개인정보 보호(PIPA/GDPR), 감사 로그, 인프라·백업·CI/CD 보안 (`wangbijib-rms-api`, `wangbijib-rms-booking`, `wangbijib-rms-console`)  
 **관련 문서:** [README.md](../../README.md) · [data-model.md](../architecture/data-model.md) · [infrastructure.md](../architecture/infrastructure.md) · [reservation-api.md](../api/reservation-api.md) · [reservation-and-slot-policy.md](./reservation-and-slot-policy.md) · [payment-and-deposit-policy.md](./payment-and-deposit-policy.md) · [notification-and-template-policy.md](./notification-and-template-policy.md)
 
@@ -115,7 +115,7 @@
 | **자동 메일 템플릿** | `GET /admin/system-mail-templates` 조회, `PUT /admin/system-mail-templates/:code` 제목·본문 수정·자동 발송 켜기/끄기(`isActive`) | **전용** | 조회만 | 조회만 | `mail_templates.system_code` 행 13종 고정(생성·삭제 없음, 직원 템플릿 API로 접근 불가). 감사 로그 `SYSTEM_MAIL_TEMPLATE_UPDATE` |
 | **예약 통계** | `GET /admin/analytics/overview` | 전 지점 | 할당 지점 | **불가** | 최대 조회 366일. 2026.12.24 부터 `VIEWER` 불가(콘솔 통계 메뉴도 숨김) |
 | **지점별 정산 (api 1.15.0)** | `GET /admin/settlements` ([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1절) | 전 지점 + `지점 미지정` | 할당 지점 | **불가** | 조회 전용, 최대 3,660일. 결제사(`source`)는 `ADMIN` 에게만. 고객 이름·이메일·직원 메모도 `ADMIN` 에게만 |
-| **레거시 결제 연결 (api 1.15.0)** | `PATCH /admin/settlements/charges/:chargeId` — 예약 연결·직접 입력(지점 필수)·정산 제외·따로 환불한 금액·수수료 부담 주체·지점 선지급·환불 예정·Eximbay 수수료 | 전 지점 | **불가** | **불가** | PG 호출 없음, 감사 로그 `SETTLEMENT_CHARGE_MAPPED`. 저장한 고객 이름·이메일은 처리 후 3년 규칙으로 마스킹([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1.2절) |
+| **레거시 결제 연결 (api 1.15.0)** | `PATCH /admin/settlements/charges/:chargeId` — 예약 연결·직접 입력(지점 필수)·정산 제외·따로 환불한 금액·수수료 부담 주체·지점 선지급·환불 예정·Eximbay 수수료 | 전 지점 | **불가** | **불가** | PG 호출 없음, 감사 로그 `SETTLEMENT_CHARGE_MAPPED`. 저장한 고객 이름·이메일은 처리 후 5년 규칙(4.2절)으로 마스킹([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.1.2절) |
 | **월 정산 확정·정산서 (api 1.15.0)** | `GET /admin/settlements/months`·`/statements`, `POST /admin/settlements/confirm`·`/statements/pay`·`/unpay`·`/cancel` ([payment-and-deposit-policy.md](./payment-and-deposit-policy.md) 7.2절) | 전 지점, 확정·완료·취소 | 할당 지점 현황·정산서 조회만(미연결 건수·완료 메모 제외) | **불가** | 정산서에 고객 이름·이메일·직원 메모 없음. 감사 로그 `SETTLEMENT_CONFIRMED`·`SETTLEMENT_PAID`·`SETTLEMENT_UNPAID`·`SETTLEMENT_CANCELLED` |
 | ~~해외 카드 결제 통계 (임시 외부 페이지)~~ | ~~`GET /admin/analytics/card-payments`~~ | - | - | - | **2026.12.26 삭제, 추후 네이티브 기능으로 재추가 예정** |
 | **사용자·권한·승인** | `/admin/users/*` (가입 승인·거절·역할·지점·비활성화) | **전용** | **불가** | **불가** | `user_branch_permissions(user_id, branch_id)` `DELETE` 회수 + 마지막 `ADMIN` 보호. `POST /admin/users`는 이메일·이름·역할·지점을 지정해 `APPROVED` 계정을 직접 생성한다(감사 로그 `USER_CREATE`, 1.2절) |
@@ -205,7 +205,7 @@
   - `email_logs`: 대상 예약에 연결된 로그의 `recipient_email = 'masked@deleted.local'`, `subject` 내 고객명 마스킹.
   - **`activity_logs` `changes_json` PII 마스킹:** 대상 예약(`target_type = 'RESERVATION'`, `target_id = reservation.id`)의 `target_summary` 내 고객명을 마스킹하고, 변경 필드 diff만 보관하는 **`changes_json`** JSONB 내부에 PII 키(`guest_name`, `guest_email`, `guest_phone`, `notes`, `guestName`, `guestEmail`, `guestPhone`)가 포함된 경우에만 해당 값을 `"[MASKED]"`로 재귀 치환한다. (전체 스냅샷 대신 변경 diff만 저장하므로 PII 마스킹 범위와 저장량이 크게 축소된다.)
   - **`activity_logs` 고객 수행자 정보:** 고객이 직접 한 작업(`actor_type = 'GUEST'`, 대상이 그 예약 또는 그 예약의 결제 건) 행의 `actor_email = 'masked@deleted.local'`, `actor_name = 'MASKED'`, `ip = NULL` (2026.12.14 추가).
-  - `legacy_reservation_payments` (api 1.15.0): 처리된 건(예약 연결·직접 입력·정산 제외)만 방문일(연결된 예약의 방문일 → 직접 입력한 방문일 → 결제일 순)에서 3년이 지나면 `customer_name = 'MASKED'`, `customer_email = 'masked@deleted.local'`. `미연결` 건은 처리할 때까지 남긴다.
+  - `legacy_reservation_payments` (api 1.15.0): 처리된 건(예약 연결·직접 입력·정산 제외)만 방문일(연결된 예약의 방문일 → 직접 입력한 방문일 → 결제일 순)에서 **5년**(1,825일, `PAYER_RETENTION_DAYS`, 2027.01.02 사용자 결정 — 정산·결제 증빙 대조용, 4.3절)이 지나면 `customer_name = 'MASKED'`, `customer_email = 'masked@deleted.local'`. `미연결` 건은 처리할 때까지 남긴다.
 
 ### 4.2.1 미결제 만료 예약 30일 삭제 (`purge-abandoned-holds`)
 
@@ -216,7 +216,7 @@
 
 ### 4.3 결제 증빙 5년 분리 보관
 
-- 전자상거래 등에서의 소비자보호에 관한 법률 및 국세기본법 증빙 보관 요건에 따라 결제 이력(`reservation_payments`)은 **5년간 보관** 한다.
+- 전자상거래 등에서의 소비자보호에 관한 법률 및 국세기본법 증빙 보관 요건에 따라 결제 이력(`reservation_payments`)과 레거시 결제(`legacy_reservation_payments`, 결제자 이름·이메일 포함)는 **5년간 보관** 한다.
 - **`ON DELETE RESTRICT` 강제:** `reservation_payments.reservation_id` 외래키는 `ON DELETE RESTRICT`로 설정하여 결제 증빙이 연결된 예약의 물리 삭제(Hard Delete)를 DB 레벨에서 원천 차단한다. 예외는 4.2.1절 배치가 자금 이력 없는 미결제 주문 행(`CREATED`/`EXPIRED`, `authorization_id` 없음)을 명시 삭제하는 경우와, `ADMIN` 예약 삭제(`DELETE /admin/reservations/:id`)가 잡힌 돈도 받은 돈도 없는 결제 행(`VOIDED`·`REFUNDED`·`EXPIRED` 등)을 삭제하는 경우다. 후자는 삭제 전에 거래 식별자·금액·통화·상태·생성 시각을 감사 로그 `RESERVATION_DELETE` 의 `changes_json.payments` 에 옮겨 보관한다(감사 로그는 삭제하지 않음).
 - 3년 경과 비식별화 시에도 거래 식별자(`order_id`, `authorization_id`, `capture_id`), `authorized_amount`, `captured_amount`, `refunded_amount`, `currency`, `status`, 마스킹 카드(`card_brand`, `card_last4`), 결제 시각 컬럼은 5년간 보존하며, `raw_payload` JSONB에 포함된 불필요한 고객 PII(이메일·성명·청구주소 등)만 3년 시점에 마스킹(또는 초기 저장 시 최소 필드만 발췌)한다.
 

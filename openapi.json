@@ -13676,6 +13676,12 @@
                                 "type": "string",
                                 "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
                               },
+                              "payments": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Deposit charges by settlement date, without excluded ones; ADMIN also counts those without a branch"
+                              },
                               "unmapped": {
                                 "anyOf": [
                                   {
@@ -13713,6 +13719,7 @@
                             },
                             "required": [
                               "month",
+                              "payments",
                               "unmapped",
                               "unconfirmed",
                               "confirmed",
